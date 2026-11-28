@@ -223,8 +223,10 @@ upgrades may lack a starting copy and use whole-routine review.
   record meanwhile, that edit stays pending with the new revision as its base.
 - The server decides each submission on its own, so one rejected record does not block others,
   except that a push stops at a submission refused for an account limit. The device sends parents
-  before children and deletions after them; while the account is full, it sends its deletions on
-  their own as well, so they aren't held back behind uploads the server refuses.
+  before children and deletions after them. While the account is full, it then sends its deletions
+  and its edits of records the server has once more, without new records: deletions first, then
+  the edits that grow the account least, so a deletion or an edit that makes room isn't held back
+  behind an upload the server refuses.
 
 The server answers each submission:
 
@@ -247,18 +249,19 @@ The server answers each submission:
   importing one file on two devices, or offering records again after a restore, work without
   conflicts.
 - Deleting an already deleted record, or one the server never had, is `accepted` and leaves a
-  marker, except as below.
+  marker. A server with account caps stores no marker for an id it never had once the account
+  keeps as many markers as its cap allows (by default its record cap), and still accepts the
+  deletion, naming its current revision.
 - A server may cap what one account holds (content bytes, live records). A push that would grow the
   account past a cap is answered `quota_exceeded`, naming the limit and how many submissions it
   decided: those before the refused one are decided as usual, and resending them gets their
   receipts' answers; the refused one and those after it are not decided. Deletions of records the
-  account has and edits that don't grow it are always accepted. A server with caps also bounds the
-  markers left by deleting ids the account never had (as many as its record cap), and refuses new
-  ones while the account is over a cap, answering `quota_exceeded` with the records limit. The
-  device resends what was decided, takes the rest out of flight (they stay pending and are sent
+  account has, deletions of ids it never had, and edits that don't grow it are always accepted.
+  The device resends what was decided, takes the rest out of flight (they stay pending and are sent
   later as new submissions; a refused one was never stored, so it doesn't count as an earlier
-  attempt), sends its deletions on their own, keeps downloading, keeps trying, and tells the person
-  the account is full (see [Sync never stops silently](#sync-never-stops-silently)). Deleting the
+  attempt, and a refused new record already deleted on the device is forgotten there), sends its
+  deletions and edits as above, keeps downloading, keeps trying, and tells the person the account
+  is full (see [Sync never stops silently](#sync-never-stops-silently)). Deleting the
   whole account (see [Accounts](#accounts-local-mode-backups-and-import)) is never refused for a
   limit.
 - An update of a record the server doesn't have is `stale` without a current copy.

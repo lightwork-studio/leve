@@ -1448,14 +1448,16 @@ export class DeviceStore {
    * records. New submissions are stored before they are returned, so a crash right after sending
    * resends the same submission id and content.
    *
-   * `deletionsOnly`, while the account is full: only deletions, in flight or new, so they aren't
-   * held back behind uploads the server refuses. Other submissions in flight stay as they are.
+   * `full`, while the account is full: only deletions and edits of records the server has, in
+   * flight or new, so they aren't held back behind new records the server refuses. New deletions
+   * come first, then the edits that grow the account least. Other submissions in flight stay as
+   * they are.
    */
   prepareSubmissions(
     release: ReleaseId,
     limit = 100,
     maxBytes = 800_000,
-    { deletionsOnly = false }: { deletionsOnly?: boolean } = {},
+    { full = false }: { full?: boolean } = {},
   ): OutgoingSubmission[] {
     return this.#mutate(() => {
       const sync = this.syncState();
@@ -1468,15 +1470,19 @@ export class DeviceStore {
       // Every record in flight counts as such, whether or not it goes now.
       const inFlight = new Set(queued.map((row) => `${row.kind}/${row.id}`));
       const outgoing: OutgoingSubmission[] = queued
-        .filter((row) => !deletionsOnly || row.op === "delete")
+        .filter((row) => !full || row.op === "delete" || row.baseRevision !== null)
         .map((row) => this.#outgoing(row));
       const pending = this.db
         .all("SELECT * FROM records WHERE status = 'pending'")
         .map(toRecordRow)
         .filter((row) => !inFlight.has(`${row.kind}/${row.id}`))
         .filter((row) => this.contract.hasKind(row.kind, release));
-      const puts = deletionsOnly
-        ? []
+      const growth = (row: RecordRow) =>
+        jsonBytes(row.localContent) - (row.serverContent ? jsonBytes(row.serverContent) : 0);
+      const puts = full
+        ? pending
+            .filter((row) => row.localState === "live" && row.localBase !== null)
+            .sort((a, b) => growth(a) - growth(b))
         : pending
             .filter((row) => row.localState === "live")
             .sort((a, b) => this.#depth(a.kind) - this.#depth(b.kind));
@@ -1485,7 +1491,9 @@ export class DeviceStore {
         .sort((a, b) => this.#depth(b.kind) - this.#depth(a.kind));
       const batch = new Set(inFlight);
       let bytes = outgoing.reduce((total, item) => total + jsonBytes(item.submission), 0);
-      for (const row of [...puts, ...deletes]) {
+      // Deletions make room, so while the account is full they go first. One is never prepared
+      // while anything below it is in the batch, and edits below it wait for it (see #ready).
+      for (const row of full ? [...deletes, ...puts] : [...puts, ...deletes]) {
         if (outgoing.length >= limit || (outgoing.length > 0 && bytes >= maxBytes)) break;
         if (!this.#ready(row, batch)) continue;
         // A legacy wire copy cannot confirm that a restored record matches our local version.
@@ -1726,7 +1734,13 @@ export class DeviceStore {
         if (!raw) continue;
         const submission = toSubmissionRow(raw);
         const row = this.#row(submission.kind, submission.id);
-        if (row && submissionId !== refused) {
+        if (row && submissionId === refused) {
+          this.db.run("DELETE FROM submissions WHERE submission_id = ?", [submissionId]);
+          // Never stored: a deletion made here meanwhile has nothing to delete on the server.
+          this.#settleUnsentDeletion(row.kind, row.id);
+          continue;
+        }
+        if (row) {
           const evidence = this.#beforeDroppingSubmission(row, submission, submission.release);
           const kept =
             row.routineBase && Number(raw.attempts) > 1

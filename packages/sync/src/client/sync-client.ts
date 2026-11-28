@@ -327,11 +327,10 @@ export class SyncClient {
     let pushed = 0;
     for (let round = 0; round < MAX_PUSH_ROUNDS; round++) {
       this.#requireBinding();
-      // Once the account is full, one more round sends only deletions, which make room.
-      const deletionsOnly = this.#quota !== null;
-      const outgoing = this.store.prepareSubmissions(release, undefined, undefined, {
-        deletionsOnly,
-      });
+      // Once the account is full, one more round sends deletions and edits of records the server
+      // has, never new records: deletions first, then the edits that grow the account least.
+      const full = this.#quota !== null;
+      const outgoing = this.store.prepareSubmissions(release, undefined, undefined, { full });
       if (outgoing.length === 0) return pushed;
       let progressed = false;
       const groups = new Map<ReleaseId, OutgoingSubmission["submission"][]>();
@@ -342,13 +341,15 @@ export class SyncClient {
         splitBySize(all).map((submissions) => [groupRelease, submissions] as const),
       );
       for (const [groupRelease, submissions] of requests) {
-        const sent = await this.#sendPush(release, groupRelease, submissions, deletionsOnly);
+        const quotaBefore = this.#quota;
+        const sent = await this.#sendPush(release, groupRelease, submissions);
         pushed += sent.pushed;
         if (sent.progressed) progressed = true;
-        // Full: the rest of this round would be refused too. Its deletions go next round.
-        if (this.#quota && !deletionsOnly) break;
+        // Refused: the rest of this round grows the account at least as much. What can still go
+        // goes in the next round, or the next sync.
+        if (this.#quota !== quotaBefore || (full && sent.refused)) break;
       }
-      if (deletionsOnly) return pushed;
+      if (full) return pushed;
       if (this.#quota) continue;
       if (!progressed) return pushed;
     }
@@ -359,16 +360,14 @@ export class SyncClient {
    * Sends one push request and applies its answers. When the account is full, the server says how
    * many submissions it decided before the one it refused: those are sent again for their answers,
    * and the rest come out of flight, so the next upload is made from the phone's records as they
-   * are then. In a round of deletions only, one refused (a marker the account can't take) doesn't
-   * hold back the deletions after it.
+   * are then.
    */
   async #sendPush(
     release: ReleaseId,
     groupRelease: ReleaseId,
     submissions: OutgoingSubmission["submission"][],
-    deletionsOnly: boolean,
     resending = false,
-  ): Promise<{ pushed: number; progressed: boolean }> {
+  ): Promise<{ pushed: number; progressed: boolean; refused?: true }> {
     let pushed = 0;
     let progressed = false;
     const response = await this.#call("/sync/push", {
@@ -392,33 +391,26 @@ export class SyncClient {
         this.#quota = error.limit ?? "storage";
         // Without a count, nothing is known to be undecided: everything stays in flight.
         if (error.decided === undefined || error.decided >= submissions.length) {
-          return { pushed, progressed };
+          return { pushed, progressed, refused: true };
         }
         const decided = error.decided;
         const refused = submissions[decided] as OutgoingSubmission["submission"];
-        const after = submissions.slice(decided + 1);
-        // Deletions after a refused one are still worth sending in a deletions round; otherwise
-        // everything the server didn't decide comes out of flight.
-        const keep = deletionsOnly && !resending ? after : [];
+        // Everything the server didn't decide comes out of flight.
         this.store.releaseSubmissions(
-          [refused, ...after.filter((submission) => !keep.includes(submission))].map(
-            (submission) => submission.submissionId,
-          ),
+          submissions.slice(decided).map((submission) => submission.submissionId),
           refused.submissionId,
         );
         progressed = true;
-        for (const part of [submissions.slice(0, decided), keep]) {
-          if (part.length === 0) continue;
+        if (decided > 0 && !resending) {
           const sent = await this.#sendPush(
             release,
             groupRelease,
-            part,
-            deletionsOnly,
-            part !== keep,
+            submissions.slice(0, decided),
+            true,
           );
           pushed += sent.pushed;
         }
-        return { pushed, progressed };
+        return { pushed, progressed, refused: true };
       }
       throw new Stop({ state: "error", error: `${error.code}: ${error.message}` });
     }

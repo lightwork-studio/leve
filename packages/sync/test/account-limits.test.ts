@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { retryAfterMs, type Transport } from "../src/index.ts";
 import { type AccountLimits, SyncService } from "../src/server/index.ts";
 import { entry, STARTED, set, workout } from "./support/content.ts";
-import { expectSynced, FaultyTransport, type ServerHarness, World } from "./support/harness.ts";
+import {
+  expectSynced,
+  FaultyTransport,
+  type Phone,
+  type ServerHarness,
+  World,
+} from "./support/harness.ts";
 
 /*
  * Account quotas (storage and records) on the write service, what the sync client does when one is
@@ -407,7 +413,37 @@ describe("deleting a full account", () => {
 });
 
 describe("deletion markers", () => {
-  it("are bounded for ids the account never had, while deleting what it has always works", async () => {
+  it("aren't used up by deleting records the account had", async () => {
+    // The marker cap defaults to the record cap.
+    const server = world.server({ limits: { maxRecords: 3 } });
+    expect(
+      await push(server, [
+        create("c1", "w1", "A"),
+        create("c2", "w2", "B"),
+        create("c3", "w3", "C"),
+      ]),
+    ).toMatchObject({ status: 200 });
+    for (const id of ["w1", "w2", "w3"]) {
+      const row = await server.row("alice", "workout", id);
+      const real: Submission = {
+        op: "delete",
+        submissionId: `d-${id}`,
+        kind: "workout",
+        id,
+        baseRevision: row?.revision ?? null,
+        descendants: [],
+      };
+      expect(await push(server, [real])).toMatchObject({ status: 200 });
+    }
+    // The account holds nothing; deleting an id it never had is accepted, and new records fit.
+    expect(await push(server, [forget("g1", "never-had")])).toMatchObject({
+      status: 200,
+      body: { results: [{ status: "accepted" }] },
+    });
+    expect(await push(server, [create("c4", "w4", "D")])).toMatchObject({ status: 200 });
+  });
+
+  it("stop being stored for unknown ids past the cap, and nothing is refused", async () => {
     const server = await serverHolding([create("c1", "w1", "Push")], () => ({
       maxRecords: 10,
       maxDeletionMarkers: 2,
@@ -415,10 +451,16 @@ describe("deletion markers", () => {
     expect(await push(server, [forget("f1", "ghost-1"), forget("f2", "ghost-2")])).toMatchObject({
       status: 200,
     });
-    expect(await push(server, [forget("f3", "ghost-3")])).toMatchObject(quotaError("records"));
+    const head = await server.head("alice");
+    // Past the cap: accepted, naming the current revision, without a marker or a receipt.
+    expect(await push(server, [forget("f3", "ghost-3")])).toMatchObject({
+      status: 200,
+      body: { results: [{ status: "accepted", submissionId: "f3", revision: head }] },
+    });
     expect(await server.row("alice", "workout", "ghost-3")).toBeUndefined();
-    // Deleting an already deleted id adds nothing and is still accepted.
-    expect(await push(server, [forget("f4", "ghost-1")])).toMatchObject({ status: 200 });
+    expect(await server.head("alice")).toBe(head);
+    expect((await server.receipts("alice")).map((r) => r.submissionId)).not.toContain("f3");
+    // A record the account has is still deleted with its marker.
     const w1 = await server.row("alice", "workout", "w1");
     const real: Submission = {
       op: "delete",
@@ -432,28 +474,18 @@ describe("deletion markers", () => {
       status: 200,
       body: { results: [{ status: "accepted" }] },
     });
+    expect((await server.row("alice", "workout", "w1"))?.state).toBe("deleted");
     expect((await usage(server)).markers).toBe(3);
   });
 
-  it("aren't added for unknown ids while the account is over a limit", async () => {
+  it("are stored for unknown ids even while the account is over a limit", async () => {
     const server = await serverHolding(
       [create("c1", "w1", "Push"), create("c2", "w2", "Pull")],
       // The operator lowered the limit below what the account holds.
       () => ({ maxRecords: 1, maxDeletionMarkers: 10 }),
     );
-    expect(await push(server, [forget("f1", "ghost-1")])).toMatchObject(quotaError("records"));
-    const w2 = await server.row("alice", "workout", "w2");
-    const real: Submission = {
-      op: "delete",
-      submissionId: "f2",
-      kind: "workout",
-      id: "w2",
-      baseRevision: w2?.revision ?? null,
-      descendants: [],
-    };
-    expect(await push(server, [real])).toMatchObject({ status: 200 });
-    // Back at the limit, not over it: a marker is fine again.
     expect(await push(server, [forget("f1", "ghost-1")])).toMatchObject({ status: 200 });
+    expect((await server.row("alice", "workout", "ghost-1"))?.state).toBe("deleted");
   });
 });
 
@@ -606,6 +638,113 @@ describe("a phone over its account's quota", () => {
     expect((await server.row("alice", "routine", "r1"))?.content).toMatchObject({
       title: "Upper, with a longer name",
     });
+  });
+  it("sends an edit that shrinks the account while a new record waits for room", async () => {
+    const server = world.server();
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: server.transport("alice"),
+    });
+    phone.store.put("workout", "w1", workout("Old"));
+    phone.store.put("workout_exercise", "e1", entry("w1", "Squat"));
+    phone.store.put("workout_set", "s1", set("e1", { reps: 1234 }));
+    expectSynced(await phone.sync());
+    await server.restart({ limits: { maxRecords: 3 } });
+
+    // A new workout the account has no room for, and an edit to a set it has.
+    phone.store.put("workout", "w2", workout("New"));
+    phone.store.put("workout_set", "s1", set("e1", { reps: 5 }));
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", limit: "records" });
+    expect((await server.row("alice", "workout_set", "s1"))?.content).toMatchObject({ reps: 5 });
+    expect(phone.store.get("workout_set", "s1")?.status).toBe("synced");
+    expect(phone.store.get("workout", "w2")?.status).toBe("pending");
+  });
+
+  it("sends the edits that make room before one that needs it, and then that one too", async () => {
+    const server = world.server();
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: server.transport("alice"),
+    });
+    phone.store.put("workout", "a-grow", workout("Grow"));
+    phone.store.put("workout", "b-shrink", workout(`Shrink ${"x".repeat(85)}`));
+    expectSynced(await phone.sync());
+    const held = await usage(server);
+    await server.restart({ limits: { maxContentBytes: held.bytes } });
+
+    // The growing edit comes first in the upload; the shrinking one frees more than it needs.
+    phone.store.put("workout", "a-grow", workout(`Grow ${"y".repeat(20)}`));
+    phone.store.put("workout", "b-shrink", workout("Shrink"));
+    await phone.sync();
+    expect((await server.row("alice", "workout", "b-shrink"))?.content).toMatchObject({
+      title: "Shrink",
+    });
+    expect(await phone.sync()).toMatchObject({ state: "synced" });
+    expect((await server.row("alice", "workout", "a-grow"))?.content).toMatchObject({
+      title: `Grow ${"y".repeat(20)}`,
+    });
+  });
+
+  it("forgets a refused new record deleted on the phone while it was being sent", async () => {
+    const server = world.server();
+    const sent: string[] = [];
+    let deleteDuring = false;
+    const phone: Phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: async (path, body) => {
+        if (path === "/sync/push") {
+          for (const s of (body as { submissions: { op: string; id: string }[] }).submissions)
+            sent.push(`${s.op}:${s.id}`);
+          if (deleteDuring) {
+            deleteDuring = false;
+            phone.store.delete("workout", "w-new");
+          }
+        }
+        return server.transport("alice")(path, body);
+      },
+    });
+    phone.store.put("workout", "old", workout("Old"));
+    expectSynced(await phone.sync());
+    await server.restart({ limits: { maxRecords: 1 } });
+    phone.store.put("workout", "w-new", workout("New"));
+    deleteDuring = true;
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded" });
+    // Never stored, and now deleted here: nothing is left to send for it.
+    expect(phone.store.get("workout", "w-new")).toBeNull();
+    sent.length = 0;
+    expectSynced(await phone.sync());
+    expect(sent).toEqual([]);
+    expect(await server.row("alice", "workout", "w-new")).toBeUndefined();
+  });
+
+  it("sends many deletions of ids the account never had in one request, past the marker cap", async () => {
+    const server = world.server();
+    const pushes: number[] = [];
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: async (path, body) => {
+        if (path === "/sync/push") {
+          pushes.push((body as { submissions: unknown[] }).submissions.length);
+        }
+        return server.transport("alice")(path, body);
+      },
+    });
+    phone.store.put("workout", "old", workout("Old"));
+    expectSynced(await phone.sync());
+    await server.restart({ limits: { maxRecords: 1, maxDeletionMarkers: 1 } });
+    for (let i = 0; i < 40; i++) phone.store.put("workout", `new-${i}`, workout(`W${i}`));
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded" });
+    // Imported elsewhere, say: these deletions are kept and sent, though the server never had them.
+    phone.store.db.run("UPDATE records SET seen_on_server = 1 WHERE id LIKE 'new-%'");
+    for (let i = 0; i < 40; i++) phone.store.delete("workout", `new-${i}`);
+    pushes.length = 0;
+    expectSynced(await phone.sync());
+    expect(pushes).toEqual([40]);
+    expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
   });
 });
 
