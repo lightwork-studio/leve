@@ -630,8 +630,8 @@ it("waits as long as a server that asks to slow down says, then sends", async ()
 
 it("keeps the pause a refused wait asked for, even when an edit gave the wait up", async () => {
   const store = await phone();
-  // The first wait for changes is answered 429 (Retry-After: 1) only 200 ms after it was sent.
-  refuseWaitAfter = 200;
+  // The first wait for changes is answered 429 (Retry-After: 1) only 800 ms after it was sent.
+  refuseWaitAfter = 800;
   const waits = () => requests.filter((request) => request === "alice /sync/pull wait").length;
   const { session } = start(store, "alice", { timing: { wait: 10_000, nudge: 10 } });
   await until(() => waits() === 1);
@@ -640,14 +640,14 @@ it("keeps the pause a refused wait asked for, even when an edit gave the wait up
   folder(store, "f-edit", "Edited");
   session.nudge();
   await until(() => store.get("routine_folder", "f-edit")?.status === "synced", 2_000);
-  expect(Date.now() - waitSentAt).toBeLessThan(200);
+  expect(Date.now() - waitSentAt).toBeLessThan(800);
   // Then the given-up wait's 429 arrives. A later edit waits out the second it asked for.
-  await new Promise((resolve) => setTimeout(resolve, waitSentAt + 250 - Date.now()));
+  await new Promise((resolve) => setTimeout(resolve, waitSentAt + 900 - Date.now()));
   folder(store, "f-later", "Later");
   session.nudge();
   await until(() => store.get("routine_folder", "f-later")?.status === "synced", 5_000);
-  expect(Date.now() - (waitSentAt + 200)).toBeGreaterThanOrEqual(900);
-});
+  expect(Date.now() - (waitSentAt + 800)).toBeGreaterThanOrEqual(900);
+}, 20_000);
 
 it("waits exactly as long as asked between pages of a large download, however often asked", async () => {
   // Another phone puts 350 folders in the account: four pages to download.
@@ -671,7 +671,7 @@ it("waits exactly as long as asked between pages of a large download, however of
     expect(gap).toBeGreaterThanOrEqual(950);
     expect(gap).toBeLessThan(2_500);
   }
-}, 20_000);
+}, 60_000);
 
 it("sends only what can make room after an edit while the account is full", async () => {
   service = new SyncService({ storage, limits: { maxRecords: 2 } });

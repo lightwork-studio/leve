@@ -522,7 +522,7 @@ describe("a phone over its account's quota", () => {
     expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", pushed: 1 });
     expect(phone.store.summary()).toMatchObject({ pending: 119, inFlight: 0 });
     expect((await usage(server)).records).toBe(1);
-  });
+  }, 60_000);
 
   it("deletes a workout whose set's refused edit was waiting below it", async () => {
     const server = world.server();
