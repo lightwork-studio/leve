@@ -1,11 +1,27 @@
+diff --git a/ios/ExpoWidgets.podspec b/ios/ExpoWidgets.podspec
+index ad96b6aab2173cd32514b7b409960fca21791cbd..1a6a337a9a84dc0d18335f18967fed3dd84c5e1b 100644
+--- a/ios/ExpoWidgets.podspec
++++ b/ios/ExpoWidgets.podspec
+@@ -66,8 +66,11 @@ Pod::Spec.new do |s|
+     copy_bundle_script[:always_out_of_date] = "1"
+   end
+   s.script_phases = [build_bundle_script, copy_bundle_script]
++  # Widget state lives in the App Group's UserDefaults (1C8F.1), the tap flag in the app's own
++  # (CA92.1). React Native's privacy manifest aggregation reads this bundle's manifest into the app's.
+   s.resource_bundles = {
+     'ExpoWidgets' => [],
++    'ExpoWidgets_privacy' => ['PrivacyInfo.xcprivacy'],
+   }
+ 
+ end
 diff --git a/ios/LiveActivity.swift b/ios/LiveActivity.swift
-index b80655d..000443b 100644
+index b80655d974acbdd764b7b476fdc9a56b6aa4dcca..000443b49adc5f05ae40134de1705819a017d5e2 100644
 --- a/ios/LiveActivity.swift
 +++ b/ios/LiveActivity.swift
 @@ -17,6 +17,10 @@ final class LiveActivity: SharedObject {
        throw LiveActivityNotFoundException(id)
      }
-
+ 
 +    if name == "LeveWorkout" {
 +      await LeveLiveActivityRest.shared.update(activity: activity, props: props, staleDate: staleDate)
 +      return
@@ -13,8 +29,36 @@ index b80655d..000443b 100644
      let newState = LiveActivityAttributes.ContentState(name: name, props: props)
      await activity.update(ActivityContent(state: newState, staleDate: staleDate))
    }
+diff --git a/ios/PrivacyInfo.xcprivacy b/ios/PrivacyInfo.xcprivacy
+new file mode 100644
+index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cfe7e4b12c
+--- /dev/null
++++ b/ios/PrivacyInfo.xcprivacy
+@@ -0,0 +1,22 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>NSPrivacyAccessedAPITypes</key>
++	<array>
++		<dict>
++			<key>NSPrivacyAccessedAPIType</key>
++			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
++			<key>NSPrivacyAccessedAPITypeReasons</key>
++			<array>
++				<string>CA92.1</string>
++				<string>1C8F.1</string>
++			</array>
++		</dict>
++	</array>
++	<key>NSPrivacyCollectedDataTypes</key>
++	<array/>
++	<key>NSPrivacyTracking</key>
++	<false/>
++</dict>
++</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fff..f4969e4 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..f4969e4eefef6b9ebe41c0e7ac5c09519a74f50c 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -24,13 +68,13 @@ index 1730fff..f4969e4 100644
 +  static var openAppWhenRun: Bool = false
 +  @available(iOS 26.0, *)
 +  static var supportedModes: IntentModes { .background }
-
+ 
    @Parameter(title: "source")
    var source: String?
 @@ -118,13 +121,78 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
      self.target = target
    }
-
+ 
 -  func perform() async throws -> some IntentResult {
 +  func perform() async throws -> some IntentResult & OpensIntent {
 +    var response = IntentResultContainer<Never, ReviewLeveWorkout, Never, Never>.result(opensIntent: ReviewLeveWorkout())
@@ -64,7 +108,7 @@ index 1730fff..f4969e4 100644
        "target": target as Any,
        "timestamp": Int(Date().timeIntervalSince1970 * 1000)
      ])
-
+ 
 +    response.opensIntent = nil
 +    return response
 +  }
@@ -108,12 +152,12 @@ index 1730fff..f4969e4 100644
    }
  }
 diff --git a/ios/Widgets/Buttons.swift b/ios/Widgets/Buttons.swift
-index 55fb9b3..43b6808 100644
+index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..43b6808c3c459b9bf6f4a724b0d40fa226356ae0 100644
 --- a/ios/Widgets/Buttons.swift
 +++ b/ios/Widgets/Buttons.swift
 @@ -41,22 +41,29 @@ struct LiveActivityButtonView: ExpoSwiftUI.View {
    @ObservedObject var props: ButtonProps
-
+ 
    var body: some View {
 -    SwiftUI.Button(
 -      role: props.role?.toNativeRole(),
@@ -157,7 +201,7 @@ index 55fb9b3..43b6808 100644
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000..d66b29a
+index 0000000000000000000000000000000000000000..d66b29a9e8facf726bfb57ce19b1ea1b53b332c1
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
 @@ -0,0 +1,176 @@
@@ -339,7 +383,7 @@ index 0000000..d66b29a
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000..05cfe8f
+index 0000000000000000000000000000000000000000..05cfe8fb4d5439811ab61809c33658acb8dbfde9
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
 @@ -0,0 +1,106 @@
@@ -450,19 +494,19 @@ index 0000000..05cfe8f
 +  }
 +}
 diff --git a/ios/Widgets/WidgetLiveActivity.swift b/ios/Widgets/WidgetLiveActivity.swift
-index 4d135c4..c273464 100644
+index 4d135c4e4eb1f846315654ed9d835a935d120d42..c2734644807f3b6d229f459e5b3c2dda5dcdf152 100644
 --- a/ios/Widgets/WidgetLiveActivity.swift
 +++ b/ios/Widgets/WidgetLiveActivity.swift
 @@ -19,53 +19,44 @@ struct LiveActivityAttributes: ActivityAttributes {
  }
-
+ 
  public struct WidgetLiveActivity: Widget {
 -  @Environment(\.self) var env
 -  
    let widgetContext: AppContext = AppContext()
-
+ 
    public init() {}
-
+ 
 +  // Each view evaluates the layout with its own environment. A Widget isn't a view, so an
 +  // @Environment property on it reads SwiftUI's defaults (a light colorScheme, whatever the
 +  // system's), not the environment the activity is drawn in.
@@ -521,7 +565,7 @@ index 4d135c4..c273464 100644
 @@ -76,13 +67,24 @@ public struct WidgetLiveActivity: Widget {
    }
  }
-
+ 
 +private func liveActivityNodes(
 +  for context: ActivityViewContext<LiveActivityAttributes>,
 +  in environment: EnvironmentValues
@@ -538,7 +582,7 @@ index 4d135c4..c273464 100644
    let context: ActivityViewContext<LiveActivityAttributes>
 -  let nodes: [String: Any]
    let sectionName: String
-
+ 
    var body: some View {
 -    if let node = nodes[sectionName] as? [String: Any] {
 +    if let node = liveActivityNodes(for: context, in: env)[sectionName] as? [String: Any] {
@@ -547,25 +591,25 @@ index 4d135c4..c273464 100644
        EmptyView()
 @@ -91,10 +93,11 @@ private struct LiveActivitySectionView: View {
  }
-
+ 
  private struct LiveActivityBannerView: View {
 +  @Environment(\.self) private var env
    var context: ActivityViewContext<LiveActivityAttributes>
 -  let nodes: [String: Any]
-
+ 
    var body: some View {
 +    let nodes = liveActivityNodes(for: context, in: env)
      if #available(iOS 18.0, *) {
        LiveActivityBanner(context: context, nodes: nodes)
      } else if let node = nodes["banner"] as? [String: Any] {
 diff --git a/ios/WidgetsModule.swift b/ios/WidgetsModule.swift
-index 285136b..db99e7a 100644
+index 285136b3774e531b35c1a3e832506f93f61654be..db99e7ae2489b8b473b7d851824add273bf7062e 100644
 --- a/ios/WidgetsModule.swift
 +++ b/ios/WidgetsModule.swift
 @@ -59,6 +59,36 @@ public final class WidgetsModule: Module {
        }
      }
-
+ 
 +    Function("canLogLeveActivity") { (source: String, target: String) -> Bool in
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
 +            activity.activityState == .active || activity.activityState == .stale,
