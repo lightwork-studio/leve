@@ -1,4 +1,4 @@
-import type { ComponentRef, ReactNode, RefObject } from "react";
+import { type ComponentRef, type ReactNode, type RefObject, useEffect } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -68,6 +68,11 @@ export function BottomSheet({
   const c = useColors();
   const insets = useSafeAreaInsets();
   const drag = useSheetDrag(onClose);
+  // A sheet with pages goes back a page when dragged down, and stays open: a new title means the
+  // drag moved it to another page, so it comes back up instead of staying where it was let go.
+  const { reset } = drag;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the title is what signals the page.
+  useEffect(() => reset(), [title, reset]);
   return (
     <Modal
       visible={visible}

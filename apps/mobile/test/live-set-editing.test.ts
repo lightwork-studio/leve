@@ -28,6 +28,7 @@ import {
   updateSet,
 } from "../src/data/workout-actions.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
+import { radius } from "../src/theme.ts";
 import {
   RestSlab,
   SetStrip,
@@ -1486,6 +1487,39 @@ describe("the logging strip", () => {
       await strip.unmount();
     },
   );
+
+  // The field being typed is outlined on every side. Its left edge used to keep the plain
+  // hairline, and the first field's outline was cut off at the strip's rounded corner.
+  it.each(["weight", "reps"] as const)("outlines the %s field on all four sides", async (name) => {
+    let strip: ReactTestRenderer | undefined;
+    await act(() => {
+      strip = create(
+        createElement(SetStrip, {
+          fields: [
+            { ...field("weight", "60"), editing: name === "weight" },
+            { ...field("reps", "8"), editing: name === "reps" },
+          ],
+          logLabel: "Log set 2",
+          canLog: true,
+          onLog: () => {},
+        }),
+      );
+    });
+    const root = strip?.root;
+    if (!root) throw Error("No strip");
+    const segment = root.find(
+      (node) => typeof node.type === "string" && node.props.accessibilityLabel === `Type ${name}`,
+    ).parent;
+    const style = flat(segment?.props.style);
+    expect(style.borderLeftWidth).toBe(style.borderWidth);
+    expect(style.borderLeftColor).toBe(style.borderColor);
+    expect(style.borderLeftColor).not.toBeUndefined();
+    // The first field's outline shares the strip's corner, 1 pt inside the strip's own border.
+    const corner = name === "weight" ? radius.card - 1 : undefined;
+    expect(style.borderTopLeftRadius).toBe(corner);
+    expect(style.borderBottomLeftRadius).toBe(corner);
+    await act(() => strip?.unmount());
+  });
 
   it.each([390, 375, 320])("has no set column on a %i pt phone", async (phone) => {
     const strip = await stripOn(phone);

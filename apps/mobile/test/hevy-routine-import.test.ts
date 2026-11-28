@@ -155,6 +155,31 @@ describe("the routine's records", () => {
     ]);
   });
 
+  it("gives a custom exercise the library exercise's muscles, as the CSV import does", async () => {
+    const csv = [
+      '"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"',
+      '"Back","15 Nov 2026, 18:00","15 Nov 2026, 19:00","","Pull Up",,"",0,"normal",10,6,,,',
+    ].join("\n");
+    const [fromCsv] = await prepareHevyImport(csv);
+    const csvPullUp = fromCsv?.records.find((record) => record.kind === "custom_exercise");
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, routine());
+    const pullUp = prepared.exercises.find((record) => record.content?.name === "Pull Up");
+    // Not one the library has as is: a pull-up with added weight is its own exercise, but it
+    // works the library pull-up's muscles.
+    const details = ({
+      primaryMuscle,
+      secondaryMuscles,
+      equipment,
+    }: Record<string, unknown> = {}) => ({
+      primaryMuscle,
+      secondaryMuscles,
+      equipment,
+    });
+    expect(pullUp?.content?.primaryMuscle).not.toBe("other");
+    expect(pullUp?.id).toBe(csvPullUp?.id);
+    expect(details(pullUp?.content)).toEqual(details(csvPullUp?.content));
+  });
+
   it("shares custom exercises with the CSV import, keeping the existing exercise's type", async () => {
     const csv = [
       '"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"',

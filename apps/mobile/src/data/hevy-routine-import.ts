@@ -221,7 +221,7 @@ export async function prepareHevyRoutine(
         typeof existing === "string" ? existing : (earlier ?? entry.exerciseType)
       ) as ExerciseType;
       if (existing === undefined && !customs.has(exerciseId)) {
-        const record = hevyCustomExercise(exerciseId, entry.name, type);
+        const record = hevyCustomExercise(exerciseId, entry.name, type, builtIn ?? null);
         checkRecord(record);
         customs.set(exerciseId, record);
       }
