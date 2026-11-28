@@ -4,7 +4,6 @@ import {
   distanceInput,
   distanceLabel,
   minutesLabel,
-  minutesParts,
   readoutMinutes,
   readoutWeight,
   relativeDayLabel,
@@ -19,20 +18,6 @@ it('names a workout\'s length, with under a minute as "<1 min"', () => {
   expect(workoutMinutesLabel(75)).toBe("1 h 15 min");
   // Totals (a week's minutes) keep "0 min".
   expect(minutesLabel(0)).toBe("0 min");
-});
-
-it("splits a length into large numbers and small units", () => {
-  expect(minutesParts(0)).toEqual([["0", "min"]]);
-  expect(minutesParts(42)).toEqual([["42", "min"]]);
-  expect(minutesParts(60)).toEqual([["1", "h"]]);
-  expect(minutesParts(64)).toEqual([
-    ["1", "h"],
-    ["4", "min"],
-  ]);
-  expect(minutesParts(135)).toEqual([
-    ["2", "h"],
-    ["15", "min"],
-  ]);
 });
 
 it("writes clock times without a leading zero on the hour", () => {

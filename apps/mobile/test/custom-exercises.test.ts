@@ -7,7 +7,7 @@ import initSqlJs from "sql.js";
 import { expect, it, vi } from "vitest";
 import { createCustomExercise, pickerLibrary } from "../src/data/custom-exercises.ts";
 import { type BuiltInExercise, findExercises } from "../src/data/exercises.ts";
-import { liveData, progressData, readWorkoutTree } from "../src/data/read.ts";
+import { liveData, readWorkoutTree } from "../src/data/read.ts";
 import { addExercise, beginWorkout, logSet } from "../src/data/workout-actions.ts";
 import { palettes } from "../src/theme.ts";
 import { ExercisePicker } from "../src/ui/exercise-picker.tsx";
@@ -322,8 +322,6 @@ it("creates in the shared picker, logs the selected movement, and keeps its hist
     store.put("custom_exercise", created.id, { ...created.content, archived: true });
     store.close();
     store = await open();
-    expect(progressData(store).equipmentFor(created.id)).toBe("plate");
-    expect(progressData(store).equipmentFor("builtin:dumbbell-flyes")).toBe("dumbbell");
     expect(
       findExercises("sled circuit", "quadriceps", pickerLibrary(store)).map((e) => e.id),
     ).toEqual([other.id]);

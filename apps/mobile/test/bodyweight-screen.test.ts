@@ -10,13 +10,12 @@ import { expect, it, vi } from "vitest";
 import { World } from "../../../packages/sync/test/support/harness.ts";
 import ProgressScreen from "../app/(tabs)/progress.tsx";
 import BodyweightHistory from "../app/bodyweight.tsx";
+import { createCustomExercise } from "../src/data/custom-exercises.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
 import { progressData } from "../src/data/read.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
-import { BarChart } from "../src/ui/bar-chart.tsx";
 import { BodyweightEditor } from "../src/ui/bodyweight-editor.tsx";
-import { ChartTabs, Segmented } from "../src/ui/chart-controls.tsx";
 import { dayLabel } from "../src/ui/format.ts";
 import { Group } from "../src/ui/group.tsx";
 import { LineChart } from "../src/ui/line-chart.tsx";
@@ -115,7 +114,6 @@ vi.mock("react-native-svg", () => ({
 }));
 vi.mock("../src/ui/count-up.tsx", () => ({ useRolling: (n: number) => n }));
 vi.mock("../src/ui/use-now.ts", () => ({ useToday: () => Date.parse("2026-11-12T12:00:00Z") }));
-vi.mock("../src/ui/bar-chart.tsx", () => ({ BarChart: "Chart" }));
 vi.mock("../src/ui/muscle-map.tsx", () => ({ MuscleCard: "MuscleCard" }));
 /** A control by its text, or (for an icon tile, such as ⊕) by the label it is given. */
 function pressable(root: ReactTestInstance, label: string) {
@@ -191,70 +189,20 @@ it("discards a draft and lets the user correct and save a weight in pounds", asy
     await act(() => screen?.update(createElement(ProgressScreen)));
     expect(
       root.findByProps({
-        accessibilityLabel: "Bodyweight history. Latest 176.4 lbs, 1 reading.",
+        accessibilityLabel: "Bodyweight history. Latest 176.4 lbs, today.",
       }),
     ).toBeDefined();
     await press("Record bodyweight");
     await enter("174.2");
     await press("Save");
     expect(store.list("body_measurement")).toHaveLength(2);
-    // The cell reads the latest, and how far it moved since the first reading charted.
+    // The row reads the latest reading and when it was taken.
     await act(() => screen?.update(createElement(ProgressScreen)));
     expect(
       root.findByProps({
-        accessibilityLabel: "Bodyweight history. Latest 174.2 lbs, ▼ 2.2 · 1 d.",
+        accessibilityLabel: "Bodyweight history. Latest 174.2 lbs, today.",
       }),
     ).toBeDefined();
-  } finally {
-    await act(() => screen?.unmount());
-    store.close();
-    vi.unstubAllGlobals();
-  }
-});
-
-it("opens History from the Progress training-days comparison", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  store = await openDeviceStore({
-    engine: createSqlJsEngine(await initSqlJs()),
-    path: "/frequency.db",
-    appVersion: "test",
-  });
-  let screen: ReactTestRenderer | undefined;
-  try {
-    for (const [id, day] of [
-      ["a", "2026-11-10"],
-      ["b", "2026-11-10"],
-      ["c", "2026-10-01"],
-    ] as const) {
-      store.put("workout", id, {
-        routineId: null,
-        title: id,
-        startedAt: day + "T12:00:00.000Z",
-        endedAt: day + "T13:00:00.000Z",
-      });
-    }
-    await act(() => {
-      screen = create(createElement(ProgressScreen));
-    });
-    if (!screen) throw new Error("Progress did not open");
-    const link = screen.root.findAllByType(Link).find((item) => item.props.href === "/history");
-    expect(link).toBeDefined();
-    // Expo Router's asChild slot merges styles into the web anchor as an object.
-    const cardStyle = link?.findByProps({ accessibilityRole: "link" }).props.style;
-    expect({ ...cardStyle }).toMatchObject({
-      paddingTop: expect.any(Number),
-      gap: expect.any(Number),
-    });
-    // Trained days, then the 28 days before, in the cell.
-    const cellText = link
-      ?.findAllByType(Text)
-      .filter((node) => node.children.every((child) => typeof child === "string"))
-      .map((node) => node.children.join(""));
-    expect(cellText).toEqual(["Trained", "1", " days", "1 before"]);
-    expect(Object.keys(cardStyle).some((key) => /^\d+$/.test(key))).toBe(false);
-    expect(link?.findByProps({ accessibilityRole: "link" }).props.accessibilityLabel).toBe(
-      "Workout history. Training days: 1 in the last 28 days, 1 in the previous 28 days.",
-    );
   } finally {
     await act(() => screen?.unmount());
     store.close();
@@ -276,9 +224,10 @@ it("leaves out Records and Main lifts in a fresh app with nothing logged", async
     });
     if (!screen) throw Error("Missing Progress screen");
     const labels = screen.root.findAllByType(Group).map((g) => g.props.label);
-    expect(labels).toContain("More");
-    expect(labels).not.toContain("Records");
-    expect(labels).not.toContain("Main lifts");
+    expect(labels).toEqual(["Muscles", undefined]);
+    const links = screen.root.findAllByType(Link).map((link) => link.props.href);
+    expect(links).toEqual(["/bodyweight", "/exercises"]);
+    expect(screen.root.findByProps({ accessibilityLabel: "All exercises. 0 done." })).toBeDefined();
   } finally {
     await act(() => screen?.unmount());
     store.close();
@@ -286,7 +235,7 @@ it("leaves out Records and Main lifts in a fresh app with nothing logged", async
   }
 });
 
-it("follows the bar the lifter scrubs to, resets it with the range, and lists main lifts", async () => {
+it("leads with muscles, then records and main lifts, and ends with bodyweight and exercises", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   store = await openDeviceStore({
     engine: createSqlJsEngine(await initSqlJs()),
@@ -309,34 +258,19 @@ it("follows the bar the lifter scrubs to, resets it with the range, and lists ma
       logSet(store, set.id, { reps: 8, weightKg: 22 });
       finishWorkout(store, id, { countForRoutine: false });
     }
+    createCustomExercise(store, {
+      name: "Band press",
+      type: "weight_reps",
+      equipment: "resistance_band",
+      primaryMuscle: "chest",
+      secondaryMuscles: [],
+      usesBodyweight: false,
+    });
     await act(() => {
       screen = create(createElement(ProgressScreen));
     });
     if (!screen) throw Error("Missing Progress screen");
     const root = screen.root;
-    const chart = () => root.findByType(BarChart).props;
-    const tabs = root.findByType(ChartTabs);
-    expect(tabs.props.options).toContainEqual({ value: "sets", label: "Sets" });
-    await act(() => tabs.props.onChange("sets"));
-    expect(chart().bars.at(-1).value).toBe(2);
-    expect(chart().selected).toBe(chart().bars.length - 1);
-    expect(chart().accessibilityLabel).toContain("This week: 2 sets.");
-    expect(root.findAllByProps({ accessibilityLabel: "2 sets this week" }).length).toBeGreaterThan(
-      0,
-    );
-    // A year back, the March week's bar drives the readout once the lifter scrubs to it.
-    const range = () => root.findAllByType(Segmented).find((s) => s.props.label === "Chart range");
-    await act(() => range()?.props.onChange("1Y"));
-    const march = chart().bars.findIndex((bar: { value: number }) => bar.value === 1);
-    expect(march).toBeGreaterThan(0);
-    await act(() => chart().onSelect(march));
-    expect(chart().selected).toBe(march);
-    expect(
-      root.findAll((n) => /^1 set in /.test(n.props.accessibilityLabel ?? "")).length,
-    ).toBeGreaterThan(0);
-    expect(chart().describe(march)).toMatch(/: 1 set$/);
-    await act(() => range()?.props.onChange("3M"));
-    expect(chart().selected).toBe(chart().bars.length - 1);
     // The muscle card gets the whole history and today, and measures its own period.
     const card = root.findByType(MuscleCard).props;
     expect(card.exercises.map((e: { name: string }) => e.name)).toEqual([
@@ -349,8 +283,23 @@ it("follows the bar the lifter scrubs to, resets it with the range, and lists ma
       pathname: "/exercise/[id]",
       params: { id: EXERCISES.bench.id },
     });
-    expect(links).toContain("/exercises");
-    expect(root.findAllByType(Group).map((g) => g.props.label)).toContain("Main lifts");
+    expect(links.slice(-2)).toEqual(["/bodyweight", "/exercises"]);
+    // No week readouts or training load: the week bar over the tabs shows the week.
+    expect(root.findAllByType(Group).map((g) => g.props.label)).toEqual([
+      "Muscles",
+      "Records",
+      "Main lifts",
+      undefined,
+    ]);
+    // Two exercises done, and one of the user's own not logged yet.
+    expect(
+      root.findByProps({ accessibilityLabel: "All exercises. 2 done, 1 of your own." }),
+    ).toBeDefined();
+    const detail = root
+      .findAllByType(Text)
+      .map((n) => [n.props.children].flat().join(""))
+      .filter((text) => /done/.test(text));
+    expect(detail).toEqual(["2 done · 1 of your own"]);
   } finally {
     await act(() => screen?.unmount());
     store.close();

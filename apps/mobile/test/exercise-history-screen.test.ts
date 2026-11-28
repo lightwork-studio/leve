@@ -1,59 +1,126 @@
-import { act, createElement } from "react";
+import { type DeviceStore, openDeviceStore } from "@leve/storage";
+import { createSqlJsEngine } from "@leve/storage/sqljs";
+import { Link } from "expo-router";
+import { act, createElement, type ReactNode } from "react";
 import { FlatList, Text } from "react-native";
-import { create, type ReactTestRenderer } from "react-test-renderer";
+import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import initSqlJs from "sql.js";
 import { expect, it, vi } from "vitest";
 import ExercisesScreen from "../app/exercises.tsx";
-import { builtInTargets, EXERCISES } from "../src/data/exercises.ts";
+import { type CustomExerciseDraft, createCustomExercise } from "../src/data/custom-exercises.ts";
+import { type BuiltInExercise, EXERCISES } from "../src/data/exercises.ts";
+import { progressData } from "../src/data/read.ts";
+import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
+import { CustomExerciseForm } from "../src/ui/custom-exercise-form.tsx";
 
-vi.mock("expo-router", () => ({ Link: "Link" }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock("expo-router", () => ({ Link: "Link", router: { push } }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
-vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path" }));
 vi.mock("react-native", () => ({
   Platform: { OS: "web" },
   useColorScheme: () => "dark",
-  FlatList: ({ ListHeaderComponent }: { ListHeaderComponent: React.ReactNode }) =>
+  FlatList: ({
+    data,
+    renderItem,
+    keyExtractor,
     ListHeaderComponent,
+    ListEmptyComponent,
+  }: {
+    data: unknown[];
+    renderItem: (args: { item: unknown }) => ReactNode;
+    keyExtractor: (item: unknown) => string;
+    ListHeaderComponent: ReactNode;
+    ListEmptyComponent: ReactNode;
+  }) =>
+    createElement(
+      "List",
+      null,
+      ListHeaderComponent,
+      data.length
+        ? data.map((item) =>
+            createElement("Row", { key: keyExtractor(item) }, renderItem({ item })),
+          )
+        : ListEmptyComponent,
+    ),
   View: "View",
   Text: "Text",
   TextInput: "Input",
   ScrollView: "Scroll",
-  StyleSheet: { create: (s: object) => s, flatten: (s: object[]) => Object.assign({}, ...s) },
+  StyleSheet: {
+    create: (s: object) => s,
+    flatten: (s: object[]) => Object.assign({}, ...s.filter(Boolean)),
+  },
 }));
 vi.mock("../src/ui/back-link.tsx", () => ({ BackLink: "Back" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
+vi.mock("../src/ui/screen.tsx", () => ({ HeaderButton: "HeaderButton" }));
+vi.mock("../src/ui/muscle-filter.tsx", () => ({ MusclePreview: "Preview" }));
+vi.mock("../src/ui/custom-exercise-form.tsx", () => ({ CustomExerciseForm: "Form" }));
+vi.mock("../src/ui/bottom-sheet.tsx", () => ({
+  BottomSheet: ({ children }: { children: ReactNode }) => createElement("Sheet", null, children),
+}));
 vi.mock("../src/ui/icons.tsx", () => ({
   ChevronIcon: "Chevron",
   CloseIcon: "Close",
+  PlusIcon: "Plus",
   SearchIcon: "Search",
 }));
-vi.mock("../src/ui/use-now.ts", () => ({ useToday: () => 0 }));
-vi.mock("../src/data/queries.ts", () => ({
-  useProgress: () => ({
-    index: {
-      exercises: [
-        { exerciseId: "custom:press", name: "Band press" },
-        { exerciseId: EXERCISES.bench.id, name: "Bench Press" },
-        { exerciseId: "retired", name: "Retired movement" },
-      ],
-    },
-    equipmentFor: (id: string) => (id === "custom:press" ? "cable" : undefined),
-    muscleTargets: (id: string) =>
-      id === "custom:press"
-        ? { primaryMuscles: ["triceps"], secondaryMuscles: [] }
-        : builtInTargets(id),
-  }),
-}));
+vi.mock("../src/ui/use-now.ts", () => ({ useToday: () => Date.parse("2026-11-12T12:00:00Z") }));
 
-it("filters logged movements with the anatomy figure, chips and search, keeping their history order", async () => {
+let store: DeviceStore;
+vi.mock("../src/data/app-data.tsx", () => ({
+  useAppData: () => ({ store, change: <T>(write: (s: DeviceStore) => T) => write(store) }),
+}));
+vi.mock("../src/data/queries.ts", () => ({ useProgress: () => progressData(store) }));
+
+const draft = (name: string, primaryMuscle: CustomExerciseDraft["primaryMuscle"]) => ({
+  name,
+  type: "weight_reps" as const,
+  equipment: "cable" as const,
+  primaryMuscle,
+  secondaryMuscles: [],
+  usesBodyweight: false,
+});
+
+/** Logs one set of each exercise in a workout finished at noon on the day. */
+function train(day: string, exercises: BuiltInExercise[]) {
+  vi.setSystemTime(new Date(`${day}T12:00:00.000Z`));
+  const id = beginWorkout(store);
+  for (const exercise of exercises) {
+    const entry = addExercise(store, id, exercise, 0);
+    const set = store.list("workout_set", { parentId: entry })[0];
+    if (!set) throw Error("Missing set");
+    logSet(store, set.id, { reps: 8, weightKg: 40 });
+  }
+  finishWorkout(store, id, { countForRoutine: false });
+}
+
+it("lists every exercise done and the user's own, with search, filters and links to each", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/exercises.db",
+    appVersion: "test",
+  });
   let screen: ReactTestRenderer | undefined;
   try {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const pulldown = createCustomExercise(store, draft("Latzug eng", "lats"));
+    const sled = createCustomExercise(store, draft("Sled push", "quadriceps"));
+    const retired = createCustomExercise(store, draft("Old move", "chest"));
+    const content = store.get("custom_exercise", retired.id)?.content;
+    store.put("custom_exercise", retired.id, { ...content, archived: true });
+    train("2026-11-02", [EXERCISES.bench, EXERCISES.pushdown]);
+    train("2026-11-09", [EXERCISES.bench, pulldown]);
+    train("2026-11-11", [EXERCISES.bench]);
+    vi.useRealTimers();
+
     await act(() => {
       screen = create(createElement(ExercisesScreen));
     });
-    if (!screen) throw Error("Missing logged exercises");
+    if (!screen) throw Error("Missing Exercises screen");
     const root = screen.root;
     const shown = () => {
       const rows: (
@@ -61,104 +128,117 @@ it("filters logged movements with the anatomy figure, chips and search, keeping 
         | { kind: "exercise"; exercise: { name: string } }
         | { kind: "gap" }
       )[] = root.findByType(FlatList).props.data;
-      const sections: [string, string[]][] = [];
-      let section: [string, string[]] = ["", []];
-      for (const row of rows) {
-        if (row.kind === "heading") section = [row.title, []];
-        if (row.kind === "exercise") section[1].push(row.exercise.name);
-        if (row.kind === "gap") sections.push(section);
-      }
-      return sections;
+      return rows.flatMap((row) =>
+        row.kind === "heading"
+          ? [`# ${row.title}`]
+          : row.kind === "exercise"
+            ? [row.exercise.name]
+            : [],
+      );
     };
-    const chip = (label: string) =>
-      act(() => {
-        const chips = root.findAll((n) => n.props.accessibilityRole === "radio");
-        const found = chips.find((n) => n.findAllByType(Text)[0]?.props.children === label);
-        found?.props.onPress();
-      });
-    const search = () => root.findByProps({ accessibilityLabel: "Search exercises" });
-    expect(shown()).toEqual([["", ["Band press", "Bench Press", "Retired movement"]]]);
-    // A tap on the back of the figure, on the triceps.
-    const scale = 1276 / 168;
-    await act(() =>
-      root.findByProps({ testID: "muscle-figure-back" }).props.onResponderRelease({
-        nativeEvent: { locationX: (904 - 760) / scale, locationY: (462 - 86) / scale },
-      }),
-    );
+    const texts = (node: ReactTestInstance) =>
+      node.findAllByType(Text).map((n) => [n.props.children].flat().join(""));
+    const search = (text: string) =>
+      act(() =>
+        root.findByProps({ accessibilityLabel: "Search exercises" }).props.onChangeText(text),
+      );
+    const filter = (label: string) =>
+      act(() => root.findByProps({ accessibilityLabel: `Show ${label}` }).props.onPress());
+
+    // Most sets first, the more recent first among equals, then the user's own not done yet. The
+    // archived one never done is left out.
     expect(shown()).toEqual([
-      ["Triceps · primary", ["Band press"]],
-      ["Also works triceps", ["Bench Press"]],
+      "# Most done",
+      "Bench Press",
+      "Latzug eng",
+      "Triceps Pushdown",
+      "Sled push",
     ]);
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Filter by muscle group, Triceps" }).length,
-    ).toBeGreaterThan(0);
-    await act(() => search().props.onFocus());
-    expect(search().props.value).toBe("");
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Filter by muscle group, Triceps" }),
-    ).toHaveLength(0);
-    expect(shown()).toEqual([
-      ["Triceps · primary", ["Band press"]],
-      ["Also works triceps", ["Bench Press"]],
-    ]);
-    await act(() => search().props.onChangeText("band"));
-    expect(shown()).toEqual([["Triceps · primary", ["Band press"]]]);
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Filter by muscle group, Triceps" }),
-    ).toHaveLength(0);
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Muscle filter, Triceps" }).length,
-    ).toBeGreaterThan(0);
-    const equipment = (label: string) =>
-      act(() => root.findByProps({ accessibilityLabel: `Filter by ${label}` }).props.onPress());
-    await equipment("dumbbell");
+    expect(texts(root)).toContain("3 done · 2 of your own");
+    const rows = root.findAllByType(Link).map(texts);
+    expect(rows[0]).toEqual(["Bench Press", "Chest · 3 sets · yesterday"]);
+    expect(rows[1]).toEqual(["Latzug eng", "Lats · custom · 1 set · 3 days ago"]);
+    expect(rows[3]).toEqual(["Sled push", "Quadriceps · custom · not done yet"]);
+
+    // Each row opens its exercise, the one not done yet included.
+    const hrefs = root.findAllByType(Link).map((link) => link.props.href);
+    expect(hrefs.at(-1)).toEqual({ pathname: "/exercise/[id]", params: { id: sled.id } });
+    expect(hrefs[0]).toEqual({ pathname: "/exercise/[id]", params: { id: EXERCISES.bench.id } });
+
+    // Search by name or by muscle.
+    await search("latzug");
+    expect(shown()).toEqual(["# Most done", "Latzug eng"]);
+    await search("quadriceps");
+    expect(shown()).toEqual(["# Most done", "Sled push"]);
+    await search("old move");
     expect(shown()).toEqual([]);
-    await equipment("cable");
-    expect(shown()).toEqual([["Triceps · primary", ["Band press"]]]);
-    await act(() =>
-      root.findByProps({ accessibilityLabel: "Muscle filter, Triceps" }).props.onPress(),
-    );
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Filter by muscle group, Triceps" }).length,
-    ).toBeGreaterThan(0);
-    await act(() => search().props.onChangeText("band press"));
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Filter by muscle group, Triceps" }),
-    ).toHaveLength(0);
-    expect(
-      root.findByProps({ accessibilityLabel: "Filter by cable", accessibilityRole: "button" }).props
-        .accessibilityState.selected,
-    ).toBe(true);
-    expect(shown()).toEqual([["Triceps · primary", ["Band press"]]]);
-    await equipment("cable");
-    await act(() => search().props.onChangeText("retired"));
-    expect(shown()).toEqual([]);
-    await act(() => search().props.onChangeText(""));
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Filter by muscle group, Triceps" }),
-    ).toHaveLength(0);
-    await act(() => search().props.onBlur());
-    expect(
-      root.findAllByProps({ accessibilityLabel: "Filter by muscle group, Triceps" }).length,
-    ).toBeGreaterThan(0);
-    // The chips reach every muscle, including ones the figure doesn't draw.
-    await chip("Other");
-    expect(shown()).toEqual([["Other · primary", ["Retired movement"]]]);
-    // Choosing it again shows them all.
-    await chip("Other");
-    expect(shown()).toEqual([["", ["Band press", "Bench Press", "Retired movement"]]]);
-    await chip("Triceps");
-    await act(() =>
-      root.findByProps({ accessibilityLabel: "Clear muscle filter" }).props.onPress(),
-    );
-    expect(shown()).toHaveLength(1);
-    // The exercises list is reached from Progress, so back leads there.
+    expect(texts(root)).toContain("No matching exercises");
+    await search("");
+
+    // The user's own, then muscle regions by primary muscle.
+    await filter("your own exercises");
+    expect(shown()).toEqual(["# Most done", "Latzug eng", "Sled push"]);
+    await search("sled");
+    expect(shown()).toEqual(["# Most done", "Sled push"]);
+    await search("");
+    await filter("back");
+    expect(shown()).toEqual(["# Most done", "Latzug eng"]);
+    await filter("arms");
+    expect(shown()).toEqual(["# Most done", "Triceps Pushdown"]);
+    await filter("all exercises");
+    expect(shown()).toHaveLength(5);
+
+    // The list is reached from Progress, so back leads there.
     expect(root.findByType("Back" as never).props).toMatchObject({
       label: "Progress",
       fallback: "/progress",
     });
   } finally {
     await act(() => screen?.unmount());
+    store.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("creates an exercise of the user's own from ⊕ and opens its page", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/create.db",
+    appVersion: "test",
+  });
+  push.mockClear();
+  let screen: ReactTestRenderer | undefined;
+  try {
+    await act(() => {
+      screen = create(createElement(ExercisesScreen));
+    });
+    if (!screen) throw Error("Missing Exercises screen");
+    const root = screen.root;
+    expect(root.findAllByType(CustomExerciseForm)).toHaveLength(0);
+    await act(() => root.findByProps({ label: "New exercise" }).props.onPress());
+    await act(() =>
+      root.findByType(CustomExerciseForm).props.onSave(draft("Landmine row", "lats")),
+    );
+    const created = store.list("custom_exercise")[0];
+    expect(created?.content).toMatchObject({ name: "Landmine row", archived: false });
+    expect(push).toHaveBeenCalledWith({
+      pathname: "/exercise/[id]",
+      params: { id: created?.id },
+    });
+    expect(root.findAllByType(CustomExerciseForm)).toHaveLength(0);
+    // Listed before it is ever logged.
+    await act(() => screen?.update(createElement(ExercisesScreen)));
+    const names = root
+      .findByType(FlatList)
+      .props.data.flatMap((row: { kind: string; exercise?: { name: string } }) =>
+        row.kind === "exercise" ? [row.exercise?.name] : [],
+      );
+    expect(names).toEqual(["Landmine row"]);
+  } finally {
+    await act(() => screen?.unmount());
+    store.close();
     vi.unstubAllGlobals();
   }
 });

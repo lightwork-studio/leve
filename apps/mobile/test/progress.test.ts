@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import {
-  barAxisTop,
   buildProgress,
-  chartSeries,
-  durationAxisTop,
   type ExerciseMetric,
   emptyLead,
   estimatedOneRepMax,
@@ -14,15 +11,11 @@ import {
   METRIC_AXIS,
   mainLifts,
   metricPoints,
-  monthMarks,
   monthStarts,
   type ProgressOptions,
   rangeStart,
   recentRecords,
-  seriesLead,
   sessionBest,
-  trainingFrequency,
-  weekTotals,
   workoutRecords,
 } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
@@ -163,29 +156,6 @@ it("compares each day's best estimate per lift with that lift's last usable sess
     null,
     null,
   ]);
-});
-
-it("counts local training dates once in the most recent and previous 28 calendar days", () => {
-  const index = buildProgress(
-    [
-      tree(local(2026, 11, 13), 30, []), // Tomorrow.
-      tree(local(2026, 11, 12, 23), 75, []), // Crosses midnight.
-      tree(local(2026, 11, 12, 7), 15, []),
-      tree(local(2026, 11, 11), null, []), // Still running.
-      tree(local(2026, 10, 16, 0), 20, []),
-      tree(local(2026, 10, 15, 23), 20, []),
-      tree(local(2026, 10, 15, 8), 20, []),
-      tree(local(2026, 10, 1), 20, []),
-      tree(local(2026, 9, 18, 0), 20, []),
-      tree(local(2026, 9, 17, 23), 20, []),
-    ],
-    options(),
-  );
-  expect(trainingFrequency(index.workouts, local(2026, 11, 12, 0))).toEqual({
-    recent: 2,
-    previous: 3,
-  });
-  expect(trainingFrequency([], NOW)).toEqual({ recent: 0, previous: 0 });
 });
 
 describe("estimated one-rep max (Epley)", () => {
@@ -400,7 +370,7 @@ describe("building the progress index", () => {
   });
 });
 
-it("counts each completed set once in weekly and monthly Progress totals", () => {
+it("counts each completed set once in a workout's Progress totals", () => {
   const workouts = [
     tree(local(2025, 1, 3), 20, []),
     tree(NOW, 60, [
@@ -415,120 +385,11 @@ it("counts each completed set once in weekly and monthly Progress totals", () =>
     [true, 4],
   ] as const) {
     const index = buildProgress(workouts, options({ countWarmups }));
-    expect(weekTotals(index.workouts, NOW, MONDAY).sets).toBe(expected);
-    for (const range of ["3M", "All"] as const) {
-      const series = chartSeries(index.workouts, range, NOW, MONDAY);
-      expect(series.unit).toBe(range === "All" ? "month" : "week");
-      expect(series.buckets.at(-1)?.sets).toBe(expected);
-      expect(series.buckets.at(-2)?.sets).toBe(0);
-    }
+    expect(index.workouts.map((w) => w.sets)).toEqual([0, expected]);
   }
 });
 
-describe("weekly totals", () => {
-  const workouts = buildProgress(
-    [
-      // This week (Mon 9 – Sun 15 Nov), with Monday as the first day.
-      tree(local(2026, 11, 9), 60, [{ exerciseId: "bench", sets: [{ kg: 100, reps: 5 }] }]),
-      tree(local(2026, 11, 12, 7), 45, [{ exerciseId: "squat", sets: [{ kg: 100, reps: 10 }] }]),
-      // Sunday 8 Nov: last week with Monday first, this week with Sunday first.
-      tree(local(2026, 11, 8), 30, [{ exerciseId: "row", sets: [{ kg: 50, reps: 10 }] }]),
-      // Three weeks back, and long ago.
-      tree(local(2026, 10, 20), 40, [{ exerciseId: "row", sets: [{ kg: 60, reps: 10 }] }]),
-      tree(local(2025, 3, 4), 50, [{ exerciseId: "row", sets: [{ kg: 40, reps: 10 }] }]),
-      // After now: a clock ahead on another device.
-      tree(local(2026, 11, 20), 50, [{ exerciseId: "row", sets: [{ kg: 40, reps: 10 }] }]),
-    ],
-    options(),
-  ).workouts;
-
-  it("sums this week from its first day", () => {
-    expect(weekTotals(workouts, NOW, MONDAY)).toEqual({
-      start: local(2026, 11, 9, 0),
-      end: local(2026, 11, 16, 0),
-      workouts: 2,
-      minutes: 105,
-      volumeKg: 1500,
-      reps: 15,
-      sets: 2,
-    });
-    expect(weekTotals(workouts, NOW, 0)).toMatchObject({
-      start: local(2026, 11, 8, 0),
-      workouts: 3,
-      minutes: 135,
-      volumeKg: 2000,
-    });
-  });
-
-  it("gives three months as twelve weeks, the current one last, empty weeks as zeros", () => {
-    const series = chartSeries(workouts, "3M", NOW, MONDAY);
-    expect(series.unit).toBe("week");
-    expect(series.buckets).toHaveLength(12);
-    expect(series.buckets[0]?.start).toBe(local(2026, 8, 24, 0));
-    expect(series.buckets[11]?.start).toBe(local(2026, 11, 9, 0));
-    expect(series.buckets.map((b) => b.minutes)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 40, 0, 30, 105]);
-    expect(series.buckets.map((b) => b.workouts)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 2]);
-    expect(series.buckets[10]?.volumeKg).toBe(500);
-  });
-
-  it("gives a year as 52 weeks", () => {
-    const series = chartSeries(workouts, "1Y", NOW, MONDAY);
-    expect(series.buckets).toHaveLength(52);
-    expect(series.buckets[0]?.start).toBe(local(2025, 11, 17, 0));
-    expect(series.buckets.reduce((sum, b) => sum + b.workouts, 0)).toBe(4);
-  });
-
-  it("gives all time by month once it covers more than a year", () => {
-    const series = chartSeries(workouts, "All", NOW, MONDAY);
-    expect(series.unit).toBe("month");
-    // March 2025 to November 2026.
-    expect(series.buckets).toHaveLength(21);
-    expect(series.buckets[0]?.start).toBe(local(2025, 3, 1, 0));
-    expect(series.buckets[0]?.workouts).toBe(1);
-    expect(series.buckets[19]?.minutes).toBe(40);
-    // The current month runs to its end, like the current week (the 20th's workout counts).
-    expect(series.buckets[20]?.minutes).toBe(185);
-  });
-
-  it("gives all time by week, at least twelve, for a short history", () => {
-    const recent = workouts.filter((w) => w.time > local(2026, 1, 1));
-    const series = chartSeries(recent, "All", NOW, MONDAY);
-    expect(series.unit).toBe("week");
-    expect(series.buckets).toHaveLength(12);
-    expect(chartSeries([], "All", NOW, MONDAY).buckets).toHaveLength(12);
-  });
-
-  it("names each month under the week that holds its first day", () => {
-    const marks = monthMarks(chartSeries(workouts, "3M", NOW, MONDAY));
-    // Weeks from Mon 24 Aug: the first ends in August; 31 Aug–6 Sep holds 1 Sep, 28 Sep–4 Oct
-    // holds 1 Oct and 26 Oct–1 Nov holds 1 Nov.
-    expect(marks.map((m) => [m.index, m.month])).toEqual([
-      [0, 7],
-      [1, 8],
-      [5, 9],
-      [9, 10],
-    ]);
-  });
-});
-
 describe("chart axes", () => {
-  it("picks a bar top with a round middle line", () => {
-    expect(barAxisTop(0)).toBe(2);
-    expect(barAxisTop(3)).toBe(4);
-    expect(barAxisTop(7.5)).toBe(8);
-    expect(barAxisTop(9)).toBe(10);
-    expect(barAxisTop(23_400)).toBe(40_000);
-    expect(barAxisTop(51_000)).toBe(60_000);
-  });
-
-  it("picks a duration top in round minutes, then in even hours", () => {
-    expect(durationAxisTop(0)).toBe(60);
-    expect(durationAxisTop(25)).toBe(30);
-    expect(durationAxisTop(59)).toBe(60);
-    expect(durationAxisTop(192)).toBe(240);
-    expect(durationAxisTop(250)).toBe(360);
-  });
-
   it("puts three round lines around a line's values", () => {
     expect(lineAxis([88, 92.5, 101.9])).toEqual({ low: 85, step: 10, high: 105 });
     expect(lineAxis([8, 10, 12])).toEqual({ low: 8, step: 2, high: 12 });
@@ -653,22 +514,6 @@ describe("an empty start of a chart", () => {
     expect(emptyLead(undefined)).toBeNull();
     expect(emptyLead(null)).toBeNull();
   });
-
-  it("starts at the first week with a workout in a year's bars", () => {
-    const recent = [
-      tree(local(2026, 9, 16), 45, [{ exerciseId: "bench", sets: [{ kg: 80, reps: 5 }] }]),
-      tree(local(2026, 11, 10), 45, [{ exerciseId: "bench", sets: [{ kg: 80, reps: 5 }] }]),
-    ];
-    const index = buildProgress(recent, options());
-    // 52 weeks, the last (index 51) the week of 9 Nov; 16 Sep is in the week of 14 Sep, eight back.
-    expect(seriesLead(chartSeries(index.workouts, "1Y", NOW, MONDAY))).toEqual({
-      share: 43 / 52,
-      start: local(2026, 9, 14, 0),
-    });
-    // Over three months the data starts four weeks in: not worth a note.
-    expect(seriesLead(chartSeries(index.workouts, "3M", NOW, MONDAY))).toBeNull();
-    expect(seriesLead(chartSeries([], "1Y", NOW, MONDAY))).toBeNull();
-  });
 });
 
 describe("line chart ticks", () => {
@@ -780,7 +625,7 @@ describe("range starts in short months", () => {
   });
 });
 
-describe("weeks at the edges of the calendar", () => {
+describe("days at the edges of the calendar", () => {
   const withZone = (zone: string, fn: () => void) => {
     const previous = process.env.TZ;
     process.env.TZ = zone;
@@ -791,8 +636,6 @@ describe("weeks at the edges of the calendar", () => {
       else process.env.TZ = previous;
     }
   };
-  const at = (time: number) =>
-    tree(time, 60, [{ exerciseId: "row", sets: [{ kg: 50, reps: 10 }] }]);
 
   it("splits a day's sessions at local midnight, not at midnight UTC", () => {
     // Auckland is 13 hours ahead of UTC in December: 00:30 there is still the previous day in UTC,
@@ -812,95 +655,6 @@ describe("weeks at the edges of the calendar", () => {
       const points = metricPoints(history.sessions, "heaviest", rangeStart("All", NOW));
       expect(points.map((p) => p.value)).toEqual([80, 70]);
     });
-  });
-
-  it("keeps a week whole when the clocks go back", () => {
-    // Berlin goes back an hour early on Sunday 25 October 2026: that week has 169 hours.
-    withZone("Europe/Berlin", () => {
-      const workouts = buildProgress(
-        [
-          at(local(2026, 10, 19, 0, 30)),
-          at(local(2026, 10, 25, 23, 30)),
-          at(local(2026, 10, 26, 0, 30)),
-        ],
-        options(),
-      ).workouts;
-      const now = local(2026, 10, 27, 12);
-      const series = chartSeries(workouts, "3M", now, MONDAY);
-      const [before, after] = series.buckets.slice(-2);
-      expect(before).toMatchObject({ start: local(2026, 10, 19, 0), workouts: 2 });
-      expect(after).toMatchObject({ start: local(2026, 10, 26, 0), workouts: 1 });
-      expect((after?.start ?? 0) - (before?.start ?? 0)).toBe(169 * 3_600_000);
-      expect(weekTotals(workouts, now, MONDAY).workouts).toBe(1);
-    });
-  });
-
-  it("keeps a week whole when the clocks go forward", () => {
-    // Berlin skips from 02:00 to 03:00 on Sunday 29 March 2026: that week has 167 hours.
-    withZone("Europe/Berlin", () => {
-      const workouts = buildProgress(
-        [at(local(2026, 3, 29, 23, 30)), at(local(2026, 3, 30, 0, 30))],
-        options(),
-      ).workouts;
-      const series = chartSeries(workouts, "3M", local(2026, 4, 2, 12), MONDAY);
-      expect(series.buckets.map((b) => b.workouts).slice(-2)).toEqual([1, 1]);
-      expect(series.buckets.at(-1)?.start).toBe(local(2026, 3, 30, 0));
-    });
-  });
-
-  it("finds a week whose first midnight doesn't exist", () => {
-    // Santiago skips from 00:00 to 01:00 on Sunday 6 September 2026.
-    withZone("America/Santiago", () => {
-      const workouts = buildProgress(
-        [at(local(2026, 9, 6, 10)), at(local(2026, 9, 8, 10))],
-        options(),
-      ).workouts;
-      const series = chartSeries(workouts, "3M", local(2026, 9, 9, 12), 0);
-      expect(series.buckets).toHaveLength(12);
-      expect(series.buckets.at(-1)).toMatchObject({ workouts: 2 });
-      expect(new Date(series.buckets.at(-1)?.start ?? 0).getDate()).toBe(6);
-    });
-  });
-
-  it("runs a week across the new year", () => {
-    // Monday 28 December 2026 to Sunday 3 January 2027.
-    const workouts = buildProgress(
-      [at(local(2026, 12, 27)), at(local(2026, 12, 28)), at(local(2027, 1, 2))],
-      options(),
-    ).workouts;
-    const now = local(2027, 1, 1, 12);
-    expect(weekTotals(workouts, now, MONDAY)).toMatchObject({
-      start: local(2026, 12, 28, 0),
-      end: local(2027, 1, 4, 0),
-      workouts: 2,
-    });
-    const series = chartSeries(workouts, "3M", now, MONDAY);
-    expect(series.buckets.map((b) => b.workouts).slice(-2)).toEqual([1, 2]);
-    // That week holds 1 January, so it carries January's name, in 2027.
-    expect(monthMarks(series).at(-1)).toEqual({ index: 11, month: 0, year: 2027 });
-  });
-
-  it("switches all time to months once the first workout is more than 52 weeks back", () => {
-    // The 52nd week back from the week of Thu 12 Nov 2026 starts on Mon 17 Nov 2025.
-    const inYear = chartSeries(
-      buildProgress([at(local(2025, 11, 17, 10))], options()).workouts,
-      "All",
-      NOW,
-      MONDAY,
-    );
-    expect(inYear.unit).toBe("week");
-    expect(inYear.buckets).toHaveLength(52);
-    expect(inYear.buckets[0]?.workouts).toBe(1);
-    const dayBefore = chartSeries(
-      buildProgress([at(local(2025, 11, 16, 10))], options()).workouts,
-      "All",
-      NOW,
-      MONDAY,
-    );
-    expect(dayBefore.unit).toBe("month");
-    // November 2025 to November 2026.
-    expect(dayBefore.buckets).toHaveLength(13);
-    expect(dayBefore.buckets[0]).toMatchObject({ start: local(2025, 11, 1, 0), workouts: 1 });
   });
 });
 

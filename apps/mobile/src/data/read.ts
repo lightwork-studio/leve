@@ -27,7 +27,7 @@ import { weekBar } from "../model/week-bar.ts";
 import { bestSet, loggedExercises } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
 import { commentsByNote } from "./exercise-notes.ts";
-import { builtInExercise, builtInTargets } from "./exercises.ts";
+import { builtInExercise, builtInTargets, exerciseCatalog } from "./exercises.ts";
 import { withoutHeldSet } from "./set-removal.ts";
 import { trainReviews } from "./train-review.ts";
 
@@ -396,12 +396,17 @@ export function progressData(store: DeviceStore) {
     usesBodyweight: bodyweightFlags(store),
   });
   const custom = records<Exercise>(store, "custom_exercise");
-  const equipment = new Map(custom.map(({ id, content }) => [id, content.equipment]));
+  const muscleTargets = muscleLookup(store, custom);
   return {
     settings,
     index,
-    equipmentFor: (id: string) => equipment.get(id) ?? builtInExercise(id)?.equipment.toLowerCase(),
-    muscleTargets: muscleLookup(store, custom),
+    /** Every exercise logged, plus the user's own not logged yet, for the Exercises list. */
+    catalog: exerciseCatalog(
+      index.exercises,
+      custom.map(({ id, content }) => ({ id, name: content.name, archived: content.archived })),
+      muscleTargets,
+    ),
+    muscleTargets,
     latestBodyweightKg: measurements.at(-1)?.kg ?? null,
     measurements,
   };
