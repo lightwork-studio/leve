@@ -38,11 +38,40 @@ if (!SHARED_TOKEN && !CLERK_SECRET_KEY) {
 }
 const clerk = CLERK_SECRET_KEY ? clerkTestUsers(CLERK_SECRET_KEY) : null;
 
+/**
+ * The Worker keeps data only for an account whose owner agreed to it (see the README's Consent
+ * section): each test user agrees once, as the app does, before its first sync.
+ */
+const agreed = new Map<string, Promise<void>>();
+function agree(name: string, token: string): Promise<void> {
+  let done = agreed.get(name);
+  if (!done) {
+    done = (async () => {
+      const response = await fetch(new URL("/account/consent", URL_BASE), {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({ version: 1, app: "leve load test" }),
+      });
+      if (response.status !== 200) {
+        throw new Error(
+          `recording consent for ${name}: ${response.status} ${await response.text()}`,
+        );
+      }
+    })();
+    agreed.set(name, done);
+  }
+  return done;
+}
+
 /** The headers that sign a request in as `name`, or as the operator acting on it. */
 async function credentials(name: string, admin: boolean): Promise<Record<string, string>> {
   if (!clerk) return { authorization: `Bearer ${SHARED_TOKEN}`, "x-leve-account": name };
   const user = await clerk.user(name);
-  if (!admin) return { authorization: `Bearer ${await user.token()}` };
+  if (!admin) {
+    const token = await user.token();
+    await agree(name, token);
+    return { authorization: `Bearer ${token}` };
+  }
   if (!ADMIN_TOKEN) throw new Error("set ADMIN_TOKEN_FILE for the admin scenarios");
   return { authorization: `Bearer ${ADMIN_TOKEN}`, "x-leve-account": user.account };
 }

@@ -11,6 +11,7 @@ import { AppState, Linking, Text, View } from "react-native";
 import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import {
+  ConsentNeedsUpdate,
   hasHealthDataConsent,
   PRIVACY_POLICY_URL,
   recordHealthDataConsent,
@@ -43,8 +44,10 @@ import { useLeveAccountBusy, withLeveAccount } from "./sync-destination.ts";
 import { publishSyncNote, type SyncNote } from "./sync-note.tsx";
 import {
   accountBeingDeleted,
+  consentRecordedFor,
   readLastSynced,
   setAccountBeingDeleted,
+  setConsentRecorded,
   setSignedOutOnPurpose,
   setSyncPaused,
   signedOutOnPurpose,
@@ -66,6 +69,8 @@ export const STALE_AFTER_MS = 24 * 60 * 60_000;
 const SAVE_SYNCED_MS = 5 * 60_000;
 
 const IDLE: SyncStatus = { prompt: null, lastSynced: null, failingSince: null };
+/** How this build names itself to the sync server. */
+const SYNC_APP = `leve-preview ${buildInfo.commit}`;
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
@@ -322,10 +327,17 @@ function ClerkSync() {
         getToken: (fresh) => getToken(fresh ? { skipCache: true } : undefined),
         signOut: () => signOut(),
         consent: {
-          given: user ? hasHealthDataConsent(user.unsafeMetadata) : undefined,
+          given: user
+            ? hasHealthDataConsent(user) || consentRecordedFor(userId ?? null)
+            : undefined,
           give: async () => {
-            if (!user) throw new Error("the account hasn't loaded");
-            await recordHealthDataConsent(user);
+            const token = await getToken();
+            if (!token || !userId) throw new Error("no session token");
+            // The server records it, by its own clock, and keeps a copy with the account.
+            await recordHealthDataConsent({ server: syncServerUrl, token, app: SYNC_APP });
+            setConsentRecorded(userId);
+            // Fetches that copy, so Settings knows too. The answer counts here already.
+            await user?.reload().catch(() => {});
           },
         },
       }}
@@ -355,6 +367,11 @@ function Sync({
   const [consentAttempt, setConsentAttempt] = useState(0);
   const { store, version, change, reset, exportData } = useAppData();
   const [status, setStatus] = useState<SyncStatus>(IDLE);
+  /**
+   * The server holds no consent for the account, whatever Clerk's copy says (say the record is
+   * older than the wording, or one an earlier build kept that the server couldn't take on): it asks, and nothing syncs until the person agrees.
+   */
+  const askConsent = needsConsent || status.prompt?.kind === "consent";
   /** A conflict being reviewed on its own screen, and whether that screen has opened yet. */
   const [reviewing, setReviewing] = useState<{
     key: string;
@@ -421,7 +438,7 @@ function Sync({
       store,
       server,
       account: userId,
-      app: `leve-preview ${buildInfo.commit}`,
+      app: SYNC_APP,
       // Only the account this session syncs: a request still on its way when someone else signs in
       // fails as offline rather than reach the new account.
       token: async (fresh) => {
@@ -509,8 +526,9 @@ function Sync({
           onSettings={() => router.push(SETTINGS)}
         />
       );
-    // Asked before anything else: until it's answered, nothing syncs to ask about.
-    if (needsConsent && deletion === null) {
+    // Asked before anything else: until it's answered, nothing syncs to ask about. In Settings it
+    // opens only on request (see the note below), leaving the account controls reachable.
+    if (isSignedIn && userId && askConsent && deletion === null) {
       return (
         <ConsentPrompt
           key={`${userId}:${consentAttempt}`}
@@ -519,6 +537,8 @@ function Sync({
           onAgree={async () => {
             await consent?.give();
             setConsentedHere(userId);
+            // A session the server stopped to ask goes on; otherwise one starts now.
+            session.current?.consentGiven();
           }}
           onSignOut={signOutHere}
           onSettings={() => {
@@ -691,7 +711,7 @@ function Sync({
           tone: "quiet",
           tag: "Sync waits",
           short: question ? "question after this workout" : "waits for this workout",
-          ...(needsConsent ? { reason: "consent" as const } : {}),
+          ...(askConsent ? { reason: "consent" as const } : {}),
           message: question
             ? "Sync has a question for you. It comes up once this workout ends."
             : "Sync is waiting for this workout to end.",
@@ -699,7 +719,7 @@ function Sync({
       };
     // Keep a way to open the question if iOS couldn't present it during a screen transition.
     // In Settings it only opens on request, leaving account and destination controls accessible.
-    if (needsConsent && deletion === null && prompt?.kind !== "deleted")
+    if (isSignedIn && askConsent && deletion === null && prompt?.kind !== "deleted")
       return {
         question: pathname !== SETTINGS || settingsConsentFor === userId ? question : null,
         note: {
@@ -1289,8 +1309,12 @@ function ConsentPrompt({
     setProblem(null);
     try {
       await work();
-    } catch {
-      setProblem(failed);
+    } catch (error) {
+      setProblem(
+        error instanceof ConsentNeedsUpdate
+          ? "Leve's server asks about newer terms than this version of Leve shows. Update Leve to agree, or pause sync until you can."
+          : failed,
+      );
     } finally {
       setBusy(null);
     }

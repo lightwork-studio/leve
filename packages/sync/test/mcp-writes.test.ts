@@ -83,6 +83,75 @@ async function setup() {
 }
 
 describe("MCP writes through phone sync", () => {
+  it("writes nothing for an account whose owner hasn't agreed to keep data on the server", async () => {
+    const { server, alice, bob } = await setup();
+    const asked: string[] = [];
+    const endpoint = createMcpEndpoint({
+      service: server.service,
+      version: "test",
+      writesEnabled: true,
+      resourceMetadataUrl: metadata,
+      storageConsent: async (account) => {
+        asked.push(account);
+        return account === "alice";
+      },
+    });
+    const connect = async (principal: Principal) => {
+      const client = new Client({ name: "Coach", version: "1" });
+      await client.connect(
+        new StreamableHTTPClientTransport(url, {
+          fetch: (input, init) => endpoint(new Request(input, init), principal),
+        }),
+      );
+      return async (name: string, args: Record<string, unknown>) => {
+        const result = await client.callTool({ name, arguments: args });
+        const content = (result.structuredContent ?? {}) as Record<string, unknown>;
+        return { error: result.isError, ...content } as Record<string, unknown>;
+      };
+    };
+    const create = (lineage: string) => ({
+      requestId: "create",
+      lineage,
+      kind: "workout",
+      content: workout("From the agent"),
+    });
+
+    const asBob = await connect(agent("bob"));
+    // Reading needs only the approved access.
+    const read = (await asBob("get_record", { kind: "workout", id: "workout-b" })) as {
+      lineage: string;
+      record: unknown;
+    };
+    expect(read.record).not.toBeNull();
+    const before = await server.head("bob");
+    expect(await asBob("create_record", create(read.lineage))).toMatchObject({
+      error: true,
+      status: "consent_required",
+    });
+    expect(
+      await asBob("add_note", {
+        requestId: "note",
+        lineage: read.lineage,
+        text: "Nice",
+        createdAt,
+        target: { kind: "workout_note", workoutId: "workout-b" },
+      }),
+    ).toMatchObject({ status: "consent_required" });
+    expect(await server.head("bob")).toBe(before);
+    await bob.sync();
+    expect(bob.store.get("workout", "workout-b")?.content).toEqual(workout("Private pull"));
+
+    const asAlice = await connect(agent("alice"));
+    const lineage = (
+      (await asAlice("get_record", { kind: "workout", id: "workout-a" })) as {
+        lineage: string;
+      }
+    ).lineage;
+    expect(await asAlice("create_record", create(lineage))).toMatchObject({ status: "accepted" });
+    await alice.sync();
+    expect(asked).toEqual(["bob", "bob", "alice"]);
+  });
+
   it("creates a record the phone can download and validates the supplied content", async () => {
     const { alice, server, connect } = await setup();
     const { get, call } = await connect();

@@ -20,6 +20,11 @@ export type RequestHeaders =
   | Record<string, string>
   | (() => Record<string, string> | Promise<Record<string, string>>);
 export const WRITTEN_REVISIONS_HEADER = "leve-written-revisions";
+/**
+ * Sent as `ask` by a client that can ask the account's owner for consent. A server that keeps data
+ * only with consent answers `consent_required` to such a client, and `update_required` to others.
+ */
+export const CONSENT_HEADER = "leve-consent";
 
 export class TransportError extends Error {
   override name = "TransportError";
