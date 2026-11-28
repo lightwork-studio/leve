@@ -215,14 +215,16 @@ upgrades may lack a starting copy and use whole-routine review.
 - **One submission per record is in flight.** It has a random submission id, the base revision and
   the content at the time it was made, and is retried unchanged until the server answers. Later
   edits stay pending; the in-flight submission is never altered. It is abandoned only by a server
-  reset (see [Server restores](#server-restores)) or a server that dropped the submission's release,
-  both keeping the record pending as a new submission, and when a download shows the record's
-  parent deleted.
+  reset (see [Server restores](#server-restores)), a server that dropped the submission's release,
+  or a `quota_exceeded` answer that shows the server didn't decide it (see below), each keeping the
+  record pending as a new submission, and when a download shows the record's parent deleted.
 - **Acknowledging never erases newer work.** When a submission is accepted, its content becomes the
   device's server copy, unless the device already downloaded a newer one. If the user edited the
   record meanwhile, that edit stays pending with the new revision as its base.
-- The server decides each submission on its own, so one rejected record does not block others. The
-  device sends parents before children and deletions after them.
+- The server decides each submission on its own, so one rejected record does not block others,
+  except that a push stops at a submission refused for an account limit. The device sends parents
+  before children and deletions after them; while the account is full, it sends its deletions on
+  their own as well, so they aren't held back behind uploads the server refuses.
 
 The server answers each submission:
 
@@ -245,12 +247,17 @@ The server answers each submission:
   importing one file on two devices, or offering records again after a restore, work without
   conflicts.
 - Deleting an already deleted record, or one the server never had, is `accepted` and leaves a
-  marker.
+  marker, except as below.
 - A server may cap what one account holds (content bytes, live records). A push that would grow the
-  account past a cap is answered `quota_exceeded`: the submissions before the refused one are
-  decided as usual, and resending gets their receipts' answers; nothing after it is decided.
-  Deletions and edits that don't grow the account are always accepted. The device keeps every
-  refused change queued, sends its deletions on their own, keeps downloading, and tells the person
+  account past a cap is answered `quota_exceeded`, naming the limit and how many submissions it
+  decided: those before the refused one are decided as usual, and resending them gets their
+  receipts' answers; the refused one and those after it are not decided. Deletions of records the
+  account has and edits that don't grow it are always accepted. A server with caps also bounds the
+  markers left by deleting ids the account never had (as many as its record cap), and refuses new
+  ones while the account is over a cap, answering `quota_exceeded` with the records limit. The
+  device resends what was decided, takes the rest out of flight (they stay pending and are sent
+  later as new submissions; a refused one was never stored, so it doesn't count as an earlier
+  attempt), sends its deletions on their own, keeps downloading, keeps trying, and tells the person
   the account is full (see [Sync never stops silently](#sync-never-stops-silently)).
 - An update of a record the server doesn't have is `stale` without a current copy.
 - Every request carries the account lineage from connecting; a different one is answered

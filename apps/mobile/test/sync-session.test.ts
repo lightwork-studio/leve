@@ -576,14 +576,36 @@ it("waits as long as a server that asks to slow down says, then sends", async ()
   const pushes = () => requests.filter((request) => request === "alice /sync/push").length;
   await until(() => pushes() === 1);
   const refusedAt = Date.now();
+  const sent = requests.length;
+  // Neither coming back to the front nor a new edit sends anything before then.
+  session.setForeground(false);
+  session.setForeground(true);
+  folder(store, "f-later", "Later");
+  session.nudge();
   await new Promise((resolve) => setTimeout(resolve, 600));
-  expect(pushes()).toBe(1);
+  expect(requests).toHaveLength(sent);
   expect(session.status).toMatchObject({ prompt: null, lastSynced: null });
   expect(store.get("routine_folder", "f-phone")?.status).toBe("pending");
   slowDown = null;
   await until(() => session.status.lastSynced !== null);
   expect(Date.now() - refusedAt).toBeGreaterThanOrEqual(950);
-  expect(await serverFolders("alice")).toEqual(["f-phone"]);
+  expect(await serverFolders("alice")).toEqual(["f-later", "f-phone"]);
+});
+
+it("tries a full account again now and then, and goes on once it has room", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session } = start(store, "alice", { timing: { quota: 300 } });
+  await until(() => session.status.quotaExceeded === "records");
+  const pushes = () => requests.filter((request) => request === "alice /sync/push").length;
+  const before = pushes();
+  // The operator raises the limit; nothing on the phone changes.
+  service = new SyncService({ storage, limits: { maxRecords: 10 } });
+  await until(() => session.status.quotaExceeded === null, 3_000);
+  expect(pushes()).toBeGreaterThan(before);
+  expect(store.get("routine_folder", "f-2")?.status).toBe("synced");
 });
 
 it("keeps changes the full account refused, says so, and sends deletions that make room", async () => {

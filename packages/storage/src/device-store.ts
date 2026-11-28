@@ -1408,26 +1408,39 @@ export class DeviceStore {
    * Uploads to send now: every submission still in flight, unchanged, and new ones for pending
    * records. New submissions are stored before they are returned, so a crash right after sending
    * resends the same submission id and content.
+   *
+   * `deletionsOnly`, while the account is full: only deletions, in flight or new, so they aren't
+   * held back behind uploads the server refuses. Other submissions in flight stay as they are.
    */
-  prepareSubmissions(release: ReleaseId, limit = 100, maxBytes = 800_000): OutgoingSubmission[] {
+  prepareSubmissions(
+    release: ReleaseId,
+    limit = 100,
+    maxBytes = 800_000,
+    { deletionsOnly = false }: { deletionsOnly?: boolean } = {},
+  ): OutgoingSubmission[] {
     return this.#mutate(() => {
       const sync = this.syncState();
       if (sync.refreshFrom) return [];
-      const outgoing: OutgoingSubmission[] = this.db
+      const queued = this.db
         // Resend in the order first queued (parents before children). Timestamps tie within a
         // millisecond and ids are random, so only the insertion order (rowid) keeps that.
         .all("SELECT * FROM submissions ORDER BY rowid")
-        .map(toSubmissionRow)
+        .map(toSubmissionRow);
+      // Every record in flight counts as such, whether or not it goes now.
+      const inFlight = new Set(queued.map((row) => `${row.kind}/${row.id}`));
+      const outgoing: OutgoingSubmission[] = queued
+        .filter((row) => !deletionsOnly || row.op === "delete")
         .map((row) => this.#outgoing(row));
-      const inFlight = new Set(outgoing.map((o) => `${o.submission.kind}/${o.submission.id}`));
       const pending = this.db
         .all("SELECT * FROM records WHERE status = 'pending'")
         .map(toRecordRow)
         .filter((row) => !inFlight.has(`${row.kind}/${row.id}`))
         .filter((row) => this.contract.hasKind(row.kind, release));
-      const puts = pending
-        .filter((row) => row.localState === "live")
-        .sort((a, b) => this.#depth(a.kind) - this.#depth(b.kind));
+      const puts = deletionsOnly
+        ? []
+        : pending
+            .filter((row) => row.localState === "live")
+            .sort((a, b) => this.#depth(a.kind) - this.#depth(b.kind));
       const deletes = pending
         .filter((row) => row.localState === "deleted")
         .sort((a, b) => this.#depth(b.kind) - this.#depth(a.kind));
@@ -1652,6 +1665,45 @@ export class DeviceStore {
         descendants: row.descendants ?? [],
       },
     };
+  }
+
+  /**
+   * Takes submissions out of flight that a full account's server didn't decide (its
+   * `quota_exceeded` answer names how many it did). Their records stay pending, and the next
+   * upload is made from them as they are then, so a deletion above one can go meanwhile.
+   *
+   * `refused` is the submission the server refused: it was never stored, whatever happened to
+   * earlier attempts, since a stored one would have been answered from its receipt. Any other may
+   * have been stored by an earlier attempt whose answer was lost, so it is dropped like an
+   * abandoned one, keeping that possibility in view; a routine edit dispatched only this once
+   * keeps its starting copy.
+   */
+  releaseSubmissions(submissionIds: readonly string[], refused: string | null): void {
+    this.#mutate(() => {
+      for (const submissionId of submissionIds) {
+        const raw = this.db.get("SELECT * FROM submissions WHERE submission_id = ?", [
+          submissionId,
+        ]);
+        if (!raw) continue;
+        const submission = toSubmissionRow(raw);
+        const row = this.#row(submission.kind, submission.id);
+        if (row && submissionId !== refused) {
+          const evidence = this.#beforeDroppingSubmission(row, submission, submission.release);
+          const kept =
+            row.routineBase && Number(raw.attempts) > 1
+              ? { ...evidence, routineBase: null }
+              : evidence;
+          if (
+            submission.op === "put" &&
+            submission.baseRevision === null &&
+            row.serverRevision === null
+          )
+            this.#write({ ...kept, seenOnServer: true });
+          else if (kept !== row) this.#write(kept);
+        }
+        this.db.run("DELETE FROM submissions WHERE submission_id = ?", [submissionId]);
+      }
+    });
   }
 
   /**

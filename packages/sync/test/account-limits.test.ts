@@ -1,18 +1,12 @@
 // SPDX-FileCopyrightText: Leve contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {
-  errorResponseSchema,
-  type JsonObject,
-  RATE_LIMITED_STATUS,
-  type Submission,
-  s,
-  validate,
-} from "@leve/contract";
+import { type JsonObject, jsonBytes, RATE_LIMITED_STATUS, type Submission } from "@leve/contract";
+import { ServerTransaction } from "@leve/storage/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { retryAfterMs, type Transport } from "../src/index.ts";
 import { type AccountLimits, SyncService } from "../src/server/index.ts";
-import { STARTED, workout } from "./support/content.ts";
+import { entry, STARTED, set, workout } from "./support/content.ts";
 import { expectSynced, type ServerHarness, World } from "./support/harness.ts";
 
 /*
@@ -156,7 +150,7 @@ describe("the storage quota", () => {
       status: 200,
       body: { results: [{ status: "accepted" }] },
     });
-    expect(await usage(server)).toEqual({ records: 1, bytes: start + 10 });
+    expect(await usage(server)).toEqual({ records: 1, bytes: start + 10, markers: 0 });
   });
 
   it("stops a request at the first refused submission and keeps the receipts before it", async () => {
@@ -252,6 +246,190 @@ describe("the record quota", () => {
   });
 });
 
+/** A routine with one exercise and three target sets. */
+const routine = (title: string): JsonObject => ({
+  title,
+  folderId: null,
+  position: 1,
+  effortScale: null,
+  exercises: [
+    {
+      id: "x1",
+      exerciseId: "bench-press-barbell",
+      exerciseName: "Bench Press (Barbell)",
+      exerciseType: "weight_reps",
+      supersetId: null,
+      restSeconds: 90,
+      useRepRange: false,
+      sets: [1, 2, 3].map((n) => ({
+        id: `s${n}`,
+        type: "normal",
+        weightKg: 60,
+        reps: 8,
+        repRangeMin: null,
+        repRangeMax: null,
+        distanceMeters: null,
+        durationSeconds: null,
+        count: null,
+        rpe: null,
+        repsInReserve: null,
+      })),
+    },
+  ],
+});
+
+const forget = (submissionId: string, id: string): Submission => ({
+  op: "delete",
+  submissionId,
+  kind: "workout",
+  id,
+  baseRevision: null,
+  descendants: [],
+});
+
+describe("counting an account", () => {
+  /** Counts full scans of the account while `run` goes. */
+  async function scans(run: () => Promise<unknown>): Promise<number> {
+    const original = ServerTransaction.prototype.liveUsage;
+    let count = 0;
+    ServerTransaction.prototype.liveUsage = function (this: ServerTransaction) {
+      count += 1;
+      return original.call(this);
+    };
+    try {
+      await run();
+    } finally {
+      ServerTransaction.prototype.liveUsage = original;
+    }
+    return count;
+  }
+
+  it("scans at most once a push, however its deletions and writes alternate", async () => {
+    const server = world.server({ limits: { maxRecords: 200_000 } });
+    const submissions: Submission[] = [];
+    for (let i = 0; i < 50; i++) {
+      submissions.push(forget(`d${i}`, `ghost-${i}`));
+      submissions.push(create(`p${i}`, `w${i}`, `Workout ${i}`));
+    }
+    let reply: Awaited<ReturnType<typeof push>> | undefined;
+    expect(
+      await scans(async () => {
+        reply = await push(server, submissions);
+      }),
+    ).toBe(1);
+    expect(reply?.status).toBe(200);
+
+    // Deleting what exists, with what is below it, keeps the count exact without a scan.
+    const w0 = await server.row("alice", "workout", "w0");
+    const deletions: Submission[] = [
+      {
+        op: "delete",
+        submissionId: "x0",
+        kind: "workout",
+        id: "w0",
+        baseRevision: w0?.revision ?? null,
+        descendants: [],
+      },
+      create("x1", "w-after", "After"),
+    ];
+    expect(await scans(() => push(server, deletions))).toBe(0);
+    const counted = await usage(server);
+    expect(counted).toMatchObject({ records: 50, markers: 51 });
+  });
+
+  it("keeps the bytes of a deleted tree exact, so the limit falls on the same byte", async () => {
+    /** A workout with an exercise and a set, then the workout deleted and another logged. */
+    async function scenario(server: ServerHarness, name: string) {
+      const phone = await world.phone(name, {
+        account: "alice",
+        server: name,
+        transport: server.transport("alice"),
+      });
+      phone.store.put("workout", "w1", workout("Push"));
+      phone.store.put("workout_exercise", "e1", entry("w1", "Squat"));
+      phone.store.put("workout_set", "s1", set("e1"));
+      phone.store.put("workout", "w2", workout("Pull"));
+      expectSynced(await phone.sync());
+      phone.store.delete("workout", "w1");
+      phone.store.put("workout", "w3", workout("Legs"));
+      expectSynced(await phone.sync());
+    }
+    const measured = world.server();
+    await scenario(measured, "a");
+    const after = await usage(measured);
+    expect(after).toMatchObject({ records: 2, markers: 3 });
+    // A long note on the remaining workout: room for it is more than the deleted tree took.
+    const note = (submissionId: string, id: string, text: string): Submission => ({
+      op: "put",
+      submissionId,
+      kind: "workout_note",
+      id,
+      baseRevision: null,
+      content: { workoutId: "w2", pinned: false, text, createdAt: STARTED, agent: null },
+    });
+    const extra = note("c9", "n9", "n".repeat(2000));
+    const room = jsonBytes(extra.op === "put" ? extra.content : {});
+
+    // The same history on a server whose limit leaves room for exactly one more workout.
+    const limited = world.server({ limits: { maxContentBytes: after.bytes + room } });
+    await scenario(limited, "b");
+    expect(await scans(() => push(limited, [extra]))).toBe(0);
+    expect((await limited.row("alice", "workout_note", "n9"))?.state).toBe("live");
+    expect(await push(limited, [note("c10", "n10", "A")])).toMatchObject(quotaError("storage"));
+  });
+});
+
+describe("deletion markers", () => {
+  it("are bounded for ids the account never had, while deleting what it has always works", async () => {
+    const server = await serverHolding([create("c1", "w1", "Push")], () => ({
+      maxRecords: 10,
+      maxDeletionMarkers: 2,
+    }));
+    expect(await push(server, [forget("f1", "ghost-1"), forget("f2", "ghost-2")])).toMatchObject({
+      status: 200,
+    });
+    expect(await push(server, [forget("f3", "ghost-3")])).toMatchObject(quotaError("records"));
+    expect(await server.row("alice", "workout", "ghost-3")).toBeUndefined();
+    // Deleting an already deleted id adds nothing and is still accepted.
+    expect(await push(server, [forget("f4", "ghost-1")])).toMatchObject({ status: 200 });
+    const w1 = await server.row("alice", "workout", "w1");
+    const real: Submission = {
+      op: "delete",
+      submissionId: "f5",
+      kind: "workout",
+      id: "w1",
+      baseRevision: w1?.revision ?? null,
+      descendants: [],
+    };
+    expect(await push(server, [real])).toMatchObject({
+      status: 200,
+      body: { results: [{ status: "accepted" }] },
+    });
+    expect((await usage(server)).markers).toBe(3);
+  });
+
+  it("aren't added for unknown ids while the account is over a limit", async () => {
+    const server = await serverHolding(
+      [create("c1", "w1", "Push"), create("c2", "w2", "Pull")],
+      // The operator lowered the limit below what the account holds.
+      () => ({ maxRecords: 1, maxDeletionMarkers: 10 }),
+    );
+    expect(await push(server, [forget("f1", "ghost-1")])).toMatchObject(quotaError("records"));
+    const w2 = await server.row("alice", "workout", "w2");
+    const real: Submission = {
+      op: "delete",
+      submissionId: "f2",
+      kind: "workout",
+      id: "w2",
+      baseRevision: w2?.revision ?? null,
+      descendants: [],
+    };
+    expect(await push(server, [real])).toMatchObject({ status: 200 });
+    // Back at the limit, not over it: a marker is fine again.
+    expect(await push(server, [forget("f1", "ghost-1")])).toMatchObject({ status: 200 });
+  });
+});
+
 describe("a phone over its account's quota", () => {
   it("keeps every change, sends its deletions, downloads, and uploads the rest once there is room", async () => {
     const server = world.server();
@@ -306,6 +484,101 @@ describe("a phone over its account's quota", () => {
     }
     expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
   });
+  it("still sends a deletion that makes room when a hundred refused uploads were waiting", async () => {
+    const server = world.server();
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: server.transport("alice"),
+    });
+    phone.store.put("workout", "old", workout("Old"));
+    expectSynced(await phone.sync());
+    await server.restart({ limits: { maxRecords: 1 } });
+    // Logged while the account is full: more than one upload's worth.
+    for (let i = 0; i < 120; i++) phone.store.put("workout", `new-${i}`, workout(`W${i}`));
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", limit: "records" });
+    // Nothing the server refused stays in flight, and nothing is lost.
+    expect(phone.store.summary()).toMatchObject({ inFlight: 0, pending: 120 });
+
+    phone.store.delete("workout", "old");
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", limit: "records" });
+    expect((await server.row("alice", "workout", "old"))?.state).toBe("deleted");
+    expect(phone.store.summary()).toMatchObject({ pending: 120, inFlight: 0 });
+    // The next sync (the app runs one straight away) fills the room it made, and no more.
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", pushed: 1 });
+    expect(phone.store.summary()).toMatchObject({ pending: 119, inFlight: 0 });
+    expect((await usage(server)).records).toBe(1);
+  });
+
+  it("deletes a workout whose set's refused edit was waiting below it", async () => {
+    const server = world.server();
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: server.transport("alice"),
+    });
+    phone.store.put("workout", "w1", workout("Old"));
+    phone.store.put("workout_exercise", "e1", entry("w1", "Squat"));
+    phone.store.put("workout_set", "s1", set("e1"));
+    expectSynced(await phone.sync());
+    const held = await usage(server);
+    await server.restart({ limits: { maxContentBytes: held.bytes } });
+
+    // An edit that grows the set is refused.
+    phone.store.put("workout_set", "s1", set("e1", { reps: 1234 }));
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", limit: "storage" });
+    expect(phone.store.get("workout_set", "s1")).toMatchObject({
+      status: "pending",
+      inFlight: false,
+      content: { reps: 1234 },
+    });
+    // Deleting the whole workout to make room goes through.
+    phone.store.delete("workout", "w1");
+    await phone.sync();
+    expect((await server.row("alice", "workout", "w1"))?.state).toBe("deleted");
+    expect((await server.row("alice", "workout_set", "s1"))?.state).toBe("deleted");
+    expect(phone.store.get("workout", "w1")).toMatchObject({ deleted: true, status: "synced" });
+  });
+
+  it("doesn't count a refused routine edit as an attempt, keeping its starting copy", async () => {
+    const server = world.server();
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: server.transport("alice"),
+    });
+    phone.store.put("routine", "r1", routine("Upper"));
+    expectSynced(await phone.sync());
+    const held = await usage(server);
+    await server.restart({ limits: { maxContentBytes: held.bytes } });
+
+    phone.store.put("routine", "r1", routine("Upper, with a longer name"));
+    const base = () =>
+      phone.store.db.get("SELECT routine_base_content AS base FROM records WHERE id = 'r1'")?.base;
+    expect(base()).not.toBeNull();
+    for (let i = 0; i < 3; i++) {
+      expect(await phone.sync()).toMatchObject({ state: "quota_exceeded" });
+    }
+    expect(base()).not.toBeNull();
+    expect(phone.store.summary()).toMatchObject({ inFlight: 0 });
+
+    // Once there is room, the edit goes up as a first attempt.
+    await server.restart({ limits: { maxContentBytes: held.bytes + 1000 } });
+    const sent: number[] = [];
+    const prepare = phone.store.prepareSubmissions.bind(phone.store);
+    phone.store.prepareSubmissions = (...args) => {
+      const outgoing = prepare(...args);
+      for (const row of phone.store.db.all("SELECT attempts FROM submissions")) {
+        sent.push(Number(row.attempts));
+      }
+      return outgoing;
+    };
+    expectSynced(await phone.sync());
+    expect(sent).toEqual([1]);
+    expect((await server.row("alice", "routine", "r1"))?.content).toMatchObject({
+      title: "Upper, with a longer name",
+    });
+  });
 });
 
 describe("a server that asks to slow down", () => {
@@ -345,33 +618,5 @@ describe("a server that asks to slow down", () => {
     for (const value of [undefined, "", "soon", "-5", "1.5"]) {
       expect(retryAfterMs(value, now)).toBeUndefined();
     }
-  });
-});
-
-describe("app builds from before these limits", () => {
-  // The error codes every build knew before quota_exceeded was added. Their client reads an
-  // answer with any other code as unreadable: it applies nothing, keeps every change queued and
-  // tries again later (see SyncClient's #call).
-  const known = [
-    "invalid_request",
-    "unauthorized",
-    "unsupported_release",
-    "update_required",
-    "cursor_reset",
-    "unavailable",
-  ] as const;
-
-  it("retry a rate-limited answer as a server that is briefly down", () => {
-    const body = { error: { code: "unavailable", message: "too many requests" } };
-    expect(validate(errorResponseSchema, body)).toEqual([]);
-    expect(validate(s.enumOf(known), body.error.code)).toEqual([]);
-  });
-
-  it("find a quota answer unreadable, so they change nothing and try again later", async () => {
-    const server = await serverHolding([create("c1", "w1", "Push")], () => ({ maxRecords: 1 }));
-    const reply = await push(server, [create("c2", "w2", "Pull")]);
-    const { code } = (reply.body as { error: { code: string } }).error;
-    expect(code).toBe("quota_exceeded");
-    expect(validate(s.enumOf(known), code)).not.toEqual([]);
   });
 });

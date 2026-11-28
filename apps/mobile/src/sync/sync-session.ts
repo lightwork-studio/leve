@@ -98,6 +98,8 @@ export interface SyncTiming {
   wait: number;
   /** How often to look again while a workout in progress holds back replacing this phone's data. */
   busy: number;
+  /** How often to try uploads again while the account is full, besides after each edit. */
+  quota: number;
 }
 
 export const SYNC_TIMING: SyncTiming = {
@@ -107,6 +109,7 @@ export const SYNC_TIMING: SyncTiming = {
   nudge: 1_500,
   wait: MAX_WAIT_MS,
   busy: 60_000,
+  quota: 15 * 60_000,
 };
 
 /** Whether the phone holds any data at all. */
@@ -152,6 +155,10 @@ export class SyncSession {
   #checkingSignIn = false;
   #join = false;
   #acceptSampleData = false;
+  /** A server that asked to slow down hears nothing from this phone before then. */
+  #notBefore = 0;
+  /** While the account is full: when to try uploading again without an edit. */
+  #quotaRetryAt = 0;
   #status: SyncStatus;
 
   constructor(options: SyncSessionOptions) {
@@ -366,6 +373,18 @@ export class SyncSession {
         await this.#sleep(null);
         continue;
       }
+      // Nothing goes out before the time a server that asked to slow down gave, whatever woke
+      // the loop (an edit, the app coming to the front).
+      const hold = this.#notBefore - this.#now();
+      if (hold > 0) {
+        await this.#sleep(hold);
+        continue;
+      }
+      // A full account may have room again (a raised limit, space freed elsewhere): look again
+      // now and then, not only after an edit here.
+      if (!this.#due && this.#status.quotaExceeded && this.#now() >= this.#quotaRetryAt) {
+        this.#due = true;
+      }
       let delay: number | null;
       try {
         if (this.#due) {
@@ -482,6 +501,7 @@ export class SyncSession {
         this.#failures = 0;
         this.#join = false;
         this.#options.log?.(`sync paused: the account reached its ${outcome.limit} limit`);
+        this.#quotaRetryAt = this.#now() + this.#timing.quota;
         this.#setStatus({
           quotaExceeded: outcome.limit,
           serverOutdated: false,
@@ -493,6 +513,9 @@ export class SyncSession {
         const steps = this.#timing.offline;
         const backoff = steps[Math.min(this.#failures, steps.length - 1)] as number;
         // A server that was asked too often says how long to wait: never sooner than that.
+        if (outcome.retryAfterMs !== undefined) {
+          this.#notBefore = this.#now() + outcome.retryAfterMs;
+        }
         return this.#retryAfter(Math.max(backoff, outcome.retryAfterMs ?? 0));
       }
       case "signed_out":
