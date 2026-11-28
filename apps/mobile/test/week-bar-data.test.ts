@@ -1,7 +1,7 @@
 import { openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { progressData, weekBarData } from "../src/data/read.ts";
 import { seedSyntheticData } from "../src/data/seed.ts";
 import { recordsByWorkout } from "../src/model/progress.ts";
@@ -25,7 +25,10 @@ it("reads each day's strength and records from the shared progress index", {
   seedSyntheticData(store, now);
   const { index } = progressData(store);
   const held = recordsByWorkout(index);
+  const list = vi.spyOn(store, "list");
   const bar = weekBarData(store, now.getTime(), held, index.exercises);
+  expect(list.mock.calls.map(([kind]) => kind)).toEqual(["workout", "routine"]);
+  list.mockRestore();
   const shown = bar.days.flatMap((day) => day.workouts);
   // The seed trains this week, from routines done before, and sets records along the way.
   expect(shown.length).toBeGreaterThan(1);

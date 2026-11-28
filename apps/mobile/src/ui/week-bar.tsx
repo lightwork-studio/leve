@@ -126,8 +126,7 @@ export function WeekBar({
               </>
             )}
           </Text>
-          {/* The folded week: a dot per day, filled where there was a workout. Only there while
-              folded, so open the line has its whole width (for a picked day's names, say). */}
+          {/* The folded week keeps a slot per day. Progress marks only comparable days. */}
           {folded && (
             <Animated.View
               aria-hidden
@@ -140,9 +139,10 @@ export function WeekBar({
                   key={d.start}
                   style={[
                     styles.dot,
-                    d.workouts.length > 0 && styles.dotOn,
+                    (strengthMode ? d.strength !== null : d.workouts.length > 0) && styles.dotOn,
                     d.today && styles.dotToday,
                     d.future && styles.dotFuture,
+                    strengthMode && d.strength === null && styles.dotEmpty,
                   ]}
                 />
               ))}
@@ -379,6 +379,7 @@ const sheet = themedStyles((c) => ({
   dotOn: { backgroundColor: c.fg },
   dotToday: { borderWidth: 1, borderColor: c.fg3 },
   dotFuture: { opacity: 0.4 },
+  dotEmpty: { opacity: 0 },
   // Keeps the row as tall as one with an action, so the days don't move between tabs.
   noAction: { width: 36, height: 32 },
   days: { flexDirection: "row", gap: DAY_GAP },

@@ -206,6 +206,21 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
     expect(dots().map((d) => d.props.r)).toEqual([2.5, 1.5]);
     await act(() => monday.props.onPress());
     expect(head()).toBe("This week · 9–15 Nov");
+
+    await act(() =>
+      tree?.update(h(WeekBar, { week, mode: "progress", action: null, folded: true })),
+    );
+    const foldedDots = root.find(
+      (n) => isType(n, "AnimatedView") && n.props["aria-hidden"] && !n.props.onLayout,
+    );
+    expect(
+      foldedDots
+        .findAll((n) => isType(n, "View"))
+        .map((n) => {
+          const style = Object.assign({}, ...n.props.style);
+          return style.opacity !== 0;
+        }),
+    ).toEqual([true, false, true, false, false, false, false]);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();
