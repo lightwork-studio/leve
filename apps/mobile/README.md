@@ -80,8 +80,8 @@ data along, start from the new server's, or switch back.
 Sign in with Apple needs the capability on each bundle ID and each bundle ID registered as a native
 app on the Clerk instance; Leve Dev (`app.leve.dev`) needs both before it can sign in.
 
-**Deleting the account.** Settings, Account, Delete account (signed in, on a build with its own
-server) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
+**Deleting the account.** Settings, Leve account, Delete account (signed in, on a build with its own
+server, whichever destination the phone syncs with) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
 which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
 the Sign in with Apple grant and the Clerk user. The phone keeps every workout it shows as data
 that never synced, then signs out. If no answer arrives, the next sync tells: the phone forgets
