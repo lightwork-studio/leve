@@ -117,16 +117,16 @@ it("lists every exercise done and the user's own, with search, filters and links
     const pulldown = createCustomExercise(store, draft("Latzug eng", "lats"));
     const sled = createCustomExercise(store, draft("Sled push", "quadriceps"));
     const retired = createCustomExercise(store, draft("Old move", "chest"));
-    const hack = createCustomExercise(store, draft("Hack squat", "quadriceps"));
+    const zercher = createCustomExercise(store, draft("Zercher squat", "quadriceps"));
     train("2026-11-02", [EXERCISES.bench, EXERCISES.pushdown]);
     train("2026-11-09", [EXERCISES.bench, pulldown]);
-    train("2026-11-11", [EXERCISES.bench, hack]);
+    train("2026-11-11", [EXERCISES.bench, zercher]);
     vi.useRealTimers();
     const edit = (id: string, change: object) =>
       store.put("custom_exercise", id, { ...store.get("custom_exercise", id)?.content, ...change });
     // One archived before it was ever done, one after; one renamed since it was done.
     edit(retired.id, { archived: true });
-    edit(hack.id, { archived: true });
+    edit(zercher.id, { archived: true });
     edit(pulldown.id, { name: "Close-grip pulldown" });
 
     await act(() => {
@@ -166,8 +166,8 @@ it("lists every exercise done and the user's own, with search, filters and links
       "Triceps Pushdown",
       "Sled push",
       "# Archived",
-      "Hack squat",
       "Old move",
+      "Zercher squat",
     ];
     expect(shown()).toEqual(all);
     // Everything done counts, archived or not; the user's own leave out archived ones.
@@ -176,7 +176,9 @@ it("lists every exercise done and the user's own, with search, filters and links
     expect(rows[0]).toEqual(["Bench Press", "Chest · 3 sets · yesterday"]);
     expect(rows[1]).toEqual(["Close-grip pulldown", "Lats · custom · 1 set · 3 days ago"]);
     expect(rows[3]).toEqual(["Sled push", "Quadriceps · custom · not done yet"]);
-    expect(rows[4]).toEqual(["Hack squat", "Quadriceps · custom · 1 set · yesterday"]);
+    // By name, so the one never done comes before the one done, though it was listed after it.
+    expect(rows[4]).toEqual(["Old move", "Chest · custom · not done yet"]);
+    expect(rows[5]).toEqual(["Zercher squat", "Quadriceps · custom · 1 set · yesterday"]);
 
     // Each row opens its exercise, the one not done yet and the archived ones included.
     const hrefs = root.findAllByType(Link).map((link) => link.props.href);
@@ -186,8 +188,8 @@ it("lists every exercise done and the user's own, with search, filters and links
       page(pulldown.id),
       page(EXERCISES.pushdown.id),
       page(sled.id),
-      page(hack.id),
       page(retired.id),
+      page(zercher.id),
     ]);
 
     // Search by name, the current one only, or by muscle.
@@ -197,7 +199,7 @@ it("lists every exercise done and the user's own, with search, filters and links
     expect(shown()).toEqual([]);
     expect(texts(root)).toContain("No matching exercises");
     await search("quadriceps");
-    expect(shown()).toEqual(["# Most done", "Sled push", "# Archived", "Hack squat"]);
+    expect(shown()).toEqual(["# Most done", "Sled push", "# Archived", "Zercher squat"]);
     await search("old move");
     expect(shown()).toEqual(["# Archived", "Old move"]);
     await search("");
@@ -209,8 +211,8 @@ it("lists every exercise done and the user's own, with search, filters and links
       "Close-grip pulldown",
       "Sled push",
       "# Archived",
-      "Hack squat",
       "Old move",
+      "Zercher squat",
     ]);
     await search("sled");
     expect(shown()).toEqual(["# Most done", "Sled push"]);
@@ -220,7 +222,7 @@ it("lists every exercise done and the user's own, with search, filters and links
     await filter("arms");
     expect(shown()).toEqual(["# Most done", "Triceps Pushdown"]);
     await filter("legs");
-    expect(shown()).toEqual(["# Most done", "Sled push", "# Archived", "Hack squat"]);
+    expect(shown()).toEqual(["# Most done", "Sled push", "# Archived", "Zercher squat"]);
     await filter("all exercises");
     expect(shown()).toEqual(all);
 

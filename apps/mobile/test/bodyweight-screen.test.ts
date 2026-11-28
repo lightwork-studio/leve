@@ -258,14 +258,20 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
       logSet(store, set.id, { reps: 8, weightKg: 22 });
       finishWorkout(store, id, { countForRoutine: false });
     }
-    createCustomExercise(store, {
-      name: "Band press",
-      type: "weight_reps",
-      equipment: "resistance_band",
-      primaryMuscle: "chest",
-      secondaryMuscles: [],
-      usesBodyweight: false,
-    });
+    const own = (name: string) =>
+      createCustomExercise(store, {
+        name,
+        type: "weight_reps",
+        equipment: "resistance_band",
+        primaryMuscle: "chest",
+        secondaryMuscles: [],
+        usesBodyweight: false,
+      });
+    own("Band press");
+    // An archived one is no longer counted among the user's own.
+    const archived = own("Old band fly");
+    const record = store.get("custom_exercise", archived.id)?.content;
+    store.put("custom_exercise", archived.id, { ...record, archived: true });
     await act(() => {
       screen = create(createElement(ProgressScreen));
     });
@@ -291,7 +297,7 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
       "Main lifts",
       undefined,
     ]);
-    // Two exercises done, and one of the user's own not logged yet.
+    // Two exercises done, and one of the user's own not logged yet; the archived one isn't counted.
     expect(
       root.findByProps({ accessibilityLabel: "All exercises. 2 done, 1 of your own." }),
     ).toBeDefined();
