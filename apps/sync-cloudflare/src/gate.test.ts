@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
+import { CONSENT_PATH } from "./consent.ts";
 import {
   ACCOUNT_DELETE_PATH,
   ACCOUNT_HEADER,
@@ -71,8 +72,13 @@ async function sign(
 
 /** An account namespace that records which object each request reached and what it carried. */
 function fakeAccounts() {
-  const reached: { account: string; header: string | null; auth: string | null; body: string }[] =
-    [];
+  const reached: {
+    account: string;
+    header: string | null;
+    auth: string | null;
+    body: string;
+    client?: string;
+  }[] = [];
   const accounts: GateEnv["ACCOUNTS"] = {
     idFromName: (name: string) => ({ name }) as unknown as DurableObjectId,
     get: (id: DurableObjectId) =>
@@ -83,6 +89,9 @@ function fakeAccounts() {
             header: request.headers.get(ACCOUNT_HEADER),
             auth: request.headers.get("authorization"),
             body: await request.text(),
+            ...(request.headers.has(CLIENT_HEADER)
+              ? { client: request.headers.get(CLIENT_HEADER) as string }
+              : {}),
           });
           return new Response("{}", { headers: { "content-type": "application/json" } });
         },
@@ -194,6 +203,33 @@ describe("signing in to sync", () => {
       const answer = await attempt.send(ACCOUNT_DELETE_PATH, token, {
         [ACCOUNT_HEADER]: "user_bob",
       });
+      expect([name, answer.status]).toEqual([name, 401]);
+      expect([name, attempt.reached]).toEqual([name, []]);
+    }
+  });
+
+  it("records consent only for the signed-in user, naming the session it came from", async () => {
+    const { send, reached } = setup();
+    const response = await send(CONSENT_PATH, await sign({ sid: "sess_phone" }), {
+      [ACCOUNT_HEADER]: "user_bob",
+      [CLIENT_HEADER]: "sess_forged",
+    });
+    expect(response.status).toBe(200);
+    expect(reached.map((r) => [r.account, r.header, r.auth, r.client])).toEqual([
+      ["user_alice", "user_alice", null, "sess_phone"],
+    ]);
+    // Sync requests carry no client: only the gate names one, and only where it is used.
+    await send("/sync/hello", await sign({}), { [CLIENT_HEADER]: "sess_forged" });
+    expect(reached[1]?.client).toBeUndefined();
+    const refused: Record<string, string | null> = {
+      "no token": null,
+      "operator token": ADMIN_TOKEN,
+      "access token": await sign({}, { header: { alg: "RS256", typ: "at+jwt" } }),
+      expired: await sign({ iat: now() - 120, nbf: now() - 120, exp: now() - 60 }),
+    };
+    for (const [name, token] of Object.entries(refused)) {
+      const attempt = setup();
+      const answer = await attempt.send(CONSENT_PATH, token);
       expect([name, answer.status]).toEqual([name, 401]);
       expect([name, attempt.reached]).toEqual([name, []]);
     }

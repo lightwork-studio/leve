@@ -10,6 +10,8 @@ account.
   Clerk user: a request can't name any other account. Only session tokens of an active session
   count: JWT templates and access tokens signed by the same instance, a session with steps left to
   finish, and a web origin not listed in `CLERK_AUTHORIZED_PARTIES` are refused.
+- **Consent** (`POST /account/consent`) needs a Clerk session token like sync, and records the
+  signed-in user's own agreement to keep their data here (see [Consent](#consent)).
 - **Account deletion** (`POST /account/delete`) needs a Clerk session token like sync, and
   deletes only the signed-in user's own account (see [Account deletion](#account-deletion)).
 - **Admin** (`/admin/*`) needs the operator token (`ADMIN_TOKEN`, at least 32 characters) and names
@@ -75,6 +77,37 @@ secret is unset.
 
 [clerk-mcp]: https://clerk.com/docs/guides/ai/mcp/build-mcp-server
 
+## Consent
+
+Workouts and body measurements are health data under Article 9 GDPR, so this server keeps them
+only for an account whose owner explicitly agreed. The server, not the phone, is the authority:
+
+- **Recording.** When the person agrees in the app, the phone sends `POST /account/consent` with
+  `{ "version": 1, "app": "<build>" }`. The account's marker object records the wording version,
+  the time by the server's clock, the build and the Clerk session it came from. Agreeing again
+  keeps the first record. The marker lives outside the account's database, so a point-in-time
+  restore doesn't undo it, and deleting the account removes it. The Worker also copies the record
+  to the Clerk user's `public_metadata.healthDataConsent` through the Backend API, which only the
+  server can write and every phone signed in to the account can read, so they don't ask again.
+  If that copy fails, the record still counts and the copy is made again when the person next
+  agrees.
+- **Enforcement.** Without a current record, `/sync/hello`, `/sync/push` and `/sync/pull` answer
+  `consent_required` (403) and nothing is created. The app then asks the consent question. MCP
+  write tools answer `consent_required` too: approving an agent's access consents to handing it
+  the data, not to storing new data here. MCP reads need only the approved access.
+- **Earlier agreements.** Before the server recorded consent, the app kept the answer in the Clerk
+  user's own `unsafe_metadata`. For an account without a record, the Worker reads the Clerk user,
+  at most once a minute per account object. It takes on a copy in `public_metadata` as it is, and
+  an agreement in `unsafe_metadata` as a new record dated by the server, keeping the phone's time
+  apart as `reportedGivenAt`. While Clerk can't be reached, sync answers `unavailable` (503), not
+  `consent_required`.
+
+It uses `CLERK_SECRET_KEY` (see below) and needs no Clerk dashboard setting. Without the key,
+consent is still recorded and enforced in the marker, but earlier agreements aren't taken on and
+other phones don't see the copy, so they ask again. A higher wording version in `CONSENT_VERSION`
+(`src/consent.ts`, with the app's) makes every account agree again; the endpoint answers
+`update_required` to a phone that shows older wording.
+
 ## Account deletion
 
 People delete their account in the app (Settings, Account). The phone first asks the Apple sheet
@@ -124,7 +157,7 @@ operator for up to 30 days; Leve never restores a deleted account. Workers logs 
 failing step for their retention period, but no account data.
 
 **Turning it off:** delete `CLERK_SECRET_KEY` (`secret delete`). Deletion then answers 503 and
-deletes nothing, and sync is unaffected.
+deletes nothing. Sync goes on for accounts whose consent is on record (see [Consent](#consent)).
 
 ## Workers
 

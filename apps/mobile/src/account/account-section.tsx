@@ -135,7 +135,7 @@ function Account() {
               ? SYNC_PAUSED_NOTE
               : syncing
                 ? // Unknown while Clerk loads the account: nothing to claim either way.
-                  user && !hasHealthDataConsent(user.unsafeMetadata)
+                  user && !hasHealthDataConsent(user)
                   ? SYNC_CONSENT_NOTE
                   : SYNC_SIGNED_IN_NOTE
                 : SIGNED_IN_NOTE)

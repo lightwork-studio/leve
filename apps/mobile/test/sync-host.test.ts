@@ -78,6 +78,9 @@ vi.mock("../src/sync/sync-session.ts", () => ({
     retry() {
       this.calls.push("retry");
     }
+    consentGiven() {
+      this.calls.push("consent given");
+    }
   },
 }));
 const pending = vi.hoisted(() => ({
@@ -636,13 +639,46 @@ it("notes a day without syncing only when changes are waiting", async () => {
 });
 
 describe("consent to keep workouts on the build's own server", () => {
+  /** The sync server's consent endpoint: what reached it, and how it answers. */
+  const consentServer = {
+    requests: [] as { url: string; authorization: string; body: unknown }[],
+    answer: 200 as number | "offline",
+  };
+  const recorded = {
+    version: 1,
+    recordedAt: "2026-11-28T10:00:00.000Z",
+    app: "leve-preview local",
+    session: "sess_1",
+  };
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
   beforeEach(() => {
     clerk.metadata = { theme: "kept" };
     opened.length = 0;
+    consentServer.requests = [];
+    consentServer.answer = 200;
+    vi.stubGlobal(
+      "fetch",
+      async (url: string, init: { headers: Record<string, string>; body: string }) => {
+        consentServer.requests.push({
+          url,
+          authorization: init.headers.authorization ?? "",
+          body: JSON.parse(init.body),
+        });
+        if (consentServer.answer === "offline") throw new TypeError("Network request failed");
+        // The server records it and keeps its copy at Clerk, which the phone fetches next.
+        if (consentServer.answer === 200) {
+          clerk.server = { publicMetadata: { healthDataConsent: recorded } };
+        }
+        return { status: consentServer.answer };
+      },
+    );
   });
   const question = "Leve needs your explicit consent first";
 
-  it("syncs nothing until the person agrees, and keeps the answer with the account", async () => {
+  it("syncs nothing until the person agrees, and has the server record the answer", async () => {
     await render();
     expect(sessions.created).toHaveLength(0);
     expect(screen()).toContain(question);
@@ -659,13 +695,20 @@ describe("consent to keep workouts on the build's own server", () => {
     await act(async () => policy.click());
     expect(opened).toEqual(["https://leve-dfa.pages.dev/privacy"]);
 
+    expect(consentServer.requests).toEqual([]);
     await tap("Agree and sync");
-    expect(clerk.calls).toContain("update user");
-    // Kept with the account, with when it was given, alongside what was there already.
-    expect(clerk.metadata).toMatchObject({
-      theme: "kept",
-      healthDataConsent: { version: 1, givenAt: expect.any(String) },
-    });
+    // The server records it, by its own clock: the phone sends the wording and its build, no time.
+    expect(consentServer.requests).toEqual([
+      {
+        url: "https://sync.test/account/consent",
+        authorization: "Bearer token-user_1",
+        body: { version: 1, app: "leve-preview local" },
+      },
+    ]);
+    // The phone writes nothing to the account itself, and fetches the server's copy.
+    expect(clerk.metadata).toEqual({ theme: "kept" });
+    expect(clerk.calls).toContain("reload user");
+    expect(clerk.publicMetadata).toEqual({ healthDataConsent: recorded });
     expect(session().options).toMatchObject({ account: "user_1", server: "https://sync.test" });
     expect(screen()).not.toContain(question);
   });
@@ -681,28 +724,58 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(screen()).not.toContain(question);
   });
 
-  it("keeps asking when the answer can't be saved, with pausing as the way out", async () => {
-    clerk.updateFails = true;
-    await render();
-    await tap("Agree and sync");
-    expect(screen()).toContain("Your answer wasn't saved");
-    expect(sessions.created).toHaveLength(0);
-    await tap("Pause sync");
-    expect(syncPaused()).toBe(true);
-    expect(sessions.created).toHaveLength(0);
-    expect(screen()).not.toContain(question);
+  it("keeps asking when the server didn't record the answer, with pausing as the way out", async () => {
+    for (const answer of ["offline", 503] as const) {
+      consentServer.answer = answer;
+      setSyncPaused(false);
+      await render();
+      await tap("Agree and sync");
+      expect(screen()).toContain("Your answer wasn't saved");
+      expect(sessions.created).toHaveLength(0);
+      await tap("Pause sync");
+      expect(syncPaused()).toBe(true);
+      expect(sessions.created).toHaveLength(0);
+      expect(screen()).not.toContain(question);
+    }
   });
 
-  it("keeps when consent was first given if another phone agreed meanwhile", async () => {
+  it("goes by the server's copy at Clerk, and by an answer an earlier Leve kept itself", async () => {
+    clerk.publicMetadata = { healthDataConsent: recorded };
     await render();
-    // Another phone agreed after this one asked; this phone's copy of the account doesn't know yet.
-    const first = { version: 1, givenAt: "2026-11-20T08:00:00.000Z" };
-    clerk.server = { theme: "kept", healthDataConsent: first };
-    await tap("Agree and sync");
-    expect(clerk.calls).toContain("reload user");
-    expect(clerk.calls).not.toContain("update user");
-    expect(clerk.server).toMatchObject({ healthDataConsent: first });
+    expect(screen()).not.toContain(question);
     expect(sessions.created).toHaveLength(1);
+
+    // Earlier builds kept the answer in the user's own metadata; the server takes it on.
+    clerk.publicMetadata = {};
+    clerk.userId = "user_2";
+    clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-20T08:00:00.000Z" } };
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(2);
+    expect(consentServer.requests).toEqual([]);
+  });
+
+  it("asks when the server holds no consent, whatever Clerk shows, and syncs once it recorded it", async () => {
+    clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-20T08:00:00.000Z" } };
+    await render();
+    expect(screen()).not.toContain(question);
+    await act(async () => session().report({ prompt: { kind: "consent" } }));
+    expect(screen()).toContain(question);
+    // Settings stays uncovered, and says sync waits.
+    route.path = "/settings";
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("Nothing syncs until you agree");
+    route.path = "/exercises";
+    await render();
+
+    await tap("Agree and sync");
+    expect(consentServer.requests).toHaveLength(1);
+    // The same session goes on.
+    expect(sessions.created).toHaveLength(1);
+    expect(session().calls).toContain("consent given");
+    await act(async () => session().report({ prompt: null }));
+    expect(screen()).not.toContain(question);
   });
 
   it("asks another account that signs in on this phone for its own consent", async () => {
@@ -711,6 +784,7 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(sessions.created).toHaveLength(1);
     clerk.userId = "user_2";
     clerk.metadata = {};
+    clerk.publicMetadata = {};
     await render();
     expect(sessions.created).toHaveLength(1);
     expect(screen()).toContain(question);

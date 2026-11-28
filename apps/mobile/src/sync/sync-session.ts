@@ -32,7 +32,12 @@ export type SyncPrompt =
    * The account was deleted (here or on another phone). The phone keeps its data as data that
    * never synced, and only signing out is left.
    */
-  | { kind: "deleted" };
+  | { kind: "deleted" }
+  /**
+   * The server holds no consent from the account's owner to keep their workouts there. Nothing
+   * syncs until they agree (see health-data-consent).
+   */
+  | { kind: "consent" };
 
 export interface SyncStatus {
   prompt: SyncPrompt | null;
@@ -272,6 +277,12 @@ export class SyncSession {
     this.#resume();
   }
 
+  /** The server recorded the owner's consent: sync now. */
+  consentGiven(): void {
+    if (this.#status.prompt?.kind !== "consent") return;
+    this.#resume();
+  }
+
   /** Try again after a sign-in prompt, for example once the person signed in again. */
   retry(): void {
     if (this.#status.prompt?.kind !== "sign_in") return;
@@ -482,6 +493,10 @@ export class SyncSession {
         this.#options.store.forgetAccount();
         this.#options.onStoreChanged();
         this.#ask({ kind: "deleted" });
+        return null;
+      case "consent_required":
+        // Everything stays queued; the app asks, and the answer resumes (see consentGiven).
+        this.#ask({ kind: "consent" });
         return null;
       case "update_required":
         if (outcome.update === "client") {

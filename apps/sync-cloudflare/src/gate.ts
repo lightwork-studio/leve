@@ -3,11 +3,15 @@
 
 import { allows, authenticateBearer, errorReply, SCOPES } from "@leve/sync/server";
 import { clerkAgents } from "./access-token.ts";
+import { CONSENT_PATH } from "./consent.ts";
 import { clerkSessions } from "./session-token.ts";
 
 /** Names the account inside the Worker. Set by the gate, never taken from the client. */
 export const ACCOUNT_HEADER = "x-leve-account";
-/** For MCP requests: the signed-in client and its scopes. Set by the gate, never taken from the client. */
+/**
+ * The signed-in client: for MCP requests, the agent (with its scopes); for a phone recording its
+ * consent, its Clerk session. Set by the gate, never taken from the client.
+ */
 export const CLIENT_HEADER = "x-leve-client";
 export const SCOPES_HEADER = "x-leve-scopes";
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -62,8 +66,8 @@ function sameSecret(given: string, expected: string): boolean {
 /**
  * Decides which account a request may touch and hands it to that account's Durable Object.
  *
- * - `/sync/*` and `/account/delete` need a Clerk session token; the account is the signed-in
- *   user, so a user can only ever reach (or delete) their own account.
+ * - `/sync/*`, `/account/consent` and `/account/delete` need a Clerk session token; the account is
+ *   the signed-in user, so a user can only ever reach (agree for, or delete) their own account.
  * - `/admin/*` needs the operator's token and names the account in `x-leve-account`.
  */
 export async function handleRequest(request: Request, env: GateEnv): Promise<Response> {
@@ -77,7 +81,12 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   const authorization = request.headers.get("authorization");
 
   let account: string;
-  if (url.pathname.startsWith("/sync/") || url.pathname === ACCOUNT_DELETE_PATH) {
+  const extra: Record<string, string> = {};
+  if (
+    url.pathname.startsWith("/sync/") ||
+    url.pathname === ACCOUNT_DELETE_PATH ||
+    url.pathname === CONSENT_PATH
+  ) {
     if (!env.CLERK_ISSUER || !env.CLERK_JWT_KEY) {
       console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
       return reply(503, errorReply("unavailable", "sync is temporarily unavailable").body);
@@ -100,6 +109,10 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     // Only the lifter's own devices sync; agents get their own, scoped endpoints.
     if ("refused" in outcome || outcome.principal.client.kind !== "device") return unauthorized();
     account = outcome.principal.account;
+    // Consent is recorded with the session it came from, which Clerk keeps the details of.
+    if (url.pathname === CONSENT_PATH) {
+      extra[CLIENT_HEADER] = encodeURIComponent(outcome.principal.client.id);
+    }
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (type !== "application/json") {
       return reply(400, errorReply("invalid_request", "send application/json").body);
@@ -120,7 +133,7 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     return reply(400, errorReply("invalid_request", "unknown endpoint").body);
   }
 
-  return forward(request, env, account);
+  return forward(request, env, account, extra);
 }
 
 /**

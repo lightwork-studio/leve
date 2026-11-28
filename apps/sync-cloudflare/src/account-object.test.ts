@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APPLE_AUTH, CLERK_API } from "./account-deletion.ts";
 import { AccountObject, RestoreMarker } from "./account-object.ts";
-import { ACCOUNT_DELETE_PATH, ACCOUNT_HEADER } from "./gate.ts";
+import { CONSENT_PATH } from "./consent.ts";
+import { ACCOUNT_DELETE_PATH, ACCOUNT_HEADER, CLIENT_HEADER } from "./gate.ts";
 import { fakeObjectStorage } from "./object-storage-fake.ts";
 
 // The account object on Node (cloudflare:workers is a stand-in, see vitest.config.ts) with its
@@ -36,20 +37,37 @@ let clerkUser: boolean;
 let appleGrant: boolean;
 let appleAccepts: boolean;
 let calls: string[];
+/** The Clerk user's metadata: what the server copies there, and what the user's own apps wrote. */
+let clerkMetadata: { public: Record<string, unknown>; unsafe: Record<string, unknown> };
+/** Clerk answers with a server error. */
+let clerkDown: boolean;
 
 beforeEach(() => {
   clerkUser = true;
   appleGrant = true;
   appleAccepts = true;
   calls = [];
+  clerkMetadata = { public: {}, unsafe: {} };
+  clerkDown = false;
   vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     calls.push(`${method} ${url}`);
+    if (url.startsWith(`${CLERK_API}/`) && clerkDown) return Response.json({}, { status: 502 });
+    if (url === `${CLERK_API}/users/${ACCOUNT}/metadata` && method === "PATCH") {
+      if (!clerkUser) return Response.json({}, { status: 404 });
+      const { public_metadata } = JSON.parse(String(init.body)) as {
+        public_metadata: Record<string, unknown>;
+      };
+      clerkMetadata.public = { ...clerkMetadata.public, ...public_metadata };
+      return Response.json({});
+    }
     if (url === `${CLERK_API}/users/${ACCOUNT}`) {
       if (!clerkUser) return Response.json({}, { status: 404 });
       if (method === "DELETE") clerkUser = false;
       return Response.json({
         external_accounts: [{ provider: "oauth_apple", provider_user_id: APPLE_USER }],
+        public_metadata: clerkMetadata.public,
+        unsafe_metadata: clerkMetadata.unsafe,
       });
     }
     if (url === `${APPLE_AUTH}/token`) {
@@ -97,19 +115,30 @@ function account(env: Record<string, string> = SECRETS) {
   return { ...fake, faults, marker, markerStorage, start };
 }
 
-async function post(object: AccountObject, path: string, body: unknown) {
+async function post(
+  object: AccountObject,
+  path: string,
+  body: unknown,
+  headers: Record<string, string> = {},
+) {
   const response = await object.fetch(
     new Request(`https://sync.test${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json", [ACCOUNT_HEADER]: ACCOUNT },
+      headers: { "content-type": "application/json", [ACCOUNT_HEADER]: ACCOUNT, ...headers },
       body: JSON.stringify(body),
     }),
   );
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
 
+/** The phone records the owner's agreement, as the gate forwards it. */
+const agree = (object: AccountObject, body: unknown = { version: 1, app: "leve-preview abc123" }) =>
+  post(object, CONSENT_PATH, body, { [CLIENT_HEADER]: "sess_phone" });
+
 /** Syncs one workout into the account, so there is data to delete. */
 async function withData(object: AccountObject) {
+  expect((await agree(object)).status).toBe(200);
+  calls = [];
   const hello = await post(object, "/sync/hello", { releases: ["1.0"], app: "test" });
   const lineage = hello.body.lineage as string;
   const push = await post(object, "/sync/push", {
@@ -207,7 +236,7 @@ describe("deleting an account from the phone", () => {
     const reply = await post(object, ACCOUNT_DELETE_PATH, { appleAuthorizationCode: "used" });
     expect(reply).toMatchObject({ status: 400, body: { step: "apple" } });
     expect(one.tables()).toContain("records");
-    expect(one.markerStorage.size).toBe(0);
+    expect(one.markerStorage.has("deleted")).toBe(false);
     expect(clerkUser).toBe(true);
     expect(await post(object, "/sync/hello", { releases: ["1.0"], app: "test" })).toMatchObject({
       status: 200,
@@ -222,9 +251,9 @@ describe("deleting an account from the phone", () => {
 
   it("doesn't claim a deletion when recording it failed", async () => {
     const one = account();
-    one.faults.marker = true;
     const object = one.start();
     await withData(object);
+    one.faults.marker = true;
 
     const reply = await post(object, ACCOUNT_DELETE_PATH, { appleAuthorizationCode: "code" });
     expect(reply.status).toBe(503);
@@ -268,7 +297,7 @@ describe("deleting an account from the phone", () => {
     const reply = await post(object, ACCOUNT_DELETE_PATH, { appleAuthorizationCode: "code" });
     expect(reply).toMatchObject({ status: 503, body: { step: "configuration" } });
     expect(one.tables()).toContain("records");
-    expect(one.markerStorage.size).toBe(0);
+    expect(one.markerStorage.has("deleted")).toBe(false);
     expect(calls).toEqual([]);
     expect(await post(object, "/sync/hello", { releases: ["1.0"], app: "test" })).toMatchObject({
       status: 200,
@@ -283,5 +312,211 @@ describe("deleting an account from the phone", () => {
     expect(reply.status).toBe(400);
     expect(reply.body.step).toBeUndefined();
     expect(one.tables()).toContain("records");
+  });
+});
+
+describe("consent to keep the account's data here", () => {
+  const hello = (object: AccountObject) =>
+    post(object, "/sync/hello", { releases: ["1.0"], app: "test" });
+  const refused = { status: 403, body: { error: { code: "consent_required" } } };
+  const clerkReads = () => calls.filter((call) => call === `GET ${CLERK_API}/users/${ACCOUNT}`);
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("syncs nothing until the owner agrees, then records it by the server's clock", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-28T10:00:00.000Z"));
+    const one = account();
+    const object = one.start();
+    expect(await hello(object)).toMatchObject(refused);
+    expect(
+      await post(object, "/sync/push", { release: "1.0", lineage: "x", submissions: [] }),
+    ).toMatchObject(refused);
+    expect(await post(object, "/sync/pull", { release: "1.0", cursor: 0 })).toMatchObject(refused);
+    // Nothing was created for the account.
+    expect(one.tables()).toEqual([]);
+
+    const record = {
+      version: 1,
+      recordedAt: "2026-11-28T10:00:00.000Z",
+      app: "leve-preview abc123",
+      session: "sess_phone",
+    };
+    expect(await agree(object)).toEqual({ status: 200, body: { consent: record } });
+    expect(one.markerStorage.get("consent")).toEqual(record);
+    // The copy the owner's other phones read; only the server can write it.
+    expect(clerkMetadata.public).toEqual({ healthDataConsent: record });
+    expect((await hello(object)).status).toBe(200);
+
+    // Agreeing again, later or from another phone, keeps when it was first recorded.
+    vi.setSystemTime(new Date("2026-11-29T10:00:00.000Z"));
+    expect(await agree(object, { version: 1, app: "other" })).toEqual({
+      status: 200,
+      body: { consent: record },
+    });
+
+    // The record is the server's own: a restarted object syncs without asking Clerk.
+    calls = [];
+    clerkDown = true;
+    expect((await hello(one.start())).status).toBe(200);
+    expect(calls).toEqual([]);
+  });
+
+  it("takes on an agreement an earlier app kept in the user's own metadata", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-28T10:00:00.000Z"));
+    clerkMetadata.unsafe = {
+      healthDataConsent: { version: 1, givenAt: "2026-11-20T08:00:00.000Z" },
+    };
+    const one = account();
+    const object = one.start();
+    expect((await hello(object)).status).toBe(200);
+    // Recorded when the server first saw it; the phone's time is kept apart.
+    const record = {
+      version: 1,
+      recordedAt: "2026-11-28T10:00:00.000Z",
+      app: null,
+      session: null,
+      reportedGivenAt: "2026-11-20T08:00:00.000Z",
+    };
+    expect(one.markerStorage.get("consent")).toEqual(record);
+    expect(clerkMetadata.public).toEqual({ healthDataConsent: record });
+    expect(clerkReads()).toHaveLength(1);
+    await hello(object);
+    expect(clerkReads()).toHaveLength(1);
+  });
+
+  it("refuses an agreement the user kept themselves to older wording", async () => {
+    clerkMetadata.unsafe = {
+      healthDataConsent: { version: 0, givenAt: "2026-11-20T08:00:00.000Z" },
+    };
+    const one = account();
+    expect(await hello(one.start())).toMatchObject(refused);
+    expect(one.markerStorage.has("consent")).toBe(false);
+  });
+
+  it("asks Clerk at most once a minute while it shows no agreement, and waits while it is down", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-28T10:00:00.000Z"));
+    const one = account();
+    const object = one.start();
+    expect(await hello(object)).toMatchObject(refused);
+    expect(await hello(object)).toMatchObject(refused);
+    expect(clerkReads()).toHaveLength(1);
+
+    // An earlier app agreed meanwhile: seen once the minute is up.
+    clerkMetadata.unsafe = {
+      healthDataConsent: { version: 1, givenAt: "2026-11-28T10:00:30.000Z" },
+    };
+    vi.setSystemTime(new Date("2026-11-28T10:01:01.000Z"));
+    expect((await hello(object)).status).toBe(200);
+    expect(clerkReads()).toHaveLength(2);
+
+    // Clerk down: not a refusal, so the phone tries again later instead of asking.
+    clerkDown = true;
+    const other = account();
+    expect(await hello(other.start())).toMatchObject({
+      status: 503,
+      body: { error: { code: "unavailable" } },
+    });
+  });
+
+  it("records consent without the Clerk secret, and then relies only on its own record", async () => {
+    const { CLERK_SECRET_KEY: _, ...partial } = SECRETS;
+    clerkMetadata.unsafe = {
+      healthDataConsent: { version: 1, givenAt: "2026-11-20T08:00:00.000Z" },
+    };
+    const one = account(partial);
+    const object = one.start();
+    expect(await hello(object)).toMatchObject(refused);
+    expect((await agree(object)).status).toBe(200);
+    expect((await hello(object)).status).toBe(200);
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps the agreement when the copy at Clerk can't be made", async () => {
+    clerkDown = true;
+    const one = account();
+    const object = one.start();
+    expect((await agree(object)).status).toBe(200);
+    expect((await hello(object)).status).toBe(200);
+    expect(clerkMetadata.public).toEqual({});
+  });
+
+  it("refuses malformed agreements and wording it no longer asks for", async () => {
+    const one = account();
+    const object = one.start();
+    expect(await agree(object, { version: 0 })).toMatchObject({
+      status: 426,
+      body: { error: { code: "update_required", update: "client" } },
+    });
+    for (const body of [
+      { version: "1" },
+      { version: 1.5 },
+      { version: 1, app: "x".repeat(201) },
+      { version: 1, app: "line\nbreak" },
+      [],
+      null,
+    ]) {
+      expect((await agree(object, body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(one.markerStorage.has("consent")).toBe(false);
+    expect(await hello(object)).toMatchObject(refused);
+  });
+
+  it("refuses agents' writes, not their reads, until the owner agreed", async () => {
+    const one = account({ ...SECRETS, MCP_WRITES_ENABLED: "true" });
+    const object = one.start();
+    const mcp = async (name: string, args: Record<string, unknown>) => {
+      const response = await object.fetch(
+        new Request("https://sync.test/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json, text/event-stream",
+            [ACCOUNT_HEADER]: ACCOUNT,
+            [CLIENT_HEADER]: "coach",
+            "x-leve-scopes": "leve:read leve:write",
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name, arguments: args },
+          }),
+        }),
+      );
+      // One answer, as a server-sent event.
+      const data = (await response.text())
+        .split("\n")
+        .find((line) => line.startsWith("data: "))
+        ?.slice("data: ".length);
+      const body = JSON.parse(data ?? "null") as {
+        result?: { structuredContent?: Record<string, unknown> };
+      } | null;
+      return body?.result?.structuredContent;
+    };
+    const create = {
+      requestId: "r1",
+      lineage: "00000000-0000-4000-8000-000000000000",
+      kind: "workout",
+      content: {
+        title: "From the agent",
+        startedAt: "2026-11-10T08:00:00.000Z",
+        endedAt: null,
+        routineId: null,
+        initialPlan: null,
+      },
+    };
+    expect(await mcp("create_record", create)).toMatchObject({ status: "consent_required" });
+    expect(one.tables()).not.toContain("records");
+
+    await agree(object);
+    const lineage = (await hello(object)).body.lineage as string;
+    expect(await mcp("create_record", { ...create, lineage })).toMatchObject({
+      status: "accepted",
+    });
   });
 });

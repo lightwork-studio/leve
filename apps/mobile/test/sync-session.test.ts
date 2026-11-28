@@ -31,6 +31,8 @@ let offline: boolean;
 let tooOld: boolean;
 /** When set, the server answers that it is the one that needs an update. */
 let serverTooOld: boolean;
+/** When set, the server holds no consent from the account owner and answers consent_required. */
+let noConsent: boolean;
 let requests: string[];
 /** Called as a hello goes out, so a test can act in the middle of connecting. */
 let onHello: (() => void) | null;
@@ -53,6 +55,7 @@ beforeEach(() => {
   offline = false;
   tooOld = false;
   serverTooOld = false;
+  noConsent = false;
   requests = [];
   onHello = null;
   holdPull = null;
@@ -76,6 +79,12 @@ const connect =
     requests.push(`${account ?? "?"} ${path}${waits}`);
     if (!account) {
       return { status: 401, body: { error: { code: "unauthorized", message: "sign in again" } } };
+    }
+    if (noConsent) {
+      return {
+        status: 403,
+        body: { error: { code: "consent_required", message: "agree first" } },
+      };
     }
     if (tooOld || serverTooOld) {
       const update = serverTooOld ? "server" : "client";
@@ -698,4 +707,28 @@ it("keeps the phone's data as its own once its account was deleted, and asks not
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect(requests.length).toBe(sent);
   expect(requests.at(-1)).toMatch(/^alice \/sync\//);
+});
+
+it("asks for consent when the server holds none, keeps everything queued, and goes on once given", async () => {
+  noConsent = true;
+  const store = await phone();
+  folder(store, "f1", "Made before agreeing");
+  const { session } = start(store, "alice");
+  await until(() => session.status.prompt !== null);
+  expect(session.status.prompt).toEqual({ kind: "consent" });
+  expect(requests).toEqual(["alice /sync/hello"]);
+  expect(store.get("routine_folder", "f1")?.status).toBe("pending");
+
+  // Nothing goes out while the question is open.
+  session.nudge();
+  session.setForeground(true);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(requests).toEqual(["alice /sync/hello"]);
+
+  // The server recorded the answer: the same session syncs.
+  noConsent = false;
+  session.consentGiven();
+  await until(() => session.status.lastSynced !== null);
+  expect(session.status.prompt).toBeNull();
+  expect(await serverFolders("alice")).toEqual(["f1"]);
 });
