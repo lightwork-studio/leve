@@ -241,15 +241,16 @@ export class AccountObject extends DurableObject<Env> {
 
   /**
    * Whether the account's owner agreed to keep their data here. The marker holds the server's
-   * record. Without one, Clerk is asked, at most once a minute: it may hold a copy the server
+   * record. Without one, Clerk is asked (for the app, at most once a minute): it may hold a copy the server
    * recorded, or an agreement an earlier app kept in the user's own metadata before the server
    * recorded consent. Such an agreement is recorded now, by the server's clock, keeping the time
    * the phone reported apart. Throws when Clerk can't be reached, which answers `unavailable`.
    */
-  async #consented(account: string): Promise<boolean> {
+  async #consented(account: string, lookNow = false): Promise<boolean> {
     if (this.#consent) return true;
     const secretKey = this.env.CLERK_SECRET_KEY?.trim();
-    if (!secretKey || Date.now() - this.#consentLookedUp < CONSENT_LOOKUP_MS) return false;
+    if (!secretKey) return false;
+    if (!lookNow && Date.now() - this.#consentLookedUp < CONSENT_LOOKUP_MS) return false;
     const clerk = await readClerkConsent(secretKey, account);
     const reported = clerk?.reported;
     const record: ConsentRecord | null =
@@ -398,7 +399,10 @@ export class AccountObject extends DurableObject<Env> {
     const route = ROUTES[path as keyof typeof ROUTES];
     if (route) {
       // Nothing is stored or served for an account whose owner hasn't agreed to it.
-      if (!(await this.#consented(account))) return consentResponse(request);
+      // Earlier builds keep their answer at Clerk themselves and sync right after: look again now,
+      // rather than send them to the update question for a minute.
+      const earlier = request.headers.get(CONSENT_HEADER) !== "ask";
+      if (!(await this.#consented(account, earlier))) return consentResponse(request);
       const read = await readSyncBody(request);
       if ("refused" in read) return syncResponse(read.refused);
       const reply: Reply<unknown> = await this.#service[route](account, read.body);

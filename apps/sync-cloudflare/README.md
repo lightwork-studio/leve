@@ -101,8 +101,9 @@ only for an account whose owner explicitly agreed. The server, not the phone, is
   stays readable by agents it approved until the account is deleted.
 - **Earlier agreements.** Before the server recorded consent, the app kept the answer in the Clerk
   user's own `unsafe_metadata`. For an account without a record, the Worker reads the Clerk user,
-  at most once a minute per account object. It takes on a copy in `public_metadata` as it is, and
-  an agreement in `unsafe_metadata` as a new record dated by the server, keeping the phone's time
+  at most once a minute per account object for the app, and on every request from an earlier build
+  (which sends no `leve-consent` header and may just have agreed). It takes on a copy in
+  `public_metadata` as it is, and an agreement in `unsafe_metadata` as a new record dated by the server, keeping the phone's time
   apart as `reportedGivenAt`. Any client signed in as the user can write `unsafe_metadata`, so such
   a record is weaker evidence than one from the endpoint. Remove this path once no build that
   writes it is in use. While Clerk can't be reached, sync answers `unavailable` (503), not
@@ -271,6 +272,7 @@ node load/run.ts fanout fan 40      # 40 new accounts sync at once
 node load/run.ts stats heavy1       # also: export, bookmark, restore <bookmark>, delete
 ```
 
-Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. On the free
+Each test user agrees to keep data here through `POST /account/consent` before its first sync, as
+the app does. Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. On the free
 plan the whole Cloudflare account may write 100,000 rows a day, about a year of history; past
 that, requests fail until midnight UTC instead of costing money.

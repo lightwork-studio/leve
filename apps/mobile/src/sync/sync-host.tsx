@@ -299,7 +299,7 @@ function Sync({
   const [status, setStatus] = useState<SyncStatus>(IDLE);
   /**
    * The server holds no consent for the account, whatever Clerk's copy says (say the record is
-   * older than the wording, or another app's): it asks, and nothing syncs until the person agrees.
+   * older than the wording, or one an earlier build kept that the server couldn't take on): it asks, and nothing syncs until the person agrees.
    */
   const askConsent = needsConsent || status.prompt?.kind === "consent";
   /** A conflict being reviewed on its own screen, and whether that screen has opened yet. */

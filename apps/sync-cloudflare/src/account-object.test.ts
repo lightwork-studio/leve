@@ -398,6 +398,13 @@ describe("consent to keep the account's data here", () => {
       await post(object, "/sync/push", { release: "1.0", lineage: "x", submissions: [] }),
     ).toMatchObject(update);
     expect(one.tables()).toEqual([]);
+    // One that agreed just now (keeping it at Clerk itself) syncs at once, even right after the
+    // app found nothing there.
+    expect(await hello(object)).toMatchObject(refused);
+    clerkMetadata.unsafe = {
+      healthDataConsent: { version: 1, givenAt: "2026-11-28T10:00:00.000Z" },
+    };
+    expect((await post(object, "/sync/hello", { releases: ["1.0"], app: "old" })).status).toBe(200);
     // Once consent is on record, they sync as before.
     await agree(object);
     expect((await post(object, "/sync/hello", { releases: ["1.0"], app: "old" })).status).toBe(200);
