@@ -165,7 +165,10 @@ is running on your phone. The app version can stay at `0.1.0` across multiple re
 The TestFlight environment needs `EXPO_TOKEN`, `ASC_API_KEY_P8` (the App Store Connect API key
 file's contents), `ASC_API_KEY_ID` and `ASC_API_ISSUER_ID`. Signing certificates and profiles are
 kept on EAS, which hands them to the runner for the build. The App Store Connect key only reaches
-the macOS job, and its build steps don't see it: it is written to a file just for the upload.
+the macOS job, where the script takes it out of the environment, so no command it runs gets it,
+and writes it to a file just for the upload. That guards against accidental capture, not against a
+hostile dependency: the build runs dependency code (install scripts, CocoaPods, Xcode phases) on
+the same runner, with `EXPO_TOKEN` and the signing certificate it needs anyway.
 
 A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
 push with that runtime builds again; running the workflow manually with "build" set retries at

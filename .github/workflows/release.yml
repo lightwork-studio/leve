@@ -28,6 +28,7 @@ jobs:
       contents: read
     outputs:
       build: ${{ steps.deploy.outputs.build }}
+      runtime: ${{ steps.deploy.outputs.runtime }}
     # A slower run can finish CI later. Keep queued jobs so it cannot evict a newer revision.
     concurrency:
       group: deploy-ios-${{ github.ref }}
@@ -102,7 +103,7 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          # The script keeps it from the build and writes it to a file only for the upload.
+          # The script takes it out of the environment and writes it to a file only for the upload.
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
@@ -110,6 +111,7 @@ jobs:
           FORCE_BUILD: ${{ inputs.build == true }}
           LEVE_RELEASE_BASE: ${{ vars.LEVE_RELEASE_BASE }}
           LEVE_BUILD_HERE: "true"
+          LEVE_DECIDED_RUNTIME: ${{ needs.deploy-ios.outputs.runtime }}
         run: |
           : "${LEVE_RELEASE_BASE:?Set the release base before enabling TestFlight deployments.}"
           COMMIT="${COMMIT::7}" ./scripts/deploy-ios.sh

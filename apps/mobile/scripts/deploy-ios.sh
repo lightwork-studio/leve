@@ -11,13 +11,20 @@
 # LEVE_BUILD_HERE=true. That run decides afresh, so a build that landed meanwhile gets an update.
 #
 # Needs EXPO_TOKEN. A build also needs ASC_API_KEY_P8 (the App Store Connect API key's contents),
-# ASC_API_KEY_ID and ASC_API_ISSUER_ID. The key is kept from the build's environment and written to
-# a file outside the project only for the upload to TestFlight.
+# ASC_API_KEY_ID and ASC_API_ISSUER_ID. They are taken out of the environment first, so no command
+# run here gets them, and the key is written to a file outside the project only for the upload.
+# That keeps it from being captured by accident, not from a hostile dependency: the build runs on
+# the same runner as the same user, with EXPO_TOKEN and the signing certificate it needs anyway.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Builds run only in CI, whose
 # fresh checkout holds nothing but committed files: the build takes the working tree.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+
+asc_key="${ASC_API_KEY_P8:-}"
+asc_key_id="${ASC_API_KEY_ID:-}"
+asc_issuer_id="${ASC_API_ISSUER_ID:-}"
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID
 
 EAS_CLI="eas-cli@27.11.0"
 eas() { npx --yes "$EAS_CLI" "$@"; }
@@ -109,13 +116,18 @@ fi
 if [ "${LEVE_BUILD_HERE:-false}" != "true" ]; then
   : "${GITHUB_OUTPUT:?A new build is needed; set LEVE_BUILD_HERE=true on macOS to make it}"
   echo "No build for this runtime yet; the build runs on macOS next."
-  echo "build=true" >> "$GITHUB_OUTPUT"
+  printf 'build=true\nruntime=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
   report "Release $release needs a new build, made on macOS."
   exit 0
 fi
-: "${ASC_API_KEY_P8:?A new build needs ASC_API_KEY_P8}"
-: "${ASC_API_KEY_ID:?A new build needs ASC_API_KEY_ID}"
-: "${ASC_API_ISSUER_ID:?A new build needs ASC_API_ISSUER_ID}"
+: "${asc_key:?A new build needs ASC_API_KEY_P8}"
+: "${asc_key_id:?A new build needs ASC_API_KEY_ID}"
+: "${asc_issuer_id:?A new build needs ASC_API_ISSUER_ID}"
+# deploy-ios resolved the runtime on Linux. If macOS resolves another, every later push needs this
+# job to publish its update: still correct, but slow.
+if [ -n "${LEVE_DECIDED_RUNTIME:-}" ] && [ "$LEVE_DECIDED_RUNTIME" != "$runtime" ]; then
+  echo "::warning::deploy-ios resolved runtime $LEVE_DECIDED_RUNTIME, macOS resolves $runtime."
+fi
 
 echo "No build for this runtime yet; building here and uploading to TestFlight."
 # The release and commit, then the submission key, are added to eas.json for this run only.
@@ -134,20 +146,17 @@ COMMIT="$commit" RELEASE_NUMBER="$release" node -e '
   };
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
-# The build runs dependency code (install scripts, CocoaPods, Xcode phases): it gets no ASC key.
-env -u ASC_API_KEY_P8 -u ASC_API_KEY_ID -u ASC_API_ISSUER_ID \
-  npx --yes "$EAS_CLI" build --platform ios --profile preview --local --non-interactive \
-  --output "$ipa"
+eas build --platform ios --profile preview --local --non-interactive --output "$ipa"
 key="$work/asc-api-key.p8"
-(umask 077 && printf '%s\n' "$ASC_API_KEY_P8" > "$key")
-ASC_API_KEY_PATH="$key" node -e '
+(umask 077 && printf '%s\n' "$asc_key" > "$key")
+KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
   const fs = require("fs");
   const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
   config.submit.preview.ios = {
     ...config.submit.preview.ios,
-    ascApiKeyPath: process.env.ASC_API_KEY_PATH,
-    ascApiKeyId: process.env.ASC_API_KEY_ID,
-    ascApiKeyIssuerId: process.env.ASC_API_ISSUER_ID,
+    ascApiKeyPath: process.env.KEY_PATH,
+    ascApiKeyId: process.env.KEY_ID,
+    ascApiKeyIssuerId: process.env.ISSUER_ID,
   };
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '

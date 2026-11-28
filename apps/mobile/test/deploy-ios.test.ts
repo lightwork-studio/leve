@@ -29,6 +29,7 @@ let profile: string;
 let easConfig: string;
 let log: string;
 let output: string;
+let stdout: string;
 
 beforeEach(() => {
   cwd = mkdtempSync(join(tmpdir(), "leve-deploy-ios-"));
@@ -116,11 +117,12 @@ function deploy({
   releaseBase = "",
   submitFails = false,
   uploadListed = true,
+  decidedRuntime = "",
 } = {}): Call[] {
   writeFileSync(log, "");
   rmSync(join(cwd, "uploaded"), { force: true });
   writeFileSync(output, "");
-  execFileSync("bash", [join(mobile, "scripts", "deploy-ios.sh")], {
+  stdout = execFileSync("bash", [join(mobile, "scripts", "deploy-ios.sh")], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -136,6 +138,7 @@ function deploy({
       COMMIT: "",
       LEVE_RELEASE_BASE: releaseBase,
       LEVE_BUILD_HERE: buildHere ? "true" : "false",
+      LEVE_DECIDED_RUNTIME: decidedRuntime,
       ASC_API_KEY_P8: "test-key",
       ASC_API_KEY_ID: "test",
       ASC_API_ISSUER_ID: "test",
@@ -163,16 +166,18 @@ it("builds on the macOS runner, uploads to TestFlight, then records the build", 
 
   // Outside the macOS job, a new runtime only asks for a build.
   expect(deploy()).toEqual([]);
-  expect(readFileSync(output, "utf8")).toBe("build=true\n");
+  expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
 
-  const calls = deploy({ buildHere: true });
+  const calls = deploy({ buildHere: true, decidedRuntime: "test-runtime" });
   expect(calls.map((call) => call.command)).toEqual(["build", "submit", "upload"]);
+  expect(stdout).not.toContain("::warning::");
+  // No EAS command gets the App Store Connect key in its environment: submit reads the file.
+  for (const call of calls) expect(call.ascEnv).toEqual([]);
   const [build, submit, upload] = calls;
   expect(build?.args).toEqual(expect.arrayContaining(["--local", "--profile", "preview"]));
   expect(build?.args).not.toContain("--auto-submit");
   expect(build?.release).toBe("1");
-  // The build runs dependency code: no App Store Connect key in its environment or in eas.json.
-  expect(build?.ascEnv).toEqual([]);
+  // The build runs dependency code: the key isn't in eas.json yet either.
   expect(build?.submitKey).toBeUndefined();
   const ipa = flag(build, "--output");
   expect(ipa).toMatch(/LevePreview\.ipa$/);
@@ -185,6 +190,11 @@ it("builds on the macOS runner, uploads to TestFlight, then records the build", 
   expect(readFileSync(profile, "utf8")).toBe(easConfig);
   expect(existsSync(ipa ?? "")).toBe(false);
   expect(existsSync(submit?.submitKey ?? "")).toBe(false);
+
+  // A runtime that differs between Linux and macOS is worth a warning: every later push would
+  // need this job.
+  deploy({ buildHere: true, decidedRuntime: "linux-runtime" });
+  expect(stdout).toContain("::warning::deploy-ios resolved runtime linux-runtime");
 });
 
 it("records nothing when TestFlight refuses the build, so the next commit builds again", {
@@ -235,10 +245,12 @@ it("updates a build made on a runner or on EAS's servers, numbering releases", {
     update("19"),
   );
   // The macOS job decides again: a build recorded while it waited gets an update instead.
-  expect(deploy({ runnerBuilds: '[{"status":"FINISHED"}]', buildHere: true })).toEqual(update("2"));
+  const waited = deploy({ runnerBuilds: '[{"status":"FINISHED"}]', buildHere: true });
+  expect(waited).toEqual(update("2"));
+  expect(waited[0]?.ascEnv).toEqual([]);
   // A failed or cancelled build doesn't count, nor does a simulator build with the fingerprint.
   expect(deploy({ serverBuilds: '[{"status":"ERRORED"}]' })).toEqual([]);
-  expect(readFileSync(output, "utf8")).toBe("build=true\n");
+  expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
   expect(deploy({ runnerBuilds: '[{"status":"FINISHED","isForIosSimulator":true}]' })).toEqual([]);
-  expect(readFileSync(output, "utf8")).toBe("build=true\n");
+  expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
 });
