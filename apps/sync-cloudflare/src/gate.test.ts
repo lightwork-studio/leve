@@ -312,6 +312,29 @@ describe("the operator's admin endpoints", () => {
   });
 });
 
+describe("OpenAI's domain verification", () => {
+  const challenge = "/.well-known/openai-apps-challenge";
+
+  it("serves exactly the configured token as plain text, without signing in", async () => {
+    const { send, reached } = setup({ OPENAI_APPS_CHALLENGE: " oai-challenge-0123abcd\n" });
+    const response = await send(challenge, null, {}, "GET");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await response.text()).toBe("oai-challenge-0123abcd");
+    expect((await send(challenge, null)).status).toBe(405);
+    expect(reached).toEqual([]);
+  });
+
+  it("is not found when no token, or a blank one, is configured", async () => {
+    for (const OPENAI_APPS_CHALLENGE of [undefined, "", "  \n"]) {
+      const { send } = setup({ OPENAI_APPS_CHALLENGE });
+      const response = await send(challenge, null, {}, "GET");
+      expect(response.status, JSON.stringify(OPENAI_APPS_CHALLENGE)).toBe(404);
+      expect(await response.text()).not.toContain("oai");
+    }
+  });
+});
+
 it("answers only POST to known paths", async () => {
   const { send, reached } = setup();
   expect((await send("/sync/hello", await sign({}), {}, "GET")).status).toBe(400);

@@ -11,7 +11,9 @@ path = [
   "apps/sync-node/**",
   "apps/sync-cloudflare/**",
   "apps/sync-playground/**",
+  "apps/hevy-import/**",
   "packages/sync/src/server/**",
+  "packages/hevy/src/read.ts",
   "packages/storage/src/server.ts",
   "packages/storage/src/server-store.ts",
 ]

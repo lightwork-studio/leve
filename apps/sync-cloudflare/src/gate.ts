@@ -59,6 +59,11 @@ export interface GateEnv {
    * the binding, deletion isn't limited.
    */
   DELETE_RATE_LIMIT?: RateLimiter;
+  /**
+   * The domain verification token OpenAI's plugin portal shows for this MCP server, served at
+   * `/.well-known/openai-apps-challenge`. Without it that path answers 404.
+   */
+  OPENAI_APPS_CHALLENGE?: string;
 }
 
 /** Where an admitted request goes, and which of the account's allowances it uses, if any. */
@@ -75,6 +80,8 @@ export const ACCOUNT_DELETE_PATH = "/account/delete";
 /** Where MCP lives, and where its protected-resource metadata (RFC 9728) is published. */
 export const MCP_PATH = "/mcp";
 const METADATA_PATH = "/.well-known/oauth-protected-resource";
+/** Where OpenAI checks that whoever submits the MCP server for ChatGPT controls this domain. */
+export const OPENAI_CHALLENGE_PATH = "/.well-known/openai-apps-challenge";
 
 const reply = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -165,6 +172,7 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
     return protectedResourceMetadata(request, env);
   }
   if (url.pathname === MCP_PATH) return handleMcp(request, env);
+  if (url.pathname === OPENAI_CHALLENGE_PATH) return openaiChallenge(request, env);
   if (request.method !== "POST") return reply(400, errorReply("invalid_request", "use POST").body);
   const authorization = request.headers.get("authorization");
 
@@ -275,6 +283,20 @@ export function mcpResource(env: GateEnv): { resource: string; metadata: string 
 
 const mcpUnavailable = () =>
   reply(503, errorReply("unavailable", "MCP is not available on this server").body);
+
+/** The token OpenAI asks for, exactly as configured, or 404 when none is. It's public by design. */
+function openaiChallenge(request: Request, env: GateEnv): Response {
+  if (request.method !== "GET") return reply(405, errorReply("invalid_request", "use GET").body);
+  const token = env.OPENAI_APPS_CHALLENGE?.trim() ?? "";
+  if (!token) return reply(404, errorReply("invalid_request", "unknown endpoint").body);
+  return new Response(token, {
+    headers: {
+      "content-type": "text/plain; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    },
+  });
+}
 
 /** RFC 9728: tells MCP clients which authorization server to sign in with, and which scopes exist. */
 function protectedResourceMetadata(request: Request, env: GateEnv): Response {

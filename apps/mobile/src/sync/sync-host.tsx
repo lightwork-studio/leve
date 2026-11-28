@@ -1279,22 +1279,32 @@ function ConsentPrompt({
 }
 
 /**
+ * Where a build gets a newer version of Leve: TestFlight builds (the preview channel) from
+ * TestFlight, App Store builds (the production channel) from Leve's App Store page. Development
+ * builds are rebuilt.
+ */
+function updateFrom(updateChannel: string | null): { label: string; url: string } | null {
+  if (updateChannel === "preview") return { label: "Open TestFlight", url: "itms-beta://" };
+  if (updateChannel === "production")
+    return { label: "Open App Store", url: "itms-apps://apps.apple.com/app/id6838507749" };
+  return null;
+}
+
+/**
  * Can't be put off: the way out without updating is pausing sync, which every screen then shows.
  * It never stands between someone and the workout they are logging (see Sync).
  */
 function UpdatePrompt({ onPause }: { onPause: () => void }) {
-  // TestFlight builds (the preview channel) update from TestFlight. Development builds are
-  // rebuilt, and App Store builds don't sync yet.
-  const testFlight = channel === "preview";
+  const update = updateFrom(channel);
   return (
     <Dialog
       eyebrow="Update Leve"
       footer={<Button rank="text" label="Pause sync" onPress={onPause} />}
-      {...(testFlight
+      {...(update
         ? {
             confirm: {
-              label: "Open TestFlight",
-              onPress: () => void Linking.openURL("itms-beta://").catch(() => {}),
+              label: update.label,
+              onPress: () => void Linking.openURL(update.url).catch(() => {}),
             },
           }
         : {})}

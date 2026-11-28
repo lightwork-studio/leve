@@ -46,6 +46,13 @@ The environment holds `CLOUDFLARE_ACCOUNT_ID` and `LEVE_WEB_PREVIEW_PROJECT` as 
 the token as `LEVE_WEB_PREVIEW_CLOUDFLARE_API_TOKEN`. The repository variables
 `LEVE_RELEASE_REPOSITORY` (this repository) and `LEVE_WEB_PREVIEW_ENABLED` (`true`) turn it on.
 
+## Importing Hevy routine links
+
+Settings offers **Import Hevy routine link** when the build has an import Worker
+(`EXPO_PUBLIC_HEVY_IMPORT_URL`, see [apps/hevy-import](../hevy-import/README.md)), whether or not
+it syncs. Set the development Worker's URL in the EAS `development` and `preview` environments and
+the production Worker's in `production`. Browsers don't offer it: the Worker sends no CORS headers.
+
 ## Sync
 
 A build syncs when it has both a sign-in (`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, set per profile in
@@ -70,8 +77,8 @@ data along, start from the new server's, or switch back.
 Sign in with Apple needs the capability on each bundle ID and each bundle ID registered as a native
 app on the Clerk instance; Leve Dev (`app.leve.dev`) needs both before it can sign in.
 
-**Deleting the account.** Settings, Account, Delete account (signed in, on a build with its own
-server) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
+**Deleting the account.** Settings, Leve account, Delete account (signed in, on a build with its own
+server, whichever destination the phone syncs with) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
 which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
 the Sign in with Apple grant and the Clerk user. The phone keeps every workout it shows as data
 that never synced, then signs out. If no answer arrives, the next sync tells: the phone forgets

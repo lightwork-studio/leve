@@ -65,6 +65,14 @@ names. Unlisted clients are attributed by their verified OAuth client ID.
 
 Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
 
+### Verify the domain for ChatGPT
+
+OpenAI's plugin portal asks whoever submits the MCP server to prove they control its domain. Copy
+the token the portal shows, then run
+`npx wrangler@4.158.0 secret put OPENAI_APPS_CHALLENGE --env=production` and paste it. The Worker
+serves it as plain text at `/.well-known/openai-apps-challenge`, and answers 404 there while the
+secret is unset.
+
 [clerk-mcp]: https://clerk.com/docs/guides/ai/mcp/build-mcp-server
 
 ## Limits

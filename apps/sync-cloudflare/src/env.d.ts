@@ -15,6 +15,7 @@ interface Env {
   MCP_RESOURCE_URL?: string;
   MCP_WRITES_ENABLED?: string;
   MCP_CLIENT_NAMES?: string;
+  OPENAI_APPS_CHALLENGE?: string;
   // Deleting accounts (see account-deletion.ts): Clerk's Backend API and the Sign in with Apple key.
   CLERK_SECRET_KEY?: string;
   APPLE_TEAM_ID?: string;
