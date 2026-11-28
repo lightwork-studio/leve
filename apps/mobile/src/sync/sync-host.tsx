@@ -26,6 +26,7 @@ import {
   restorePairedServer,
   switchBack,
 } from "./own-server-store.ts";
+import { publishServerConnection } from "./server-connection.ts";
 import {
   builtInServerConfigured,
   ownServerAvailable,
@@ -333,6 +334,19 @@ function Sync({
       setStatus(IDLE);
     };
   }, [isLoaded, isSignedIn, userId, store, server, paused]);
+
+  // Requests outside sync, such as importing a Hevy routine, go to the same server as this account.
+  useEffect(() => {
+    if (!isLoaded || !isSignedIn || !userId) return;
+    publishServerConnection({
+      server,
+      token: async () => {
+        if (latest.current.userId !== userId) return null;
+        return latest.current.getToken(false);
+      },
+    });
+    return () => publishServerConnection(null);
+  }, [isLoaded, isSignedIn, userId, server]);
 
   // Every change to the data passes here; the session sends it shortly, if there is any to send.
   useEffect(() => {

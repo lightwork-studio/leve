@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Leve contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import type { IncomingMessage, RequestListener } from "node:http";
+import type { IncomingMessage, RequestListener, ServerResponse } from "node:http";
 import { MAX_REQUEST_BYTES } from "@leve/contract";
 import { WRITTEN_REVISIONS_HEADER } from "../transport.ts";
 import { type Authenticator, type AuthOutcome, authenticateBearer } from "./auth.ts";
+import { HEVY_ROUTINE_PATH, hevyRoutineReply } from "./hevy-routine.ts";
 import { errorReply, type Reply, type SyncService } from "./service.ts";
 
 const MAX_BODY_BYTES = MAX_REQUEST_BYTES;
@@ -19,6 +20,15 @@ export interface SyncHttpOptions {
   authenticate(request: IncomingMessage): AuthOutcome | Promise<AuthOutcome>;
   /** Told about every unexpected failure, which the client only sees as `unavailable`. */
   onError?: (error: unknown, request: IncomingMessage) => void | Promise<void>;
+  /**
+   * Hevy's web key, for importing routines shared from Hevy (`POST /import/hevy-routine`).
+   * Without it that endpoint answers that this server doesn't import from Hevy.
+   */
+  hevyWebKey?: string | undefined;
+  /** Told why Hevy couldn't be read. */
+  onHevyError?: (reason: string) => void;
+  /** Test seam for the request to Hevy. */
+  hevyFetch?: typeof fetch;
 }
 
 const ROUTES = {
@@ -83,6 +93,10 @@ export function createSyncHttpHandler(options: SyncHttpOptions): RequestListener
     };
     try {
       const path = (request.url ?? "").split("?")[0] as keyof typeof ROUTES;
+      if ((path as string) === HEVY_ROUTINE_PATH && request.method === "POST") {
+        await importHevyRoutine(options, request, response);
+        return;
+      }
       const route = ROUTES[path];
       if (!route || request.method !== "POST") {
         send(errorReply("invalid_request", "unknown endpoint"));
@@ -130,4 +144,41 @@ export function createSyncHttpHandler(options: SyncHttpOptions): RequestListener
       send(errorReply("unavailable", "sync is temporarily unavailable"));
     }
   };
+}
+
+/** Reads a routine shared from Hevy for a signed-in device; see `hevyRoutineReply`. */
+async function importHevyRoutine(
+  options: SyncHttpOptions,
+  request: IncomingMessage,
+  response: ServerResponse,
+) {
+  const send = (reply: { status: number; body: unknown }) => {
+    response.writeHead(reply.status, { "content-type": "application/json" });
+    response.end(JSON.stringify(reply.body));
+  };
+  const outcome = await options.authenticate(request);
+  let body: unknown = null;
+  if ("principal" in outcome) {
+    const type = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
+    if (type !== "application/json") {
+      request.resume();
+      send(errorReply("invalid_request", "send application/json"));
+      return;
+    }
+    try {
+      body = await readJson(request);
+    } catch (error) {
+      send(errorReply("invalid_request", (error as Error).message.slice(0, 200)));
+      return;
+    }
+  } else {
+    request.resume();
+  }
+  send(
+    await hevyRoutineReply(outcome, body, {
+      apiKey: options.hevyWebKey,
+      ...(options.hevyFetch ? { fetch: options.hevyFetch } : {}),
+      ...(options.onHevyError ? { onError: options.onHevyError } : {}),
+    }),
+  );
 }

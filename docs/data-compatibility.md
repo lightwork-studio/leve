@@ -500,6 +500,16 @@ join the frozen paths; until then the version 1 layouts may still change.
   - Deleting an imported record that never synced keeps its deletion and sends it, rather than
     forgetting the record, so another device's import of the same file can't bring it back. Until
     it is sent, it counts as unsynced work.
+- A routine shared from Hevy as a link (`hevy.com/routine/<short id>`) can be imported while the
+  phone is signed in to a server: the phone asks the server, which reads the routine from Hevy
+  and stores nothing, so local mode has no link import (CSV import stays local). A server without
+  Hevy's key, or one too old to know the endpoint, says it doesn't import from Hevy. The routine's
+  id is `hevy:routine:` plus the short id, and its exercises and target sets get ids from their
+  position, so importing the same link twice or on two devices finds the routine instead of adding
+  a copy. Like CSV import, it only adds: a routine already imported stays as it is, one deleted
+  stays deleted, and the same rules for untouched imports and kept deletions apply. Exercises Leve's
+  library lacks become the custom exercises CSV import would create for the same name (same id);
+  an existing one keeps its type and the targets follow it.
 
 ## Data-preservation promise
 

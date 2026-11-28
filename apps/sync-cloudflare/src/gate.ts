@@ -1,7 +1,15 @@
 // SPDX-FileCopyrightText: Leve contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { allows, authenticateBearer, errorReply, SCOPES } from "@leve/sync/server";
+import {
+  type AuthOutcome,
+  allows,
+  authenticateBearer,
+  errorReply,
+  HEVY_ROUTINE_PATH,
+  hevyRoutineReply,
+  SCOPES,
+} from "@leve/sync/server";
 import { clerkAgents } from "./access-token.ts";
 import { clerkSessions } from "./session-token.ts";
 
@@ -30,6 +38,15 @@ export interface GateEnv {
   MCP_RESOURCE_URL?: string;
   /** Only the string "true" enables MCP writes. */
   MCP_WRITES_ENABLED?: string;
+  /** Hevy's web key, for importing routines shared from Hevy. Without it that's off. */
+  HEVY_WEB_KEY?: string;
+  /** The short id of a shared Hevy routine the scheduled check reads (see canary.ts). */
+  HEVY_CANARY_ROUTINE?: string;
+}
+
+/** Test seam for the request to Hevy. */
+export interface GateOptions {
+  hevyFetch?: typeof fetch;
 }
 
 /** Where MCP lives, and where its protected-resource metadata (RFC 9728) is published. */
@@ -55,8 +72,14 @@ function sameSecret(given: string, expected: string): boolean {
  * - `/sync/*` needs a Clerk session token; the account is the signed-in user, so a user can only
  *   ever reach their own account.
  * - `/admin/*` needs the operator's token and names the account in `x-leve-account`.
+ * - `/import/hevy-routine` needs a Clerk session token like sync, and is answered here: it reads
+ *   from Hevy and touches no account.
  */
-export async function handleRequest(request: Request, env: GateEnv): Promise<Response> {
+export async function handleRequest(
+  request: Request,
+  env: GateEnv,
+  options: GateOptions = {},
+): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === METADATA_PATH || url.pathname === `${METADATA_PATH}${MCP_PATH}`) {
     return protectedResourceMetadata(request, env);
@@ -65,24 +88,11 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   if (request.method !== "POST") return reply(400, errorReply("invalid_request", "use POST").body);
   const authorization = request.headers.get("authorization");
 
+  if (url.pathname === HEVY_ROUTINE_PATH) return importHevyRoutine(request, env, options);
+
   let account: string;
   if (url.pathname.startsWith("/sync/")) {
-    if (!env.CLERK_ISSUER || !env.CLERK_JWT_KEY) {
-      console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
-      return reply(503, errorReply("unavailable", "sync is temporarily unavailable").body);
-    }
-    const sessions = clerkSessions({
-      issuer: env.CLERK_ISSUER,
-      publicKeyPem: env.CLERK_JWT_KEY,
-      authorizedParties: (env.CLERK_AUTHORIZED_PARTIES ?? "")
-        .split(",")
-        .map((party) => party.trim())
-        .filter(Boolean),
-    });
-    // A broken key would otherwise send every client back to sign in, again and again.
-    const outcome = await authenticateBearer(sessions, authorization, (error) =>
-      console.error("CLERK_JWT_KEY can't be used", error),
-    );
+    const outcome = await deviceSession(env, authorization);
     if ("unavailable" in outcome) {
       return reply(503, errorReply("unavailable", "sync is temporarily unavailable").body);
     }
@@ -110,6 +120,63 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   }
 
   return forward(request, env, account);
+}
+
+/** Checks a phone's Clerk session token, as for sync. */
+async function deviceSession(env: GateEnv, authorization: string | null): Promise<AuthOutcome> {
+  if (!env.CLERK_ISSUER || !env.CLERK_JWT_KEY) {
+    console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
+    return { unavailable: true };
+  }
+  const sessions = clerkSessions({
+    issuer: env.CLERK_ISSUER,
+    publicKeyPem: env.CLERK_JWT_KEY,
+    authorizedParties: (env.CLERK_AUTHORIZED_PARTIES ?? "")
+      .split(",")
+      .map((party) => party.trim())
+      .filter(Boolean),
+  });
+  // A broken key would otherwise send every client back to sign in, again and again.
+  return authenticateBearer(sessions, authorization, (error) =>
+    console.error("CLERK_JWT_KEY can't be used", error),
+  );
+}
+
+/** Hevy routines are small; the request only names one. */
+const MAX_IMPORT_BODY = 4096;
+
+/** Reads a routine shared from Hevy for a signed-in phone (see hevyRoutineReply). */
+async function importHevyRoutine(
+  request: Request,
+  env: GateEnv,
+  options: GateOptions,
+): Promise<Response> {
+  const outcome = await deviceSession(env, request.headers.get("authorization"));
+  let body: unknown = null;
+  if ("principal" in outcome) {
+    const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+    if (type !== "application/json") {
+      return reply(400, errorReply("invalid_request", "send application/json").body);
+    }
+    if (Number(request.headers.get("content-length") ?? 0) > MAX_IMPORT_BODY) {
+      return reply(400, errorReply("invalid_request", "request body too large").body);
+    }
+    const text = await request.text();
+    if (text.length > MAX_IMPORT_BODY) {
+      return reply(400, errorReply("invalid_request", "request body too large").body);
+    }
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return reply(400, errorReply("invalid_request", "send JSON").body);
+    }
+  }
+  const answer = await hevyRoutineReply(outcome, body, {
+    apiKey: env.HEVY_WEB_KEY,
+    onError: (reason) => console.error(`hevy import: ${reason}`),
+    ...(options.hevyFetch ? { fetch: options.hevyFetch } : {}),
+  });
+  return reply(answer.status, answer.body);
 }
 
 /**

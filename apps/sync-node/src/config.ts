@@ -16,6 +16,8 @@ export interface Config {
   host: string;
   port: number;
   wal: boolean;
+  /** Hevy's web key, for importing routines shared from Hevy; null leaves that off. */
+  hevyWebKey: string | null;
   /** Things worth telling the operator at start. */
   warnings: string[];
 }
@@ -72,6 +74,7 @@ export function readConfig(env: NodeJS.ProcessEnv, cwd = process.cwd()): Config 
     host: env.HOST || "127.0.0.1",
     port,
     wal: env.LEVE_SQLITE_WAL === "1",
+    hevyWebKey: env.LEVE_HEVY_WEB_KEY?.trim() || null,
     warnings,
   };
 }

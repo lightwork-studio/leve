@@ -15,6 +15,13 @@ import {
   importHevyWorkouts,
   prepareHevyImport,
 } from "../src/data/hevy-import.ts";
+import {
+  fetchSharedHevyRoutine,
+  hevyRoutineImportSummary,
+  hevyRoutineShortId,
+  importHevyRoutine,
+  prepareHevyRoutine,
+} from "../src/data/hevy-routine-import.ts";
 import { useOptimisticSettings } from "../src/data/optimistic-settings.ts";
 // Without an extension, so browsers get the file input in place of the system picker.
 import { pickCsv } from "../src/data/pick-csv";
@@ -43,6 +50,7 @@ import { restAlertNative } from "../src/rest-alert/native";
 import { DENIED_MESSAGE, useNotificationsBlocked } from "../src/rest-alert/rest-alert-host";
 import { turnOnRestAlert } from "../src/rest-alert/rest-alerts.ts";
 import { pairingLinkFrom } from "../src/sync/own-server.ts";
+import { useServerConnection } from "../src/sync/server-connection.ts";
 import { ownServerAvailable, syncEnabled } from "../src/sync/sync-config.ts";
 // Without an extension, so browsers get the version without sync or sign-in.
 import { SyncServerSection } from "../src/sync/sync-server-section";
@@ -50,6 +58,7 @@ import { font, gutter, numeral, radius, space, type } from "../src/theme.ts";
 import { ActionSheet, useConfirmation } from "../src/ui/action-sheet.tsx";
 import { afterFeedback } from "../src/ui/after-feedback.ts";
 import { ActionRow, ChoiceRow, Stepper, ToggleRow } from "../src/ui/choice-row.tsx";
+import { Dialog, DialogField } from "../src/ui/dialog.tsx";
 import { Enter, StillOnOpen } from "../src/ui/enter.tsx";
 import { announce } from "../src/ui/focus.ts";
 import { Group } from "../src/ui/group.tsx";
@@ -142,6 +151,12 @@ export default function SettingsScreen() {
   const importRunning = useRef(false);
   const [exporting, setExporting] = useState(false);
   const exportRunning = useRef(false);
+  /** The Hevy routine link being pasted, while its dialog is open. */
+  const [routineLink, setRoutineLink] = useState<string | null>(null);
+  const [linkProblem, setLinkProblem] = useState("");
+  const [linkAttempt, setLinkAttempt] = useState(0);
+  const [importingRoutine, setImportingRoutine] = useState(false);
+  const connection = useServerConnection();
   const [trackRir, setTrackRir] = useTrackRir();
   const showTargets = useShowTargets();
   const restAlert = useRestAlertSetting();
@@ -217,6 +232,76 @@ export default function SettingsScreen() {
     } finally {
       exportRunning.current = false;
       setExporting(false);
+    }
+  };
+
+  /** Opens the dialog for a Hevy routine link, or says why it can't be used here. */
+  const openRoutineLink = () => {
+    if (importRunning.current) {
+      haptic.tap();
+      return;
+    }
+    if (!connection) {
+      haptic.warning();
+      tell(
+        "Needs Leve sync",
+        "Leve reads Hevy routine links through its sync server. Sign in under Sync to import one.",
+      );
+      return;
+    }
+    haptic.select();
+    setLinkProblem("");
+    setRoutineLink("");
+  };
+
+  /**
+   * Adds the routine behind the pasted link, read through the sync server. Nothing is written
+   * unless the whole routine reads.
+   */
+  const importRoutineLink = async () => {
+    if (routineLink === null || importRunning.current) return;
+    const shortId = hevyRoutineShortId(routineLink);
+    if (!shortId) {
+      haptic.warning();
+      setLinkProblem("Paste a link that starts with https://hevy.com/routine/");
+      setLinkAttempt((n) => n + 1);
+      return;
+    }
+    if (!connection) {
+      setRoutineLink(null);
+      openRoutineLink();
+      return;
+    }
+    importRunning.current = true;
+    haptic.select();
+    setRoutineLink(null);
+    setNotice(null);
+    setImportingRoutine(true);
+    try {
+      const routine = await fetchSharedHevyRoutine(shortId, connection);
+      const prepared = await prepareHevyRoutine(store, routine);
+      // The write is synchronous: let the busy row paint first.
+      const result = await new Promise<ReturnType<typeof importHevyRoutine>>((resolve, reject) => {
+        afterFeedback(() => {
+          try {
+            resolve(change((current) => importHevyRoutine(current, prepared)));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      });
+      if (result === "added") haptic.success();
+      else haptic.tap();
+      tell(
+        result === "added" ? "Imported" : "Not imported",
+        hevyRoutineImportSummary(result, prepared.title),
+      );
+    } catch (error) {
+      haptic.warning();
+      tell("Not imported", (error as Error).message || "Leve couldn't import that routine.");
+    } finally {
+      importRunning.current = false;
+      setImportingRoutine(false);
     }
   };
 
@@ -485,6 +570,16 @@ export default function SettingsScreen() {
                 onPress={() => void importFromHevy()}
               />
               <ActionRow
+                label={importingRoutine ? "Importing routine…" : "Import Hevy routine link"}
+                hint={
+                  connection
+                    ? "Adds a routine someone shared from Hevy"
+                    : "Needs Leve sync: the server reads the link"
+                }
+                divider
+                onPress={openRoutineLink}
+              />
+              <ActionRow
                 label={
                   seedsSample
                     ? "Start again with fresh preview data"
@@ -543,6 +638,35 @@ export default function SettingsScreen() {
           )}
         </View>
 
+        {routineLink !== null && (
+          <Dialog
+            eyebrow="Hevy routine link"
+            onClose={() => {
+              setRoutineLink(null);
+              setLinkProblem("");
+            }}
+            confirm={{ label: "Import routine", onPress: () => void importRoutineLink() }}
+          >
+            <DialogField
+              autoFocus
+              accessibilityLabel="Hevy routine link"
+              value={routineLink}
+              onChangeText={(text) => {
+                setRoutineLink(text);
+                setLinkProblem("");
+              }}
+              placeholder="https://hevy.com/routine/…"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="done"
+              onSubmitEditing={() => void importRoutineLink()}
+              hint="From Share Routine in Hevy"
+              error={linkProblem}
+              attempt={linkAttempt}
+            />
+          </Dialog>
+        )}
         {fresh.asking && (
           <ActionSheet
             message={

@@ -16,7 +16,7 @@ import type { DeviceStore } from "@leve/storage";
 import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 import { type HevyExercise, HevyImportError, parseHevyCsv } from "./hevy-csv.ts";
 
-type RecordWrite = { kind: string; id: string; content: JsonObject };
+export type RecordWrite = { kind: string; id: string; content: JsonObject };
 type WorkoutImport = { id: string; records: RecordWrite[] };
 
 /** Hevy's "Pull Up" and Leve's "Pull-up" are the same name. */
@@ -214,6 +214,32 @@ type IdentifiedExercise = ReturnType<typeof identifyExercise> & {
   record: RecordWrite | null;
 };
 
+/**
+ * The id of the custom exercise an import creates for a Hevy exercise Leve's library lacks, from
+ * its normalised name: the CSV and routine link imports create the same one.
+ */
+export async function hevyExerciseId(key: string) {
+  const digest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, key);
+  return `${HEVY_EXERCISE_ID_PREFIX}${digest.slice(0, 48)}`;
+}
+
+/** The custom exercise an import creates for a Hevy exercise Leve's library lacks. */
+export function hevyCustomExercise(id: string, name: string, type: ExerciseType): RecordWrite {
+  return {
+    kind: "custom_exercise",
+    id,
+    content: {
+      name,
+      type,
+      primaryMuscle: "other",
+      secondaryMuscles: [],
+      equipment: "other",
+      usesBodyweight: type === "weighted_bodyweight" || type === "assisted_bodyweight",
+      archived: false,
+    },
+  };
+}
+
 /** Parse and prepare records before opening the device write transaction. */
 export async function prepareHevyImport(csv: string): Promise<WorkoutImport[]> {
   const workouts = parseHevyCsv(csv);
@@ -233,22 +259,8 @@ export async function prepareHevyImport(csv: string): Promise<WorkoutImport[]> {
       exercises.set(key, { ...identified, id: identified.builtIn.id, record: null });
       continue;
     }
-    const digest = await digestStringAsync(CryptoDigestAlgorithm.SHA256, key);
-    const id = `${HEVY_EXERCISE_ID_PREFIX}${digest.slice(0, 48)}`;
-    const record = {
-      kind: "custom_exercise",
-      id,
-      content: {
-        name: identified.name,
-        type: identified.type,
-        primaryMuscle: "other",
-        secondaryMuscles: [],
-        equipment: "other",
-        usesBodyweight:
-          identified.type === "weighted_bodyweight" || identified.type === "assisted_bodyweight",
-        archived: false,
-      },
-    };
+    const id = await hevyExerciseId(key);
+    const record = hevyCustomExercise(id, identified.name, identified.type);
     checkRecord(record, entries[0]?.row ?? 0);
     exercises.set(key, { ...identified, id, record });
   }

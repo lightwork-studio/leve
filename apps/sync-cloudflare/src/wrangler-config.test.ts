@@ -25,6 +25,7 @@ const INHERITED = new Set([
   "workers_dev",
   "preview_urls",
   "observability",
+  "triggers",
   "migrations",
 ]);
 // Keys Wrangler doesn't inherit: each environment must repeat them, or its Worker lacks them.
