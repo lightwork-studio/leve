@@ -3,12 +3,17 @@
 #
 # A JavaScript-only change is published as an over-the-air update to the installed build. When the
 # native layer has changed (its fingerprint, which is also the app's runtime version, has no build
-# yet), a new build is started instead and uploaded to TestFlight once it finishes.
+# yet), a new build is made instead and uploaded to TestFlight.
+#
+# Builds run on a GitHub macOS runner (`eas build --local`), not on EAS's build servers, so they
+# use no EAS build credits. Elsewhere, in CI, the script only says that a build is needed
+# (`build=true` in GITHUB_OUTPUT) and the Release workflow runs it again on macOS with
+# LEVE_BUILD_HERE=true. That run decides afresh, so a build that landed meanwhile gets an update.
 #
 # Needs EXPO_TOKEN. A build also needs ASC_API_KEY_PATH (a .p8 file outside the project, so it is
-# never uploaded with the source), ASC_API_KEY_ID and ASC_API_ISSUER_ID.
+# never part of the build), ASC_API_KEY_ID and ASC_API_ISSUER_ID.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Builds run only in CI, whose
-# fresh checkout holds nothing but committed files: EAS uploads the working tree.
+# fresh checkout holds nothing but committed files: the build takes the working tree.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -58,14 +63,23 @@ if [ -z "$runtime" ]; then
 fi
 echo "Release $release, commit $commit, iOS runtime version $runtime"
 
+count_builds() {
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
+    const ok=new Set(["NEW","IN_QUEUE","IN_PROGRESS","FINISHED"]);
+    console.log(JSON.parse(s||"[]").filter(b=>ok.has(b.status)).length)})'
+}
+
 # A build that is queued or running counts too: an update published now reaches it once installed.
+# Builds made on EAS's servers carry the runtime version and channel. Builds made on a runner are
+# recorded after they reach TestFlight (`eas upload` below) with only their fingerprint, which is
+# the runtime version.
 usable_builds=0
 if [ "${FORCE_BUILD:-false}" != "true" ]; then
-  usable_builds="$(eas build:list --platform ios --channel preview --runtime-version "$runtime" \
-    --limit 50 --json --non-interactive |
-    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
-      const ok=new Set(["NEW","IN_QUEUE","IN_PROGRESS","FINISHED"]);
-      console.log(JSON.parse(s||"[]").filter(b=>ok.has(b.status)).length)})')"
+  server_builds="$(eas build:list --platform ios --channel preview --runtime-version "$runtime" \
+    --limit 50 --json --non-interactive | count_builds)"
+  runner_builds="$(eas build:list --platform ios --fingerprint-hash "$runtime" \
+    --limit 50 --json --non-interactive | count_builds)"
+  usable_builds="$((server_builds + runner_builds))"
 fi
 
 report() {
@@ -87,15 +101,23 @@ if [ "${CI:-}" != "true" ]; then
   echo "A new build is needed; builds run from CI only." >&2
   exit 1
 fi
+if [ "${LEVE_BUILD_HERE:-false}" != "true" ]; then
+  : "${GITHUB_OUTPUT:?A new build is needed; set LEVE_BUILD_HERE=true on macOS to make it}"
+  echo "No build for this runtime yet; the build runs on macOS next."
+  echo "build=true" >> "$GITHUB_OUTPUT"
+  report "Release $release needs a new build, made on macOS."
+  exit 0
+fi
 : "${ASC_API_KEY_PATH:?A new build needs ASC_API_KEY_PATH}"
 : "${ASC_API_KEY_ID:?A new build needs ASC_API_KEY_ID}"
 : "${ASC_API_ISSUER_ID:?A new build needs ASC_API_ISSUER_ID}"
 
-echo "No build for this runtime yet; starting a build that is uploaded to TestFlight."
+echo "No build for this runtime yet; building here and uploading to TestFlight."
 # The release, commit, and submission key are added to eas.json for this run only.
 backup="$(mktemp)"
+ipa="$(mktemp -d)/LevePreview.ipa"
 cp eas.json "$backup"
-trap 'cp "$backup" eas.json; rm -f "$backup"' EXIT
+trap 'cp "$backup" eas.json; rm -rf "$backup" "$(dirname "$ipa")"' EXIT
 COMMIT="$commit" RELEASE_NUMBER="$release" node -e '
   const fs = require("fs");
   const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
@@ -112,6 +134,8 @@ COMMIT="$commit" RELEASE_NUMBER="$release" node -e '
   };
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
-eas build --platform ios --profile preview --auto-submit --non-interactive --no-wait \
-  --message "$message"
-report "Release $release build queued. Check EAS and TestFlight for delivery."
+eas build --platform ios --profile preview --local --non-interactive --output "$ipa"
+eas submit --platform ios --profile preview --path "$ipa" --non-interactive
+# Only a build testers can get is recorded, so later commits with this runtime ship as updates.
+eas upload --platform ios --build-path "$ipa" --fingerprint "$runtime" --non-interactive
+report "Release $release built and uploaded to TestFlight."

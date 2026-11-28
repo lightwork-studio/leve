@@ -149,7 +149,9 @@ When deployment is enabled, every push to `main` runs the checks and then `scrip
   update to the `preview` channel. The installed app downloads it on launch and runs it on the
   next launch.
 - If the native layer changed (new native module, app config change), there is no matching build
-  yet, so a new build starts on EAS and is uploaded to TestFlight when it finishes.
+  yet, so the **build-ios** job makes one on a GitHub macOS runner (`eas build --local`, which uses
+  no EAS build credits), uploads it to TestFlight with `eas submit`, and then records it on EAS
+  with `eas upload` under its fingerprint, the runtime version later pushes look for.
 
 The runtime version fingerprints the native layer and dependency patches in the workspace's
 `patches/` directory. To force a new build, run the Release workflow manually on `main` with
@@ -164,9 +166,10 @@ The TestFlight environment needs `EXPO_TOKEN`, `ASC_API_KEY_P8` (the App Store C
 file's contents), `ASC_API_KEY_ID` and `ASC_API_ISSUER_ID`. Signing certificates and profiles are
 kept on EAS.
 
-CI does not wait for a build: a failed build or TestFlight upload shows up on expo.dev and in
-email, not as a red CI run. Later JavaScript pushes still go out as updates to that build, so after
-such a failure run the workflow manually with "build" set (or resubmit the build with `eas submit`).
+A failed build or TestFlight upload fails the **build-ios** job, and nothing is recorded, so the
+next push with that runtime builds again; running the workflow manually with "build" set retries
+at once. Builds made on EAS's servers before the move to runners still count as builds for their
+runtime.
 
 ## App Store
 
