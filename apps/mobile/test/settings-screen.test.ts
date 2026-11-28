@@ -561,6 +561,7 @@ it("offers TestFlight a start again with sample data, apart from deleting everyt
   expect(document.body.textContent).toContain(
     "Leve then starts empty, or with made-up workouts when you start again with sample data.",
   );
+  expect(sectionOf("Start again with sample data")).toBe("Start over");
   await press("Delete everything on this device");
   await act(async () => confirm("Delete and start again")?.click());
   expect(reset).toHaveBeenLastCalledWith(false);
