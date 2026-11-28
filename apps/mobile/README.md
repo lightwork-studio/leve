@@ -46,6 +46,13 @@ The environment holds `CLOUDFLARE_ACCOUNT_ID` and `LEVE_WEB_PREVIEW_PROJECT` as 
 the token as `LEVE_WEB_PREVIEW_CLOUDFLARE_API_TOKEN`. The repository variables
 `LEVE_RELEASE_REPOSITORY` (this repository) and `LEVE_WEB_PREVIEW_ENABLED` (`true`) turn it on.
 
+## Importing Hevy routine links
+
+Settings offers **Import Hevy routine link** when the build has an import Worker
+(`EXPO_PUBLIC_HEVY_IMPORT_URL`, see [apps/hevy-import](../hevy-import/README.md)), whether or not
+it syncs. Set the development Worker's URL in the EAS `development` and `preview` environments and
+the production Worker's in `production`. Browsers don't offer it: the Worker sends no CORS headers.
+
 ## Sync
 
 A build syncs when it has both a sign-in (`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, set per profile in

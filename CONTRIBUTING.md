@@ -39,7 +39,8 @@ TestFlight and site deployments run separately from contributor CI.
 - `packages/core` contains domain rules, `packages/contract` defines the network contract,
   `packages/storage` owns persistence, and `packages/sync` coordinates synchronization.
 - `apps/site` builds the landing page. `apps/sync-cloudflare` is the managed sync server and
-  `apps/sync-node` the one people host themselves; both also serve benchmarks.
+  `apps/sync-node` the one people host themselves; both also serve benchmarks. `apps/hevy-import`
+  reads routines shared from Hevy for the app, with `packages/hevy`.
 
 Read the [review workflow](docs/review-and-merge.md) before submitting changes and the
 [data compatibility standard](docs/data-compatibility.md) before changing storage, sync, imports,

@@ -1,0 +1,16 @@
+{
+  "name": "@leve/hevy",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./read": "./src/read.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@leve/core": "workspace:*"
+  }
+}
