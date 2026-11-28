@@ -69,20 +69,25 @@ Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
 
 What one account or client can cost is bounded, and every limit tells the phone why.
 
-- **Requests:** Workers rate limiting (`ratelimits` in `wrangler.jsonc`, the same on both Workers):
-  120 a minute per signed-in account (phones and MCP clients together, keyed on the Clerk user id),
-  and 30 a minute per client address (`CF-Connecting-IP`) for requests that reach no account:
-  refused sign-ins, OAuth discovery, unknown endpoints. Over either, the Worker answers 429 with
+- **Requests:** Workers rate limiting (`ratelimits` in `wrangler.jsonc`, the same settings on both
+  Workers): 120 a minute per signed-in account (phones and MCP clients together, keyed on the
+  Clerk user id), and 30 a minute per client address (`CF-Connecting-IP`) for requests that reach
+  no account: requests without a readable token (counted before any signature check), refused
+  sign-ins, OAuth discovery, unknown endpoints. Over either, the Worker answers 429 with
   `Retry-After: 60` and the protocol's `unavailable` error, which every app build retries; current
   builds wait as long as `Retry-After` says. Operator requests aren't counted. A limiter that fails
-  lets requests through. The namespace ids are 1101 (accounts) and 1102 (addresses); they must be
-  unique within the Cloudflare account, so pick others if something else there already uses them.
-  Limits are counted per Cloudflare location and are approximate.
+  lets requests through. Each Worker counts in its own namespaces, so development traffic never
+  uses up production's: `leve-sync` uses 1101 (accounts) and 1102 (addresses), `leve-sync-prod`
+  1103 and 1104. Namespace ids must be unique within a Cloudflare account, so pick others if
+  something else there already uses these. Limits are counted per Cloudflare location and are
+  approximate.
 - **Account quotas,** enforced inside the account's object, so concurrent requests can't both
   slip past: 100 MB (10^8 bytes) of record content and 200,000 live records (`ACCOUNT_LIMITS` in
   `src/account-db.ts`). Past one, uploads that would grow the account get `quota_exceeded` (507);
-  downloads, deletions and edits that don't grow it still work, so the person can export or make
-  room. The app keeps the refused changes and says the account is full.
+  downloads, deletions of records the account has and edits that don't grow it still work, so the
+  person can export or make room. Deleting ids the account never had leaves markers, at most
+  200,000 of them and none while the account is over a quota. The app keeps the refused changes,
+  says the account is full and tries again every 15 minutes, and after each change on the phone.
 - **MCP writes:** 30 write tool calls a minute per account (`HOSTED_LIMITS` in `@leve/sync`), each
   refused one answered with a tool error naming the limit.
 
@@ -187,6 +192,9 @@ node load/run.ts fanout fan 40      # 40 new accounts sync at once
 node load/run.ts stats heavy1       # also: export, bookmark, restore <bookmark>, delete
 ```
 
-Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. On the free
+Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. The Worker
+answers an account's 121st request in a minute with 429 (see [Limits](#limits)), so a large run on
+one account (a big `upload`, or many phones of one account) hits that limit and its client reports
+the server as unavailable; spread heavy runs over several accounts, as `fanout` does. On the free
 plan the whole Cloudflare account may write 100,000 rows a day, about a year of history; past
 that, requests fail until midnight UTC instead of costing money.

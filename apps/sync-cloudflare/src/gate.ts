@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { RATE_LIMITED_STATUS } from "@leve/contract";
-import { allows, authenticateBearer, errorReply, SCOPES } from "@leve/sync/server";
+import { allows, authenticateBearer, bearerToken, errorReply, SCOPES } from "@leve/sync/server";
 import { clerkAgents } from "./access-token.ts";
 import { clerkSessions } from "./session-token.ts";
 
@@ -91,16 +91,36 @@ function sameSecret(given: string, expected: string): boolean {
  * answer is 429 with Retry-After.
  */
 export async function handleRequest(request: Request, env: GateEnv): Promise<Response> {
+  const address = request.headers.get("cf-connecting-ip") ?? "unknown";
+  // A request that can't be signed in (no token, or one that isn't a JWT at all) counts against
+  // its address before any signature is checked, so a flood of them costs no verification.
+  const path = new URL(request.url).pathname;
+  const unreadable =
+    (path.startsWith("/sync/") || path === MCP_PATH) &&
+    !readableJwt(request.headers.get("authorization"));
+  if (unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
   const admitted = await admit(request, env);
   if (admitted instanceof Response) {
-    const address = request.headers.get("cf-connecting-ip") ?? "unknown";
-    if (!(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
+    if (!unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
     return admitted;
   }
   if (admitted.limited && !(await allowed(env.ACCOUNT_RATE_LIMIT, admitted.account))) {
     return tooManyRequests();
   }
   return forward(request, env, admitted.account, admitted.extra);
+}
+
+/** Whether the bearer token is shaped like a JWT whose header reads as a JSON object. */
+function readableJwt(authorization: string | null): boolean {
+  const parts = bearerToken(authorization).split(".");
+  if (parts.length !== 3 || !parts.every((part) => /^[A-Za-z0-9_-]+$/.test(part))) return false;
+  try {
+    const base64 = (parts[0] as string).replace(/-/g, "+").replace(/_/g, "/");
+    const header: unknown = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    return typeof header === "object" && header !== null && !Array.isArray(header);
+  } catch {
+    return false;
+  }
 }
 
 /**

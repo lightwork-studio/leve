@@ -22,7 +22,7 @@
     { "tag": "v2", "new_sqlite_classes": ["RestoreMarker"] }
   ],
   // Requests a minute: 120 per signed-in account, and 30 per client address for requests that
-  // reach no account. Namespace ids are unique within a Cloudflare account (see README.md, Limits).
+  // reach no account. Each Worker counts in its own namespaces (see README.md, Limits).
   "ratelimits": [
     {
       "name": "ACCOUNT_RATE_LIMIT",
@@ -50,10 +50,10 @@
       "ratelimits": [
         {
           "name": "ACCOUNT_RATE_LIMIT",
-          "namespace_id": "1101",
+          "namespace_id": "1103",
           "simple": { "limit": 120, "period": 60 }
         },
-        { "name": "IP_RATE_LIMIT", "namespace_id": "1102", "simple": { "limit": 30, "period": 60 } }
+        { "name": "IP_RATE_LIMIT", "namespace_id": "1104", "simple": { "limit": 30, "period": 60 } }
       ]
     }
   }

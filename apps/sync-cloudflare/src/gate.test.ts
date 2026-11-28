@@ -120,7 +120,7 @@ function setup(overrides: Partial<GateEnv> = {}) {
       }),
       env,
     );
-  return { send, reached };
+  return { send, reached, env };
 }
 
 describe("signing in to sync", () => {
@@ -633,6 +633,33 @@ describe("rate limits", () => {
       "203.0.113.7",
       "198.51.100.4",
     ]);
+  });
+
+  it("turns away requests without a readable token before checking any signature", async () => {
+    const addresses = fakeLimiter(0);
+    const accounts = fakeLimiter(120);
+    const { send, reached, env } = setup({
+      IP_RATE_LIMIT: addresses.limiter,
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+    });
+    // Counts every look at the instance's key, which verifying a token needs.
+    let keyReads = 0;
+    Object.defineProperty(env, "CLERK_JWT_KEY", {
+      get: () => {
+        keyReads += 1;
+        return trusted.pem;
+      },
+    });
+    const from = { "cf-connecting-ip": "203.0.113.50" };
+    for (const token of [null, "not-a-jwt", "a.b", "e30.e30.%%%", "bm90.anNvbg.c2ln"]) {
+      await expectTooMany(await send("/sync/push", token, from));
+    }
+    expect(keyReads).toBe(0);
+    // A real token still goes by its account, whatever its address has used up.
+    expect((await send("/sync/hello", await sign({}), from)).status).toBe(200);
+    expect(keyReads).toBeGreaterThan(0);
+    expect(accounts.keys).toEqual(["user_alice"]);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
   });
 
   it("limits discovery and refused MCP sign-ins by address too", async () => {
