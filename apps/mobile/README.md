@@ -52,13 +52,16 @@ the token as `LEVE_WEB_PREVIEW_CLOUDFLARE_API_TOKEN`. The repository variables
 
 ## Sync
 
-A build syncs when it has both a sign-in (`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, set in `eas.json`
-for Leve Dev and Leve Preview) and a sync server (`EXPO_PUBLIC_SYNC_URL`). Leve Dev and Leve
-Preview sync with the development Worker (`leve-sync`, see
+A build syncs when it has both a sign-in (`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, set per profile in
+`eas.json`) and a sync server (`EXPO_PUBLIC_SYNC_URL`). Leve Dev and Leve Preview sign in with
+Clerk's development instance and sync with the development Worker (`leve-sync`, see
 [the Worker's README](../sync-cloudflare/README.md)). Set its URL as `EXPO_PUBLIC_SYNC_URL` in the
-EAS `development` and `preview` environments, and in your shell or `.env` for a local build. For
-App Store builds, configure both variables in the EAS `production` environment using the
-production Clerk instance and Worker (`leve-sync-prod`). Browsers never sync.
+EAS `development` and `preview` environments, and in your shell or `.env` for a local build. The
+App Store build signs in with Clerk's production instance and syncs with the production Worker
+(`leve-sync-prod`) at `https://sync.leve.timweb.app`, set as `EXPO_PUBLIC_SYNC_URL` in the EAS
+`production` environment. Store OTA updates are bundled with the same `eas.json` settings as the
+store build. Keep those keys out of the EAS `production` environment: its values would override
+them in updates but not in builds. Browsers never sync.
 
 Every build can also sync with a server the person runs
 ([apps/sync-node](../sync-node/README.md)), whatever server the build has. Under Settings, Sync
@@ -70,6 +73,14 @@ data along, start from the new server's, or switch back.
 
 Sign in with Apple needs the capability on each bundle ID and each bundle ID registered as a native
 app on the Clerk instance; Leve Dev (`app.leve.dev`) needs both before it can sign in.
+
+**Deleting the account.** Settings, Account, Delete account (signed in, on a build with its own
+server) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
+which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
+the Sign in with Apple grant and the Clerk user. The phone keeps every workout it shows as data
+that never synced, then signs out. If no answer arrives, the next sync tells: the phone forgets
+the account once the server says it was deleted or its sign-in ends (other than by signing out), and otherwise carries on. Other phones signed in to the account show
+**Account deleted** if they still reach the server, or otherwise ask to sign in again.
 
 Syncing runs while the app is open: when it starts, shortly after each change, when it comes back
 to the front, and otherwise waiting on the server for changes from other devices. Being offline and
@@ -105,6 +116,10 @@ A workout running on another phone, which shows here as in progress too, doesn't
   you can. On a paired server, this is **Connect again**: the server no longer accepts the phone,
   and a new pairing link from its operator connects it again. Settings shows why a new link is
   needed and leaves the pairing controls available. You can also pause sync until you have a link.
+- **Account deleted:** the account's synced data was deleted, here or on another phone. The
+  phone has already kept its workouts as its own, unsynced data. The question only stays while the
+  sign-in still works, which means deleting the sign-in didn't finish. So it leads to Settings to
+  delete the account again (Settings stays uncovered), with signing out as the other way.
 - **Update Leve:** the server no longer syncs with this version. Update (TestFlight builds open
   TestFlight), or pause sync until you can.
 - **Changed in two places:** the same workout, routine, entry or setting changed on this phone and
