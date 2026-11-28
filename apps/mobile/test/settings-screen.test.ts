@@ -292,6 +292,54 @@ it("changes the other settings from their rows", async () => {
   expect(readSettings(store).countWarmups).toBe(!before);
 });
 
+// Each row's group is the nearest section heading above it.
+const sectionOf = (label: string) => {
+  const row = byLabel(label);
+  if (!row) throw Error(`Missing ${label}`);
+  return sectionAbove(row);
+};
+const sectionAbove = (row: Node) => {
+  const above = [...document.querySelectorAll<HTMLElement>('[role="heading"]')].filter(
+    (heading) => heading.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+  return above.at(-1)?.textContent;
+};
+
+it("groups settings by what they change, with starting over last", async () => {
+  build.sampleData = false;
+  await render();
+  const headings = [...document.querySelectorAll<HTMLElement>('[role="heading"]')].map(
+    (heading) => heading.textContent,
+  );
+  expect(headings).toEqual([
+    "Settings",
+    "Reads as",
+    "Workout",
+    "Rest timer",
+    "Progress",
+    "Display",
+    "Your data",
+    "Start over",
+  ]);
+  expect(sectionOf("Previous values, Any workout")).toBe("Workout");
+  expect(sectionOf("Show targets")).toBe("Workout");
+  expect(sectionOf("Ask for effort")).toBe("Workout");
+  expect(sectionOf("Week starts on, Monday")).toBe("Progress");
+  expect(sectionOf("Warm-ups in stats")).toBe("Progress");
+  expect(sectionOf("Appearance, System")).toBe("Display");
+  expect(sectionOf("Export workouts")).toBe("Your data");
+  expect(sectionOf("Import from Hevy")).toBe("Your data");
+  expect(sectionOf("Delete everything on this device")).toBe("Start over");
+  // The warning about deleting sits under the delete row, not under the imports.
+  const footnote = [...document.querySelectorAll<HTMLElement>("div")].find(
+    (node) =>
+      node.textContent ===
+      "Deleting everything removes your workouts and settings from this device. Leve then starts empty.",
+  );
+  if (!footnote) throw Error("Missing the delete footnote");
+  expect(sectionAbove(footnote)).toBe("Start over");
+});
+
 it("keeps Track RIR in the synced settings, off until it is turned on", async () => {
   await render();
   const toggle = () => byLabel("Ask for effort");
@@ -468,7 +516,7 @@ it("starts Track RIR off again with fresh data, without writing settings nobody 
   expect(store.get("settings", "settings")).toBeNull();
 });
 
-it("says under More what starting again brings back, for the kind of build it is", async () => {
+it("says under Start over what starting again brings back, for the kind of build it is", async () => {
   await render();
   expect(document.body.textContent).toContain("brings the made-up data back.");
   expect(document.body.textContent).not.toContain("starts empty");
@@ -513,6 +561,7 @@ it("offers TestFlight a start again with sample data, apart from deleting everyt
   expect(document.body.textContent).toContain(
     "Leve then starts empty, or with made-up workouts when you start again with sample data.",
   );
+  expect(sectionOf("Start again with sample data")).toBe("Start over");
   await press("Delete everything on this device");
   await act(async () => confirm("Delete and start again")?.click());
   expect(reset).toHaveBeenLastCalledWith(false);
@@ -573,7 +622,7 @@ it("draws the logo in the about line and still names it Leve", async () => {
 const HEVY_HEADER =
   '"title","start_time","end_time","description","exercise_title","superset_id","exercise_notes","set_index","set_type","weight_kg","reps","distance_km","duration_seconds","rpe"';
 
-it("imports a Hevy export from More, showing the import until it is saved", async () => {
+it("imports a Hevy export from Your data, showing the import until it is saved", async () => {
   pickCsv.mockResolvedValueOnce(
     [
       HEVY_HEADER,
@@ -653,7 +702,7 @@ function addFinishedWorkout(title: string) {
   ]);
 }
 
-it("exports finished workouts from More, showing the export until the file is ready", async () => {
+it("exports finished workouts from Your data, showing the export until the file is ready", async () => {
   addFinishedWorkout("Pull day");
   const dump = () => store.db.all("SELECT * FROM records ORDER BY kind, id");
   const before = dump();
