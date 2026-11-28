@@ -4,20 +4,8 @@ import { Platform, Text } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import { subscribeDevicePreferences } from "../data/device-preference-store.ts";
 import { ownServer, subscribeServerChoice } from "../sync/own-server-store.ts";
-import {
-  builtInServerConfigured,
-  ownServerAvailable,
-  syncEnabled,
-  syncServerUrl,
-} from "../sync/sync-config.ts";
-import {
-  accountBeingDeleted,
-  setAccountBeingDeleted,
-  setSignedOutOnPurpose,
-  setSyncPaused,
-  syncPaused,
-  writeLastSynced,
-} from "../sync/sync-preferences.ts";
+import { ownServerAvailable, syncEnabled } from "../sync/sync-config.ts";
+import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "../sync/sync-preferences.ts";
 import { unsyncedChanges } from "../sync/sync-session.ts";
 import { space, type } from "../theme.ts";
 import { ActionRow, SettingRow } from "../ui/choice-row.tsx";
@@ -26,17 +14,11 @@ import { announce } from "../ui/focus.ts";
 import { Group } from "../ui/group.tsx";
 import { haptic } from "../ui/haptics.ts";
 import { themedStyles, useStyles } from "../ui/themed.ts";
-import {
-  appleConfirmation,
-  DELETION_FAILED,
-  DeletionProblem,
-  requestAccountDeletion,
-  setAccountDeletionState,
-} from "./account-deletion.ts";
 import { signInProblem, useAppleSignIn } from "./apple-sign-in.ts";
 import { AppleSignInButton } from "./apple-sign-in-button.tsx";
 import { clerkPublishableKey } from "./clerk-key.ts";
 import { hasHealthDataConsent } from "./health-data-consent.ts";
+import { DELETED_NOTE, useAccountDeletion } from "./use-account-deletion.tsx";
 
 export { signInProblem };
 
@@ -55,8 +37,6 @@ const SYNC_CONSENT_NOTE =
 const SYNC_PAUSED_NOTE =
   "Sync is paused. New workouts and changes stay on this phone until you resume it.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
-const DELETED_NOTE =
-  "Your Leve account is deleted. Your workouts stay on this phone, and nothing syncs until you sign in again.";
 
 /** The account in Settings: Sign in with Apple, or who is signed in and a way to sign out. */
 export function AccountSection() {
@@ -71,9 +51,9 @@ export function AccountSection() {
 
 function Account() {
   const styles = useStyles(sheet);
-  const { isLoaded, isSignedIn, userId, getToken, signOut } = useAuth();
+  const { isLoaded, isSignedIn, signOut } = useAuth();
   const { user } = useUser();
-  const { store, change } = useAppData();
+  const { store } = useAppData();
   const appleSignIn = useAppleSignIn();
   const syncing = syncEnabled();
   const [problem, setProblem] = useState<string | null>(null);
@@ -81,10 +61,6 @@ function Account() {
   /** Changes that would wait for this account, asked about before signing out. */
   const [unsynced, setUnsynced] = useState<number | null>(null);
   const working = useRef(false);
-  /** Asking before deleting the account, and whether it was deleted from here. */
-  const [confirmingDeletion, setConfirmingDeletion] = useState(false);
-  const [deleted, setDeleted] = useState(false);
-  const canDelete = builtInServerConfigured();
   // Pausing from the sync question or the banner shows here too.
   const [, setPreferences] = useState(0);
   useEffect(() => subscribeDevicePreferences(() => setPreferences((n) => n + 1)), []);
@@ -132,58 +108,9 @@ function Account() {
       () => SIGN_OUT_FAILED,
     );
 
-  /**
-   * This phone keeps its data as its own once the account's synced data is gone: everything it
-   * shows stays, unsynced, as if it had never signed in. Only data of this account and server.
-   */
-  const forgetDeletedAccount = (account: string) => {
-    const bound = store.syncState();
-    if (bound.server === syncServerUrl && bound.account === account) {
-      change((current) => current.forgetAccount());
-      writeLastSynced(null);
-    }
-    setAccountBeingDeleted(null);
-    // Nothing of it is left to sync, even if signing out fails below.
-    setAccountDeletionState(account, "deleted");
-  };
-
-  const deleteAccount = () =>
-    run(
-      async () => {
-        const account = userId;
-        if (!account) throw new DeletionProblem(DELETION_FAILED);
-        // The Apple sheet: a fresh code to revoke Sign in with Apple with. Dismissed: nothing happens.
-        const apple = await appleConfirmation();
-        if (apple === null) return;
-        // Sync stops meanwhile. If no answer comes back, sync finds out later whether it worked.
-        // An earlier attempt may still be unsettled: this one failing can't settle it.
-        const earlier = accountBeingDeleted();
-        setAccountDeletionState(account, "deleting");
-        setAccountBeingDeleted(account);
-        try {
-          const token = await getToken({ skipCache: true });
-          if (!token) throw new DeletionProblem(DELETION_FAILED);
-          await requestAccountDeletion({ server: syncServerUrl, token, apple });
-        } catch (error) {
-          const outcome = error instanceof DeletionProblem ? error.deleted : "nothing";
-          if (outcome === "data") forgetDeletedAccount(account);
-          else {
-            setAccountDeletionState(account, null);
-            if (outcome === "nothing") setAccountBeingDeleted(earlier);
-          }
-          throw error;
-        }
-        forgetDeletedAccount(account);
-        setSignedOutOnPurpose(false);
-        setSyncPaused(false);
-        setDeleted(true);
-        haptic.success();
-        announce(DELETED_NOTE);
-        // The server ended the session with the account; this only tidies up the phone.
-        await signOut().catch(() => {});
-      },
-      (error) => (error instanceof DeletionProblem ? error.message : DELETION_FAILED),
-    );
+  // In this section the account is the phone's only sync destination.
+  const deletion = useAccountDeletion({ run, busy, working, resumeSync: true });
+  const { deleted } = deletion;
 
   if (!isLoaded) {
     // Only for a moment: offline, Clerk starts from what it saved last time.
@@ -239,40 +166,16 @@ function Account() {
             else void signOutNow();
           }}
         />
-        {canDelete && !deleted ? (
+        {deletion.available ? (
           <ActionRow
             label="Delete account"
             danger
             divider
             accessibilityHint="Deletes your account and its synced data. Workouts on this phone stay"
-            onPress={() => setConfirmingDeletion(true)}
+            onPress={deletion.ask}
           />
         ) : null}
-        {confirmingDeletion ? (
-          <Dialog
-            eyebrow="Delete account"
-            // The Apple sheet opens over it; it closes once deleting is done or didn't work.
-            onClose={() => {
-              if (!working.current) setConfirmingDeletion(false);
-            }}
-            confirm={{
-              label: busy ? "Deleting…" : "Delete account",
-              onPress: () => {
-                void deleteAccount().finally(() => setConfirmingDeletion(false));
-              },
-            }}
-          >
-            <Text style={styles.warning}>
-              This deletes your Leve account and everything synced to it: workouts, routines, notes,
-              measurements and settings. AI assistants you connected lose access, and other phones
-              signed in to it stop syncing. It can't be undone.
-            </Text>
-            <Text style={styles.warning}>
-              Your workouts stay on this phone, as if you had never signed in. Apple asks you to
-              confirm next.
-            </Text>
-          </Dialog>
-        ) : null}
+        {deletion.dialog}
         {unsynced !== null ? (
           <Dialog
             eyebrow="Sign out"
