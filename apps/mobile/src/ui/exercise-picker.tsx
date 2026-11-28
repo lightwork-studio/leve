@@ -14,6 +14,7 @@ import { ExerciseFilters, ExerciseSearch, keepExerciseSearchFocused } from "./ex
 import { FieldError } from "./field.tsx";
 import { CheckIcon, PlusIcon } from "./icons.tsx";
 import { MuscleFilter, MusclePreview } from "./muscle-filter.tsx";
+import { SheetPage } from "./sheet-page.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -47,6 +48,13 @@ type PickerProps = {
   title?: string;
   /** What choosing an exercise does, for screen readers when choosing one acts at once. */
   pickVerb?: string;
+  /**
+   * A sheet of its own (the default), or a page inside the sheet it was opened from (see
+   * SheetPage), so a sheet never opens over another.
+   */
+  presentation?: "sheet" | "page";
+  /** The way out of the list: "Cancel" in a sheet; in a page, where Back returns ("Workout"). */
+  backLabel?: string;
   onClose: () => void;
 } & (
   | {
@@ -70,6 +78,8 @@ export function ExercisePicker({
   eyebrow,
   title: browseTitle = PAGE_TITLES.browse,
   pickVerb = "Add",
+  presentation = "sheet",
+  backLabel,
   onClose,
   onPick,
   onPickMany,
@@ -168,29 +178,31 @@ export function ExercisePicker({
   if (page === "next" && next) {
     const { body, footer } = next.render(selected);
     return (
-      <BottomSheet
+      <PickerFrame
+        presentation={presentation}
         title={next.title}
-        size="large"
-        scroll={false}
-        closeLabel={next.backLabel}
+        backLabel={next.backLabel}
+        leaves={false}
         {...(eyebrow ? { eyebrow } : {})}
-        onClose={back}
+        onBack={back}
         footer={footer}
       >
         {body}
-      </BottomSheet>
+      </PickerFrame>
     );
   }
   const title = page === "browse" ? browseTitle : PAGE_TITLES[page];
   const caption = eyebrow ?? (multi && selected.length ? `${selected.length} selected` : undefined);
   return (
-    <BottomSheet
+    <PickerFrame
+      presentation={presentation}
       title={title}
-      size="large"
-      scroll={false}
-      closeLabel={page === "browse" ? "Cancel" : "Back"}
+      backLabel={
+        page === "browse" ? (backLabel ?? (presentation === "page" ? "Back" : "Cancel")) : "Back"
+      }
+      leaves={page === "browse"}
       {...(caption ? { eyebrow: caption } : {})}
-      onClose={back}
+      onBack={back}
       action={
         page === "browse" ? (
           <Tap
@@ -378,6 +390,59 @@ export function ExercisePicker({
           }}
         />
       )}
+    </PickerFrame>
+  );
+}
+
+/** The picker's sheet, or its page inside the sheet it was opened from. */
+function PickerFrame({
+  presentation,
+  title,
+  eyebrow,
+  backLabel,
+  leaves,
+  onBack,
+  action,
+  footer,
+  children,
+}: {
+  presentation: "sheet" | "page";
+  title: string;
+  eyebrow?: string;
+  backLabel: string;
+  /** Whether Back leaves the picker, rather than going back to its list. */
+  leaves: boolean;
+  onBack: () => void;
+  action?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  if (presentation === "page")
+    return (
+      <SheetPage
+        title={title}
+        {...(eyebrow ? { eyebrow } : {})}
+        backLabel={backLabel}
+        backLeaves={leaves}
+        onBack={onBack}
+        action={action}
+        footer={footer}
+      >
+        {children}
+      </SheetPage>
+    );
+  return (
+    <BottomSheet
+      title={title}
+      size="large"
+      scroll={false}
+      closeLabel={backLabel}
+      {...(eyebrow ? { eyebrow } : {})}
+      onClose={onBack}
+      action={action}
+      footer={footer}
+    >
+      {children}
     </BottomSheet>
   );
 }

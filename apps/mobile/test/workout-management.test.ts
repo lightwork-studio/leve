@@ -196,7 +196,9 @@ vi.mock("react-native-reanimated", () => ({
   withSpring: (value: number) => value,
 }));
 vi.mock("../src/ui/motion.ts", () => ({
+  easeIn: undefined,
   easeOut: undefined,
+  fade: undefined,
   layout: undefined,
   layoutDuration: 220,
   sinkOut: undefined,
@@ -1200,8 +1202,11 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
     ["Remove", true],
   ]);
   await press("Replace");
-  const picker = () => host.querySelector('[role="dialog"][aria-label="Replace exercise"]');
+  // A page inside the workout sheet, with the way back to the workout.
+  const picker = () => host.querySelector('button[aria-label="Workout"]');
   expect(picker()).not.toBeNull();
+  expect(host.textContent).toContain("Replace exercise");
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
   await press("Replace with Overhead Press, Weight and reps");
   expect(picker()).toBeNull();
   const [replaced, squat] = store.list("workout_exercise", { parentId: workout });
@@ -3534,7 +3539,7 @@ it.each([null, 0])(
   },
 );
 
-it("selects multiple exercises across searches, cancels cleanly and adds them in selection order", async () => {
+it("selects multiple exercises across searches in a page of the workout sheet, goes back cleanly and adds them in selection order", async () => {
   const id = beginWorkout(store);
   const show = () => act(() => root.render(h(ActiveWorkoutScreen)));
   const select = async (name: string) => {
@@ -3552,12 +3557,31 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+  const searchField = () => host.querySelector('input[aria-label="Search exercises"]');
+  // The workout's list, out of reach while the picker covers it.
+  const coveredList = () => host.querySelector("[inert]");
   await show();
   await press("Add exercise");
+  // A page inside the workout sheet, never a second sheet (a modal) over it.
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(searchField()).not.toBeNull();
+  expect(coveredList()).not.toBeNull();
+  expect(host.querySelector('button[aria-label="Workout"]')).not.toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Workout");
   await select("Bench Press");
-  await press("Cancel");
+  await press("Workout");
   expect(readWorkoutTree(store, id)?.entries).toHaveLength(0);
+  expect(searchField()).toBeNull();
+  expect(coveredList()).toBeNull();
+  // Focus comes back to where the picker was opened.
+  expect(document.activeElement?.textContent).toBe("Add exercise");
   await press("Add exercise");
+  // The custom exercise form is a step inside the page: its Back returns to the list.
+  await press("Create custom exercise");
+  expect(host.textContent).toContain("New exercise");
+  expect(searchField()).toBeNull();
+  await press("Back");
+  expect(searchField()).not.toBeNull();
   await select("Overhead Press");
   await select("Bench Press");
   await select("Bench Press");
@@ -3565,6 +3589,12 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
   await search("Plank");
   await select("Plank");
   expect(readWorkoutTree(store, id)?.entries).toHaveLength(0);
+  // The selection can be reviewed on a step of its own, and kept going back.
+  await press("Review selection");
+  expect(host.textContent).toContain("Selected exercises");
+  await press("Back");
+  expect(searchField()).not.toBeNull();
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
   const add = Array.from(host.querySelectorAll("button")).find(
     (button) => button.textContent === "Add 2 exercises",
   );

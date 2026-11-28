@@ -13,6 +13,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -105,7 +106,7 @@ import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
 import { ExerciseThumb } from "../../src/ui/exercise-image.tsx";
 import { useExerciseMove } from "../../src/ui/exercise-move.ts";
 import { ExercisePicker } from "../../src/ui/exercise-picker.tsx";
-import { lastFocusMove, moveFocus } from "../../src/ui/focus.ts";
+import { lastFocusMove, moveFocus, outOfReach } from "../../src/ui/focus.ts";
 import { distanceSuffix, durationLabel, workoutEffort } from "../../src/ui/format.ts";
 import { haptic } from "../../src/ui/haptics.ts";
 import {
@@ -169,6 +170,7 @@ import { SetChip, setNumbers } from "../../src/ui/set-chip.tsx";
 import { SetSyncReview } from "../../src/ui/set-sync-review.tsx";
 import { inputValue } from "../../src/ui/set-values.ts";
 import { SheetOutline, sheetBorderWidth } from "../../src/ui/sheet-outline.tsx";
+import { SheetPageHost } from "../../src/ui/sheet-page.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import {
@@ -292,6 +294,7 @@ export default function ActiveWorkoutScreen() {
     setPicker((open) => (open?.workoutId === workoutId ? open : null));
   }, [workoutId]);
   const togglePicker = (id: string) => setPicker(picking ? null : { workoutId: id });
+  const addButton = useRef<ComponentRef<typeof View>>(null);
   const [editingDetails, setEditingDetails] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
@@ -551,6 +554,8 @@ export default function ActiveWorkoutScreen() {
     return true;
   };
   const drag = useSheetDrag(minimise);
+  // A page inside the sheet drags it by its bar, as the header does.
+  const pageHost = useMemo(() => ({ dragHandlers: drag.handlers }), [drag.handlers]);
 
   // Keeps the field being typed in sight above the dock as the pad opens or Next moves on.
   const editingSet = editing?.setId ?? rirTyping?.setId;
@@ -1510,7 +1515,7 @@ export default function ActiveWorkoutScreen() {
         {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
         <SyncLine style={styles.syncNote} />
         <Animated.View style={[styles.screen, drag.style]}>
-          <View {...drag.handlers} style={styles.header}>
+          <View {...drag.handlers} {...outOfReach(picking)} style={styles.header}>
             <View style={styles.grab} />
             <View style={styles.headerRow}>
               <Tap
@@ -1605,6 +1610,7 @@ export default function ActiveWorkoutScreen() {
 
           <ScrollView
             ref={scroll}
+            {...outOfReach(picking)}
             keyboardShouldPersistTaps="handled"
             scrollEventThrottle={32}
             onScroll={({ nativeEvent }) => {
@@ -1850,6 +1856,7 @@ export default function ActiveWorkoutScreen() {
                 )}
 
                 <Tap
+                  ref={addButton}
                   accessibilityRole="button"
                   accessibilityState={{ expanded: picking && !replacing }}
                   onPress={() => {
@@ -1860,69 +1867,6 @@ export default function ActiveWorkoutScreen() {
                   <PlusIcon color={c.fg} size={16} />
                   <Text style={styles.secondaryLabel}>Add exercise</Text>
                 </Tap>
-                {replacing && (
-                  <ExercisePicker
-                    title="Replace exercise"
-                    pickVerb="Replace with"
-                    // Choosing the exercise being replaced changes nothing, so it isn't marked added.
-                    included={tree.entries
-                      .filter((e) => e.entry.id !== replacing.entryId)
-                      .map((e) => e.entry.content.exerciseId)}
-                    onClose={() => setPicker(null)}
-                    onPick={(exercise) => {
-                      const { entryId, exerciseId } = replacing;
-                      const before = tree.entries.find((e) => e.entry.id === entryId);
-                      setPicker(null);
-                      const replaced = attempt(
-                        (db) =>
-                          replaceWorkoutExercise(
-                            db,
-                            tree.workout.id,
-                            entryId,
-                            exerciseId,
-                            exercise,
-                          ),
-                        { entryId },
-                      );
-                      if (!replaced || !before) return;
-                      if (before.entry.content.exerciseType !== exercise.type) {
-                        // What was typed or timed was measured for the other type.
-                        const ids = new Set(before.sets.map((set) => set.id));
-                        for (const id of ids) clearSetStopwatch(store, tree.workout.id, id);
-                        setDrafts((d) =>
-                          Object.fromEntries(Object.entries(d).filter(([id]) => !ids.has(id))),
-                        );
-                      }
-                      focusExercise(entryId);
-                      focusNext.current = () => headings.current.get(entryId);
-                    }}
-                  />
-                )}
-                {picking && !replacing && (
-                  <ExercisePicker
-                    included={tree.entries.map((e) => e.entry.content.exerciseId)}
-                    onClose={() => setPicker(null)}
-                    onPickMany={(exercises) => {
-                      const added = change(
-                        (db) =>
-                          addSelectedExercises(
-                            db,
-                            tree.workout.id,
-                            exercises,
-                            settings.defaultRestSeconds,
-                          ),
-                        "active-workout",
-                      );
-                      const first = added[0];
-                      if (first) {
-                        focusExercise(first);
-                        revealCard.current = first;
-                      }
-                      setProblem(null);
-                      setPicker(null);
-                    }}
-                  />
-                )}
                 <DestructiveButton
                   key={tree.workout.id}
                   label="Discard workout"
@@ -1952,6 +1896,7 @@ export default function ActiveWorkoutScreen() {
             </StillOnOpen>
           </ScrollView>
           <Animated.View
+            {...outOfReach(picking)}
             layout={dockRest && Platform.OS !== "web" ? layout : undefined}
             style={[
               styles.dock,
@@ -2031,6 +1976,85 @@ export default function ActiveWorkoutScreen() {
             )}
             {dockContent()}
           </Animated.View>
+          {picking && (
+            // The picker is a page inside this sheet, never a second sheet over it.
+            <View style={styles.pageLayer}>
+              <SheetPageHost.Provider value={pageHost}>
+                {replacing ? (
+                  <ExercisePicker
+                    presentation="page"
+                    backLabel="Workout"
+                    title="Replace exercise"
+                    pickVerb="Replace with"
+                    // Choosing the exercise being replaced changes nothing, so it isn't marked added.
+                    included={tree.entries
+                      .filter((e) => e.entry.id !== replacing.entryId)
+                      .map((e) => e.entry.content.exerciseId)}
+                    onClose={() => {
+                      setPicker(null);
+                      focusNext.current = () => headings.current.get(replacing.entryId);
+                    }}
+                    onPick={(exercise) => {
+                      const { entryId, exerciseId } = replacing;
+                      const before = tree.entries.find((e) => e.entry.id === entryId);
+                      setPicker(null);
+                      const replaced = attempt(
+                        (db) =>
+                          replaceWorkoutExercise(
+                            db,
+                            tree.workout.id,
+                            entryId,
+                            exerciseId,
+                            exercise,
+                          ),
+                        { entryId },
+                      );
+                      if (!replaced || !before) return;
+                      if (before.entry.content.exerciseType !== exercise.type) {
+                        // What was typed or timed was measured for the other type.
+                        const ids = new Set(before.sets.map((set) => set.id));
+                        for (const id of ids) clearSetStopwatch(store, tree.workout.id, id);
+                        setDrafts((d) =>
+                          Object.fromEntries(Object.entries(d).filter(([id]) => !ids.has(id))),
+                        );
+                      }
+                      focusExercise(entryId);
+                      focusNext.current = () => headings.current.get(entryId);
+                    }}
+                  />
+                ) : (
+                  <ExercisePicker
+                    presentation="page"
+                    backLabel="Workout"
+                    included={tree.entries.map((e) => e.entry.content.exerciseId)}
+                    onClose={() => {
+                      setPicker(null);
+                      focusNext.current = () => addButton.current ?? undefined;
+                    }}
+                    onPickMany={(exercises) => {
+                      const added = change(
+                        (db) =>
+                          addSelectedExercises(
+                            db,
+                            tree.workout.id,
+                            exercises,
+                            settings.defaultRestSeconds,
+                          ),
+                        "active-workout",
+                      );
+                      const first = added[0];
+                      if (first) {
+                        focusExercise(first);
+                        revealCard.current = first;
+                      }
+                      setProblem(null);
+                      setPicker(null);
+                    }}
+                  />
+                )}
+              </SheetPageHost.Provider>
+            </View>
+          )}
           <SheetOutline radius={radius.hero} sides />
         </Animated.View>
         {restFor && restEntry && (
@@ -2875,6 +2899,10 @@ function SetStopwatch({ startedAt, onPress }: { startedAt?: number; onPress: () 
 /** Where a problem shows: on an exercise's card, by its head or by its foot (Add set). */
 type ProblemPlace = { entryId: string; foot?: boolean };
 
+/** Where the sheet's grabber sits, and how tall it is. */
+const GRAB_TOP = 8;
+const GRAB_HEIGHT = 5;
+
 const sheet = themedStyles((c) => ({
   // Behind the sheet: the screen it rose over, dimmed.
   ground: { flex: 1, backgroundColor: c.scrim },
@@ -2889,13 +2917,22 @@ const sheet = themedStyles((c) => ({
     overflow: "hidden",
   },
   header: { backgroundColor: c.bg, paddingBottom: 10 },
+  // Below the grabber, which stays in place as a page slides in over the rest.
+  pageLayer: {
+    position: "absolute",
+    top: sheetBorderWidth + GRAB_TOP + GRAB_HEIGHT,
+    left: sheetBorderWidth,
+    right: sheetBorderWidth,
+    bottom: 0,
+    overflow: "hidden",
+  },
   grab: {
     width: 40,
-    height: 5,
+    height: GRAB_HEIGHT,
     borderRadius: 3,
     backgroundColor: c.line2,
     alignSelf: "center",
-    marginTop: 8,
+    marginTop: GRAB_TOP,
   },
   headerRow: {
     flexDirection: "row",
