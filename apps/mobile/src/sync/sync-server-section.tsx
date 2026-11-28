@@ -1,12 +1,13 @@
 import { useAuth, useUser } from "@clerk/expo";
 import { fetch as expoFetch } from "expo/fetch";
 import Constants from "expo-constants";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import Svg, { Line, Path, Rect } from "react-native-svg";
 import { AccountSection } from "../account/account-section";
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import { AppleSignInButton } from "../account/apple-sign-in-button.tsx";
+import { DELETED_NOTE, useAccountDeletion } from "../account/use-account-deletion.tsx";
 import { useAppData } from "../data/app-data.tsx";
 import { subscribeDevicePreferences } from "../data/device-preference-store.ts";
 import { radius, space, type } from "../theme.ts";
@@ -35,6 +36,8 @@ import { useServerChoice } from "./use-server-choice.ts";
 
 const SAVE_FAILED = "This phone couldn't save the change. Try again.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
+/** Deleted while the phone syncs somewhere else: that goes on. */
+const DELETED_IDLE_NOTE = "Your Leve account is deleted. Your workouts stay on this phone.";
 
 type Destination = "local" | "leve" | "server";
 type Step = "choose" | "leve" | "local" | "link" | "pair" | "signOut";
@@ -514,17 +517,13 @@ function Section({
           </>
         )}
       </Group>
-      {!checking && destination !== "leve" && leve?.signedIn ? (
-        <Group
-          label="Leve account"
-          aside="Idle"
-          footnote="Your sign-in is kept so you can switch back to Leve."
-        >
-          <SettingRow label="Signed in with Apple" {...(leve.email ? { hint: leve.email } : {})}>
-            {null}
-          </SettingRow>
-          <ActionRow label="Sign out of Leve" divider onPress={() => open("signOut")} />
-        </Group>
+      {!checking && leve ? (
+        <LeveAccountGroup
+          leve={leve}
+          idle={destination !== "leve"}
+          working={working}
+          onSignOut={() => open("signOut")}
+        />
       ) : null}
       {dialog ? (
         <Dialog
@@ -541,6 +540,90 @@ function Section({
         </Dialog>
       ) : null}
     </>
+  );
+}
+
+/**
+ * The Leve account someone is signed in to, whatever the phone syncs with: deleting it, and
+ * signing out of it while the phone syncs somewhere else (`idle`). Signing out while it is the
+ * destination goes through choosing another one. `working` is the section's: one thing at a time.
+ */
+function LeveAccountGroup({
+  leve,
+  idle,
+  working,
+  onSignOut,
+}: {
+  leve: LeveAccount;
+  idle: boolean;
+  working: RefObject<boolean>;
+  onSignOut(): void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = async (work: () => Promise<void>, failed: (error: unknown) => string) => {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setProblem(null);
+    try {
+      await work();
+    } catch (error) {
+      const message = failed(error);
+      haptic.warning();
+      announce(message);
+      setProblem(message);
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  };
+  // A pause belongs to the destination: it ends with the account only while that is Leve.
+  const deletion = useAccountDeletion({ run, busy, working, resumeSync: !idle });
+
+  if (!leve.signedIn && !deletion.deleted) return null;
+  // Signed in still after deleting means signing out didn't work (offline): the session is gone on
+  // the server anyway. Only signing out is left to offer, while Leve isn't the destination.
+  if (deletion.deleted && !(idle && leve.signedIn)) {
+    return (
+      <Group label="Leve account" footnote={idle ? DELETED_IDLE_NOTE : DELETED_NOTE}>
+        <SettingRow label="Account deleted">{null}</SettingRow>
+      </Group>
+    );
+  }
+  if (!idle && !deletion.available) return null;
+  const footnote =
+    problem ??
+    (deletion.deleted
+      ? DELETED_IDLE_NOTE
+      : idle
+        ? "Your sign-in is kept so you can switch back to Leve."
+        : undefined);
+  return (
+    <Group
+      label="Leve account"
+      {...(idle ? { aside: "Idle" } : {})}
+      {...(footnote ? { footnote } : {})}
+    >
+      {idle ? (
+        <>
+          <SettingRow label="Signed in with Apple" {...(leve.email ? { hint: leve.email } : {})}>
+            {null}
+          </SettingRow>
+          <ActionRow label="Sign out of Leve" divider onPress={onSignOut} />
+        </>
+      ) : null}
+      {deletion.available ? (
+        <ActionRow
+          label="Delete account"
+          danger
+          divider={idle}
+          accessibilityHint="Deletes your account and its synced data. Workouts on this phone stay"
+          onPress={deletion.ask}
+        />
+      ) : null}
+      {deletion.dialog}
+    </Group>
   );
 }
 
