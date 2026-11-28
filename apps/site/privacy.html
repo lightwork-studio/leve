@@ -229,7 +229,7 @@
         <ul>
           <li><strong>Data on your iPhone</strong> stays until you delete it in Leve or delete the app.</li>
           <li><strong>Your account and synced data</strong> stay while you have an account, including the markers for deleted items. Inactive accounts aren’t deleted automatically.</li>
-          <li><strong>Deleting your account</strong>: in Leve, go to Settings and choose Delete account. This deletes your account at Clerk and your account’s database on the sync server right away, and stops sync. The copy on your iPhone stays until you delete it or the app. Cloudflare can keep recovery copies of the database for up to 30 days before they are gone too. If you can’t use the app, email me and I’ll delete your account for you.</li>
+          <li><strong>Deleting your account</strong>: in Leve, go to Settings and choose Delete account. This deletes your account at Clerk and your account’s database on the sync server right away, ends Leve’s access to your Apple sign-in, and stops sync. So that the account can’t be filled again, the sync server keeps only its identifier and the time it was deleted. The copy on your iPhone stays until you delete it or the app. Cloudflare can keep recovery copies of the database for up to 30 days before they are gone too. If you can’t use the app, email me and I’ll delete your account for you.</li>
           <li><strong>Server logs</strong> are deleted after 7 days, and receipts for synced changes after 90 days.</li>
           <li><strong>Clerk</strong> keeps your account and sessions until your account is deleted. <strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
         </ul>
