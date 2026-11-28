@@ -3579,6 +3579,22 @@ it("shows an exercise's image at the top of its sheet and its screen, and leaves
   expect(host.textContent).toContain("This exercise");
 });
 
+it("names an exercise of the user's own on its page before it is ever logged", async () => {
+  const own = createCustomExercise(store, {
+    name: "Landmine row",
+    type: "weight_reps",
+    equipment: "plate",
+    primaryMuscle: "lats",
+    secondaryMuscles: [],
+    usesBodyweight: false,
+  });
+  activeEntryId = undefined;
+  detailId = own.id;
+  await act(() => root.render(h(ExerciseScreen)));
+  // The details line, then the title: the exercise's own name, not the "Exercise" placeholder.
+  expect(host.textContent).toContain("Plate · LatsLandmine rowNo workouts with this exercise.");
+});
+
 it("shows each card's thumbnail beside its name, or its number without one, with the rest time under the name", async () => {
   const workout = beginWorkout(store);
   addExercise(store, workout, EXERCISES.bench, 0);

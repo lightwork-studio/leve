@@ -117,7 +117,7 @@ export default function ExerciseScreen() {
     activeEntryId?: string;
     from?: string;
   }>();
-  const { settings, index, muscleTargets } = useProgress();
+  const { settings, index, muscleTargets, catalog } = useProgress();
   const { store } = useAppData();
   const styles = useStyles(sheet);
   const c = useColors();
@@ -150,7 +150,11 @@ export default function ExerciseScreen() {
     return held;
   }, [index, id]);
 
-  const name = custom?.name ?? history?.name ?? exercise?.name ?? entryName ?? "Exercise";
+  // One of the user's own not logged yet is named by the Exercises list it was opened from.
+  const listed =
+    custom || history || exercise ? undefined : catalog.find((item) => item.exerciseId === id);
+  const name =
+    custom?.name ?? history?.name ?? exercise?.name ?? entryName ?? listed?.name ?? "Exercise";
   // Oldest first, as an exercise's card lists them.
   const pinnedNotes = (exerciseNotesByExercise(store).get(id) ?? [])
     .filter((note) => note.pinned)

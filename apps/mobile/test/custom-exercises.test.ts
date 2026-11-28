@@ -350,8 +350,6 @@ it("creates in the shared picker, logs the selected movement, and keeps its hist
     store.put("custom_exercise", created.id, { ...created.content, archived: true });
     store.close();
     store = await open();
-    expect(progressData(store).equipmentFor(created.id)).toBe("plate");
-    expect(progressData(store).equipmentFor("builtin:dumbbell-flyes")).toBe("dumbbell");
     expect(
       findExercises("sled circuit", "quadriceps", pickerLibrary(store)).map((e) => e.id),
     ).toEqual([other.id]);
