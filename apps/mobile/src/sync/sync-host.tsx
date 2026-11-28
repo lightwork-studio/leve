@@ -14,6 +14,11 @@ import {
   subscribeAccountDeletion,
 } from "../account/account-deletion.ts";
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
+import {
+  hasHealthDataConsent,
+  PRIVACY_POLICY_URL,
+  recordHealthDataConsent,
+} from "../account/health-data-consent.ts";
 import { buildInfo } from "../build-info.ts";
 import { useAppData } from "../data/app-data.tsx";
 import { conflicts, type ReviewTarget } from "../data/conflicts.ts";
@@ -81,7 +86,8 @@ const SETTINGS = "/settings";
 /**
  * Syncs this phone with the signed-in account while the app runs. It never stops silently:
  * anything that stops sync, for the whole app or for one record, is put to the person, and can't
- * be put off. It asks whether to combine this phone's data with an account that has data, whether
+ * be put off. On the build's own server it first asks for consent to keep workouts there. It asks
+ * whether to combine this phone's data with an account that has data, whether
  * to delete unsynced changes when another account signs in, to sign in again, to update the app,
  * and about each conflict. Where an answer can't be given yet, the way out is pausing sync (or,
  * for another account's data, signing out), and while sync isn't running every screen says so.
@@ -189,6 +195,12 @@ interface Connection {
   userId: string | null;
   getToken(fresh: boolean): Promise<string | null>;
   signOut(): Promise<void>;
+  /**
+   * The build's own server: whether the signed-in person agreed to keep their workouts on it
+   * (undefined while Clerk hasn't loaded the account), and a way to agree. Nothing syncs before.
+   * A paired server is the person's own choice of server, run by whoever they trust with it.
+   */
+  consent?: { given: boolean | undefined; give(): Promise<void> };
 }
 
 /**
@@ -241,6 +253,13 @@ function ClerkSync() {
         userId: userId ?? null,
         getToken: (fresh) => getToken(fresh ? { skipCache: true } : undefined),
         signOut: () => signOut(),
+        consent: {
+          given: user ? hasHealthDataConsent(user.unsafeMetadata) : undefined,
+          give: async () => {
+            if (!user) throw new Error("the account hasn't loaded");
+            await recordHealthDataConsent(user);
+          },
+        },
       }}
     />
   );
@@ -255,6 +274,15 @@ function Sync({
 }) {
   const { isLoaded, isSignedIn, userId, getToken, signOut, server } = connection;
   const own = connection.kind === "own";
+  /** The account whose consent was given on this phone just now, before Clerk reports it back. */
+  const [consentedHere, setConsentedHere] = useState<string | null>(null);
+  const consent = connection.consent;
+  const consented =
+    consent === undefined ||
+    consent.given === true ||
+    (userId !== null && consentedHere === userId);
+  /** Signed in to the build's own server without having agreed to keep workouts there. */
+  const needsConsent = !consented && consent?.given === false;
   const { store, version, change, reset, exportData } = useAppData();
   const [status, setStatus] = useState<SyncStatus>(IDLE);
   /** A conflict being reviewed on its own screen, and whether that screen has opened yet. */
@@ -318,7 +346,8 @@ function Sync({
 
   useEffect(() => {
     // Paused: nothing syncs until the person resumes (every screen says so, see below).
-    if (!isLoaded || !isSignedIn || !userId || paused || deletion !== null) return;
+    // Nothing goes to the build's own server before the person agreed to it (see ConsentPrompt).
+    if (!isLoaded || !isSignedIn || !userId || paused || deletion !== null || !consented) return;
     const started = Date.now();
     const running = new SyncSession({
       store,
@@ -371,7 +400,7 @@ function Sync({
       session.current = null;
       setStatus(IDLE);
     };
-  }, [isLoaded, isSignedIn, userId, store, server, paused, deletion, own]);
+  }, [isLoaded, isSignedIn, userId, store, server, paused, deletion, own, consented]);
 
   // Every change to the data passes here; the session sends it shortly, if there is any to send.
   useEffect(() => {
@@ -412,6 +441,23 @@ function Sync({
           onSettings={() => router.push(SETTINGS)}
         />
       );
+    // Asked before anything else: until it's answered, nothing syncs to ask about. Settings, where
+    // the account can be deleted instead, stays uncovered (and says that sync waits).
+    if (isSignedIn && userId && needsConsent && deletion === null) {
+      return pathname === SETTINGS ? null : (
+        <ConsentPrompt
+          // This phone synced with the account before Leve asked, so its data is on the server.
+          synced={bound.server === server && bound.account === userId}
+          onAgree={async () => {
+            await consent?.give();
+            setConsentedHere(userId);
+          }}
+          onSignOut={signOutHere}
+          onSettings={() => router.push(SETTINGS)}
+          onPause={pause}
+        />
+      );
+    }
     if (prompt?.kind === "update") return <UpdatePrompt onPause={pause} />;
     if (prompt?.kind === "combine")
       return (
@@ -564,6 +610,19 @@ function Sync({
         },
       };
     const question = ask();
+    // Settings, left uncovered by the consent question: sync waits for the answer.
+    if (!question && isSignedIn && needsConsent && deletion === null)
+      return {
+        question: null,
+        note: {
+          label: "Not syncing",
+          tone: "quiet",
+          tag: "Not syncing",
+          short: "waits for your answer",
+          message:
+            "Nothing syncs until you agree to keep your workouts on Leve's server. Leave Settings to answer, or delete your account here.",
+        },
+      };
     // Nothing covers a workout being logged here: the question waits until it ends, and says so.
     // So does replacing this phone's data for another account, which waits for the same workout.
     if (logging && (question || status.heldForWorkout))
@@ -1120,6 +1179,91 @@ function SignInPrompt({
 }
 
 /**
+ * Before the first sync with the build's own server: explicit consent to keep workouts there, as
+ * health data (Article 9 GDPR). It can't be put off: not agreeing signs out, and nothing from this
+ * phone goes to the server. Pausing sync is offered when signing out doesn't work. Deleting the
+ * account instead is always offered: an account that synced before Leve asked (on this phone,
+ * `synced`, or on another) keeps that data on the server until it is deleted.
+ */
+function ConsentPrompt({
+  synced,
+  onAgree,
+  onSignOut,
+  onSettings,
+  onPause,
+}: {
+  synced: boolean;
+  onAgree: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onSettings: () => void;
+  onPause: () => void;
+}) {
+  const styles = useStyles(sheet);
+  const [busy, setBusy] = useState<"agree" | "sign_out" | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = async (action: "agree" | "sign_out", work: () => Promise<void>, failed: string) => {
+    if (busy) return;
+    setBusy(action);
+    setProblem(null);
+    try {
+      await work();
+    } catch {
+      setProblem(failed);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <Dialog
+      eyebrow="Sync your workouts"
+      confirm={{
+        label: busy === "agree" ? "Saving…" : "Agree and sync",
+        onPress: () =>
+          void run(
+            "agree",
+            onAgree,
+            "Your answer wasn't saved. Check the connection and try again.",
+          ),
+      }}
+      footer={
+        <View style={styles.actions}>
+          <Button
+            rank="text"
+            label={busy === "sign_out" ? "Signing out…" : "Don't sync and sign out"}
+            onPress={() =>
+              void run(
+                "sign_out",
+                onSignOut,
+                "Signing out didn't work. Check the connection and try again, or pause sync until you can.",
+              )
+            }
+          />
+          <Button rank="text" label="Delete account in Settings" onPress={onSettings} />
+          {problem ? <Button rank="text" label="Pause sync" onPress={onPause} /> : null}
+        </View>
+      }
+    >
+      <Body text="To sync, Leve keeps your workouts, routines, notes, body measurements and settings on its sync server, run on Cloudflare. They can say something about your health, so Leve needs your explicit consent first." />
+      <Body
+        text={
+          synced
+            ? "You can withdraw it at any time by deleting your account in Settings, which deletes your synced data. Workouts synced before Leve asked stay on the server until you delete your account. If you don't agree, you're signed out and nothing new leaves this phone."
+            : "You can withdraw it at any time by deleting your account in Settings, which deletes your synced data. If you don't agree, you're signed out and nothing from this phone goes to the server."
+        }
+      />
+      <Text
+        accessibilityRole="link"
+        style={[styles.body, styles.link]}
+        onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => {})}
+      >
+        Read the privacy policy
+      </Text>
+      {problem ? <Body text={problem} /> : null}
+    </Dialog>
+  );
+}
+
+/**
  * Can't be put off: the way out without updating is pausing sync, which every screen then shows.
  * It never stands between someone and the workout they are logging (see Sync).
  */
@@ -1148,6 +1292,7 @@ function UpdatePrompt({ onPause }: { onPause: () => void }) {
 const sheet = themedStyles((c) => ({
   body: { ...type.body, fontSize: 15, lineHeight: 22, color: c.fg2, marginTop: space.sm },
   actions: { alignItems: "center", gap: 2 },
+  link: { color: c.fg, textDecorationLine: "underline" },
   apple: { marginTop: space.md, marginRight: 4 },
   appleButton: { height: 44, width: "100%" },
   waiting: { opacity: 0.5 },

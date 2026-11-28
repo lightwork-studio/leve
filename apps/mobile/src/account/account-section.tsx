@@ -36,6 +36,7 @@ import {
 import { signInProblem, useAppleSignIn } from "./apple-sign-in.ts";
 import { AppleSignInButton } from "./apple-sign-in-button.tsx";
 import { clerkPublishableKey } from "./clerk-key.ts";
+import { hasHealthDataConsent } from "./health-data-consent.ts";
 
 export { signInProblem };
 
@@ -48,6 +49,9 @@ const SYNC_SIGNED_OUT_NOTE =
   "Sign in to back up your workouts and have them on every phone you sign in on. Everything works without an account.";
 const SYNC_SIGNED_IN_NOTE =
   "Your workouts sync with this account. Signing out keeps everything on this phone.";
+/** Signed in, but the person hasn't agreed to keep their workouts on the server (see SyncHost). */
+const SYNC_CONSENT_NOTE =
+  "Nothing syncs until you agree to keep your workouts on Leve's server. Leave Settings to answer, or delete your account below.";
 const SYNC_PAUSED_NOTE =
   "Sync is paused. New workouts and changes stay on this phone until you resume it.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
@@ -203,7 +207,10 @@ function Account() {
             : paused
               ? SYNC_PAUSED_NOTE
               : syncing
-                ? SYNC_SIGNED_IN_NOTE
+                ? // Unknown while Clerk loads the account: nothing to claim either way.
+                  user && !hasHealthDataConsent(user.unsafeMetadata)
+                  ? SYNC_CONSENT_NOTE
+                  : SYNC_SIGNED_IN_NOTE
                 : SIGNED_IN_NOTE)
         }
       >
