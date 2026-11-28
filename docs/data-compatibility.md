@@ -252,8 +252,10 @@ The server answers each submission:
   marker. Account caps never refuse such a deletion or keep its marker from being stored.
 - A server may cap what one account holds (content bytes, live records). A push that would grow the
   account past a cap is answered `quota_exceeded`, naming the limit and how many submissions it
-  decided: those before the refused one are decided as usual, and resending them gets their
-  receipts' answers; the refused one and those after it are not decided. Deletions (with their
+  decided: those before the refused one are decided as usual; the refused one and those after it
+  are not decided. Resending the decided ones gets the original answer for those accepted, from
+  their receipts; the others are decided again, and can be answered differently if the account
+  changed meanwhile. Deletions (with their
   markers, also for ids the account never had) and edits that don't grow the account are always
   accepted.
   The device resends what was decided, takes the rest out of flight (they stay pending and are sent

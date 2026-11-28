@@ -39,6 +39,8 @@ let refusePulls: boolean[];
 let pullTimes: number[];
 /** When set, the next wait for changes is answered 429 (Retry-After: 1) after this many ms. */
 let refuseWaitAfter: number | null;
+/** What each upload sent: "op:id" per submission. */
+let uploads: string[][];
 let requests: string[];
 /** Called as a hello goes out, so a test can act in the middle of connecting. */
 let onHello: (() => void) | null;
@@ -65,6 +67,7 @@ beforeEach(() => {
   refusePulls = [];
   pullTimes = [];
   refuseWaitAfter = null;
+  uploads = [];
   requests = [];
   onHello = null;
   holdPull = null;
@@ -95,6 +98,10 @@ const connect =
         status: 400,
         body: { error: { code: "update_required", message: "update", update } },
       };
+    }
+    if (path === "/sync/push") {
+      const sent = (body as { submissions: { op: string; id: string }[] }).submissions;
+      uploads.push(sent.map((submission) => `${submission.op}:${submission.id}`));
     }
     if (path === "/sync/pull" && waits && refuseWaitAfter !== null) {
       const after = refuseWaitAfter;
@@ -665,6 +672,31 @@ it("waits exactly as long as asked between pages of a large download, however of
     expect(gap).toBeLessThan(2_500);
   }
 }, 20_000);
+
+it("sends only what can make room after an edit while the account is full", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 2 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  folder(store, "f-3", "Legs");
+  const { session } = start(store, "alice");
+  await until(() => session.status.quotaExceeded === "records");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const refused = ["f-1", "f-2", "f-3"].find(
+    (id) => store.get("routine_folder", id)?.status === "pending",
+  ) as string;
+  const kept = ["f-1", "f-2", "f-3"].find(
+    (id) => id !== refused && store.get("routine_folder", id)?.status === "synced",
+  ) as string;
+  // An edit to a folder the account has: only that edit goes, not the new folder again.
+  uploads = [];
+  folder(store, kept, "Renamed");
+  session.nudge();
+  await until(() => store.get("routine_folder", kept)?.status === "synced");
+  expect(uploads.flat()).toEqual([`put:${kept}`]);
+  expect(store.get("routine_folder", refused)?.status).toBe("pending");
+  expect(session.status.quotaExceeded).toBe("records");
+});
 
 it("tries a full account again now and then, and goes on once it has room", async () => {
   service = new SyncService({ storage, limits: { maxRecords: 1 } });

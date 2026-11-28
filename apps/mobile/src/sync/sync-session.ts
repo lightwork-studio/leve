@@ -165,6 +165,12 @@ export class SyncSession {
   #notBefore = 0;
   /** While the account is full: when to try uploading again without an edit. */
   #quotaRetryAt = 0;
+  /**
+   * The next sync tries everything, new records too, though the account was full: on the timer,
+   * after a download, coming to the front, or after uploads that may have made room. Otherwise an
+   * edit while the account is full sends only deletions and edits.
+   */
+  #tryEverything = true;
   #status: SyncStatus;
 
   constructor(options: SyncSessionOptions) {
@@ -244,6 +250,7 @@ export class SyncSession {
       }
       this.#failures = 0;
       this.#due = true;
+      this.#tryEverything = true;
       this.#interrupt();
     } else {
       this.#stopWaiting?.();
@@ -397,6 +404,7 @@ export class SyncSession {
       // now and then, not only after an edit here.
       if (!this.#due && this.#status.quotaExceeded && this.#now() >= this.#quotaRetryAt) {
         this.#due = true;
+        this.#tryEverything = true;
       }
       let delay: number | null;
       try {
@@ -476,6 +484,8 @@ export class SyncSession {
     }
     if (this.#stopped) return null;
     const restoring = store.syncState().restoring;
+    this.#client.assumeFull(this.#tryEverything ? null : (this.#status.quotaExceeded ?? null));
+    this.#tryEverything = false;
     const outcome = await this.#client.sync();
     if (this.#stopped) return null;
     return this.#handle(outcome, restoring && !store.syncState().restoring);
@@ -500,7 +510,10 @@ export class SyncSession {
         if (waited && this.#status.quotaExceeded) {
           // Only a download: uploads are still refused. A change made elsewhere may have made
           // room, so try them again.
-          if (outcome.pulled > 0) this.#due = true;
+          if (outcome.pulled > 0) {
+            this.#due = true;
+            this.#tryEverything = true;
+          }
           return null;
         }
         this.#setStatus({
@@ -525,7 +538,9 @@ export class SyncSession {
           ...(this.#status.failingSince === null ? { failingSince: this.#now() } : {}),
           ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
         });
-        return outcome.pushed > 0 ? this.#timing.nudge : null;
+        if (outcome.pushed === 0) return null;
+        this.#tryEverything = true;
+        return this.#timing.nudge;
       case "offline": {
         // A server that was asked too often says how long to wait: exactly that, and it isn't a
         // failure to back off further from (a large download meets it page after page).
