@@ -157,11 +157,25 @@ function strengthByDay(
   );
 }
 
+/** The most weeks before this one the bar pages back to, however old the first workout is. */
+export const MAX_WEEKS_BACK = 520;
+
+/** The week bar's weeks: this one and those before it, back to the first workout's week. */
+export interface WeekBarWeeks {
+  /** The time the weeks were worked out for, which decides which one is this week. */
+  now: number;
+  /** How many weeks before this one can be shown: 0 until a workout is older than this week. */
+  earliest: number;
+  /** The week this many weeks before this one (0 for this week), worked out when first asked for. */
+  week(back: number): WeekBar;
+}
+
 /**
- * This week day by day: each day's finished workouts, records and strength change, and whether the
- * same weekday was trained in each of the weeks before.
+ * A week day by day: each day's finished workouts, records and strength change, and whether the
+ * same weekday was trained in each of the weeks before. The workouts are sorted once; each week is
+ * worked out only when asked for, so paging back never reads the whole history week by week.
  */
-export function weekBar(
+export function weekBarWeeks(
   input: {
     workouts: WithId<Workout>[];
     routines: WithId<Routine>[];
@@ -170,13 +184,9 @@ export function weekBar(
     exercises?: readonly ExerciseHistory[];
   },
   recordsFor: (workoutId: string) => number,
-): WeekBar {
+): WeekBarWeeks {
   const { workouts, routines, now, firstWeekday, exercises = [] } = input;
-  const start = startOfWeek(now, firstWeekday);
-  const first = new Date(start);
-  // Days come from the calendar date, so a change of clocks never shifts them.
-  const dayAt = (offset: number) =>
-    new Date(first.getFullYear(), first.getMonth(), first.getDate() + offset);
+  const thisWeek = new Date(startOfWeek(now, firstWeekday));
   const monograms = routineMonograms(routines, workouts);
   const finished = workouts
     .filter((w) => w.content.endedAt !== null && !Number.isNaN(Date.parse(w.content.startedAt)))
@@ -194,35 +204,77 @@ export function weekBar(
   const today = dayKey(now);
   const current = new Date(now);
   const tomorrow = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 1);
-  const strength = strengthByDay(exercises, start, tomorrow.getTime());
-  const days = Array.from({ length: 7 }, (_, i): WeekBarDay => {
-    const date = dayAt(i);
-    const key = dayKey(date.getTime());
-    const name = NAMES[date.getDay()] as string;
-    return {
-      start: date.getTime(),
-      date: date.getDate(),
-      letter: name.slice(0, 1),
-      name,
-      today: key === today,
-      future: date >= tomorrow,
-      workouts: (byDay.get(key) ?? []).map((w) => {
-        const { routineId, title } = w.content;
-        const known = routineId ? monograms.get(routineId) : undefined;
-        return {
-          id: w.id,
-          title: title || "Workout",
-          monogram: known ?? monogram(title || "Workout"),
-          records: recordsFor(w.id),
-        };
-      }),
-      strength: strength.get(key) ?? null,
-      habit: Array.from({ length: HABIT_WEEKS }, (_, w) =>
-        byDay.has(dayKey(dayAt(i - 7 * (HABIT_WEEKS - w)).getTime())),
-      ),
-    };
-  });
-  return { start, days };
+  // Days come from the calendar date, so a change of clocks never shifts them.
+  const dayAt = (offset: number) =>
+    new Date(thisWeek.getFullYear(), thisWeek.getMonth(), thisWeek.getDate() + offset);
+  const oldest = finished[0];
+  const firstWeek = oldest ? startOfWeek(Date.parse(oldest.content.startedAt), firstWeekday) : 0;
+  // Rounded, since a week with a change of clocks is an hour longer or shorter.
+  const earliest = oldest
+    ? Math.min(MAX_WEEKS_BACK, Math.max(0, Math.round((thisWeek.getTime() - firstWeek) / WEEK)))
+    : 0;
+  const weeks = new Map<number, WeekBar>();
+  const build = (back: number): WeekBar => {
+    const first = -7 * back;
+    const start = dayAt(first).getTime();
+    const end = Math.min(tomorrow.getTime(), dayAt(first + 7).getTime());
+    const strength = strengthByDay(exercises, start, end);
+    const days = Array.from({ length: 7 }, (_, i): WeekBarDay => {
+      const date = dayAt(first + i);
+      const key = dayKey(date.getTime());
+      const name = NAMES[date.getDay()] as string;
+      return {
+        start: date.getTime(),
+        date: date.getDate(),
+        letter: name.slice(0, 1),
+        name,
+        today: key === today,
+        future: date >= tomorrow,
+        workouts: (byDay.get(key) ?? []).map((w) => {
+          const { routineId, title } = w.content;
+          const known = routineId ? monograms.get(routineId) : undefined;
+          return {
+            id: w.id,
+            title: title || "Workout",
+            monogram: known ?? monogram(title || "Workout"),
+            records: recordsFor(w.id),
+          };
+        }),
+        strength: strength.get(key) ?? null,
+        habit: Array.from({ length: HABIT_WEEKS }, (_, w) =>
+          byDay.has(dayKey(dayAt(first + i - 7 * (HABIT_WEEKS - w)).getTime())),
+        ),
+      };
+    });
+    return { start, days };
+  };
+  return {
+    now,
+    earliest,
+    week(back) {
+      const at = Math.max(0, Math.min(earliest, Math.floor(back)));
+      const known = weeks.get(at);
+      if (known) return known;
+      const week = build(at);
+      weeks.set(at, week);
+      return week;
+    },
+  };
+}
+
+const WEEK = 7 * 24 * 60 * 60 * 1000;
+
+/** This week day by day (see weekBarWeeks). */
+export function weekBar(
+  input: Parameters<typeof weekBarWeeks>[0],
+  recordsFor: (workoutId: string) => number,
+): WeekBar {
+  return weekBarWeeks(input, recordsFor).week(0);
+}
+
+/** What the line on top calls a week: "This week" for the current one, "Week" for one before. */
+export function weekBarTitle(back: number): string {
+  return back === 0 ? "This week" : "Week";
 }
 
 export function comparedLifts({ lifts }: DayStrength): string {
