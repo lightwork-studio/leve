@@ -367,25 +367,17 @@ it("changes what the screens read", { timeout: 60_000 }, async () => {
   const store = await open();
   const now = new Date(2026, 10, 12, 20); // Thursday 12 November 2026
   seedSyntheticData(store, now);
-  expect(weekBarData(store, now.getTime(), null).days.map((d) => d.letter)).toEqual([
-    "M",
-    "T",
-    "W",
-    "T",
-    "F",
-    "S",
-    "S",
-  ]);
+  expect(
+    weekBarData(store, now.getTime(), null)
+      .week(0)
+      .days.map((d) => d.letter),
+  ).toEqual(["M", "T", "W", "T", "F", "S", "S"]);
   saveSettings(store, { firstWeekday: 0 });
-  expect(weekBarData(store, now.getTime(), null).days.map((d) => d.name)).toEqual([
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-  ]);
+  expect(
+    weekBarData(store, now.getTime(), null)
+      .week(0)
+      .days.map((d) => d.name),
+  ).toEqual(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
 
   saveSettings(store, { weightUnit: "lbs", defaultRestSeconds: 150 });
   expect(readSettings(store)).toMatchObject({ weightUnit: "lbs", defaultRestSeconds: 150 });

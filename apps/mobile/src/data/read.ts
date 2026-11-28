@@ -23,11 +23,12 @@ import type {
   WorkoutNote,
   WorkoutSet,
 } from "../model/types.ts";
-import { weekBar } from "../model/week-bar.ts";
+import { weekBarWeeks } from "../model/week-bar.ts";
 import { bestSet, loggedExercises } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
+import { customExerciseNames } from "./custom-exercises.ts";
 import { commentsByNote } from "./exercise-notes.ts";
-import { builtInExercise, builtInTargets } from "./exercises.ts";
+import { builtInExercise, builtInTargets, exerciseCatalog } from "./exercises.ts";
 import { withoutHeldSet } from "./set-removal.ts";
 import { trainReviews } from "./train-review.ts";
 
@@ -257,7 +258,7 @@ export function trainData(store: DeviceStore, now: number) {
   const folders = records<Folder>(store, "routine_folder");
   return {
     settings,
-    groups: routineGroups(routines, folders, workouts, now),
+    groups: routineGroups(routines, folders, workouts, now, customExerciseNames(store)),
     upNext: upNextRoutine(routines, folders, workouts),
     active: store.activeWorkout(),
     reviews: trainReviews(store),
@@ -265,8 +266,9 @@ export function trainData(store: DeviceStore, now: number) {
 }
 
 /**
- * The week bar over the tabs. Records and exercise estimates come from the shared progress index
- * when needed, so this read does not open workout trees.
+ * The week bar over the tabs, this week and those before it, each worked out when shown. Records
+ * and exercise estimates come from the shared progress index when needed, so this read does not
+ * open workout trees.
  */
 export function weekBarData(
   store: DeviceStore,
@@ -277,7 +279,7 @@ export function weekBarData(
   const settings = readSettings(store);
   const workouts = records<Workout>(store, "workout");
   const routines = records<Routine>(store, "routine");
-  return weekBar(
+  return weekBarWeeks(
     { workouts, routines, now, firstWeekday: settings.firstWeekday, exercises },
     (id) => held?.get(id)?.length ?? 0,
   );
@@ -396,12 +398,24 @@ export function progressData(store: DeviceStore) {
     usesBodyweight: bodyweightFlags(store),
   });
   const custom = records<Exercise>(store, "custom_exercise");
-  const equipment = new Map(custom.map(({ id, content }) => [id, content.equipment]));
+  // An exercise of the user's own goes by its current name, so a rename shows in every list of
+  // exercises. Each workout keeps the name it was logged under on its own entry.
+  for (const { id, content } of custom) {
+    const history = index.byExercise.get(id);
+    if (history && typeof content.name === "string" && !builtInExercise(id))
+      history.name = content.name;
+  }
+  const muscleTargets = muscleLookup(store, custom);
   return {
     settings,
     index,
-    equipmentFor: (id: string) => equipment.get(id) ?? builtInExercise(id)?.equipment.toLowerCase(),
-    muscleTargets: muscleLookup(store, custom),
+    /** Every exercise logged, plus the user's own not logged yet, for the Exercises list. */
+    catalog: exerciseCatalog(
+      index.exercises,
+      custom.map(({ id, content }) => ({ id, name: content.name, archived: content.archived })),
+      muscleTargets,
+    ),
+    muscleTargets,
     latestBodyweightKg: measurements.at(-1)?.kg ?? null,
     measurements,
   };
