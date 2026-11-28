@@ -195,7 +195,7 @@ describe("the server choice", () => {
     expect(leveSignInRequired()).toBe(true);
     // Leaving the pairing for the choice before it (none) still counts as local.
     switchBack();
-    expect(readServerChoice()).toBeNull();
+    expect(readServerChoice()).toBe("local");
     expect(leveSignInRequired()).toBe(true);
     switchBack();
     chooseLocalSync();

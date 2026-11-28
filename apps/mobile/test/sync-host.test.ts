@@ -894,6 +894,24 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(screen()).not.toContain("consent needed");
   });
 
+  it("answers the server's consent question from Settings, and the same session goes on", async () => {
+    clerk.publicMetadata = { healthDataConsent: recorded };
+    await render();
+    expect(sessions.created).toHaveLength(1);
+    // The server holds no current record after all: it stops the session to ask.
+    route.path = "/settings";
+    await act(async () => session().report({ prompt: { kind: "consent" } }));
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("Nothing syncs until you agree");
+
+    await tap("Review");
+    expect(screen()).toContain(question);
+    await tap("Agree and sync");
+    expect(consentServer.requests).toHaveLength(1);
+    expect(sessions.created).toHaveLength(1);
+    expect(session().calls).toContain("consent given");
+  });
+
   it("can present the consent question again from the Train header", async () => {
     route.path = "/";
     consentServer.answer = "offline";
@@ -940,6 +958,7 @@ describe("consent to keep workouts on the build's own server", () => {
     route.path = "/workout/finish";
     await render();
     expect(screen()).not.toContain(question);
+    expect(screen()).toContain("It comes up once you leave this screen.");
     expect(sessions.created).toHaveLength(0);
 
     route.path = "/";
@@ -1253,6 +1272,36 @@ describe("a server the person paired", () => {
     data.server = home.server;
     await report({ lastSynced: Date.now() });
     expect(screen()).toContain("Training");
+  });
+
+  it("doesn't switch back to a Leve session kept by a failed local-mode sign-out", async () => {
+    clerk.signOutFails = true;
+    turnSyncOff();
+    await render();
+    expect(clerk.signedIn).toBe(true);
+    // Pairing in Settings resumes sync.
+    chooseOwnServer(home);
+    setSyncPaused(false);
+    // The data still belongs to that Leve account, with changes waiting.
+    data.server = "https://sync.test";
+    data.account = "user_1";
+    data.unsyncedCount = 2;
+    await render();
+    await report({ prompt: { kind: "switch", reason: "server" } });
+    expect(screen()).toContain("2 changes that haven't reached the previous server");
+    expect(screen()).not.toContain("switch back");
+  });
+
+  it("doesn't sync with a kept Leve session when no server is chosen and Leve needs a sign-in", async () => {
+    // Stored by an earlier build of this change: no server, and a fresh Apple sign-in required.
+    forgetServerChoice();
+    keychain.items.set("sync.ownServer", {
+      value: JSON.stringify({ current: null, previous: home, leveSignInRequired: true }),
+      options: undefined,
+    });
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(clerk.calls).toEqual(["signOut"]);
   });
 
   it("doesn't offer to switch back into a different Clerk account", async () => {

@@ -712,8 +712,11 @@ function Sync({
           tag: "Sync waits",
           short: question ? "question after this workout" : "waits for this workout",
           ...(askConsent ? { reason: "consent" as const } : {}),
+          // The live or finish screen can be open with no workout left on it.
           message: question
-            ? "Sync has a question for you. It comes up once this workout ends."
+            ? store.activeWorkout()
+              ? "Sync has a question for you. It comes up once this workout ends."
+              : "Sync has a question for you. It comes up once you leave this screen."
             : "Sync is waiting for this workout to end.",
         },
       };

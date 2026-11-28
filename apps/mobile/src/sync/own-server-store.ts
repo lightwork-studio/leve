@@ -140,7 +140,11 @@ export function chooseLocalSync(): void {
 export function switchBack(): void {
   const stored = editableChoice();
   const { current, previous } = stored;
-  write({ current: previous, previous: current, ...signInRequirement(stored) });
+  const required = signInRequirement(stored);
+  // No server to go back to, and Leve needs a fresh sign-in: that is local mode, which older
+  // builds also read as sync off.
+  const local = previous === null && required.leveSignInRequired ? { mode: "local" as const } : {};
+  write({ current: previous, previous: current, ...required, ...local });
 }
 
 /** Restore only credentials that still match the data at the time the user confirms. */
