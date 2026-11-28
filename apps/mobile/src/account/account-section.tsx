@@ -5,7 +5,12 @@ import { useAppData } from "../data/app-data.tsx";
 import { subscribeDevicePreferences } from "../data/device-preference-store.ts";
 import { ownServer, subscribeServerChoice } from "../sync/own-server-store.ts";
 import { ownServerAvailable, syncEnabled } from "../sync/sync-config.ts";
-import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "../sync/sync-preferences.ts";
+import {
+  consentRecordedFor,
+  setSignedOutOnPurpose,
+  setSyncPaused,
+  syncPaused,
+} from "../sync/sync-preferences.ts";
 import { unsyncedChanges } from "../sync/sync-session.ts";
 import { space, type } from "../theme.ts";
 import { ActionRow, SettingRow } from "../ui/choice-row.tsx";
@@ -32,8 +37,7 @@ const SYNC_SIGNED_OUT_NOTE =
 const SYNC_SIGNED_IN_NOTE =
   "Your workouts sync with this account. Signing out keeps everything on this phone.";
 /** Signed in, but the person hasn't agreed to keep their workouts on the server (see SyncHost). */
-const SYNC_CONSENT_NOTE =
-  "Nothing syncs until you agree to keep your workouts on Leve's server. Leave Settings to answer, or delete your account below.";
+const SYNC_CONSENT_NOTE = "Nothing syncs until you agree to keep your workouts on Leve's server.";
 const SYNC_PAUSED_NOTE =
   "Sync is paused. New workouts and changes stay on this phone until you resume it.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
@@ -51,7 +55,7 @@ export function AccountSection() {
 
 function Account() {
   const styles = useStyles(sheet);
-  const { isLoaded, isSignedIn, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
   const { user } = useUser();
   const { store } = useAppData();
   const appleSignIn = useAppleSignIn();
@@ -135,7 +139,7 @@ function Account() {
               ? SYNC_PAUSED_NOTE
               : syncing
                 ? // Unknown while Clerk loads the account: nothing to claim either way.
-                  user && !hasHealthDataConsent(user.unsafeMetadata)
+                  user && !hasHealthDataConsent(user) && !consentRecordedFor(userId ?? null)
                   ? SYNC_CONSENT_NOTE
                   : SYNC_SIGNED_IN_NOTE
                 : SIGNED_IN_NOTE)

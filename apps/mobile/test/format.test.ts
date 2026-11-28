@@ -8,6 +8,7 @@ import {
   readoutWeight,
   relativeDayLabel,
   timeLabel,
+  weekLabel,
   workoutEffort,
   workoutMinutesLabel,
 } from "../src/ui/format.ts";
@@ -80,4 +81,16 @@ it("keeps a readout's time and volume short", () => {
   expect(readoutWeight(12_480, "kg", "en")).toBe("12.4k");
   // 10,000 lb is about 4,536 kg.
   expect(readoutWeight(4536, "lbs", "en")).toBe("10k");
+});
+
+it("names a week by its dates, with the year only for a week outside this one", () => {
+  const now = new Date(2026, 10, 28).getTime();
+  expect(weekLabel(new Date(2026, 10, 16).getTime(), "en-GB", now)).toBe("16–22 Nov");
+  expect(weekLabel(new Date(2026, 9, 26).getTime(), "en-GB", now)).toBe("26 Oct – 1 Nov");
+  expect(weekLabel(new Date(2025, 10, 17).getTime(), "en-GB", now)).toBe("17–23 Nov 2025");
+  expect(weekLabel(new Date(2025, 11, 29).getTime(), "en-GB", now)).toBe(
+    "29 Dec 2025 – 4 Jan 2026",
+  );
+  // Without a time to compare with, as before.
+  expect(weekLabel(new Date(2025, 10, 17).getTime(), "en-GB")).toBe("17–23 Nov");
 });

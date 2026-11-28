@@ -1,13 +1,17 @@
-import { describe, expect, it } from "vitest";
+import type { ExerciseHistory } from "@leve/core";
+import { describe, expect, it, vi } from "vitest";
 import type { Routine, Workout } from "../src/model/types.ts";
 import {
   weekBarDayLabel as dayLabel,
   dayMonograms,
   FOLD_PAST,
+  MAX_WEEKS_BACK,
   monogram,
   OPEN_BELOW,
   routineMonograms,
   weekBar,
+  weekBarTitle,
+  weekBarWeeks,
   weekFolded,
 } from "../src/model/week-bar.ts";
 
@@ -147,6 +151,97 @@ describe("week bar", () => {
     expect(dayLabel(bar.days[2] as never, "history")).toBe(
       "Wednesday 11, trained, trained 2 of the 4 weeks before",
     );
+  });
+
+  it("pages back to the first workout's week, each earlier week with its own marks", () => {
+    // A bench press estimate each Monday, rising, so each Monday compares with the one before.
+    const sessions = [
+      [local(2026, 11, 9), 110],
+      [local(2026, 11, 2), 105],
+      [local(2026, 10, 26), 100],
+      [local(2026, 10, 19), 100],
+    ].map(([time, kg]) => ({ time, best: { oneRepMaxKg: kg } }));
+    const exercises = [{ sessions }] as unknown as ExerciseHistory[];
+    const weeks = weekBarWeeks(
+      { workouts, routines, now, firstWeekday: 1, exercises },
+      (id) => records[id] ?? 0,
+    );
+    // "old", on Wednesday 7 October, is the first workout: five weeks before this one.
+    expect(weeks.earliest).toBe(5);
+    expect(weeks.week(0).start).toBe(bar.start);
+
+    const last = weeks.week(1);
+    expect(last.start).toBe(local(2026, 11, 2, 0));
+    // An earlier week is all behind today: no today, nothing ahead.
+    expect(
+      last.days.map((d) => `${d.letter}${d.date}${d.today ? "!" : ""}${d.future ? ">" : ""}`),
+    ).toEqual(["M2", "T3", "W4", "T5", "F6", "S7", "S8"]);
+    expect(last.days.map((d) => d.workouts.map((w) => w.monogram))).toEqual([
+      ["UA"],
+      [],
+      ["LB"],
+      [],
+      [],
+      [],
+      [],
+    ]);
+    // Its habit looks over the four weeks before it, and its strength stops at its own Sunday.
+    expect(last.days.map((d) => d.habit.map((on) => (on ? 1 : 0)).join(""))).toEqual([
+      "0111",
+      "0000",
+      "1010",
+      "0000",
+      "0100",
+      "0000",
+      "0000",
+    ]);
+    expect(last.days[0]?.strength).toEqual({ percent: 5, lifts: 1 });
+    expect(weeks.week(2).days[0]?.strength).toEqual({ percent: 0, lifts: 1 });
+    // The first bench press has nothing before it to compare with.
+    expect(weeks.week(3).days[0]?.strength).toBeNull();
+    expect(dayLabel(last.days[0] as never, "progress")).toBe(
+      "Monday 2, estimated strength up 5% since last time, 1 lift",
+    );
+    expect(dayLabel(last.days[1] as never, "train")).toBe("Tuesday 3, no workout");
+
+    // Never past this week, nor before the first workout's week.
+    expect(weeks.week(-1)).toBe(weeks.week(0));
+    expect(weeks.week(9)).toBe(weeks.week(5));
+    expect(weeks.week(5).start).toBe(local(2026, 10, 5, 0));
+    expect(weeks.week(5).days[2]?.workouts.map((w) => w.id)).toEqual(["old"]);
+  });
+
+  it("works out each week once, only when it is asked for", () => {
+    const recordsFor = vi.fn((id: string) => records[id] ?? 0);
+    const weeks = weekBarWeeks({ workouts, routines, now, firstWeekday: 1 }, recordsFor);
+    expect(recordsFor).not.toHaveBeenCalled();
+    const first = weeks.week(3);
+    expect(recordsFor.mock.calls.map(([id]) => id)).toEqual(["m2", "w1"]);
+    expect(weeks.week(3)).toBe(first);
+    expect(recordsFor).toHaveBeenCalledTimes(2);
+  });
+
+  it("has nothing before this week until a workout is older", () => {
+    const fresh = weekBarWeeks(
+      { workouts: workouts.slice(0, 4), routines, now, firstWeekday: 1 },
+      () => 0,
+    );
+    expect(fresh.earliest).toBe(0);
+    expect(weekBarWeeks({ workouts: [], routines, now, firstWeekday: 1 }, () => 0).earliest).toBe(
+      0,
+    );
+    // A misdated import doesn't let the bar page back for ever.
+    const ancient = weekBarWeeks(
+      { workouts: [workout("x", local(1970, 1, 5), null)], routines, now, firstWeekday: 1 },
+      () => 0,
+    );
+    expect(ancient.earliest).toBe(MAX_WEEKS_BACK);
+  });
+
+  it('calls this week "This week" and one before it "Week"', () => {
+    expect(weekBarTitle(0)).toBe("This week");
+    expect(weekBarTitle(1)).toBe("Week");
+    expect(weekBarTitle(12)).toBe("Week");
   });
 
   it("marks the right days in a week whose first midnight doesn't exist", () => {

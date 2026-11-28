@@ -4,6 +4,7 @@ import Constants from "expo-constants";
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import Svg, { Line, Path, Rect } from "react-native-svg";
+import { useAccountDeletionState } from "../account/account-deletion.ts";
 import { AccountSection } from "../account/account-section";
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import { AppleSignInButton } from "../account/apple-sign-in-button.tsx";
@@ -27,9 +28,10 @@ import {
   parsePairingLink,
   serverLabel,
 } from "./own-server.ts";
-import { chooseBuiltInServer, chooseOwnServer } from "./own-server-store.ts";
+import { chooseBuiltInServer, chooseOwnServer, leveSignInRequired } from "./own-server-store.ts";
 import { leveSyncAvailable, ownServerAvailable, syncServerUrl } from "./sync-config.ts";
-import { turnSyncOff } from "./sync-destination.ts";
+import { turnSyncOff, withLeveAccount } from "./sync-destination.ts";
+import { useSyncNote } from "./sync-note.tsx";
 import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "./sync-preferences.ts";
 import { unsyncedChanges } from "./sync-session.ts";
 import { useServerChoice } from "./use-server-choice.ts";
@@ -103,22 +105,36 @@ function Section({
   const { store } = useAppData();
   const bound = store.syncState();
   const choice = useServerChoice();
+  const freshSignIn = leveSignInRequired();
+  const localChoice = choice === "local" || (choice === null && freshSignIn);
+  const reuseLeveSession = leve?.signedIn && !freshSignIn;
   const paused = useSyncExternalStore(subscribeDevicePreferences, syncPaused, syncPaused);
   const own = ownAvailable && typeof choice === "object" ? choice : null;
   const boundToLeve = bound.server === syncServerUrl && bound.account !== null;
-  const leveSelected =
-    leve && choice !== "local" && (leve.signedIn || choice === "leve" || boundToLeve);
+  const leveSelected = leve && !localChoice && (leve.signedIn || choice === "leve" || boundToLeve);
   const destination: Destination = own ? "server" : leveSelected ? "leve" : "local";
   const signInNeeded = destination === "leve" && !leve?.signedIn;
-  const checking = choice === undefined || (!own && choice !== "local" && leve?.loaded === false);
+  const deletion = useAccountDeletionState(destination === "leve" ? (leve?.userId ?? null) : null);
+  const deletionStatus =
+    deletion === "deleted"
+      ? "Account deleted"
+      : deletion === "deleting"
+        ? "Deleting account…"
+        : null;
+  const syncNote = useSyncNote();
+  const consentNeeded = syncNote?.reason === "consent";
+  const checking = choice === undefined || (!own && !localChoice && leve?.loaded === false);
   const status =
     destination === "local"
       ? "Sync off"
-      : paused
-        ? "Paused · changes wait here"
-        : signInNeeded
-          ? "Sign-in needed"
-          : "Sync on";
+      : (deletionStatus ??
+        (paused
+          ? "Paused · changes wait here"
+          : signInNeeded
+            ? "Sign-in needed"
+            : destination === "leve" && consentNeeded
+              ? "Consent needed"
+              : "Sync on"));
   const host = own ? serverLabel(own.server) : null;
   const [step, setStep] = useState<Step | null>(link ? "pair" : null);
   const [entry, setEntry] = useState<PairingLink | string>(link ?? "");
@@ -128,6 +144,9 @@ function Section({
   const working = useRef(false);
   const lastLink = useRef(link);
   const pairing = typeof entry === "string" ? parsePairingLink(entry) : entry;
+  const localAccount = localChoice && leve?.signedIn;
+  const retryLocalSignOut =
+    localAccount && syncNote?.reason === "local-sign-out-failed" ? syncNote.action : null;
 
   useEffect(() => {
     if (!link || link === lastLink.current || busy) return;
@@ -189,24 +208,34 @@ function Section({
   const connectLeve = async () => {
     if (!leve?.loaded) return;
     let saving = false;
+    let signingOut = false;
     await run(
-      async () => {
-        if (choice === null && destination === "local") {
-          // A legacy default follows Apple sign-in. Persist the current local choice first so
-          // activating the Apple session cannot start sync before the new choice is saved.
+      () =>
+        withLeveAccount(async () => {
+          if (choice === null && destination === "local") {
+            // A legacy default follows Apple sign-in. Persist the current local choice first so
+            // activating the Apple session cannot start sync before the new choice is saved.
+            saving = true;
+            turnSyncOff();
+            saving = false;
+          }
+          // A Leve session retained after a failed local-mode sign-out must be ended
+          // even if the phone went through a paired destination in the meantime.
+          const needsApple = !leve.signedIn || leveSignInRequired();
+          if (leve.signedIn && needsApple) {
+            signingOut = true;
+            await leve.signOut();
+            signingOut = false;
+          }
+          if (needsApple && !(await leve.signIn())) return;
+          // Keep the old destination until Apple sign-in has completed.
           saving = true;
-          turnSyncOff();
-          saving = false;
-        }
-        if (!leve.signedIn && !(await leve.signIn())) return;
-        // Keep the old destination until Apple sign-in has completed.
-        saving = true;
-        chooseBuiltInServer(store.syncState());
-        setSignedOutOnPurpose(false);
-        setSyncPaused(false);
-        saved();
-      },
-      (error) => (saving ? SAVE_FAILED : signInProblem(error)),
+          chooseBuiltInServer(store.syncState());
+          setSignedOutOnPurpose(false);
+          setSyncPaused(false);
+          saved();
+        }),
+      (error) => (saving ? SAVE_FAILED : signingOut ? SIGN_OUT_FAILED : signInProblem(error)),
     );
   };
   const connectOwn = async () => {
@@ -242,11 +271,25 @@ function Section({
         ? "Sign in with Apple"
         : (leve?.email ?? "Signed in with Apple")
       : "Workouts stay on this phone";
-  const note =
-    destination !== "local" && paused
+  const note = retryLocalSignOut
+    ? SIGN_OUT_FAILED
+    : destination !== "local" && paused
       ? "New workouts and changes stay on this phone until you resume sync."
       : null;
 
+  const waiting =
+    (step === "local" || step === "signOut") &&
+    boundToLeve &&
+    leve?.signedIn &&
+    bound.account === leve.userId
+      ? unsyncedChanges(store)
+      : 0;
+  const pendingLeveChanges =
+    waiting === 1
+      ? "1 change hasn't synced. It stays on this phone and waits for this Leve account."
+      : waiting > 1
+        ? `${waiting} changes haven't synced. They stay on this phone and wait for this Leve account.`
+        : null;
   let dialog: { label: string; title: string; content: React.ReactNode } | null = null;
   if (step === "choose") {
     const current = <CheckIcon color={c.fg} size={16} />;
@@ -263,7 +306,7 @@ function Section({
                   ? signInNeeded
                     ? "Current destination · sign in with Apple"
                     : "Current destination"
-                  : leve.signedIn
+                  : reuseLeveSession
                     ? "Signed in with Apple"
                     : "Sign in with Apple"
               }
@@ -299,17 +342,17 @@ function Section({
   } else if (step === "leve") {
     dialog = {
       label: "Sync with Leve",
-      title: leve?.signedIn ? "Use your Leve account" : "Back up with Apple",
+      title: reuseLeveSession ? "Use your Leve account" : "Back up with Apple",
       content: (
         <>
           <Text style={styles.body}>
-            {leve?.signedIn && leve.email
+            {reuseLeveSession && leve?.email
               ? `This phone will sync with ${leve.email}.`
               : "Sign in with Apple to sync workouts with your Leve account."}
             {own ? " You can review what to bring to Leve before anything moves." : ""}
           </Text>
           <View style={styles.actions}>
-            {leve?.signedIn ? (
+            {reuseLeveSession ? (
               <CommitButton
                 label={busy ? "Switching…" : "Switch to Leve"}
                 busy={busy}
@@ -392,8 +435,9 @@ function Section({
         <>
           <Text style={styles.body}>
             This phone will stop syncing with {host ?? "Leve"}. Your workouts stay on this phone.
-            {leve?.signedIn ? " You stay signed in to Leve." : ""}
+            {leve?.signedIn ? " You'll sign out of Leve on this phone." : ""}
           </Text>
+          {pendingLeveChanges ? <Text style={styles.body}>{pendingLeveChanges}</Text> : null}
           <View style={styles.actions}>
             <CommitButton
               label="Turn sync off"
@@ -419,19 +463,15 @@ function Section({
         </>
       ),
     };
-  } else if (step === "signOut" && leve?.signedIn && destination !== "leve") {
-    const waiting = boundToLeve && bound.account === leve.userId ? unsyncedChanges(store) : 0;
+  } else if (step === "signOut" && leve?.signedIn && destination === "server") {
     dialog = {
       label: "Sign out of Leve",
       title: "Sign out of Leve?",
       content: (
         <>
           <Text style={styles.body}>
-            {waiting === 1
-              ? "1 change hasn't synced. It stays on this phone and waits for this Leve account."
-              : waiting > 1
-                ? `${waiting} changes haven't synced. They stay on this phone and wait for this Leve account.`
-                : "Your workouts stay on this phone. Switching to Leve again will ask you to sign in."}
+            {pendingLeveChanges ??
+              "Your workouts stay on this phone. Switching to Leve again will ask you to sign in."}
           </Text>
           <View style={styles.actions}>
             <CommitButton
@@ -439,10 +479,11 @@ function Section({
               busy={busy}
               onPress={() =>
                 void run(
-                  async () => {
-                    await leve.signOut();
-                    saved();
-                  },
+                  () =>
+                    withLeveAccount(async () => {
+                      await leve.signOut();
+                      saved();
+                    }),
                   () => SIGN_OUT_FAILED,
                 )
               }
@@ -471,21 +512,26 @@ function Section({
                 </View>
               </View>
               <View style={styles.status}>
-                <View
-                  style={[
-                    styles.dot,
-                    destination !== "local" && !paused && !signInNeeded && styles.on,
-                  ]}
-                />
+                <View style={[styles.dot, status === "Sync on" && styles.on]} />
                 <Text style={styles.statusText}>{status}</Text>
               </View>
             </View>
             {destination === "local" ? (
               <>
-                {leve?.loaded ? (
+                {retryLocalSignOut ? (
+                  <ActionRow
+                    label={retryLocalSignOut.label}
+                    divider
+                    onPress={retryLocalSignOut.onPress}
+                  />
+                ) : localAccount ? (
+                  <SettingRow label="Signing out of Leve…" divider>
+                    {null}
+                  </SettingRow>
+                ) : leve?.loaded ? (
                   <Row
                     title="Sync with Leve"
-                    detail={leve.signedIn ? "Use your Leve account" : "Sign in with Apple"}
+                    detail="Sign in with Apple"
                     chevron
                     divider
                     onPress={chooseLeve}
@@ -506,18 +552,21 @@ function Section({
                 {signInNeeded ? (
                   <Row title="Sign in with Apple" chevron divider onPress={chooseLeve} />
                 ) : null}
-                <ActionRow
-                  label={paused ? "Resume sync" : "Pause sync"}
-                  divider
-                  onPress={() => changePause(!paused)}
-                />
+                {deletion === null ? (
+                  <ActionRow
+                    label={paused ? "Resume sync" : "Pause sync"}
+                    divider
+                    onPress={() => changePause(!paused)}
+                  />
+                ) : null}
                 <Row title="Change destination" chevron divider onPress={() => open("choose")} />
               </>
             )}
           </>
         )}
       </Group>
-      {!checking && leve ? (
+      {/* Local mode signs out of Leve by itself; a failed sign-out is retried from the status. */}
+      {!checking && leve && destination !== "local" ? (
         <LeveAccountGroup
           leve={leve}
           idle={destination !== "leve"}
@@ -610,7 +659,9 @@ function LeveAccountGroup({
     (deletion.deleted
       ? DELETED_IDLE_NOTE
       : idle
-        ? "Your sign-in is kept so you can switch back to Leve."
+        ? leveSignInRequired()
+          ? "Switching back to Leve asks you to sign in with Apple again."
+          : "Your sign-in is kept so you can switch back to Leve."
         : undefined);
   return (
     <Group

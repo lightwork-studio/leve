@@ -20,6 +20,11 @@ export interface McpEndpointOptions {
   writesEnabled?: boolean;
   /** Verified OAuth resource metadata URL for per-tool scope challenges. */
   resourceMetadataUrl?: string;
+  /**
+   * Whether the account's owner agreed to keep data on this server (a managed server asks first).
+   * Write tools answer `consent_required` until they did. Writes don't wait when it is omitted.
+   */
+  storageConsent?: (account: string) => Promise<boolean>;
 }
 
 /** Answered by the endpoint itself when a principal without read access gets this far. */
@@ -52,7 +57,9 @@ export function createMcpEndpoint(options: McpEndpointOptions) {
         registerReadTools(server, (kinds, workouts) =>
           AccountView.load(options.service, account, release, kinds, workouts),
         );
-        if (options.writesEnabled) registerWriteTools(server, options.service, principal, release);
+        if (options.writesEnabled) {
+          registerWriteTools(server, options.service, principal, release, options.storageConsent);
+        }
         return server;
       },
       { maxRequestBodySize: MAX_REQUEST_BYTES },

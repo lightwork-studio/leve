@@ -4,6 +4,7 @@ import { memo, useMemo, useState } from "react";
 import { FlatList, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
+import { choiceLabel, customExercise } from "../../src/data/custom-exercises.ts";
 import { exerciseImage } from "../../src/data/exercise-images.ts";
 import { exerciseNotesByExercise } from "../../src/data/exercise-notes.ts";
 import { builtInExercise } from "../../src/data/exercises.ts";
@@ -25,10 +26,11 @@ import {
   rangeStart,
   recordsByWorkout,
 } from "../../src/model/progress.ts";
-import { numeral, radius, space, type } from "../../src/theme.ts";
+import { numeral, radius, space, touch, type } from "../../src/theme.ts";
 import { BackLink } from "../../src/ui/back-link.tsx";
 import { Segmented } from "../../src/ui/chart-controls.tsx";
 import { useRolling } from "../../src/ui/count-up.tsx";
+import { CustomExerciseEditor } from "../../src/ui/custom-exercise-editor.tsx";
 import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
 import {
   chartName,
@@ -105,7 +107,8 @@ const NO_SESSIONS: ExerciseSession[] = [];
 /**
  * One exercise: its muscles, a chart of the chosen measure that follows the finger, its records,
  * and the sessions that did it. Opened from the current workout or a muscle's exercises, the
- * sessions come first and in full.
+ * sessions come first and in full. An exercise of the user's own is tagged Custom, goes by its
+ * current name, and has an Edit pill that opens its form.
  */
 export default function ExerciseScreen() {
   const { id, workoutId, activeEntryId, from } = useLocalSearchParams<{
@@ -119,9 +122,11 @@ export default function ExerciseScreen() {
   const styles = useStyles(sheet);
   const c = useColors();
   const exercise = builtInExercise(id);
+  const custom = exercise ? null : customExercise(store, id);
+  const [editing, setEditing] = useState(false);
   const history = index.byExercise.get(id) ?? null;
   const entry =
-    activeEntryId && !history && !exercise
+    activeEntryId && !history && !exercise && !custom
       ? store.get("workout_exercise", activeEntryId)?.content
       : undefined;
   const entryName =
@@ -146,8 +151,10 @@ export default function ExerciseScreen() {
   }, [index, id]);
 
   // One of the user's own not logged yet is named by the Exercises list it was opened from.
-  const listed = history || exercise ? undefined : catalog.find((item) => item.exerciseId === id);
-  const name = history?.name ?? exercise?.name ?? entryName ?? listed?.name ?? "Exercise";
+  const listed =
+    custom || history || exercise ? undefined : catalog.find((item) => item.exerciseId === id);
+  const name =
+    custom?.name ?? history?.name ?? exercise?.name ?? entryName ?? listed?.name ?? "Exercise";
   // Oldest first, as an exercise's card lists them.
   const pinnedNotes = (exerciseNotesByExercise(store).get(id) ?? [])
     .filter((note) => note.pinned)
@@ -169,27 +176,42 @@ export default function ExerciseScreen() {
     ? exerciseMetrics(history.type, history.usesBodyweight)[0]
     : undefined;
 
+  const back = activeEntryId ? (
+    <BackLink label="Current workout" fallback="/workout/active" />
+  ) : workoutId ? (
+    <BackLink label="Workout" fallback={{ pathname: "/workout/[id]", params: { id: workoutId } }} />
+  ) : fromMuscleActivity ? (
+    <BackLink label="Progress" fallback="/progress" />
+  ) : (
+    <BackLink label="Exercises" fallback="/exercises" />
+  );
+
   const intro = (
     <View style={styles.header}>
-      {activeEntryId ? (
-        <BackLink label="Current workout" fallback="/workout/active" />
-      ) : workoutId ? (
-        <BackLink
-          label="Workout"
-          fallback={{ pathname: "/workout/[id]", params: { id: workoutId } }}
-        />
-      ) : fromMuscleActivity ? (
-        <BackLink label="Progress" fallback="/progress" />
-      ) : (
-        <BackLink label="Exercises" fallback="/exercises" />
-      )}
+      <View style={styles.topBar}>
+        {back}
+        {custom && (
+          <Tap
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${name}`}
+            onPress={() => setEditing(true)}
+            scaleTo={0.95}
+            hitSlop={{ top: 7, bottom: 7, left: 4, right: 4 }}
+            style={styles.editPill}
+          >
+            <Text style={styles.editPillText}>Edit</Text>
+          </Tap>
+        )}
+      </View>
       <View style={styles.titles}>
         <Text style={styles.eyebrow}>
           {exercise
             ? `${exercise.equipment} · ${exercise.muscles.join(", ")}`
-            : history
-              ? (TYPE_NAMES[history.type] ?? history.type)
-              : "Exercise"}
+            : custom
+              ? `${custom.equipment === "none" ? "Bodyweight" : choiceLabel(custom.equipment)} · ${[custom.primaryMuscle, ...custom.secondaryMuscles].map(choiceLabel).join(", ")}`
+              : history
+                ? (TYPE_NAMES[history.type] ?? history.type)
+                : "Exercise"}
         </Text>
         <Text accessibilityRole="header" style={styles.title}>
           {name}
@@ -201,6 +223,12 @@ export default function ExerciseScreen() {
           </Text>
         ) : (
           <Text style={styles.subtitle}>No workouts with this exercise.</Text>
+        )}
+        {custom && (
+          <View style={styles.tags}>
+            <Text style={styles.tag}>Custom</Text>
+            {custom.archived && <Text style={styles.tag}>Archived</Text>}
+          </View>
         )}
       </View>
       {image && muscles}
@@ -255,41 +283,44 @@ export default function ExerciseScreen() {
     ) : null;
 
   return (
-    <FlatList
-      style={styles.scroll}
-      contentContainerStyle={[styles.content, { paddingTop: insets.top + space.md }]}
-      data={shown}
-      keyExtractor={(session) => session.workoutId}
-      ListHeaderComponent={
-        <>
-          {intro}
-          {!sessionsFirst && summary}
-          {sessionsHead}
-        </>
-      }
-      ListFooterComponent={
-        <>
-          {showAll}
-          {sessionsFirst && summary && <View style={styles.after}>{summary}</View>}
-        </>
-      }
-      initialNumToRender={6}
-      renderItem={({ item, index: i }) =>
-        history ? (
-          <SessionRow
-            session={item}
-            unit={unit}
-            prefs={settings}
-            back={history.name}
-            exerciseId={history.exerciseId}
-            metric={headlineMetric}
-            record={recordWorkouts.has(item.workoutId)}
-            first={i === 0}
-            last={i === shown.length - 1 && !showAll}
-          />
-        ) : null
-      }
-    />
+    <>
+      <FlatList
+        style={styles.scroll}
+        contentContainerStyle={[styles.content, { paddingTop: insets.top + space.md }]}
+        data={shown}
+        keyExtractor={(session) => session.workoutId}
+        ListHeaderComponent={
+          <>
+            {intro}
+            {!sessionsFirst && summary}
+            {sessionsHead}
+          </>
+        }
+        ListFooterComponent={
+          <>
+            {showAll}
+            {sessionsFirst && summary && <View style={styles.after}>{summary}</View>}
+          </>
+        }
+        initialNumToRender={6}
+        renderItem={({ item, index: i }) =>
+          history ? (
+            <SessionRow
+              session={item}
+              unit={unit}
+              prefs={settings}
+              back={history.name}
+              exerciseId={history.exerciseId}
+              metric={headlineMetric}
+              record={recordWorkouts.has(item.workoutId)}
+              first={i === 0}
+              last={i === shown.length - 1 && !showAll}
+            />
+          ) : null
+        }
+      />
+      {editing && custom && <CustomExerciseEditor id={id} onClose={() => setEditing(false)} />}
+    </>
   );
 }
 
@@ -645,6 +676,34 @@ const sheet = themedStyles((c) => ({
   scroll: { flex: 1, backgroundColor: c.bg },
   content: { paddingHorizontal: 14, paddingBottom: space.xxl },
   header: { gap: space.md },
+  topBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    minHeight: touch,
+  },
+  editPill: {
+    minHeight: 30,
+    paddingHorizontal: 12,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: c.line2,
+    backgroundColor: c.s2,
+    justifyContent: "center",
+  },
+  editPillText: { ...type.labelSmall, color: c.fg2 },
+  tags: { flexDirection: "row", gap: 6 },
+  tag: {
+    ...type.labelSmall,
+    fontSize: 9,
+    lineHeight: 20,
+    paddingHorizontal: 8,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: c.line2,
+    color: c.fg2,
+    overflow: "hidden",
+  },
   titles: { paddingHorizontal: 6, gap: 9, marginTop: space.sm, marginBottom: space.sm },
   eyebrow: { ...type.label, color: c.fg3 },
   title: { ...type.title, color: c.fg },

@@ -183,7 +183,7 @@ export default function ExercisesScreen() {
           onClose={() => setCreating(false)}
         >
           <CustomExerciseForm
-            initialName={query}
+            initial={{ name: query }}
             onSave={(draft) => {
               const saved = change((db) => createCustomExercise(db, draft));
               created.current = saved.id;

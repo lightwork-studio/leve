@@ -8,10 +8,14 @@ import {
 } from "../src/sync/own-server.ts";
 import {
   chooseBuiltInServer,
+  chooseLocalSync,
   chooseOwnServer,
   forgetServerChoice,
+  leveSignInRequired,
   ownServer,
   previousServer,
+  readServerChoice,
+  restorePairedServer,
   switchBack,
 } from "../src/sync/own-server-store.ts";
 import { keychain } from "./support/expo-secure-store.ts";
@@ -179,6 +183,28 @@ describe("the server choice", () => {
     // It survives the app starting again.
     forgetServerChoice();
     expect(ownServer()).toEqual(home);
+  });
+
+  it("asks for Apple sign-in again after local mode, through any paired server, until Leve is chosen", () => {
+    const home = { server: "https://sync.home.example", account: "a", device: "d", token: "t" };
+    expect(leveSignInRequired()).toBe(false);
+    chooseLocalSync();
+    expect(leveSignInRequired()).toBe(true);
+    chooseOwnServer(home);
+    expect(ownServer()).toEqual(home);
+    expect(leveSignInRequired()).toBe(true);
+    // Leaving the pairing for the choice before it (none) still counts as local.
+    switchBack();
+    expect(readServerChoice()).toBe("local");
+    expect(leveSignInRequired()).toBe(true);
+    switchBack();
+    chooseLocalSync();
+    restorePairedServer({ server: home.server, account: home.account });
+    expect(ownServer()).toEqual(home);
+    expect(leveSignInRequired()).toBe(true);
+    chooseBuiltInServer();
+    expect(readServerChoice()).toBe("leve");
+    expect(leveSignInRequired()).toBe(false);
   });
 
   it("changes nothing when the keychain refuses, and reads a damaged entry as none", () => {
