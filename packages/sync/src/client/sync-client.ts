@@ -10,19 +10,29 @@ import {
   MAX_REQUEST_BYTES,
   type PullResponse,
   type PushResponse,
+  type QuotaLimit,
+  RATE_LIMITED_STATUS,
   type ReleaseId,
   releaseMessages,
   validate,
 } from "@leve/contract";
 import type { DeviceStore, OutgoingSubmission } from "@leve/storage";
-import type { Transport, TransportResponse } from "../transport.ts";
+import { retryAfterMs, type Transport, type TransportResponse } from "../transport.ts";
 
 export type SyncOutcome =
   | { state: "synced"; pushed: number; pulled: number }
   /** No release in common: sync pauses until one side updates. Local work continues. */
   | { state: "update_required"; update: "client" | "server" }
-  /** The server couldn't be reached or is briefly unavailable; everything stays queued. */
-  | { state: "offline"; error: string }
+  /**
+   * The server couldn't be reached or is briefly unavailable; everything stays queued. A server
+   * that was asked too often says when to try again (`retryAfterMs`).
+   */
+  | { state: "offline"; error: string; retryAfterMs?: number }
+  /**
+   * The account reached a limit the server sets (`limit`). Downloads went on and deletions went
+   * up; every other change stays queued, unchanged, until the account has room again.
+   */
+  | { state: "quota_exceeded"; limit: QuotaLimit; pushed: number; pulled: number }
   /** The server no longer accepts this sign-in: sign in again. Everything stays queued. */
   | { state: "signed_out" }
   /** The server answered something this build can't accept; nothing was applied. */
@@ -88,6 +98,8 @@ export class SyncClient {
   readonly #options: SyncClientOptions;
   #running: Promise<SyncOutcome> | null = null;
   #bindingVersion = 0;
+  /** The limit the server answered during this sync's uploads, if any. */
+  #quota: QuotaLimit | null = null;
   /** Every network exchange runs in this lane, one at a time. */
   #lane: Promise<unknown> = Promise.resolve();
 
@@ -162,6 +174,7 @@ export class SyncClient {
   }
 
   async #sync(attempt: number): Promise<SyncOutcome> {
+    this.#quota = null;
     try {
       const release = await this.#connect();
       let pulled = 0;
@@ -178,6 +191,7 @@ export class SyncClient {
         this.store.completeRestore();
         pushed += await this.#push(release);
       }
+      if (this.#quota) return { state: "quota_exceeded", limit: this.#quota, pushed, pulled };
       return { state: "synced", pushed, pulled };
     } catch (error) {
       if (error instanceof Restart) {
@@ -214,6 +228,15 @@ export class SyncClient {
     if (checkBinding) this.#requireBinding();
     const response = await this.#options.transport(path, body);
     if (checkBinding) this.#requireBinding();
+    // Asked too often: wait as long as the server says, whatever the body.
+    if (response.status === RATE_LIMITED_STATUS) {
+      const wait = retryAfterMs(response.retryAfter);
+      throw new Stop({
+        state: "offline",
+        error: "the server asks to slow down",
+        ...(wait === undefined ? {} : { retryAfterMs: wait }),
+      });
+    }
     if (response.status !== 200) {
       const issues = validate(errorResponseSchema, response.body);
       if (issues.length > 0) {
@@ -309,67 +332,106 @@ export class SyncClient {
         splitBySize(all).map((submissions) => [groupRelease, submissions] as const),
       );
       for (const [groupRelease, submissions] of requests) {
-        const response = await this.#call("/sync/push", {
-          release: groupRelease,
-          lineage: this.store.syncState().lineage,
-          submissions,
-        });
-        this.#requireBinding();
-        if (response.status !== 200) {
-          const error = this.#error(response.body);
-          if (error.code === "cursor_reset") throw new Restart();
-          if (error.code === "unsupported_release" && groupRelease !== release) {
-            // Made for a release the server dropped; they become new submissions.
-            this.store.abandonSubmissions(groupRelease);
-            progressed = true;
-            continue;
-          }
-          if (error.code === "update_required" || error.code === "unsupported_release") {
-            throw new Stop({ state: "update_required", update: error.update ?? "client" });
-          }
-          throw new Stop({ state: "error", error: `${error.code}: ${error.message}` });
-        }
-        const issues = validate(
-          releaseMessages(this.contract, groupRelease).pushResponse,
-          response.body,
-        );
-        const body = response.body as PushResponse;
-        if (issues.length > 0 || body.release !== groupRelease) {
-          throw new Stop({ state: "error", error: "unreadable push answer" });
-        }
-        const sent = new Map(
-          submissions.map((submission) => [submission.submissionId, submission]),
-        );
-        for (const result of body.results) {
-          const submission = sent.get(result.submissionId);
-          if (!submission) {
-            throw new Stop({ state: "error", error: "push answer for an unknown submission" });
-          }
-          if (
-            result.status === "conflict" &&
-            result.current &&
-            (result.current.kind !== submission.kind ||
-              result.current.id !== submission.id ||
-              !this.#readable(result.current, groupRelease))
-          ) {
-            throw new Stop({ state: "error", error: "unreadable record in push answer" });
-          }
-          if (result.status !== "retry_later") progressed = true;
-          if (result.status === "accepted") pushed += 1;
-        }
-        const flags = response.writtenRevisions;
-        const written = new Set<string>();
-        if (flags?.length === body.results.length && /^[01]+$/.test(flags)) {
-          body.results.forEach((result, index) => {
-            if (result.status === "accepted" && flags[index] === "1")
-              written.add(result.submissionId);
-          });
-        }
-        this.store.applyPushResults(body.results, written);
+        // Once the account is full, only deletions go up. A deletion is never prepared while
+        // anything below it is in this batch, so sending it alone is safe.
+        const full = this.#quota !== null;
+        const sending = full
+          ? submissions.filter((submission) => submission.op === "delete")
+          : submissions;
+        if (sending.length === 0) continue;
+        const sent = await this.#sendPush(release, groupRelease, sending, !full);
+        pushed += sent.pushed;
+        if (sent.progressed) progressed = true;
       }
+      // Over a limit: the rest waits, queued, for the next sync.
+      if (this.#quota) return pushed;
       if (!progressed) return pushed;
     }
     return pushed;
+  }
+
+  /** Sends one push request and applies its answers. */
+  async #sendPush(
+    release: ReleaseId,
+    groupRelease: ReleaseId,
+    submissions: OutgoingSubmission["submission"][],
+    fallback = true,
+  ): Promise<{ pushed: number; progressed: boolean }> {
+    let pushed = 0;
+    let progressed = false;
+    const response = await this.#call("/sync/push", {
+      release: groupRelease,
+      lineage: this.store.syncState().lineage,
+      submissions,
+    });
+    this.#requireBinding();
+    if (response.status !== 200) {
+      const error = this.#error(response.body);
+      if (error.code === "cursor_reset") throw new Restart();
+      if (error.code === "unsupported_release" && groupRelease !== release) {
+        // Made for a release the server dropped; they become new submissions.
+        this.store.abandonSubmissions(groupRelease);
+        return { pushed, progressed: true };
+      }
+      if (error.code === "update_required" || error.code === "unsupported_release") {
+        throw new Stop({ state: "update_required", update: error.update ?? "client" });
+      }
+      if (error.code === "quota_exceeded") {
+        // The account is full. Nothing here changes: every submission stays in flight and goes
+        // again unchanged. The server decided those before the refused one: sending them again
+        // gets their answers. Deletions never grow the account, so they go now on their own, to
+        // make room.
+        this.#quota = error.limit ?? "storage";
+        if (!fallback) return { pushed, progressed };
+        const decided = Math.min(error.decided ?? 0, submissions.length - 1);
+        for (const part of [
+          submissions.slice(0, decided),
+          submissions.slice(decided).filter((submission) => submission.op === "delete"),
+        ]) {
+          if (part.length === 0) continue;
+          const sent = await this.#sendPush(release, groupRelease, part, false);
+          pushed += sent.pushed;
+          if (sent.progressed) progressed = true;
+        }
+        return { pushed, progressed };
+      }
+      throw new Stop({ state: "error", error: `${error.code}: ${error.message}` });
+    }
+    const issues = validate(
+      releaseMessages(this.contract, groupRelease).pushResponse,
+      response.body,
+    );
+    const body = response.body as PushResponse;
+    if (issues.length > 0 || body.release !== groupRelease) {
+      throw new Stop({ state: "error", error: "unreadable push answer" });
+    }
+    const sent = new Map(submissions.map((submission) => [submission.submissionId, submission]));
+    for (const result of body.results) {
+      const submission = sent.get(result.submissionId);
+      if (!submission) {
+        throw new Stop({ state: "error", error: "push answer for an unknown submission" });
+      }
+      if (
+        result.status === "conflict" &&
+        result.current &&
+        (result.current.kind !== submission.kind ||
+          result.current.id !== submission.id ||
+          !this.#readable(result.current, groupRelease))
+      ) {
+        throw new Stop({ state: "error", error: "unreadable record in push answer" });
+      }
+      if (result.status !== "retry_later") progressed = true;
+      if (result.status === "accepted") pushed += 1;
+    }
+    const flags = response.writtenRevisions;
+    const written = new Set<string>();
+    if (flags?.length === body.results.length && /^[01]+$/.test(flags)) {
+      body.results.forEach((result, index) => {
+        if (result.status === "accepted" && flags[index] === "1") written.add(result.submissionId);
+      });
+    }
+    this.store.applyPushResults(body.results, written);
+    return { pushed, progressed };
   }
 
   #readable(change: Change, release: ReleaseId): boolean {

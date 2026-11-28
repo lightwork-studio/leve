@@ -31,6 +31,8 @@ let offline: boolean;
 let tooOld: boolean;
 /** When set, the server answers that it is the one that needs an update. */
 let serverTooOld: boolean;
+/** When set, pushes are answered 429 with this Retry-After. */
+let slowDown: string | null;
 let requests: string[];
 /** Called as a hello goes out, so a test can act in the middle of connecting. */
 let onHello: (() => void) | null;
@@ -53,6 +55,7 @@ beforeEach(() => {
   offline = false;
   tooOld = false;
   serverTooOld = false;
+  slowDown = null;
   requests = [];
   onHello = null;
   holdPull = null;
@@ -82,6 +85,13 @@ const connect =
       return {
         status: 400,
         body: { error: { code: "update_required", message: "update", update } },
+      };
+    }
+    if (slowDown !== null && path === "/sync/push") {
+      return {
+        status: 429,
+        body: { error: { code: "unavailable", message: "too many requests" } },
+        retryAfter: slowDown,
       };
     }
     const response = await serviceTransport(service, account)(path, body);
@@ -555,6 +565,55 @@ it("says straight away when the server needs an update, keeps checking, and clea
   serverTooOld = false;
   await until(() => session.status.lastSynced !== null);
   expect(session.status.serverOutdated).toBe(false);
+});
+
+it("waits as long as a server that asks to slow down says, then sends", async () => {
+  const store = await phone();
+  slowDown = "1";
+  folder(store, "f-phone", "On the phone");
+  // Without Retry-After, a failed sync here is tried again after 20 ms.
+  const { session } = start(store, "alice");
+  const pushes = () => requests.filter((request) => request === "alice /sync/push").length;
+  await until(() => pushes() === 1);
+  const refusedAt = Date.now();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(pushes()).toBe(1);
+  expect(session.status).toMatchObject({ prompt: null, lastSynced: null });
+  expect(store.get("routine_folder", "f-phone")?.status).toBe("pending");
+  slowDown = null;
+  await until(() => session.status.lastSynced !== null);
+  expect(Date.now() - refusedAt).toBeGreaterThanOrEqual(950);
+  expect(await serverFolders("alice")).toEqual(["f-phone"]);
+});
+
+it("keeps changes the full account refused, says so, and sends deletions that make room", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session, events } = start(store, "alice");
+  await until(() => session.status.quotaExceeded === "records");
+  expect(session.status.prompt).toBeNull();
+  expect(await serverFolders("alice")).toEqual(["f-1"]);
+  // Nothing was dropped: the refused folder is still on the phone, waiting to go up.
+  expect(store.get("routine_folder", "f-1")?.status).toBe("synced");
+  expect(store.get("routine_folder", "f-2")).toMatchObject({
+    status: "pending",
+    content: { title: "Pull" },
+  });
+  expect(unsyncedChanges(store)).toBe(1);
+
+  // Deleting the stored one goes up even while the account is full, and makes room for the other.
+  store.delete("routine_folder", "f-1");
+  session.nudge();
+  await until(() => session.status.quotaExceeded === null);
+  const live = (await storage.account("alice")).db
+    .all("SELECT id FROM records WHERE kind = 'routine_folder' AND state = 'live'")
+    .map((row) => String(row.id));
+  expect(live).toEqual(["f-2"]);
+  expect(store.get("routine_folder", "f-2")?.status).toBe("synced");
+  expect(unsyncedChanges(store)).toBe(0);
+  expect(events.statuses.some((status) => status.quotaExceeded === "records")).toBe(true);
 });
 
 it("sends an edit soon after it is made, and hears about changes made elsewhere", async () => {

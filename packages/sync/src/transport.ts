@@ -5,6 +5,8 @@ export interface TransportResponse {
   status: number;
   body: unknown;
   writtenRevisions?: string;
+  /** The `Retry-After` header, as sent: seconds, or an HTTP date. */
+  retryAfter?: string;
 }
 /** `signal` gives a request up: it then rejects with a TransportError. */
 export type Transport = (
@@ -20,6 +22,26 @@ export type RequestHeaders =
   | Record<string, string>
   | (() => Record<string, string> | Promise<Record<string, string>>);
 export const WRITTEN_REVISIONS_HEADER = "leve-written-revisions";
+
+/** The longest wait a server's Retry-After can ask for; a longer one is cut to this. */
+export const MAX_RETRY_AFTER_MS = 60 * 60_000;
+
+/**
+ * How long a `Retry-After` header asks to wait, in milliseconds (at least a second, at most
+ * MAX_RETRY_AFTER_MS), or undefined when it is missing or unreadable.
+ */
+export function retryAfterMs(value: string | undefined, now = Date.now()): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  let ms: number;
+  if (/^\d+$/.test(text)) ms = Number(text) * 1000;
+  else if (/[A-Za-z]/.test(text)) {
+    const at = Date.parse(text);
+    if (Number.isNaN(at)) return undefined;
+    ms = at - now;
+  } else return undefined;
+  return Math.min(Math.max(ms, 1000), MAX_RETRY_AFTER_MS);
+}
 
 export class TransportError extends Error {
   override name = "TransportError";
@@ -95,10 +117,12 @@ export function httpTransport(
       options.signal?.removeEventListener("abort", giveUp);
     }
     const writtenRevisions = response.headers.get(WRITTEN_REVISIONS_HEADER);
+    const retryAfter = response.headers.get("retry-after");
     return {
       status: response.status,
       body: parsed,
       ...(writtenRevisions ? { writtenRevisions } : {}),
+      ...(retryAfter ? { retryAfter } : {}),
     };
   };
 }

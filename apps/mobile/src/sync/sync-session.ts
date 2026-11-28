@@ -1,4 +1,4 @@
-import { MAX_WAIT_MS } from "@leve/contract";
+import { MAX_WAIT_MS, type QuotaLimit } from "@leve/contract";
 import type { DeviceStore } from "@leve/storage";
 import {
   DEFAULT_TIMEOUT_MS,
@@ -45,6 +45,11 @@ export interface SyncStatus {
    * end. Nothing syncs meanwhile, so the app says a question is waiting.
    */
   heldForWorkout?: boolean;
+  /**
+   * The account reached a limit of its sync server: changes stay on this phone, deletions still
+   * go up and downloads go on. The session tries again after each edit and each download.
+   */
+  quotaExceeded?: QuotaLimit | null;
 }
 
 export interface SyncSessionOptions {
@@ -371,7 +376,7 @@ export class SyncSession {
           this.#interrupted = false;
           const outcome = await this.#client.waitForChanges(this.#timing.wait);
           if (this.#interrupted && outcome.state === "offline") continue;
-          delay = this.#handle(outcome);
+          delay = this.#handle(outcome, false, true);
         }
       } catch (error) {
         // Not an answer from the server: the store refused something. Say so and back off.
@@ -440,9 +445,13 @@ export class SyncSession {
     return this.#handle(outcome, restoring && !store.syncState().restoring);
   }
 
-  #handle(outcome: SyncOutcome, completedRestore = false): number | null {
+  /** `waited`: the outcome of a wait for changes, which only downloads. */
+  #handle(outcome: SyncOutcome, completedRestore = false, waited = false): number | null {
     if (this.#stopped) return null;
-    if (completedRestore || (outcome.state === "synced" && outcome.pulled > 0)) {
+    if (
+      completedRestore ||
+      ((outcome.state === "synced" || outcome.state === "quota_exceeded") && outcome.pulled > 0)
+    ) {
       this.#options.onStoreChanged();
     }
     this.#checkingSignIn = false;
@@ -452,16 +461,39 @@ export class SyncSession {
       case "synced":
         this.#failures = 0;
         this.#join = false;
+        if (waited && this.#status.quotaExceeded) {
+          // Only a download: uploads are still refused. A change made elsewhere may have made
+          // room, so try them again.
+          if (outcome.pulled > 0) this.#due = true;
+          return null;
+        }
         this.#setStatus({
           lastSynced: this.#now(),
           failingSince: null,
           serverOutdated: false,
+          quotaExceeded: null,
           ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
         });
         return null;
+      case "quota_exceeded":
+        // Not a failure to back off from: each edit (a deletion above all) tries again soon,
+        // and waiting for changes goes on meanwhile. Uploads that got through (deletions, say)
+        // may have made room: try the rest again right away.
+        this.#failures = 0;
+        this.#join = false;
+        this.#options.log?.(`sync paused: the account reached its ${outcome.limit} limit`);
+        this.#setStatus({
+          quotaExceeded: outcome.limit,
+          serverOutdated: false,
+          ...(this.#status.failingSince === null ? { failingSince: this.#now() } : {}),
+          ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
+        });
+        return outcome.pushed > 0 ? this.#timing.nudge : null;
       case "offline": {
         const steps = this.#timing.offline;
-        return this.#retryAfter(steps[Math.min(this.#failures, steps.length - 1)] as number);
+        const backoff = steps[Math.min(this.#failures, steps.length - 1)] as number;
+        // A server that was asked too often says how long to wait: never sooner than that.
+        return this.#retryAfter(Math.max(backoff, outcome.retryAfterMs ?? 0));
       }
       case "signed_out":
         // A token can lapse between being handed out and checked: try once with a new one.
