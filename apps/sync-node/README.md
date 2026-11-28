@@ -62,9 +62,9 @@ can store, set either or both:
 Past a limit, the server refuses uploads that would grow the account (`quota_exceeded`, HTTP
 507). Phones keep those changes, say that the account is full, still download, and still send
 deletions, so deleting workouts makes room; they try again after each change and every 15
-minutes. With a limit set, the markers left by deleting ids an account never had are bounded too:
-as many as `LEVE_MAX_ACCOUNT_RECORDS`, and none while the account is over a limit. Raising or removing the setting and restarting the
-server lets the kept changes go up. `leve-sync admin stats <account>` shows how many records an
+minutes. With `LEVE_MAX_ACCOUNT_RECORDS` set, an account stores at most that many deletion
+markers for ids it never had: past that, such a deletion is still accepted without one. Raising or
+removing the setting and restarting the server lets the kept changes go up. `leve-sync admin stats <account>` shows how many records an
 account holds.
 
 To cut every phone off at once, run `devices revoke --everyone`. Phones keep their data, and sync

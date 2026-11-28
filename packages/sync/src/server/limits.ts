@@ -17,8 +17,9 @@ export interface AccountLimits {
   /** How many live records the account may hold. */
   maxRecords?: number;
   /**
-   * How many deletion markers the account may gain from deleting ids it never had (defaults to
-   * maxRecords). Deleting a record the account has is always accepted.
+   * Deletion markers (of every kind) past which deleting an id the account never had stores no
+   * marker; the deletion is still accepted (defaults to maxRecords). Nothing is refused for it, and
+   * deleting a record the account has always stores its marker.
    */
   maxDeletionMarkers?: number;
 }

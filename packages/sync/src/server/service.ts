@@ -116,8 +116,11 @@ type WriteEffect =
   /** A deletion marker for an id the account doesn't have. */
   | { state: "marker" };
 
-/** The usage a write leaves once committed, and the revision it was counted at. */
-type Counted = { from: number; usage: AccountUsage };
+/**
+ * The usage a write leaves once committed, and the revision it was counted at. `withoutMarker`: a
+ * deletion of an id the account never had is accepted without storing a marker.
+ */
+type Counted = { from: number; usage: AccountUsage; withoutMarker?: true };
 
 function sameDescendants(live: readonly DescendantRef[], known: readonly DescendantRef[]): boolean {
   const key = ({ kind, id, revision }: DescendantRef) => `${kind}/${id}@${revision}`;
@@ -323,8 +326,10 @@ export class SyncService {
       for (const submission of submissions) {
         let counted: Counted | null = null;
         const quota = this.#limits
-          ? (tx: ServerTransaction, effect: WriteEffect) => {
-              counted = this.#checkQuota(accountId, store, tx, effect);
+          ? (tx: ServerTransaction, effect: WriteEffect): boolean => {
+              const result = this.#checkQuota(accountId, store, tx, effect);
+              counted = result;
+              return !result.withoutMarker;
             }
           : undefined;
         results.push(
@@ -384,16 +389,16 @@ export class SyncService {
       };
     }
     if (effect.state === "marker") {
-      // Markers for ids the account never had cost a row each and free nothing: bounded, and
-      // refused while the account is over a limit.
-      const over =
-        (limits.maxRecords !== undefined && usage.records > limits.maxRecords) ||
-        (limits.maxContentBytes !== undefined && usage.bytes > limits.maxContentBytes);
+      // A marker for an id the account never had costs a row and frees nothing, and storage can't
+      // tell such markers from those of deleted records. Once the account keeps as many markers
+      // as the cap allows, such a deletion is still accepted, but no marker is stored: nothing is
+      // refused, and the rows no quota counts stop growing.
       if (
-        over ||
-        (limits.maxDeletionMarkers !== undefined && usage.markers + 1 > limits.maxDeletionMarkers)
+        limits.maxDeletionMarkers !== undefined &&
+        usage.markers > 0 &&
+        usage.markers >= limits.maxDeletionMarkers
       ) {
-        throw new QuotaExceededError("records");
+        return { from, usage, withoutMarker: true };
       }
       return { from, usage: { ...usage, markers: usage.markers + 1 } };
     }
@@ -469,7 +474,7 @@ export class SyncService {
     submission: Submission,
     acceptedAt: string,
     { written, patch, agent }: SubmitOptions,
-    quota?: (tx: ServerTransaction, effect: WriteEffect) => void,
+    quota?: (tx: ServerTransaction, effect: WriteEffect) => boolean,
   ): SubmissionResult {
     const { submissionId, kind, id } = submission;
     const digest = createHash("sha256")
@@ -508,6 +513,14 @@ export class SyncService {
       if (wroteRevision) written?.add(submissionId);
       return { status: "accepted", submissionId, revision };
     };
+    // Past the marker cap: the account has no record under this id and keeps none. The answer
+    // names the account's current revision; there is no receipt, since a receipt names a stored
+    // record, and a repeat is decided the same way again.
+    const withoutMarker = (): SubmissionResult => ({
+      status: "accepted",
+      submissionId,
+      revision: tx.headRevision(),
+    });
     const conflict = (
       reason: "stale" | "deleted" | "exists" | "parent_deleted",
       current: StoredRecord | null,
@@ -548,7 +561,7 @@ export class SyncService {
         if (!owner) return { status: "retry_later", submissionId, reason: "parent_missing" };
         if (owner.state === "deleted") {
           if (current) return accept(current.revision);
-          quota?.(tx, { state: "marker" });
+          if (quota?.(tx, { state: "marker" }) === false) return withoutMarker();
           return accept(tx.writeDeleted(kind, id));
         }
       }
@@ -561,7 +574,7 @@ export class SyncService {
         };
       }
       if (!current) {
-        quota?.(tx, { state: "marker" });
+        if (quota?.(tx, { state: "marker" }) === false) return withoutMarker();
         return accept(tx.writeDeleted(kind, id));
       }
       if (current.state === "deleted") return accept(current.revision);
