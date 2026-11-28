@@ -1487,6 +1487,38 @@ describe("the logging strip", () => {
     },
   );
 
+  // The field being typed is outlined on every side. Its left edge used to keep the plain
+  // hairline, and the first field's outline was cut off at the strip's rounded corner.
+  it.each(["weight", "reps"] as const)("outlines the %s field on all four sides", async (name) => {
+    let strip: ReactTestRenderer | undefined;
+    await act(() => {
+      strip = create(
+        createElement(SetStrip, {
+          fields: [
+            { ...field("weight", "60"), editing: name === "weight" },
+            { ...field("reps", "8"), editing: name === "reps" },
+          ],
+          logLabel: "Log set 2",
+          canLog: true,
+          onLog: () => {},
+        }),
+      );
+    });
+    const root = strip?.root;
+    if (!root) throw Error("No strip");
+    const segment = root.find(
+      (node) => typeof node.type === "string" && node.props.accessibilityLabel === `Type ${name}`,
+    ).parent;
+    const style = flat(segment?.props.style);
+    expect(style.borderLeftWidth).toBe(style.borderWidth);
+    expect(style.borderLeftColor).toBe(style.borderColor);
+    expect(style.borderLeftColor).not.toBeUndefined();
+    const curved = name === "weight";
+    expect(typeof style.borderTopLeftRadius === "number").toBe(curved);
+    expect(typeof style.borderBottomLeftRadius === "number").toBe(curved);
+    await act(() => strip?.unmount());
+  });
+
   it.each([390, 375, 320])("has no set column on a %i pt phone", async (phone) => {
     const strip = await stripOn(phone);
     expect(strip.hasSetLabel()).toBe(false);

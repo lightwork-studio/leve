@@ -353,6 +353,7 @@ export function SetStrip({
           field={field}
           layout={layout}
           box={layout.boxes[i]}
+          first={i === 0}
           capped={field.metric !== "weight" && fields.some((other) => other.metric === "weight")}
         />
       ))}
@@ -395,12 +396,15 @@ function StripSegment({
   field,
   layout,
   box,
+  first,
   capped,
 }: {
   field: StripField;
   layout: ReturnType<typeof stripLayout>;
   /** The field's width with its hairline; unknown until the strip has been measured. */
   box: number | undefined;
+  /** Whether it is the strip's first field, on the strip's rounded corner. */
+  first: boolean;
   /** Whether it stops at three 44 pt targets and leaves the rest to the weight beside it. */
   capped: boolean;
 }) {
@@ -420,6 +424,7 @@ function StripSegment({
         // even when its measured width is wrong; the measurement only sizes what is drawn inside.
         capped && { maxWidth: FULL_FIELD },
         field.editing && styles.segmentOn,
+        field.editing && first && styles.segmentOnFirst,
       ]}
     >
       <Tap
@@ -820,7 +825,20 @@ const sheet = themedStyles((c) => ({
     borderLeftWidth: 1,
     borderLeftColor: c.line,
   },
-  segmentOn: { backgroundColor: c.s2, borderWidth: 1.5, borderColor: c.fg },
+  // The left edge is a longhand like the hairline's, which would otherwise win over the
+  // shorthand and leave the field's left side unmarked.
+  segmentOn: {
+    backgroundColor: c.s2,
+    borderWidth: 1.5,
+    borderLeftWidth: 1.5,
+    borderColor: c.fg,
+    borderLeftColor: c.fg,
+  },
+  // The strip clips its first field to its corner; the outline follows that curve.
+  segmentOnFirst: {
+    borderTopLeftRadius: radius.card - 1,
+    borderBottomLeftRadius: radius.card - 1,
+  },
   stripEffort: {
     flexGrow: 0,
     flexShrink: 0,
