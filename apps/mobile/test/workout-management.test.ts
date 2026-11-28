@@ -17,7 +17,7 @@ import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import FinishScreen from "../app/workout/finish.tsx";
 import { workoutFrame } from "../src/activity/frame.ts";
 import { type WorkoutContent, workoutSession } from "../src/activity/session.ts";
-import { pickerLibrary } from "../src/data/custom-exercises.ts";
+import { createCustomExercise, pickerLibrary } from "../src/data/custom-exercises.ts";
 import {
   readDevicePreference,
   writeDevicePreference,
@@ -197,6 +197,7 @@ vi.mock("react-native-reanimated", () => ({
 }));
 vi.mock("../src/ui/motion.ts", () => ({
   easeOut: undefined,
+  fade: undefined,
   layout: undefined,
   layoutDuration: 220,
   sinkOut: undefined,
@@ -6722,5 +6723,99 @@ describe("notes where they apply", () => {
       "Pinned. Keep the elbows tucked",
       "Pinned. Seat on 4",
     ]);
+  });
+});
+
+describe("editing a custom exercise from its page", () => {
+  const nameField = () => host.querySelector<HTMLInputElement>('input[aria-label="Exercise name"]');
+  async function rename(text: string) {
+    const input = nameField();
+    if (!input) throw Error("Missing name field");
+    await act(() => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  const editSheet = () => host.querySelector('[role="dialog"][aria-label="Edit exercise"]');
+
+  it("shows no Edit pill or Custom tag for a built-in exercise", async () => {
+    detailId = EXERCISES.bench.id;
+    await act(() => root.render(h(ExerciseScreen)));
+    expect(host.textContent).toContain("Bench Press");
+    expect(host.querySelector('button[aria-label^="Edit "]')).toBeNull();
+    expect(host.textContent).not.toContain("Custom");
+  });
+
+  it("edits a logged custom exercise in a sheet, with its type fixed, then archives and unarchives it", async () => {
+    const exercise = createCustomExercise(store, {
+      name: "Latzug eng",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: ["biceps"],
+      usesBodyweight: false,
+    });
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, exercise, 0);
+    const set = store.list("workout_set", { parentId: entry })[0];
+    if (!set) throw Error("Missing set");
+    logSet(store, set.id, { weightKg: 60, reps: 10 });
+    finishWorkout(store, workout, { countForRoutine: false });
+    detailId = exercise.id;
+    await act(() => root.render(h(ExerciseScreen)));
+    expect(host.textContent).toContain("Latzug eng");
+    expect(host.textContent).toContain("Custom");
+    expect(host.textContent).toContain("Cable · Lats, Biceps");
+    await press("Edit Latzug eng");
+    expect(editSheet()).not.toBeNull();
+    expect(nameField()?.value).toBe("Latzug eng");
+    // It has sets, so its type shows as it is, with nothing to open.
+    expect(editSheet()?.textContent).toContain("Fixed after creation");
+    expect(editSheet()?.textContent).toContain("Weight and reps");
+    expect(host.querySelector('button[aria-label^="Exercise type"]')).toBeNull();
+    const saved = () => store.get("custom_exercise", exercise.id)?.content;
+    const before = saved();
+    // A blank name is refused, saying why, and nothing is written.
+    await rename("   ");
+    await press("Save");
+    expect(editSheet()?.textContent).toContain("Enter an exercise name");
+    expect(saved()).toEqual(before);
+    await rename("Close-grip pulldown");
+    // Biceps comes chosen from the saved exercise; Upper back is added to it.
+    await press("Upper back");
+    await press("Save");
+    expect(editSheet()).toBeNull();
+    expect(saved()).toEqual({
+      name: "Close-grip pulldown",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: ["biceps", "upper_back"],
+      usesBodyweight: false,
+      archived: false,
+    });
+    expect(host.textContent).toContain("Close-grip pulldown");
+    expect(host.textContent).not.toContain("Latzug eng");
+    // The workout keeps the name it was logged under.
+    expect(readWorkoutTree(store, workout)?.entries[0]?.entry.content.exerciseName).toBe(
+      "Latzug eng",
+    );
+
+    await press("Edit Close-grip pulldown");
+    await press("Archive exercise");
+    expect(saved()?.archived).toBe(false);
+    await confirmAction("Archive exercise");
+    expect(saved()?.archived).toBe(true);
+    expect(editSheet()).toBeNull();
+    expect(host.textContent).toContain("Archived");
+    expect(pickerLibrary(store).some((item) => item.id === exercise.id)).toBe(false);
+    // Its sessions still show.
+    expect(host.textContent).toContain("Sessions · 1");
+    await press("Edit Close-grip pulldown");
+    expect(host.textContent).not.toContain("Archive exercise");
+    await press("Unarchive exercise");
+    expect(saved()?.archived).toBe(false);
+    expect(host.textContent).not.toContain("Archived");
+    expect(pickerLibrary(store).some((item) => item.id === exercise.id)).toBe(true);
   });
 });

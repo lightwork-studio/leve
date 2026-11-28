@@ -1,3 +1,4 @@
+import { LIMITS } from "@leve/core";
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { act, createElement, type ReactElement, type Ref, useImperativeHandle } from "react";
@@ -5,10 +6,16 @@ import { FlatList, Modal, Text } from "react-native";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import initSqlJs from "sql.js";
 import { expect, it, vi } from "vitest";
-import { createCustomExercise, pickerLibrary } from "../src/data/custom-exercises.ts";
+import {
+  type CustomExerciseDraft,
+  createCustomExercise,
+  pickerLibrary,
+  setCustomExerciseArchived,
+  updateCustomExercise,
+} from "../src/data/custom-exercises.ts";
 import { type BuiltInExercise, findExercises } from "../src/data/exercises.ts";
 import { liveData, progressData, readWorkoutTree } from "../src/data/read.ts";
-import { addExercise, beginWorkout, logSet } from "../src/data/workout-actions.ts";
+import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
 import { palettes } from "../src/theme.ts";
 import { ExercisePicker } from "../src/ui/exercise-picker.tsx";
 import { setColumns } from "../src/ui/set-values.ts";
@@ -602,5 +609,112 @@ it("reviews choices across searches, returns to the same filter and adds only th
     await act(() => screen?.unmount());
     store.close();
     vi.unstubAllGlobals();
+  }
+});
+
+it("saves an edit of a custom exercise and refuses a bad name, a new type or a stale form without writing", async () => {
+  const db = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/edit.db",
+    appVersion: "test",
+  });
+  try {
+    const { id } = createCustomExercise(db, {
+      name: "Latzug eng",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: ["biceps"],
+      usesBodyweight: false,
+    });
+    const opened = db.editVersion("custom_exercise", id) ?? undefined;
+    const draft: CustomExerciseDraft = {
+      name: "  Close-grip pulldown  ",
+      type: "weight_reps",
+      equipment: "machine",
+      primaryMuscle: "lats",
+      secondaryMuscles: ["biceps", "upper_back"],
+      usesBodyweight: true,
+    };
+    const saved = () => db.get("custom_exercise", id)?.content;
+    const before = saved();
+    // A name that is blank or too long, or a new type, is refused before anything is written.
+    for (const refused of <CustomExerciseDraft[]>[
+      { ...draft, name: "   " },
+      { ...draft, name: "x".repeat(LIMITS.titleLength + 1) },
+      { ...draft, type: "bodyweight_reps" },
+    ]) {
+      expect(() => updateCustomExercise(db, id, refused, opened)).toThrow();
+      expect(saved()).toEqual(before);
+    }
+    updateCustomExercise(db, id, draft, opened);
+    expect(saved()).toEqual({
+      name: "Close-grip pulldown",
+      type: "weight_reps",
+      equipment: "machine",
+      primaryMuscle: "lats",
+      secondaryMuscles: ["biceps", "upper_back"],
+      usesBodyweight: true,
+      archived: false,
+    });
+    // The form opened before that save is now out of date: its edit is refused.
+    expect(() => updateCustomExercise(db, id, { ...draft, name: "Older" }, opened)).toThrow(
+      /changed while you were editing/,
+    );
+    expect(saved()?.name).toBe("Close-grip pulldown");
+    expect(db.prepareSubmissions("1.0").map((item) => item.submission)).toContainEqual(
+      expect.objectContaining({ kind: "custom_exercise", id, op: "put" }),
+    );
+  } finally {
+    db.close();
+  }
+});
+
+it("lists a renamed exercise under its new name while each workout keeps the name it was logged under, and archives it out of the picker only", async () => {
+  const db = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/rename.db",
+    appVersion: "test",
+  });
+  try {
+    const draft = {
+      name: "Latzug eng",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: [],
+      usesBodyweight: false,
+    } as const;
+    const exercise = createCustomExercise(db, { ...draft, secondaryMuscles: [] });
+    const workout = beginWorkout(db);
+    const entry = addExercise(db, workout, exercise, 0);
+    const [set] = db.list("workout_set", { parentId: entry });
+    if (!set) throw new Error("missing set");
+    logSet(db, set.id, { weightKg: 60, reps: 10 });
+    finishWorkout(db, workout, { countForRoutine: false });
+    updateCustomExercise(db, exercise.id, {
+      ...draft,
+      secondaryMuscles: [],
+      name: "Close-grip pulldown",
+    });
+    expect(progressData(db).index.byExercise.get(exercise.id)?.name).toBe("Close-grip pulldown");
+    expect(readWorkoutTree(db, workout)?.entries[0]?.entry.content.exerciseName).toBe("Latzug eng");
+    const inPicker = () => pickerLibrary(db).some((item) => item.id === exercise.id);
+    expect(inPicker()).toBe(true);
+    setCustomExerciseArchived(db, exercise.id, true);
+    expect(db.get("custom_exercise", exercise.id)?.content).toMatchObject({
+      name: "Close-grip pulldown",
+      archived: true,
+    });
+    expect(inPicker()).toBe(false);
+    // Its history stays, under its name.
+    expect(progressData(db).index.byExercise.get(exercise.id)).toMatchObject({
+      name: "Close-grip pulldown",
+      sessions: [expect.objectContaining({ workoutId: workout })],
+    });
+    setCustomExerciseArchived(db, exercise.id, false);
+    expect(inPicker()).toBe(true);
+  } finally {
+    db.close();
   }
 });

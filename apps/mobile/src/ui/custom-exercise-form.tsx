@@ -7,12 +7,12 @@ import {
   MUSCLE_GROUPS,
   type MuscleGroup,
 } from "@leve/core";
-import { useRef, useState } from "react";
-import { ScrollView, View } from "react-native";
+import { type ReactNode, useRef, useState } from "react";
+import { ScrollView, Text, View } from "react-native";
 import { type CustomExerciseDraft, choiceLabel } from "../data/custom-exercises.ts";
-import { space } from "../theme.ts";
+import { space, type as typeStyles } from "../theme.ts";
 import { Button } from "./buttons.tsx";
-import { ChoiceRow, ToggleRow } from "./choice-row.tsx";
+import { ChoiceRow, SettingRow, ToggleRow } from "./choice-row.tsx";
 import { TYPE_NAMES } from "./exercise-metrics.ts";
 import { FieldError, TextField } from "./field.tsx";
 import { Group } from "./group.tsx";
@@ -21,26 +21,35 @@ import { Chip, ChipRow } from "./search-field.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 /**
- * A new exercise of the user's own: its name, then its type (fixed once created), equipment and
- * primary muscle as rows that open their lists, whether its volume counts the full bodyweight, and
- * its secondary muscles as chips.
+ * An exercise of the user's own: its name, then its type, equipment and primary muscle as rows that
+ * open their lists, whether its volume counts the full bodyweight, and its secondary muscles as
+ * chips. It creates a new exercise from a name alone, or edits one from its saved values; the type
+ * is fixed once the exercise exists, so editing shows it without a list. `footer` goes under the
+ * save button, for an action on the exercise itself.
  */
 export function CustomExerciseForm({
-  initialName,
+  initial,
+  saveLabel = "Create exercise",
+  typeFixed = false,
+  footer,
   onSave,
 }: {
-  initialName: string;
+  initial: Partial<CustomExerciseDraft> & { name: string };
+  saveLabel?: string;
+  /** Shows the type as it is, with no way to change it. */
+  typeFixed?: boolean;
+  footer?: ReactNode;
   onSave: (draft: CustomExerciseDraft) => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
   const submitted = useRef(false);
-  const [name, setName] = useState(initialName);
-  const [type, setType] = useState<ExerciseType>("weight_reps");
-  const [equipment, setEquipment] = useState<Equipment>("none");
-  const [primary, setPrimary] = useState<MuscleGroup>("other");
-  const [secondary, setSecondary] = useState<MuscleGroup[]>([]);
-  const [usesBodyweight, setUsesBodyweight] = useState(false);
+  const [name, setName] = useState(initial.name);
+  const [type, setType] = useState<ExerciseType>(initial.type ?? "weight_reps");
+  const [equipment, setEquipment] = useState<Equipment>(initial.equipment ?? "none");
+  const [primary, setPrimary] = useState<MuscleGroup>(initial.primaryMuscle ?? "other");
+  const [secondary, setSecondary] = useState<MuscleGroup[]>(initial.secondaryMuscles ?? []);
+  const [usesBodyweight, setUsesBodyweight] = useState(initial.usesBodyweight ?? false);
   const [error, setError] = useState("");
   const options = <T extends string>(values: readonly T[], nameOf: (value: T) => string) =>
     values.map((value) => ({ value, label: nameOf(value) }));
@@ -57,13 +66,19 @@ export function CustomExerciseForm({
         <TextField label="Exercise name" value={name} onChangeText={setName} />
       </View>
       <Group>
-        <ChoiceRow
-          label="Exercise type"
-          hint="Fixed after creation"
-          value={type}
-          choices={options(EXERCISE_TYPES, (v) => TYPE_NAMES[v])}
-          onChoose={setType}
-        />
+        {typeFixed ? (
+          <SettingRow label="Exercise type" hint="Fixed after creation">
+            <Text style={styles.value}>{TYPE_NAMES[type] ?? type}</Text>
+          </SettingRow>
+        ) : (
+          <ChoiceRow
+            label="Exercise type"
+            hint="Fixed after creation"
+            value={type}
+            choices={options(EXERCISE_TYPES, (v) => TYPE_NAMES[v])}
+            onChoose={setType}
+          />
+        )}
         <ChoiceRow
           label="Equipment"
           value={equipment}
@@ -114,7 +129,7 @@ export function CustomExerciseForm({
         <FieldError message={error} />
         <Button
           rank="primary"
-          label="Create exercise"
+          label={saveLabel}
           icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
           onPress={() => {
             if (submitted.current) return;
@@ -134,16 +149,18 @@ export function CustomExerciseForm({
             }
           }}
         />
+        {footer}
       </View>
     </ScrollView>
   );
 }
 
-const sheet = themedStyles(() => ({
+const sheet = themedStyles((c) => ({
   scroll: { flex: 1 },
   form: { paddingTop: space.xs, paddingBottom: space.xl },
   name: { paddingHorizontal: space.xl, paddingBottom: space.lg },
   chips: { paddingVertical: 12 },
   chipRow: { paddingHorizontal: 12 },
   foot: { paddingHorizontal: 14, gap: space.sm },
+  value: { ...typeStyles.value, fontSize: 12.5, color: c.fg2 },
 }));
