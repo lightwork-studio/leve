@@ -273,7 +273,7 @@ function NoteDetails() {
 /** Everything on screen, modals included. */
 const screen = () => document.body.textContent ?? "";
 
-it("stops the session in local mode and does not restart it with the retained Apple account", async () => {
+it("stops sync and signs out after switching to local mode", async () => {
   data.account = "user_1";
   data.server = "https://sync.test";
   await render();
@@ -281,15 +281,26 @@ it("stops the session in local mode and does not restart it with the retained Ap
   await act(async () => turnSyncOff());
   expect(active.calls).toContain("stop");
   expect(screen()).toContain("Changes stay on this phone");
-  expect(clerk.signedIn).toBe(true);
+  expect(clerk.signedIn).toBe(false);
 
-  // The local destination, rather than the pause bit or the Apple session, gates syncing.
+  // The saved local destination stays off even if the pause bit changes.
   await act(async () => setSyncPaused(false));
   forgetDevicePreferences();
   forgetServerChoice();
   await render();
   expect(sessions.created).toHaveLength(1);
   expect(screen()).not.toContain("Your sign-in has run out");
+});
+
+it("signs out an older local-mode session on launch before opening Settings", async () => {
+  route.path = "/";
+  turnSyncOff();
+  expect(clerk.signedIn).toBe(true);
+  await renderWithTag();
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(sessions.created).toHaveLength(0);
+  expect(header()).toBe("Sync off");
 });
 const session = () => {
   const current = sessions.created.at(-1);
@@ -437,6 +448,7 @@ it("holds questions back only for a workout logged on this phone, and says one i
 
   // Ended: the question comes up straight away.
   data.workout = false;
+  route.path = "/";
   await render();
   expect(screen()).toContain("This version of Leve can't sync anymore.");
 });
@@ -746,6 +758,18 @@ describe("consent to keep workouts on the build's own server", () => {
     }
   });
 
+  it("lets people scroll to all the actions below the consent text", async () => {
+    await render();
+    const dialog = document.querySelector("[role=dialog]");
+    const scroller = [...(dialog?.querySelectorAll("div") ?? [])].find(
+      (view) => getComputedStyle(view).overflowY === "auto",
+    );
+    expect(scroller?.textContent).toContain(question);
+    expect(scroller?.textContent).toContain("Agree and sync");
+    expect(scroller?.textContent).toContain("Don't sync and sign out");
+    expect(scroller?.textContent).toContain("Delete account in Settings");
+  });
+
   it("doesn't ask again on this phone after a restart when the copy at Clerk is missing", async () => {
     consentServer.copies = false;
     await render();
@@ -850,6 +874,63 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(screen()).toContain(question);
   });
 
+  it("opens the consent question from the Settings header and starts sync after agreement", async () => {
+    route.path = "/settings";
+    await render();
+    expect(screen()).toContain("consent needed");
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(0);
+
+    await tap("Review");
+    expect(screen()).toContain(question);
+    await tap("Delete account in Settings");
+    expect(route.pushed).toEqual([]);
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(0);
+
+    await tap("Review");
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    expect(screen()).not.toContain("consent needed");
+  });
+
+  it("answers the server's consent question from Settings, and the same session goes on", async () => {
+    clerk.publicMetadata = { healthDataConsent: recorded };
+    await render();
+    expect(sessions.created).toHaveLength(1);
+    // The server holds no current record after all: it stops the session to ask.
+    route.path = "/settings";
+    await act(async () => session().report({ prompt: { kind: "consent" } }));
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("Nothing syncs until you agree");
+
+    await tap("Review");
+    expect(screen()).toContain(question);
+    await tap("Agree and sync");
+    expect(consentServer.requests).toHaveLength(1);
+    expect(sessions.created).toHaveLength(1);
+    expect(session().calls).toContain("consent given");
+  });
+
+  it("can present the consent question again from the Train header", async () => {
+    route.path = "/";
+    consentServer.answer = "offline";
+    await renderWithTag();
+    expect(header()).toBe("Consent needed");
+    await tap("Agree and sync");
+    expect(screen()).toContain("Your answer wasn't saved");
+    expect(sessions.created).toHaveLength(0);
+
+    // If the native dialog was missed during navigation, its tag can try a fresh presentation.
+    await tap("Consent needed");
+    expect(screen()).toContain(question);
+    expect(screen()).not.toContain("Your answer wasn't saved");
+    consentServer.answer = 200;
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    expect(header()).toBe("");
+  });
+
   it("asks again for consent to older wording", async () => {
     clerk.metadata = { healthDataConsent: { version: 0, givenAt: "2026-01-01T00:00:00.000Z" } };
     await render();
@@ -871,6 +952,18 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(sessions.created).toHaveLength(0);
     expect(screen()).not.toContain(question);
     expect(screen()).toContain("Sync has a question for you");
+
+    // The workout has finished saving, but its native sheet is still on screen.
+    data.workout = false;
+    route.path = "/workout/finish";
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("It comes up once you leave this screen.");
+    expect(sessions.created).toHaveLength(0);
+
+    route.path = "/";
+    await render();
+    expect(screen()).toContain(question);
   });
 
   it("doesn't ask for a server the person paired", async () => {
@@ -1181,6 +1274,36 @@ describe("a server the person paired", () => {
     expect(screen()).toContain("Training");
   });
 
+  it("doesn't switch back to a Leve session kept by a failed local-mode sign-out", async () => {
+    clerk.signOutFails = true;
+    turnSyncOff();
+    await render();
+    expect(clerk.signedIn).toBe(true);
+    // Pairing in Settings resumes sync.
+    chooseOwnServer(home);
+    setSyncPaused(false);
+    // The data still belongs to that Leve account, with changes waiting.
+    data.server = "https://sync.test";
+    data.account = "user_1";
+    data.unsyncedCount = 2;
+    await render();
+    await report({ prompt: { kind: "switch", reason: "server" } });
+    expect(screen()).toContain("2 changes that haven't reached the previous server");
+    expect(screen()).not.toContain("switch back");
+  });
+
+  it("doesn't sync with a kept Leve session when no server is chosen and Leve needs a sign-in", async () => {
+    // Stored by an earlier build of this change: no server, and a fresh Apple sign-in required.
+    forgetServerChoice();
+    keychain.items.set("sync.ownServer", {
+      value: JSON.stringify({ current: null, previous: home, leveSignInRequired: true }),
+      options: undefined,
+    });
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(clerk.calls).toEqual(["signOut"]);
+  });
+
   it("doesn't offer to switch back into a different Clerk account", async () => {
     data.server = "https://sync.test";
     data.account = "user_0";
@@ -1485,6 +1608,11 @@ it("shows the same note on screens drawn above the app, such as the live workout
   await render();
   await report({ prompt: { kind: "update" } });
   expect(above.textContent).toBe("Sync · question after this workout");
+  const line = above.querySelector("[role=button]")?.parentElement;
+  if (!line) throw Error("Missing sync line");
+  const styles = getComputedStyle(line);
+  expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
+  expect(styles.borderBottomWidth).toBe("1px");
   data.workout = false;
   await render();
   expect(above.textContent).toBe("");
@@ -1561,6 +1689,10 @@ it("puts the line over the top of screens that don't show the note themselves, a
   expect(offset()).not.toBe("45px");
   await act(async () => setSyncPaused(true));
   expect(screen()).toBe("Sync pausedResumestarts at 47");
+  const line = document.querySelector("[aria-label=Resume]")?.parentElement;
+  if (!line?.parentElement?.parentElement) throw Error("Missing sync line dock");
+  expect(getComputedStyle(line).borderBottomWidth).toBe("1px");
+  expect(getComputedStyle(line.parentElement.parentElement).paddingLeft || "0px").toBe("0px");
   // Down by the line's height; the screen still pads for the status bar, and so do the sheets and
   // dialogs it opens, which read the same insets.
   expect(offset()).toBe("45px");

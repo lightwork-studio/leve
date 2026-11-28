@@ -37,8 +37,7 @@ const SYNC_SIGNED_OUT_NOTE =
 const SYNC_SIGNED_IN_NOTE =
   "Your workouts sync with this account. Signing out keeps everything on this phone.";
 /** Signed in, but the person hasn't agreed to keep their workouts on the server (see SyncHost). */
-const SYNC_CONSENT_NOTE =
-  "Nothing syncs until you agree to keep your workouts on Leve's server. Leave Settings to answer, or delete your account below.";
+const SYNC_CONSENT_NOTE = "Nothing syncs until you agree to keep your workouts on Leve's server.";
 const SYNC_PAUSED_NOTE =
   "Sync is paused. New workouts and changes stay on this phone until you resume it.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
