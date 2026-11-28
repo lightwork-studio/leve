@@ -3642,13 +3642,13 @@ it("minimises the workout when the picker page's bar is dragged down, as its hea
   expect(backRoute).toHaveBeenCalledTimes(1);
 });
 
-it("leaves the set being typed behind the picker alone while the picker is open", async () => {
+it("finishes the set being typed as the picker opens, keeping what was typed", async () => {
   const id = beginWorkout(store);
   addExercise(store, id, EXERCISES.bench, 0);
   await act(() => root.render(h(ActiveWorkoutScreen)));
   await typeInto("kg for set 1", "72.5");
   await press("Add exercise");
-  // Opening it finished the typing, keeping what was typed.
+  // Opening it closed the pad, so keys typed now don't reach that set.
   expect(host.querySelector('button[aria-label="Done typing"]')).toBeNull();
   await act(() => {
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "9", bubbles: true }));

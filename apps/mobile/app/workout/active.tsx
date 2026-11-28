@@ -298,6 +298,8 @@ export default function ActiveWorkoutScreen() {
     // The picker covers the set being typed: it is saved (or stays, saying why) first.
     if (editing && !commit(editing)) return;
     closeEditors();
+    // Nor does the keyboard stay up for a note field it covers.
+    Keyboard.dismiss();
     setPicker({ workoutId: id });
   };
   const addButton = useRef<ComponentRef<typeof View>>(null);
@@ -1795,6 +1797,7 @@ export default function ActiveWorkoutScreen() {
                         onReplace={() => {
                           if (editing && !commit(editing)) return;
                           closeEditors();
+                          Keyboard.dismiss();
                           setPicker({
                             workoutId: tree.workout.id,
                             replace: {
@@ -1988,7 +1991,8 @@ export default function ActiveWorkoutScreen() {
           </Animated.View>
           {picking && (
             // The picker is a page inside this sheet, never a second sheet over it.
-            <View style={styles.pageLayer}>
+            // Taps go through to the workout wherever the page isn't, as it slides away.
+            <View style={styles.pageLayer} pointerEvents="box-none">
               <SheetPageHost.Provider value={pageHost}>
                 {replacing ? (
                   <ExercisePicker
