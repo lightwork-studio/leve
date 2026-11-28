@@ -53,17 +53,20 @@ export interface GateEnv {
    * client's address. Without the binding, they aren't limited.
    */
   IP_RATE_LIMIT?: RateLimiter;
+  /**
+   * Deleting an account, keyed on `delete:` and the account id. Each request reaches Clerk (and
+   * Apple), so it is limited on its own; sync and MCP traffic never use up this allowance. Without
+   * the binding, deletion isn't limited.
+   */
+  DELETE_RATE_LIMIT?: RateLimiter;
 }
 
 /** Where an admitted request goes, and which of the account's allowances it uses, if any. */
 interface Admitted {
   account: string;
   extra?: Record<string, string>;
-  /**
-   * The rate-limit key, or null for requests that aren't counted: the operator's, and deleting the
-   * account, which nothing the account's phones or agents do may hold back.
-   */
-  limitKey: string | null;
+  /** The limiter and key it counts under, or null for the operator's requests. */
+  limit: { binding: "ACCOUNT_RATE_LIMIT" | "DELETE_RATE_LIMIT"; key: string } | null;
 }
 
 /** Where the signed-in person deletes their own account (see account-object.ts). */
@@ -111,7 +114,8 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     if (!unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
     return admitted;
   }
-  if (admitted.limitKey !== null && !(await allowed(env.ACCOUNT_RATE_LIMIT, admitted.limitKey))) {
+  const { limit } = admitted;
+  if (limit && !(await allowed(env[limit.binding], limit.key))) {
     return tooManyRequests();
   }
   return forward(request, env, admitted.account, admitted.extra);
@@ -165,7 +169,7 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
   const authorization = request.headers.get("authorization");
 
   let account: string;
-  let limited = url.pathname !== ACCOUNT_DELETE_PATH;
+  let limited = true;
   if (url.pathname.startsWith("/sync/") || url.pathname === ACCOUNT_DELETE_PATH) {
     if (!env.CLERK_ISSUER || !env.CLERK_JWT_KEY) {
       console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
@@ -210,7 +214,15 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
     return reply(400, errorReply("invalid_request", "unknown endpoint").body);
   }
 
-  return { account, limitKey: limited ? account : null };
+  if (!limited) return { account, limit: null };
+  return {
+    account,
+    // Deleting the account has its own allowance, so a busy phone or agent can't hold it back.
+    limit:
+      url.pathname === ACCOUNT_DELETE_PATH
+        ? { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` }
+        : { binding: "ACCOUNT_RATE_LIMIT", key: account },
+  };
 }
 
 /**
@@ -339,7 +351,7 @@ async function handleMcp(request: Request, env: GateEnv): Promise<Admitted | Res
   }
   return {
     account: principal.account,
-    limitKey: `mcp:${principal.account}`,
+    limit: { binding: "ACCOUNT_RATE_LIMIT", key: `mcp:${principal.account}` },
     extra: {
       // Encoded: a client id is a URL for metadata-document clients, and headers must stay ASCII.
       [CLIENT_HEADER]: encodeURIComponent(principal.client.id),

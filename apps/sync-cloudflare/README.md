@@ -80,21 +80,23 @@ What one account or client can cost is bounded, and every limit tells the phone 
   `Retry-After: 60` and the protocol's `unavailable` error, which every app build retries; current
   builds wait as long as `Retry-After` says. Operator requests aren't counted. A limiter that fails
   lets requests through. Each Worker counts in its own namespaces, so development traffic never
-  uses up production's: `leve-sync` uses 1101 (accounts) and 1102 (addresses), `leve-sync-prod`
-  1103 and 1104. Namespace ids must be unique within a Cloudflare account, so pick others if
+  uses up production's: `leve-sync` uses 1101 (accounts), 1102 (addresses) and 1105 (account
+  deletion), `leve-sync-prod` 1103, 1104 and 1106. Namespace ids must be unique within a Cloudflare account, so pick others if
   something else there already uses these. Limits are counted per Cloudflare location and are
   approximate.
 - **Account quotas,** enforced inside the account's object, so concurrent requests can't both
   slip past: 100 MB (10^8 bytes) of record content and 200,000 live records (`ACCOUNT_LIMITS` in
   `src/account-db.ts`). Past one, uploads that would grow the account get `quota_exceeded` (507);
   downloads, deletions of records the account has and edits that don't grow it still work, so the
-  person can export or make room. Deleting an id the account never had stores a marker until the
-  account keeps 200,000 markers; past that it is still accepted, without one. The app keeps the
-  refused changes, says the account is full and tries again every 15 minutes, and after each
-  change on the phone.
-- **Account deletion** (below) isn't counted against the account's request limit, so nothing an
-  account's phones or agents do can hold it back; a request without a readable token counts
-  against its address. A full account can always be deleted: deleting it doesn't write records.
+  person can export or make room. Deletion markers aren't limited: every deletion, also of an id
+  the account never had, keeps its marker, so another phone's import or a restore can't bring the
+  record back. The app keeps the refused changes, says the account is full and tries again every
+  15 minutes, and after each change on the phone.
+- **Account deletion** (below) has its own limit, 5 a minute per account (`DELETE_RATE_LIMIT`,
+  keyed on `delete:` and the account id), since each request reaches Clerk and Apple with the
+  Worker's keys. Sync and MCP traffic never use it up. A request without a readable token counts
+  against its address first. A full account can always be deleted: deleting it doesn't write
+  records.
 - **MCP writes:** 30 write tool calls a minute per account (`HOSTED_LIMITS` in `@leve/sync`), each
   refused one answered with a tool error naming the limit.
 

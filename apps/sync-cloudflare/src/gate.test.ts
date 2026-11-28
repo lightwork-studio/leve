@@ -692,24 +692,35 @@ describe("rate limits", () => {
     expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
   });
 
-  it("never holds back deleting an account for its allowance, only tokenless floods", async () => {
+  it("limits deleting an account on its own, which sync and MCP never use up", async () => {
     const accounts = fakeLimiter(0);
+    const deletions = fakeLimiter(5);
     const addresses = fakeLimiter(1);
     const { send, reached } = setup({
       ACCOUNT_RATE_LIMIT: accounts.limiter,
+      DELETE_RATE_LIMIT: deletions.limiter,
       IP_RATE_LIMIT: addresses.limiter,
     });
     const from = { "cf-connecting-ip": "203.0.113.60" };
+    // Phones and agents have used up the account's allowance: sync waits, deletion doesn't.
+    await expectTooMany(await send("/sync/hello", await sign({}), from));
+    // A client that loops deletion with a valid token gets five a minute through, then 429.
+    const answers: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      answers.push((await send(ACCOUNT_DELETE_PATH, await sign({}), from)).status);
+    }
+    expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429, 429]);
+    expect(reached).toHaveLength(5);
+    expect(new Set(deletions.keys)).toEqual(new Set(["delete:user_alice"]));
+    expect(accounts.keys).toEqual(["user_alice"]);
+    // Another account deletes under its own allowance.
+    expect((await send(ACCOUNT_DELETE_PATH, await sign({ sub: "user_bob" }), from)).status).toBe(
+      200,
+    );
+    // Without a readable token, deletion counts against the address first.
     expect((await send(ACCOUNT_DELETE_PATH, null, from)).status).toBe(401);
     await expectTooMany(await send(ACCOUNT_DELETE_PATH, "not-a-jwt", from));
     expect(addresses.keys).toEqual(["203.0.113.60", "203.0.113.60"]);
-    // Phones and agents have used up the account's allowance (here, all of it): deleting still
-    // goes through, and uses up nothing, whatever the address used.
-    await expectTooMany(await send("/sync/hello", await sign({}), from));
-    expect((await send(ACCOUNT_DELETE_PATH, await sign({}), from)).status).toBe(200);
-    expect((await send(ACCOUNT_DELETE_PATH, await sign({}), from)).status).toBe(200);
-    expect(accounts.keys).toEqual(["user_alice"]);
-    expect(reached.map((r) => r.account)).toEqual(["user_alice", "user_alice"]);
   });
 
   it("limits discovery and refused MCP sign-ins by address too", async () => {

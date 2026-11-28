@@ -94,6 +94,7 @@ describe("wrangler.jsonc", () => {
     const settings = [
       { name: "ACCOUNT_RATE_LIMIT", simple: { limit: 120, period: 60 } },
       { name: "IP_RATE_LIMIT", simple: { limit: 30, period: 60 } },
+      { name: "DELETE_RATE_LIMIT", simple: { limit: 5, period: 60 } },
     ];
     const development = config.ratelimits as Limiter[];
     const live = production.ratelimits as Limiter[];
