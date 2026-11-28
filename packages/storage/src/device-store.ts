@@ -73,6 +73,11 @@ export interface OutgoingSubmission {
         baseRevision: number | null;
         descendants: { kind: string; id: string; revision: number }[];
       };
+  /**
+   * In flight while the account is full, and holding back a deletion made here (of its record or
+   * of one above it): once it is answered, the deletion can go.
+   */
+  blocking?: true;
 }
 
 export interface SyncState {
@@ -1433,9 +1438,13 @@ export class DeviceStore {
     });
   }
 
-  /** Whether a record sits below one deleted here whose deletion hasn't been accepted yet. */
-  #belowDeletion(kind: string, id: string): boolean {
+  /**
+   * Whether a record was deleted here, or sits below one that was, and that deletion hasn't been
+   * accepted yet.
+   */
+  #blocksDeletion(kind: string, id: string): boolean {
     let row = this.#row(kind, id);
+    if (row?.localState === "deleted" && row.status === "pending") return true;
     for (let depth = 0; row?.parentKind && row.parentId && depth < 8; depth++) {
       row = this.#row(row.parentKind, row.parentId);
       if (row?.localState === "deleted" && row.status === "pending") return true;
@@ -1479,11 +1488,11 @@ export class DeviceStore {
         .map(toSubmissionRow);
       // Every record in flight counts as such, whether or not it goes now.
       const inFlight = new Set(queued.map((row) => `${row.kind}/${row.id}`));
-      // While the account is full, uploads in flight below a deletion made here go first, new
-      // records too: a deletion waits for them, so their answers (or the server's refusal, which
-      // takes them out of flight) must come before it can go.
+      // While the account is full, uploads in flight of a record deleted here, or below one, go
+      // first, new records too: the deletion waits for them, so their answers (or the server's
+      // refusal, which takes them out of flight) must come before it can go.
       const blocking = full
-        ? queued.filter((row) => row.op === "put" && this.#belowDeletion(row.kind, row.id))
+        ? queued.filter((row) => row.op === "put" && this.#blocksDeletion(row.kind, row.id))
         : [];
       const resent = queued.filter(
         (row) =>
@@ -1496,9 +1505,11 @@ export class DeviceStore {
         ? resent.filter((row) => row.op === "put" && !blocking.includes(row))
         : [];
       const outgoing: OutgoingSubmission[] = [
-        ...blocking,
-        ...resent.filter((row) => !resentEdits.includes(row) && !blocking.includes(row)),
-      ].map((row) => this.#outgoing(row));
+        ...blocking.map((row) => ({ ...this.#outgoing(row), blocking: true as const })),
+        ...resent
+          .filter((row) => !resentEdits.includes(row) && !blocking.includes(row))
+          .map((row) => this.#outgoing(row)),
+      ];
       const pending = this.db
         .all("SELECT * FROM records WHERE status = 'pending'")
         .map(toRecordRow)

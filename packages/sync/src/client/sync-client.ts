@@ -377,20 +377,25 @@ export class SyncClient {
         splitBySize(all).map((submissions) => [groupRelease, submissions] as const),
       );
       let refusedNew = false;
+      let refusedAgain = false;
+      // Uploads sent first because a deletion waits for them: once they are answered, it can go.
+      const unblocking = full && outgoing.some((item) => item.blocking);
       for (const [groupRelease, submissions] of requests) {
         const quotaBefore = this.#quota;
         const sent = await this.#sendPush(release, groupRelease, submissions);
         pushed += sent.pushed;
         if (sent.progressed) progressed = true;
         if (sent.refused === "new") refusedNew = true;
+        if (sent.refused === "again") refusedAgain = true;
         // Refused: the rest of this round grows the account at least as much. What can still go
         // goes in the next round, or the next sync.
         if (this.#quota !== quotaBefore || (full && sent.refused)) break;
       }
-      // A refusal took uploads out of flight, which may have held a deletion back (one waits for
-      // everything below it): another round sends it. The same record refused twice ends it.
+      // A deletion waits for everything in flight of its record and below it. When this round
+      // answered such uploads, or a refusal took any out of flight, another round sends the
+      // deletion. The same record refused twice ends it.
       if (full) {
-        if (refusedNew) continue;
+        if (!refusedAgain && (refusedNew || unblocking)) continue;
         return pushed;
       }
       if (this.#quota) continue;

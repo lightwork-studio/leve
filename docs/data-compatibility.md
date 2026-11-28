@@ -225,9 +225,11 @@ upgrades may lack a starting copy and use whole-routine review.
 - The server decides each submission on its own, so one rejected record does not block others,
   except that a push stops at a submission refused for an account limit. The device sends parents
   before children and deletions after them. While the account is full, it then sends its deletions
-  and its edits of records the server has once more, without new records: deletions first, then
-  the edits that grow the account least, so a deletion or an edit that makes room isn't held back
-  behind an upload the server refuses.
+  and its edits of records the server has once more, without new records except those already in
+  flight below a deletion made on the device: first the uploads in flight that a deletion waits
+  for (of its record or below it), then deletions, then the edits that grow the account least.
+  Once those uploads are answered, the deletion goes in the same sync, so a deletion or an edit
+  that makes room isn't held back behind an upload the server refuses.
 
 The server answers each submission:
 
