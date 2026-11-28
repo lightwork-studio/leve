@@ -190,7 +190,9 @@ function inferType(metrics: ReadonlySet<SetMetric>, name: string, assisted: bool
   if (metrics.has("reps") || !(metrics.has("distance") || metrics.has("duration"))) {
     if (assisted) return "assisted_bodyweight";
     if (!weight) return "bodyweight_reps";
-    return /\bweighted\b/.test(name) ? "weighted_bodyweight" : "weight_reps";
+    return /(?<!\p{L})(weighted|gewichtet)(?!\p{L})/u.test(name)
+      ? "weighted_bodyweight"
+      : "weight_reps";
   }
   if (metrics.has("distance")) return weight ? "weight_distance" : "distance_duration";
   return weight ? "weight_duration" : "duration";

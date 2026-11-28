@@ -240,6 +240,9 @@ describe("Hevy CSV import", () => {
       // Hevy's plain pull-up with added weight fits no library exercise.
       row("Klimmzug", 0, 10, 6),
       row("Dragonfly", 0, 0, 8),
+      // Names without an alias still say how the weight counts.
+      row("Dips (Unterstützt)", 0, 20, 8),
+      row("Dips (Gewichtet)", 0, 10, 8),
     ].join("\n");
     importHevyWorkouts(store, await prepareHevyImport(csv));
 
@@ -250,6 +253,8 @@ describe("Hevy CSV import", () => {
       { exerciseId: "builtin:cable-rope-overhead-triceps-extension" },
       { exerciseName: "Klimmzug", exerciseType: "weight_reps" },
       { exerciseName: "Dragonfly", exerciseType: "bodyweight_reps" },
+      { exerciseName: "Dips (Unterstützt)", exerciseType: "assisted_bodyweight" },
+      { exerciseName: "Dips (Gewichtet)", exerciseType: "weighted_bodyweight" },
     ]);
     const custom = new Map(
       store.list("custom_exercise").map((record) => [record.content?.name, record.content]),
@@ -259,6 +264,8 @@ describe("Hevy CSV import", () => {
       equipment: "none",
     });
     expect(custom.get("Klimmzug")?.secondaryMuscles).not.toContain("lats");
+    expect(custom.get("Dips (Unterstützt)")).toMatchObject({ usesBodyweight: true });
+    expect(custom.get("Dips (Gewichtet)")).toMatchObject({ usesBodyweight: true });
     expect(custom.get("Dragonfly")).toMatchObject({
       primaryMuscle: "other",
       secondaryMuscles: [],
