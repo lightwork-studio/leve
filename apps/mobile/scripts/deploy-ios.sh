@@ -75,13 +75,16 @@ count_builds() {
 # Builds made on EAS's servers carry the runtime version and channel. Builds made on a runner are
 # recorded after they reach TestFlight (`eas upload` below) with only their fingerprint, which is
 # the runtime version.
+runner_builds() {
+  eas build:list --platform ios --fingerprint-hash "$runtime" --limit 50 --json --non-interactive |
+    count_builds
+}
 usable_builds=0
 if [ "${FORCE_BUILD:-false}" != "true" ]; then
   server_builds="$(eas build:list --platform ios --channel preview --runtime-version "$runtime" \
     --limit 50 --json --non-interactive | count_builds)"
-  runner_builds="$(eas build:list --platform ios --fingerprint-hash "$runtime" \
-    --limit 50 --json --non-interactive | count_builds)"
-  usable_builds="$((server_builds + runner_builds))"
+  runner_count="$(runner_builds)"
+  usable_builds="$((server_builds + runner_count))"
 fi
 
 report() {
@@ -149,7 +152,14 @@ ASC_API_KEY_PATH="$key" node -e '
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
 eas submit --platform ios --profile preview --path "$ipa" --non-interactive
-# Recorded only once TestFlight has it, so later commits with this runtime ship as updates. If
-# recording fails, the next push builds and submits again.
-eas upload --platform ios --build-path "$ipa" --fingerprint "$runtime" --non-interactive
+# Recorded only once TestFlight has it, under the fingerprint built into the app, which is the
+# runtime version it asks updates for. Later commits with this runtime then ship as updates.
+eas upload --platform ios --build-path "$ipa" --non-interactive
+# Look it up as later commits will. If the app's runtime isn't the one resolved here, or EAS doesn't
+# list the record, fail now rather than rebuild on every push or publish updates no build takes.
+recorded="$(runner_builds)"
+if [ "$recorded" -eq 0 ]; then
+  echo "TestFlight has the build, but EAS lists no build for runtime $runtime." >&2
+  exit 1
+fi
 report "Release $release built and uploaded to TestFlight."

@@ -50,7 +50,7 @@ beforeEach(() => {
   writeFileSync(
     join(bin, "npx"),
     `#!/usr/bin/env node
-const { appendFileSync, existsSync, readFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 if (process.env.LEVE_APP_VARIANT !== "preview") process.exit(2);
 const command = args[2];
@@ -72,13 +72,20 @@ appendFileSync(process.env.TEST_EAS_LOG, JSON.stringify({
     : undefined,
   ascEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_")),
 }) + "\\n");
-if (command === "build:list") {
-  console.log(args.includes("--fingerprint-hash")
-    ? process.env.TEST_RUNNER_BUILDS
-    : process.env.TEST_SERVER_BUILDS);
+const value = (name) => args[args.indexOf(name) + 1];
+if (command === "build:list" && args.includes("--fingerprint-hash")) {
+  // Builds made on a runner are found by the app's runtime only.
+  if (value("--fingerprint-hash") !== "test-runtime") process.exit(3);
+  const recorded = existsSync(process.env.TEST_UPLOADED) && process.env.TEST_UPLOAD_LISTED === "true";
+  console.log(recorded ? '[{"status":"FINISHED"}]' : process.env.TEST_RUNNER_BUILDS);
+} else if (command === "build:list") {
+  if (value("--channel") !== "preview" || value("--runtime-version") !== "test-runtime") process.exit(3);
+  console.log(process.env.TEST_SERVER_BUILDS);
+} else if (command === "upload") {
+  writeFileSync(process.env.TEST_UPLOADED, "");
 } else if (command === "submit" && process.env.TEST_SUBMIT_FAILS === "true") {
   process.exit(1);
-} else if (!["update", "build", "submit", "upload"].includes(command)) {
+} else if (!["update", "build", "submit"].includes(command)) {
   process.exit(1);
 }
 `,
@@ -108,8 +115,10 @@ function deploy({
   buildHere = false,
   releaseBase = "",
   submitFails = false,
+  uploadListed = true,
 } = {}): Call[] {
   writeFileSync(log, "");
+  rmSync(join(cwd, "uploaded"), { force: true });
   writeFileSync(output, "");
   execFileSync("bash", [join(mobile, "scripts", "deploy-ios.sh")], {
     cwd,
@@ -134,6 +143,8 @@ function deploy({
       TEST_SERVER_BUILDS: serverBuilds,
       TEST_RUNNER_BUILDS: runnerBuilds,
       TEST_SUBMIT_FAILS: submitFails ? "true" : "false",
+      TEST_UPLOADED: join(cwd, "uploaded"),
+      TEST_UPLOAD_LISTED: uploadListed ? "true" : "false",
     },
   });
   return readFileSync(log, "utf8")
@@ -168,8 +179,8 @@ it("builds on the macOS runner, uploads to TestFlight, then records the build", 
   expect(flag(submit, "--path")).toBe(ipa);
   expect(submit?.submitKeyFile).toBe("test-key\n");
   expect(flag(upload, "--build-path")).toBe(ipa);
-  // The fingerprint is the runtime version later commits look builds up by.
-  expect(flag(upload, "--fingerprint")).toBe("test-runtime");
+  // Recorded under the fingerprint built into the app, not one the script passes.
+  expect(upload?.args).not.toContain("--fingerprint");
   expect(readFileSync(output, "utf8")).toBe("");
   expect(readFileSync(profile, "utf8")).toBe(easConfig);
   expect(existsSync(ipa ?? "")).toBe(false);
@@ -188,6 +199,22 @@ it("records nothing when TestFlight refuses the build, so the next commit builds
   expect(calls).toContain("submit");
   expect(calls).not.toContain("upload");
   expect(readFileSync(profile, "utf8")).toBe(easConfig);
+});
+
+it("fails when EAS doesn't list the recorded build for this runtime", { timeout: 30_000 }, () => {
+  git("commit", "-q", "--allow-empty", "-m", "First merge");
+  // For example the app's own runtime differs from the one resolved here: later commits would
+  // rebuild every time, or publish updates no build takes.
+  expect(() => deploy({ buildHere: true, uploadListed: false })).toThrow(/lists no build/);
+  const calls = readFileSync(log, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => (JSON.parse(line) as Call).command);
+  expect(calls.filter((command) => command !== "build:list")).toEqual([
+    "build",
+    "submit",
+    "upload",
+  ]);
 });
 
 it("updates a build made on a runner or on EAS's servers, numbering releases", {
