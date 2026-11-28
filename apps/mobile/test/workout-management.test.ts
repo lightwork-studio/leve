@@ -80,6 +80,8 @@ let preventRemoval = false;
 let detailId: string;
 let detailReturn: { back?: string; fromExercise?: string; from?: string } = {};
 let activeEntryId: string | undefined;
+/** When on, a press on anything that drags (a sheet's header) acts as a long drag down. */
+const dragging = vi.hoisted(() => ({ onPress: false }));
 const { pushRoute, replaceRoute, backRoute, canGoBack, navigateRoute, blurListeners } = vi.hoisted(
   () => ({
     backRoute: vi.fn(),
@@ -254,7 +256,16 @@ vi.mock("react-native", () => {
     useWindowDimensions: () => ({ width: 390, height: 844 }),
     Keyboard: { dismiss: () => (document.activeElement as HTMLElement | null)?.blur() },
     AccessibilityInfo: { sendAccessibilityEvent: vi.fn() },
-    PanResponder: { create: () => ({ panHandlers: {} }) },
+    PanResponder: {
+      create: (config: { onPanResponderRelease?: (event: object, gesture: object) => void }) => ({
+        panHandlers: dragging.onPress
+          ? {
+              onMouseDown: () =>
+                config.onPanResponderRelease?.({}, { dx: 0, dy: 200, vx: 0, vy: 2 }),
+            }
+          : {},
+      }),
+    },
     FlatList: ({
       data,
       renderItem,
@@ -3614,6 +3625,36 @@ it("selects multiple exercises across searches in a page of the workout sheet, g
     ["Plank", 1, null],
   ]);
   expect(host.querySelector('input[aria-label="Search exercises"]')).toBeNull();
+});
+
+it("minimises the workout when the picker page's bar is dragged down, as its header does", async () => {
+  beginWorkout(store);
+  dragging.onPress = true;
+  onTestFinished(() => {
+    dragging.onPress = false;
+  });
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await press("Add exercise");
+  // Pressing anywhere on its bar (here its way back) starts the drag.
+  const bar = host.querySelector('button[aria-label="Workout"]');
+  if (!bar) throw Error("Missing picker bar");
+  await act(() => bar.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  expect(backRoute).toHaveBeenCalledTimes(1);
+});
+
+it("leaves the set being typed behind the picker alone while the picker is open", async () => {
+  const id = beginWorkout(store);
+  addExercise(store, id, EXERCISES.bench, 0);
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await typeInto("kg for set 1", "72.5");
+  await press("Add exercise");
+  // Opening it finished the typing, keeping what was typed.
+  expect(host.querySelector('button[aria-label="Done typing"]')).toBeNull();
+  await act(() => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "9", bubbles: true }));
+  });
+  await press("Workout");
+  expect(fieldText("kg for set 1")).toBe("72.5");
 });
 
 it("drops pending exercise choices when a different active workout replaces the one being edited", async () => {

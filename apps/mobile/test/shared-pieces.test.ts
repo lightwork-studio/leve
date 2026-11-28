@@ -268,6 +268,7 @@ describe("a page inside a sheet", () => {
     if (!config) throw Error("Missing edge swipe");
     return config;
   };
+  const realCreate = PanResponder.create.bind(PanResponder);
   const create = vi.spyOn(PanResponder, "create");
   afterEach(() => {
     motion.reduced = false;
@@ -277,7 +278,9 @@ describe("a page inside a sheet", () => {
     const back = vi.fn();
     await show(back);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(document.activeElement).toBe(byLabel("Workout"));
+    // Focus moves to the way back once the page has slid in.
+    expect(document.activeElement).not.toBe(byLabel("Workout"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(byLabel("Workout")));
     expect(document.body.textContent).toContain("Add exercise");
     await press("Workout");
     expect(back).not.toHaveBeenCalled();
@@ -307,6 +310,36 @@ describe("a page inside a sheet", () => {
     expect(back).toHaveBeenCalledTimes(1);
     act(() => swipe.onPanResponderRelease?.({} as never, gesture(300, 0, 10)));
     expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes back on Escape, unless something open over it takes the key", async () => {
+    motion.reduced = true;
+    const back = vi.fn();
+    await show(back);
+    const key = (target: EventTarget) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+    const over = document.createElement("div");
+    over.setAttribute("role", "dialog");
+    document.body.append(over);
+    await key(over);
+    expect(back).not.toHaveBeenCalled();
+    await key(document.body);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("listens for a swipe back over the whole page, whatever is under the finger", async () => {
+    // Marks the view the swipe's handlers are given to.
+    create.mockImplementationOnce((config) => {
+      const real = realCreate(config);
+      const panHandlers = { ...real.panHandlers, testID: "swipe-back" };
+      return { ...real, panHandlers: panHandlers as typeof real.panHandlers };
+    });
+    await show(vi.fn());
+    const page = document.querySelector('[data-testid="swipe-back"]');
+    expect(page?.contains(byLabel("Workout"))).toBe(true);
+    expect(page?.textContent).toContain("The list");
   });
 
   it("steps back inside itself at once, and its bar drags the sheet it is in", async () => {

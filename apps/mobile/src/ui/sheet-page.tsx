@@ -85,6 +85,12 @@ export function SheetPage({
   const dragged = useSharedValue(0);
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(leaving.current), []);
+  // Once it is sliding away, taps go to the workout coming back into view.
+  const [left, setLeft] = useState(false);
+  // How far down the window it starts, for the keyboard to lift its footer clear: the sheet keeps
+  // it below the grabber and the screen's top.
+  const frame = useRef<HostInstance>(null);
+  const [top, setTop] = useState(0);
   const latest = useRef({ onBack, backLeaves, reduced, width });
   latest.current = { onBack, backLeaves, reduced, width };
   const back = () => {
@@ -96,6 +102,7 @@ export function SheetPage({
       return;
     }
     shown.value = withTiming(0, { duration: LEAVE_DURATION, easing: easeIn });
+    setLeft(true);
     leaving.current = setTimeout(now.onBack, LEAVE_DURATION);
   };
   const goBack = useRef(back);
@@ -130,48 +137,75 @@ export function SheetPage({
     if (!reduced) shown.value = withTiming(1, { duration: ENTER_DURATION, easing: easeOut });
   }, []);
   useEffect(() => {
-    if (Platform.OS !== "android") return;
-    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+    if (Platform.OS === "android") {
+      const listener = BackHandler.addEventListener("hardwareBackPress", () => {
+        goBack.current();
+        return true;
+      });
+      return () => listener.remove();
+    }
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    // Escape goes back, unless something open over the page (a sheet, a menu) takes it.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[role="dialog"], [role="alertdialog"], [role="menu"]')) return;
       goBack.current();
-      return true;
-    });
-    return () => listener.remove();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, []);
-  // Focus starts on the way back, as it would in a sheet.
+  // Focus starts on the way back, as it would in a sheet, once the page has slid into place.
   const backRef = useRef<HostInstance>(null);
-  useEffect(() => moveFocus(backRef.current), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focus moves once, as it opens.
+  useEffect(() => {
+    if (reduced) return moveFocus(backRef.current);
+    let cancel = () => {};
+    const timer = setTimeout(() => {
+      cancel = moveFocus(backRef.current);
+    }, ENTER_DURATION);
+    return () => {
+      clearTimeout(timer);
+      cancel();
+    };
+  }, []);
   return (
     <Animated.View
-      {...edge.panHandlers}
       accessibilityViewIsModal
       aria-label={title}
       onLayout={({ nativeEvent }) => {
         if (nativeEvent.layout.width > 0) setWidth(nativeEvent.layout.width);
+        frame.current?.measureInWindow((_x, y) => setTop(y));
       }}
+      pointerEvents={left ? "none" : "auto"}
       style={[styles.page, slide]}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.fill}
-      >
-        <View {...dragHandlers}>
-          <SheetBar
-            title={title}
-            {...(eyebrow ? { eyebrow } : {})}
-            closeLabel={backLabel}
-            closeRef={backRef}
-            action={action}
-            onClose={back}
-          />
-        </View>
-        <View style={styles.fill}>{children}</View>
-        {footer ? (
-          <View style={[styles.footer, { paddingBottom: insets.bottom + 22 }]}>{footer}</View>
-        ) : (
-          <View style={{ height: insets.bottom + 12 }} />
-        )}
-        <KeyboardAccessory />
-      </KeyboardAvoidingView>
+      {/* Everything on the page, which a swipe back from its edge is taken from. */}
+      <View ref={frame} {...edge.panHandlers} style={styles.fill}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          keyboardVerticalOffset={top}
+          style={styles.fill}
+        >
+          <View {...dragHandlers}>
+            <SheetBar
+              title={title}
+              {...(eyebrow ? { eyebrow } : {})}
+              closeLabel={backLabel}
+              closeRef={backRef}
+              action={action}
+              onClose={back}
+            />
+          </View>
+          <View style={styles.fill}>{children}</View>
+          {footer ? (
+            <View style={[styles.footer, { paddingBottom: insets.bottom + 22 }]}>{footer}</View>
+          ) : (
+            <View style={{ height: insets.bottom + 12 }} />
+          )}
+          <KeyboardAccessory />
+        </KeyboardAvoidingView>
+      </View>
     </Animated.View>
   );
 }

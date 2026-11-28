@@ -293,7 +293,13 @@ export default function ActiveWorkoutScreen() {
   useEffect(() => {
     setPicker((open) => (open?.workoutId === workoutId ? open : null));
   }, [workoutId]);
-  const togglePicker = (id: string) => setPicker(picking ? null : { workoutId: id });
+  const togglePicker = (id: string) => {
+    if (picking) return setPicker(null);
+    // The picker covers the set being typed: it is saved (or stays, saying why) first.
+    if (editing && !commit(editing)) return;
+    closeEditors();
+    setPicker({ workoutId: id });
+  };
   const addButton = useRef<ComponentRef<typeof View>>(null);
   const [editingDetails, setEditingDetails] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -917,6 +923,8 @@ export default function ActiveWorkoutScreen() {
     });
   };
   keys.current = (event) => {
+    // The picker covers the sets: typing goes to it, not to a set behind it.
+    if (picking) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest?.('input, textarea, [role="dialog"], [role="alertdialog"]')) return;
     // The compact timer adds controls outside the keypad. Leave Tab and Shift+Tab to the browser
@@ -1513,7 +1521,9 @@ export default function ActiveWorkoutScreen() {
     <StillOnOpen>
       <View style={[styles.ground, { paddingTop: Math.max(insets.top, space.sm) }]}>
         {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
-        <SyncLine style={styles.syncNote} />
+        <View {...outOfReach(picking)}>
+          <SyncLine style={styles.syncNote} />
+        </View>
         <Animated.View style={[styles.screen, drag.style]}>
           <View {...drag.handlers} {...outOfReach(picking)} style={styles.header}>
             <View style={styles.grab} />
