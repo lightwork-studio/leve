@@ -38,16 +38,18 @@ const ROUTES = {
 } as const;
 
 const TOO_LARGE = "request body too large";
+/** An import request only names a routine. */
+const MAX_IMPORT_BODY_BYTES = 4096;
 
-async function readJson(request: IncomingMessage): Promise<unknown> {
+async function readJson(request: IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request) {
     size += (chunk as Buffer).length;
     // Keep reading without keeping it, so the client gets the answer instead of a reset.
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk as Buffer);
+    if (size <= limit) chunks.push(chunk as Buffer);
   }
-  if (size > MAX_BODY_BYTES) throw new Error(TOO_LARGE);
+  if (size > limit) throw new Error(TOO_LARGE);
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
@@ -166,7 +168,7 @@ async function importHevyRoutine(
       return;
     }
     try {
-      body = await readJson(request);
+      body = await readJson(request, MAX_IMPORT_BODY_BYTES);
     } catch (error) {
       send(errorReply("invalid_request", (error as Error).message.slice(0, 200)));
       return;

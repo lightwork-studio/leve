@@ -20,13 +20,16 @@ export async function runHevyCanary(
   fetchFn?: typeof fetch,
   log: Pick<Console, "log" | "error"> = console,
 ): Promise<CanaryOutcome> {
-  if (!env.HEVY_WEB_KEY || !env.HEVY_CANARY_ROUTINE) {
+  // Pasted secrets often end in a newline.
+  const apiKey = env.HEVY_WEB_KEY?.trim();
+  const routine = env.HEVY_CANARY_ROUTINE?.trim();
+  if (!apiKey || !routine) {
     log.log("hevy canary skipped: set HEVY_WEB_KEY and HEVY_CANARY_ROUTINE to run it");
     return "skipped";
   }
   const reasons: string[] = [];
-  const result = await fetchHevyRoutine(env.HEVY_CANARY_ROUTINE, {
-    apiKey: env.HEVY_WEB_KEY,
+  const result = await fetchHevyRoutine(routine, {
+    apiKey,
     onError: (reason) => reasons.push(reason),
     ...(fetchFn ? { fetch: fetchFn } : {}),
   });

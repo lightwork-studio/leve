@@ -279,7 +279,7 @@ export default function SettingsScreen() {
     setImportingRoutine(true);
     try {
       const routine = await fetchSharedHevyRoutine(shortId, connection);
-      const prepared = await prepareHevyRoutine(store, routine);
+      const prepared = await prepareHevyRoutine(store, shortId, routine);
       // The write is synchronous: let the busy row paint first.
       const result = await new Promise<ReturnType<typeof importHevyRoutine>>((resolve, reject) => {
         afterFeedback(() => {

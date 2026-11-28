@@ -570,6 +570,7 @@ const hevyAnswer = {
 function hevySetup(overrides: Partial<GateEnv> = {}) {
   const { accounts, reached } = fakeAccounts();
   const asked: string[] = [];
+  const keys: (string | undefined)[] = [];
   const env: GateEnv = {
     ACCOUNTS: accounts,
     CLERK_ISSUER: ISSUER,
@@ -577,8 +578,9 @@ function hevySetup(overrides: Partial<GateEnv> = {}) {
     HEVY_WEB_KEY: "web-key",
     ...overrides,
   };
-  const hevyFetch = (async (url: string | URL) => {
+  const hevyFetch = (async (url: string | URL, init: RequestInit = {}) => {
     asked.push(String(url));
+    keys.push((init.headers as Record<string, string> | undefined)?.["x-api-key"]);
     return new Response(JSON.stringify(hevyAnswer), { status: 200 });
   }) as typeof fetch;
   const send = (token: string | null, body = JSON.stringify({ shortId: HEVY_ID })) =>
@@ -594,10 +596,23 @@ function hevySetup(overrides: Partial<GateEnv> = {}) {
       env,
       { hevyFetch },
     );
-  return { send, reached, asked };
+  return { send, reached, asked, keys };
 }
 
 describe("importing a routine shared from Hevy", () => {
+  it("refuses a token from a web origin that isn't configured", async () => {
+    const { send, asked } = hevySetup({ CLERK_AUTHORIZED_PARTIES: "https://a.test" });
+    expect((await send(await sign({ azp: "https://c.test" }))).status).toBe(401);
+    expect(asked).toEqual([]);
+    expect((await send(await sign({ azp: "https://a.test" }))).status).toBe(200);
+  });
+
+  it("sends Hevy's key without the newline a pasted secret may end in", async () => {
+    const { send, keys } = hevySetup({ HEVY_WEB_KEY: " web-key\n" });
+    expect((await send(await sign({}))).status).toBe(200);
+    expect(keys).toEqual(["web-key"]);
+  });
+
   it("reads it for a signed-in phone without reaching any account", async () => {
     const { send, reached, asked } = hevySetup();
     const response = await send(await sign({}));

@@ -29,7 +29,6 @@ export interface HevyRoutineExercise {
   exerciseType: ExerciseType;
   supersetId: number | null;
   restSeconds: number;
-  notes: string | null;
   sets: HevyRoutineSet[];
 }
 

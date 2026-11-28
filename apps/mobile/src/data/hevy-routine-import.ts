@@ -1,5 +1,12 @@
 import { HEVY_ROUTINE_ID_PREFIX, leveContract } from "@leve/contract";
-import { builtInExercise, type ExerciseType, usesMetric } from "@leve/core";
+import {
+  builtInExercise,
+  EXERCISE_TYPES,
+  type ExerciseType,
+  SET_TYPES,
+  type SetMetric,
+  usesMetric,
+} from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
 import {
   HEVY_ROUTINE_PATH,
@@ -11,11 +18,13 @@ import {
 } from "@leve/sync";
 import { routineEffortScale } from "../model/effort.ts";
 import {
+  fitsType,
   hevyCustomExercise,
   hevyExerciseId,
   matchExercise,
   normalizedName,
   type RecordWrite,
+  setMetrics,
 } from "./hevy-import.ts";
 import { nextRoutinePosition } from "./routine-actions.ts";
 
@@ -33,6 +42,8 @@ export class HevyRoutineImportError extends Error {
 /** Asking a server that can't import from Hevy: an older one, or one of your own without it. */
 const NO_IMPORT_HERE =
   "This sync server can't import Hevy routines. If it's your own server, update it.";
+
+const SIGN_IN_AGAIN = "Sign in again to import from Hevy.";
 
 /** Hevy can be slow; the server gives up on it after 10 s. */
 const IMPORT_TIMEOUT_MS = 20_000;
@@ -62,31 +73,29 @@ export async function fetchSharedHevyRoutine(
     headers,
   ) => httpTransport(server, headers, IMPORT_TIMEOUT_MS),
 ): Promise<HevyRoutine> {
-  const transport = connect(connection.server, async () => {
-    const token = await connection.token();
-    if (!token) throw new Error("not signed in");
-    return { authorization: `Bearer ${token}` };
-  });
+  const unreachable = () =>
+    new HevyRoutineImportError(
+      "Leve couldn't reach its sync server. Check your connection and try again.",
+    );
+  let token: string | null;
+  try {
+    token = await connection.token();
+  } catch {
+    // Most often no connection to the sign-in service.
+    throw unreachable();
+  }
+  if (!token) throw new HevyRoutineImportError(SIGN_IN_AGAIN);
+  const transport = connect(connection.server, async () => ({ authorization: `Bearer ${token}` }));
   let status: number;
   let body: unknown;
   try {
     ({ status, body } = await transport(HEVY_ROUTINE_PATH, { shortId }));
   } catch (error) {
-    if (error instanceof TransportError) {
-      throw new HevyRoutineImportError(
-        "Leve couldn't reach its sync server. Check your connection and try again.",
-      );
-    }
+    if (error instanceof TransportError) throw unreachable();
     throw error;
   }
   const answer = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
-  if (status === 200 && answer.routine && typeof answer.routine === "object") {
-    const routine = answer.routine as HevyRoutine;
-    if (routine.version !== 1 || !Array.isArray(routine.exercises)) {
-      throw new HevyRoutineImportError("This version of Leve can't read the routine. Update Leve.");
-    }
-    return routine;
-  }
+  if (status === 200) return readRoutine(answer.routine, shortId);
   const error = (answer.error ?? {}) as { code?: unknown; message?: unknown };
   const message = typeof error.message === "string" ? error.message : "";
   if (error.code === "invalid_request" && message === "unknown endpoint") {
@@ -94,7 +103,7 @@ export async function fetchSharedHevyRoutine(
   }
   switch (error.code) {
     case "unauthorized":
-      throw new HevyRoutineImportError("Sign in again to import from Hevy.");
+      throw new HevyRoutineImportError(SIGN_IN_AGAIN);
     case "not_found":
       throw new HevyRoutineImportError(
         "Hevy doesn't know this routine. Check the link, or ask for a new one.",
@@ -108,6 +117,71 @@ export async function fetchSharedHevyRoutine(
         message || "Leve can't read routines from Hevy right now. Try again later.",
       );
   }
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const amountOrNull = (value: unknown) =>
+  value === null || (typeof value === "number" && Number.isFinite(value));
+const SET_FIELDS = [
+  "weightKg",
+  "reps",
+  "repRangeMin",
+  "repRangeMax",
+  "distanceMeters",
+  "durationSeconds",
+  "rpe",
+] as const;
+
+/**
+ * The server's routine, checked before anything reads it: the routine asked for, in a shape this
+ * version of Leve knows. Values are checked against Leve's limits when the records are built.
+ */
+function readRoutine(value: unknown, shortId: string): HevyRoutine {
+  const unreadable = () =>
+    new HevyRoutineImportError("Leve couldn't read the routine the server sent. Try again later.");
+  if (!isObject(value)) throw unreadable();
+  if (value.version !== 1) {
+    throw new HevyRoutineImportError("This version of Leve can't read the routine. Update Leve.");
+  }
+  if (value.shortId !== shortId) {
+    throw new HevyRoutineImportError("The server sent a different routine. Try again later.");
+  }
+  if (typeof value.title !== "string" || !Array.isArray(value.exercises)) throw unreadable();
+  for (const exercise of value.exercises) {
+    if (
+      !isObject(exercise) ||
+      typeof exercise.name !== "string" ||
+      !exercise.name.trim() ||
+      !(exercise.hevyTemplateId === null || typeof exercise.hevyTemplateId === "string") ||
+      !(EXERCISE_TYPES as readonly unknown[]).includes(exercise.exerciseType) ||
+      !(exercise.supersetId === null || Number.isInteger(exercise.supersetId)) ||
+      !Number.isFinite(exercise.restSeconds) ||
+      !Array.isArray(exercise.sets)
+    ) {
+      throw unreadable();
+    }
+    for (const set of exercise.sets) {
+      if (
+        !isObject(set) ||
+        !(SET_TYPES as readonly unknown[]).includes(set.type) ||
+        !SET_FIELDS.every((field) => amountOrNull(set[field]))
+      ) {
+        throw unreadable();
+      }
+    }
+  }
+  return value as unknown as HevyRoutine;
+}
+
+/** The measurements an exercise's targets give, a rep range counting as reps. */
+function targetMetrics(sets: HevyRoutine["exercises"][number]["sets"]): Set<SetMetric> {
+  const metrics = new Set<SetMetric>();
+  for (const set of sets) {
+    for (const metric of setMetrics(set)) metrics.add(metric);
+    if (set.repRangeMin || set.repRangeMax) metrics.add("reps");
+  }
+  return metrics;
 }
 
 export interface PreparedHevyRoutine {
@@ -130,15 +204,17 @@ function checkRecord(record: RecordWrite) {
 }
 
 /**
- * The records for a shared routine. Each exercise is the library's when it measures sets the
- * same way, else the custom exercise the CSV import would create for the same name. An existing
- * custom exercise keeps its own type, and the targets follow it.
+ * The records for the routine shared as `shortId`. Each exercise is the library's when its type
+ * fits the targets, as in the CSV import, else the custom exercise the CSV import would create for
+ * the same name. A custom exercise keeps the type it already has (or got earlier in this routine),
+ * and the targets follow it.
  */
 export async function prepareHevyRoutine(
   store: DeviceStore,
+  shortId: string,
   routine: HevyRoutine,
 ): Promise<PreparedHevyRoutine> {
-  const id = `${HEVY_ROUTINE_ID_PREFIX}${routine.shortId}`;
+  const id = `${HEVY_ROUTINE_ID_PREFIX}${shortId}`;
   const customs = new Map<string, RecordWrite>();
   const exercises = [];
   for (const [index, entry] of routine.exercises.entries()) {
@@ -146,13 +222,17 @@ export async function prepareHevyRoutine(
     const builtIn = matchExercise(key);
     let exerciseId: string;
     let type: ExerciseType;
-    if (builtIn && builtIn.type === entry.exerciseType) {
+    const assisted = entry.exerciseType === "assisted_bodyweight" || /\bassisted\b/.test(key);
+    if (builtIn && fitsType(builtIn.type, targetMetrics(entry.sets), assisted)) {
       exerciseId = builtIn.id;
       type = builtIn.type;
     } else {
       exerciseId = await hevyExerciseId(key);
       const existing = store.get("custom_exercise", exerciseId)?.content?.type;
-      type = typeof existing === "string" ? (existing as ExerciseType) : entry.exerciseType;
+      const earlier = customs.get(exerciseId)?.content.type;
+      type = (
+        typeof existing === "string" ? existing : (earlier ?? entry.exerciseType)
+      ) as ExerciseType;
       if (existing === undefined && !customs.has(exerciseId)) {
         const record = hevyCustomExercise(exerciseId, entry.name, type);
         checkRecord(record);
@@ -178,7 +258,8 @@ export async function prepareHevyRoutine(
         repRangeMax: usesMetric(type, "reps") ? set.repRangeMax : null,
         distanceMeters: usesMetric(type, "distance") ? set.distanceMeters : null,
         durationSeconds: usesMetric(type, "duration") ? set.durationSeconds : null,
-        count: null,
+        // Floors and steps arrive as reps, as in the CSV import.
+        count: usesMetric(type, "count") ? set.reps : null,
         rpe: set.rpe,
       })),
     });

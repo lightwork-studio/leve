@@ -70,13 +70,46 @@ describe("the scheduled Hevy check", () => {
     });
   });
 
+  it("trims the secrets, which often end in a newline when pasted", async () => {
+    const asked: { url: string; key: string | undefined }[] = [];
+    const fetch = (async (url: string | URL, init: RequestInit = {}) => {
+      asked.push({
+        url: String(url),
+        key: (init.headers as Record<string, string> | undefined)?.["x-api-key"],
+      });
+      return new Response(
+        JSON.stringify({
+          routine: {
+            title: "C",
+            exercises: [{ title: "Plank", exercise_type: "duration", sets: [] }],
+          },
+        }),
+      );
+    }) as typeof globalThis.fetch;
+    const { log } = logger();
+    const outcome = await runHevyCanary(
+      { HEVY_WEB_KEY: "key\n", HEVY_CANARY_ROUTINE: ` ${ROUTINE}\n` },
+      fetch,
+      log,
+    );
+    expect(outcome).toBe("ok");
+    expect(asked).toEqual([
+      { url: `https://api.hevyapp.com/routine_with_short_id/${ROUTINE}`, key: "key" },
+    ]);
+  });
+
   it("skips, saying so, without both secrets", async () => {
     let asked = false;
     const fetch = (async () => {
       asked = true;
       return new Response("{}");
     }) as typeof globalThis.fetch;
-    for (const env of [{ HEVY_WEB_KEY: "key" }, { HEVY_CANARY_ROUTINE: ROUTINE }, {}]) {
+    for (const env of [
+      { HEVY_WEB_KEY: "key" },
+      { HEVY_CANARY_ROUTINE: ROUTINE },
+      { HEVY_WEB_KEY: " \n", HEVY_CANARY_ROUTINE: ROUTINE },
+      {},
+    ]) {
       const { lines, log } = logger();
       expect(await runHevyCanary(env, fetch, log)).toBe("skipped");
       expect(lines[0]?.text).toContain("hevy canary skipped");

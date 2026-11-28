@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { importHevyWorkouts, prepareHevyImport } from "../src/data/hevy-import.ts";
 import {
   fetchSharedHevyRoutine,
+  HevyRoutineImportError,
   hevyRoutineImportSummary,
   hevyRoutineShortId,
   importHevyRoutine,
@@ -42,7 +43,6 @@ function routine(): HevyRoutine {
         exerciseType: "weight_reps",
         supersetId: null,
         restSeconds: 120,
-        notes: null,
         sets: [
           set({ type: "warmup", weightKg: 40, reps: 10 }),
           set({ weightKg: 80, repRangeMin: 6, repRangeMax: 8, rpe: 8 }),
@@ -55,7 +55,6 @@ function routine(): HevyRoutine {
         exerciseType: "weighted_bodyweight",
         supersetId: 0,
         restSeconds: 90,
-        notes: null,
         sets: [set({ weightKg: 10, reps: 6, durationSeconds: 30 })],
       },
       {
@@ -64,7 +63,6 @@ function routine(): HevyRoutine {
         exerciseType: "weight_reps",
         supersetId: 0,
         restSeconds: 60,
-        notes: null,
         sets: [set({ weightKg: 20, reps: 10 }), set({ type: "drop", weightKg: 15, reps: 12 })],
       },
     ],
@@ -107,7 +105,7 @@ describe("finding the routine in a pasted link", () => {
 
 describe("the routine's records", () => {
   it("builds one valid routine with ids from the link and position", async () => {
-    const prepared = await prepareHevyRoutine(store, routine());
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, routine());
     expect(prepared.id).toBe(ROUTINE_ID);
     const content = prepared.routine.content as {
       exercises: { id: string; sets: { id: string }[] }[];
@@ -126,8 +124,8 @@ describe("the routine's records", () => {
     expect(leveContract.validateContent("routine", normalized, prepared.id)).toEqual([]);
   });
 
-  it("uses the library's exercise only when it measures sets the same way", async () => {
-    const prepared = await prepareHevyRoutine(store, routine());
+  it("makes a custom exercise when the targets need what the library's type lacks", async () => {
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, routine());
     const entries = (prepared.routine.content as { exercises: Record<string, unknown>[] })
       .exercises;
     expect(entries[0]).toMatchObject({
@@ -168,7 +166,7 @@ describe("the routine's records", () => {
     expect(fromCsv).toHaveLength(1);
     expect(fromCsv[0]?.content?.type).toBe("bodyweight_reps");
 
-    const prepared = await prepareHevyRoutine(store, routine());
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, routine());
     const entry = (prepared.routine.content as { exercises: Record<string, unknown>[] })
       .exercises[2];
     expect(entry).toMatchObject({
@@ -183,11 +181,84 @@ describe("the routine's records", () => {
     expect(prepared.exercises.map((record) => record.content?.name)).toEqual(["Pull Up"]);
   });
 
+  it("keeps the library's exercise when its type fits the targets, as the CSV import does", async () => {
+    const shared = routine();
+    // Hevy calls a pull-up "bodyweight_reps" (added weight allowed); without added weight the
+    // library's bodyweight Pull-up fits.
+    shared.exercises = [
+      {
+        name: "Pull Up",
+        hevyTemplateId: "1B2B1E7C",
+        exerciseType: "weighted_bodyweight",
+        supersetId: null,
+        restSeconds: 90,
+        sets: [set({ reps: 8 }), set({ weightKg: 0, repRangeMin: 6, repRangeMax: 10 })],
+      },
+    ];
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, shared);
+    const [entry] = (prepared.routine.content as { exercises: Record<string, unknown>[] })
+      .exercises;
+    expect(entry).toMatchObject({
+      exerciseId: "builtin:pull-up",
+      exerciseType: "bodyweight_reps",
+      exerciseName: "Pull-up",
+      sets: [
+        { reps: 8, weightKg: null },
+        { repRangeMin: 6, repRangeMax: 10, weightKg: null },
+      ],
+    });
+    expect(prepared.exercises).toEqual([]);
+  });
+
+  it("carries floors and steps over from the reps, as the CSV import does", async () => {
+    const shared = routine();
+    shared.exercises = [
+      {
+        name: "Stairmaster",
+        hevyTemplateId: null,
+        exerciseType: "duration",
+        supersetId: null,
+        restSeconds: 0,
+        sets: [set({ reps: 40, durationSeconds: 600 })],
+      },
+    ];
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, shared);
+    const [entry] = (prepared.routine.content as { exercises: Record<string, unknown>[] })
+      .exercises;
+    expect(entry).toMatchObject({
+      exerciseId: "builtin:stairmaster",
+      exerciseType: "floors_duration",
+      sets: [{ count: 40, reps: null, durationSeconds: 600 }],
+    });
+  });
+
+  it("gives a name used twice with different types one custom exercise, of the first type", async () => {
+    const shared = routine();
+    const landmine = shared.exercises[2];
+    if (!landmine) throw new Error("fixture");
+    shared.exercises.push({
+      ...landmine,
+      exerciseType: "duration",
+      sets: [set({ durationSeconds: 45, weightKg: 20 })],
+    });
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, shared);
+    const entries = (prepared.routine.content as { exercises: Record<string, unknown>[] })
+      .exercises;
+    expect(entries[3]).toMatchObject({
+      exerciseId: entries[2]?.exerciseId,
+      exerciseType: "weight_reps",
+      sets: [{ weightKg: 20, durationSeconds: null }],
+    });
+    expect(
+      prepared.exercises.filter((record) => record.id === entries[2]?.exerciseId),
+    ).toHaveLength(1);
+  });
+
   it("stops at a value Leve can't store", async () => {
     const tooHeavy = routine();
     const first = tooHeavy.exercises[0];
     if (first) first.sets = [set({ weightKg: 5000, reps: 1 })];
-    await expect(prepareHevyRoutine(store, tooHeavy)).rejects.toThrow(/can't store/);
+    await expect(prepareHevyRoutine(store, SHORT_ID, tooHeavy)).rejects.toThrow(/can't store/);
   });
 });
 
@@ -199,7 +270,7 @@ describe("adding the routine", () => {
       position: 4,
       exercises: [],
     });
-    const result = importHevyRoutine(store, await prepareHevyRoutine(store, routine()));
+    const result = importHevyRoutine(store, await prepareHevyRoutine(store, SHORT_ID, routine()));
     expect(result).toBe("added");
     expect(store.get("routine", ROUTINE_ID)?.content).toMatchObject({
       title: "Push A",
@@ -211,16 +282,19 @@ describe("adding the routine", () => {
   });
 
   it("finds a routine imported before and changes nothing, edited or deleted", async () => {
-    importHevyRoutine(store, await prepareHevyRoutine(store, routine()));
+    importHevyRoutine(store, await prepareHevyRoutine(store, SHORT_ID, routine()));
     const edited = { ...store.get("routine", ROUTINE_ID)?.content, title: "My push day" };
     store.put("routine", ROUTINE_ID, edited);
 
-    const again = importHevyRoutine(store, await prepareHevyRoutine(store, routine()));
+    const again = importHevyRoutine(store, await prepareHevyRoutine(store, SHORT_ID, routine()));
     expect(again).toBe("existing");
     expect(store.get("routine", ROUTINE_ID)?.content?.title).toBe("My push day");
 
     store.delete("routine", ROUTINE_ID);
-    const afterDelete = importHevyRoutine(store, await prepareHevyRoutine(store, routine()));
+    const afterDelete = importHevyRoutine(
+      store,
+      await prepareHevyRoutine(store, SHORT_ID, routine()),
+    );
     expect(afterDelete).toBe("deleted");
     expect(store.get("routine", ROUTINE_ID)?.deleted).toBe(true);
     expect(hevyRoutineImportSummary(afterDelete, "Push A")).toContain("stays deleted");
@@ -278,6 +352,50 @@ describe("asking the server for the routine", () => {
       const { connect } = server(() => answer);
       await expect(fetchSharedHevyRoutine(SHORT_ID, signedIn, connect)).rejects.toThrow(message);
     }
+  });
+
+  it("refuses a routine other than the one asked for, and builds the id from the link", async () => {
+    const other = { ...routine(), shortId: "Zz9yX8wV7u6" };
+    const { connect } = server(() => ({ status: 200, body: { routine: other } }));
+    await expect(fetchSharedHevyRoutine(SHORT_ID, signedIn, connect)).rejects.toThrow(
+      /different routine/,
+    );
+    const prepared = await prepareHevyRoutine(store, SHORT_ID, other);
+    expect(prepared.id).toBe(ROUTINE_ID);
+  });
+
+  it("refuses a malformed answer with a message, never a crash", async () => {
+    const good = routine();
+    const first = good.exercises[0];
+    if (!first) throw new Error("fixture");
+    const broken: unknown[] = [
+      null,
+      "routine",
+      { ...good, exercises: "none" },
+      { ...good, title: 7 },
+      { ...good, exercises: [null] },
+      { ...good, exercises: [{ ...first, sets: "none" }] },
+      { ...good, exercises: [{ ...first, sets: [null] }] },
+      { ...good, exercises: [{ ...first, exerciseType: "custom_metric" }] },
+      { ...good, exercises: [{ ...first, name: "" }] },
+      { ...good, exercises: [{ ...first, sets: [{ ...set(), type: "superset" }] }] },
+      { ...good, exercises: [{ ...first, sets: [{ ...set(), reps: "8" }] }] },
+    ];
+    for (const routineAnswer of broken) {
+      const { connect } = server(() => ({ status: 200, body: { routine: routineAnswer } }));
+      const result = fetchSharedHevyRoutine(SHORT_ID, signedIn, connect);
+      await expect(result).rejects.toThrow(HevyRoutineImportError);
+      await expect(result).rejects.toThrow(/couldn't read the routine/);
+    }
+  });
+
+  it("asks to sign in again, without a request, when there is no session token", async () => {
+    const { connect, asked } = server(() => ({ status: 200, body: { routine: routine() } }));
+    const signedOut = { server: "https://sync.test", token: async () => null };
+    await expect(fetchSharedHevyRoutine(SHORT_ID, signedOut, connect)).rejects.toThrow(
+      /Sign in again/,
+    );
+    expect(asked).toEqual([]);
   });
 
   it("says when the server can't be reached", async () => {

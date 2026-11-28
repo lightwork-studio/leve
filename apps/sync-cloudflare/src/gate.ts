@@ -172,7 +172,7 @@ async function importHevyRoutine(
     }
   }
   const answer = await hevyRoutineReply(outcome, body, {
-    apiKey: env.HEVY_WEB_KEY,
+    apiKey: env.HEVY_WEB_KEY?.trim(),
     onError: (reason) => console.error(`hevy import: ${reason}`),
     ...(options.hevyFetch ? { fetch: options.hevyFetch } : {}),
   });

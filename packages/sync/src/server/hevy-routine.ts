@@ -60,6 +60,9 @@ const SET_TYPES: Record<string, SetType> = {
   dropset: "drop",
 };
 
+/** A name from Hevy in a message, cut short: Hevy's text never passes on unbounded. */
+const quoted = (name: string) => `"${name.length > 40 ? `${name.slice(0, 39)}…` : name}"`;
+
 class Unreadable extends Error {}
 class Unsupported extends Error {}
 
@@ -86,7 +89,7 @@ function set(value: unknown): HevyRoutineSet {
   if (!isObject(value)) throw new Unreadable("a set is not an object");
   const indicator = value.indicator ?? "normal";
   const type = SET_TYPES[text(indicator, "a set type")];
-  if (!type) throw new Unsupported(`Leve doesn't know Hevy's "${indicator}" sets.`);
+  if (!type) throw new Unsupported("The routine has a kind of set Leve doesn't know.");
   // Hevy writes assistance on assisted exercises as a weight; Leve keeps it positive.
   const weight =
     typeof value.weight_kg === "number" && Number.isFinite(value.weight_kg)
@@ -118,16 +121,15 @@ function exercise(value: unknown): HevyRoutineExercise {
   const hevyType = text(value.exercise_type, "an exercise type");
   const exerciseType = EXERCISE_TYPES[hevyType];
   if (!exerciseType) {
-    throw new Unsupported(`Leve can't import "${name}": it doesn't measure sets the way it does.`);
+    throw new Unsupported(`Leve can't measure sets the way Hevy does for ${quoted(name)}.`);
   }
   if (!Array.isArray(value.sets)) throw new Unreadable("an exercise has no sets");
   if (value.sets.length > LIMITS.routineMaxSets) {
-    throw new Unsupported(`"${name}" has more sets than a Leve routine can hold.`);
+    throw new Unsupported(`${quoted(name)} has more sets than a Leve routine can hold.`);
   }
   const template = value.exercise_template_id;
   const superset = value.superset_id;
   const rest = amount(value.rest_seconds);
-  const notes = typeof value.notes === "string" && value.notes.trim() ? value.notes : null;
   // Hevy lists sets by index; keep that order.
   const sets = value.sets
     .map((item, position) => ({
@@ -149,7 +151,6 @@ function exercise(value: unknown): HevyRoutineExercise {
         ? superset
         : null,
     restSeconds: rest === null ? 0 : Math.min(Math.round(rest), MAX_REST_SECONDS),
-    notes,
     sets,
   };
 }

@@ -92,6 +92,37 @@ const METRIC_FIELDS = [
 const takes = (type: ExerciseType, metric: SetMetric) =>
   usesMetric(type, metric) || (metric === "reps" && usesMetric(type, "count"));
 
+type Measured = { weightKg: number | null } & Partial<
+  Record<"reps" | "distanceMeters" | "durationSeconds", number | null>
+>;
+
+/**
+ * The measurements a set gives. Hevy writes zeros in columns an exercise doesn't use, such as a
+ * duration of 0 on a strength set: only a real value decides what the exercise measures.
+ */
+export function setMetrics(set: Measured): SetMetric[] {
+  return METRIC_FIELDS.flatMap(([metric, field]) => {
+    const value = set[field];
+    return value !== null && value !== undefined && value !== 0 ? [metric] : [];
+  });
+}
+
+/**
+ * Whether sets giving these measurements fit an exercise type: it takes every one of them, and
+ * assistance only goes on an assisted exercise. An import keeps the library's exercise when its
+ * type fits.
+ */
+export function fitsType(
+  type: ExerciseType,
+  metrics: Iterable<SetMetric>,
+  assisted: boolean,
+): boolean {
+  return (
+    (!assisted || type === "assisted_bodyweight") &&
+    [...metrics].every((metric) => takes(type, metric))
+  );
+}
+
 function inferType(metrics: ReadonlySet<SetMetric>, name: string, assisted: boolean): ExerciseType {
   const weight = metrics.has("weight");
   // Only a count of floors or steps comes with a time and nothing else.
@@ -117,20 +148,14 @@ function identifyExercise(key: string, entries: readonly HevyExercise[]) {
   const metrics = new Map<SetMetric, number>();
   for (const entry of entries) {
     for (const [index, set] of entry.sets.entries()) {
-      for (const [metric, field] of METRIC_FIELDS) {
-        // Hevy writes zeros in columns an exercise doesn't use, such as a duration of 0 on a
-        // strength set. Only a real value decides what the exercise measures.
-        const value = set[field];
-        if (value !== null && value !== 0 && !metrics.has(metric))
-          metrics.set(metric, entry.setRows[index] ?? entry.row);
+      for (const metric of setMetrics(set)) {
+        if (!metrics.has(metric)) metrics.set(metric, entry.setRows[index] ?? entry.row);
       }
     }
   }
   const assisted =
     sets.some((set) => (set.weightKg ?? 0) < 0) || namedAssisted(key, new Set(metrics.keys()));
-  const fits = (type: ExerciseType) =>
-    (!assisted || type === "assisted_bodyweight") &&
-    [...metrics.keys()].every((metric) => takes(type, metric));
+  const fits = (type: ExerciseType) => fitsType(type, metrics.keys(), assisted);
   const name = entries[0]?.name ?? key;
   if (builtIn && fits(builtIn.type)) return { name, type: builtIn.type, builtIn };
   const type = inferType(new Set(metrics.keys()), key, assisted);
@@ -155,17 +180,12 @@ function firstUnfitRow(key: string, entries: readonly HevyExercise[]) {
   let negative = false;
   for (const entry of entries) {
     for (const [index, set] of entry.sets.entries()) {
-      for (const [metric, field] of METRIC_FIELDS) {
-        const value = set[field];
-        if (value !== null && value !== 0) metrics.add(metric);
-      }
+      for (const metric of setMetrics(set)) metrics.add(metric);
       negative ||= (set.weightKg ?? 0) < 0;
       const assisted = negative || namedAssisted(key, metrics);
-      const type = inferType(metrics, key, assisted);
-      const fits =
-        (!assisted || type === "assisted_bodyweight") &&
-        [...metrics].every((metric) => takes(type, metric));
-      if (!fits) return entry.setRows[index] ?? entry.row;
+      if (!fitsType(inferType(metrics, key, assisted), metrics, assisted)) {
+        return entry.setRows[index] ?? entry.row;
+      }
     }
   }
   return entries[0]?.row;

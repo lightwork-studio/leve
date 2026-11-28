@@ -47,7 +47,6 @@ describe("Leve's copy of a shared Hevy routine", () => {
           exerciseType: "weight_reps",
           supersetId: 0,
           restSeconds: 120,
-          notes: "Pause on the chest",
           sets: [
             {
               type: "warmup",
@@ -87,7 +86,6 @@ describe("Leve's copy of a shared Hevy routine", () => {
           exerciseType: "assisted_bodyweight",
           supersetId: 0,
           restSeconds: 90,
-          notes: null,
           // Assistance is kept positive, as Leve stores it.
           sets: [expect.objectContaining({ type: "normal", weightKg: 20, reps: 8 })],
         },
@@ -98,7 +96,6 @@ describe("Leve's copy of a shared Hevy routine", () => {
           supersetId: null,
           // Capped at Leve's longest rest.
           restSeconds: 3600,
-          notes: null,
           sets: [
             expect.objectContaining({ type: "normal", weightKg: 10, reps: 12, rpe: null }),
             // An RPE Leve doesn't offer is left out rather than refused.
@@ -111,7 +108,6 @@ describe("Leve's copy of a shared Hevy routine", () => {
           exerciseType: "distance_duration",
           supersetId: null,
           restSeconds: 0,
-          notes: null,
           sets: [
             expect.objectContaining({ distanceMeters: 5000, durationSeconds: 1800, reps: null }),
           ],
@@ -119,7 +115,14 @@ describe("Leve's copy of a shared Hevy routine", () => {
       ],
     });
     const text = JSON.stringify(routine);
-    for (const leaked of ["sharer_name", "pictures.example", "media.example", "Bankdrücken"]) {
+    for (const leaked of [
+      "sharer_name",
+      "pictures.example",
+      "media.example",
+      "Bankdrücken",
+      "Pause on the chest",
+      "sharer's notes",
+    ]) {
       expect(text).not.toContain(leaked);
     }
   });
@@ -226,6 +229,31 @@ describe("reading a shared routine from Hevy", () => {
     }
   });
 
+  it("names an exercise Leve can't hold without passing on Hevy's text unbounded", async () => {
+    const answer = hevyAnswer();
+    const first = answer.routine.exercises[0] as { exercise_type: string; title: string };
+    first.exercise_type = "custom_metric";
+    first.title = `Long ${"x".repeat(300)}`;
+    const result = await fetchHevyRoutine(SHORT_ID, {
+      apiKey: KEY,
+      fetch: fakeHevy(() => json(answer)).fetch,
+    });
+    expect(result).toMatchObject({ ok: false, code: "unsupported" });
+    const message = result.ok ? "" : result.message;
+    expect(message).toContain('"Long xxx');
+    expect(message.length).toBeLessThan(100);
+
+    const odd = hevyAnswer();
+    const set = odd.routine.exercises[0]?.sets[0] as unknown as { indicator: string };
+    set.indicator = `superset-${"y".repeat(300)}`;
+    const oddResult = await fetchHevyRoutine(SHORT_ID, {
+      apiKey: KEY,
+      fetch: fakeHevy(() => json(odd)).fetch,
+    });
+    expect(oddResult).toMatchObject({ ok: false, code: "unsupported" });
+    expect(oddResult.ok ? "" : oddResult.message).not.toContain("yyy");
+  });
+
   it("says plainly when Leve can't hold a routine", async () => {
     const answer = hevyAnswer();
     (answer.routine.exercises[0] as { exercise_type: string }).exercise_type = "custom_metric";
@@ -313,12 +341,18 @@ describe("the import endpoint's answer", () => {
 });
 
 describe("the import endpoint on a self-hosted server", () => {
-  let http: Server | null = null;
-  afterEach(() => new Promise<void>((resolve) => (http ? http.close(() => resolve()) : resolve())));
+  const servers: Server[] = [];
+  afterEach(async () => {
+    await Promise.all(
+      servers
+        .splice(0)
+        .map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
+    );
+  });
 
   async function start(hevyWebKey: string | undefined, outcome: AuthOutcome = device) {
     const fake = fakeHevy(() => json(hevyAnswer()));
-    http = createServer(
+    const http = createServer(
       createSyncHttpHandler({
         // The import never reaches an account.
         service: new SyncService({
@@ -333,7 +367,8 @@ describe("the import endpoint on a self-hosted server", () => {
         hevyFetch: fake.fetch,
       }),
     );
-    await new Promise<void>((resolve) => http?.listen(0, "127.0.0.1", resolve));
+    servers.push(http);
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
     const { port } = http.address() as AddressInfo;
     const post = (body: string, type = "application/json") =>
       fetch(`http://127.0.0.1:${port}${HEVY_ROUTINE_PATH}`, {
@@ -354,17 +389,23 @@ describe("the import endpoint on a self-hosted server", () => {
   it("is off without a key, refuses agents and wants JSON", async () => {
     const off = await start(undefined);
     expect((await off.post(JSON.stringify({ shortId: SHORT_ID }))).status).toBe(503);
-    http?.close();
 
     const agent = await start(KEY, {
       principal: { account: "acct_1", client: { kind: "agent", id: "c" }, scopes: ["leve:read"] },
     });
     expect((await agent.post(JSON.stringify({ shortId: SHORT_ID }))).status).toBe(401);
     expect(agent.fake.calls).toEqual([]);
-    http?.close();
 
     const form = await start(KEY);
     expect((await form.post(`shortId=${SHORT_ID}`, "text/plain")).status).toBe(400);
     expect(form.fake.calls).toEqual([]);
+  });
+
+  it("refuses a request body over 4 KB, as the Worker does", async () => {
+    const { post, fake } = await start(KEY);
+    const padded = JSON.stringify({ shortId: SHORT_ID, padding: "x".repeat(5000) });
+    const response = await post(padded);
+    expect(response.status).toBe(400);
+    expect(fake.calls).toEqual([]);
   });
 });
