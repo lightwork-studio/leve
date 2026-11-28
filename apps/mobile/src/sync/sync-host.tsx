@@ -8,11 +8,7 @@ import { router, usePathname } from "expo-router";
 import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
-import {
-  accountDeletionState,
-  setAccountDeletionState,
-  subscribeAccountDeletion,
-} from "../account/account-deletion.ts";
+import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import {
   hasHealthDataConsent,
@@ -33,6 +29,7 @@ import { type OwnServer, serverLabel } from "./own-server.ts";
 import {
   canRestorePairedServer,
   chooseBuiltInServer,
+  leveSignInRequired,
   restorePairedServer,
   switchBack,
 } from "./own-server-store.ts";
@@ -46,7 +43,9 @@ import { useLeveAccountBusy, withLeveAccount } from "./sync-destination.ts";
 import { publishSyncNote, type SyncNote } from "./sync-note.tsx";
 import {
   accountBeingDeleted,
+  accountDeletionNeedsConfirmation,
   readLastSynced,
+  requireAccountDeletionConfirmation,
   setAccountBeingDeleted,
   setSignedOutOnPurpose,
   setSyncPaused,
@@ -100,9 +99,10 @@ export function SyncHost() {
   const pairing = ownServerAvailable();
   const builtIn = builtInServerConfigured();
   const choice = useServerChoice(pairing || (builtIn && syncEnabled()));
+  const signInRequired = leveSignInRequired();
   // If the keychain is locked, wait before choosing which account to sync.
   if (choice === undefined) return null;
-  if (choice === "local")
+  if (choice === "local" || (choice === null && signInRequired))
     return builtIn && syncEnabled() ? <ClerkDisconnected /> : <Disconnected local />;
   const own = pairing && typeof choice === "object" ? choice : null;
   // A new pairing is a new session, even with the same account id.
@@ -300,8 +300,12 @@ function ownConnection(own: OwnServer): Connection {
 
 function PairedSyncWithClerk({ own }: { own: OwnServer }) {
   const { isSignedIn, userId } = useAuth();
+  const signInRequired = leveSignInRequired();
   return (
-    <Sync connection={ownConnection(own)} builtInAccount={isSignedIn ? (userId ?? null) : null} />
+    <Sync
+      connection={ownConnection(own)}
+      builtInAccount={isSignedIn && !signInRequired ? (userId ?? null) : null}
+    />
   );
 }
 
@@ -392,18 +396,19 @@ function Sync({
 
   // An account deleted from this phone (or being deleted) never syncs again, even while Clerk still
   // lists its session.
-  const [, setDeletions] = useState(0);
-  useEffect(() => subscribeAccountDeletion(() => setDeletions((n) => n + 1)), []);
-  const deletion = own ? null : accountDeletionState(userId);
+  const deletion = useAccountDeletionState(own ? null : userId);
 
   // A deletion this phone asked for but never heard back about (no answer, or the app closed):
-  // once the account's sign-in is gone, so is the account, and the phone keeps its data. A sign-in
-  // that still works finds out from the server instead (see onStatus below).
+  // The loss of that account's session can settle it. A deliberate sign-out or a different
+  // account says nothing about the deletion. Wait for the server to settle it for that account.
   useEffect(() => {
     const asked = own ? null : accountBeingDeleted();
-    if (asked === null || !isLoaded || (isSignedIn && userId === asked)) return;
-    // Signed out on purpose says nothing about the deletion: wait for the next sign-in.
-    if (!isSignedIn && signedOutOnPurpose()) return;
+    if (asked === null || !isLoaded) return;
+    if (isSignedIn) {
+      if (userId && userId !== asked) requireAccountDeletionConfirmation();
+      return;
+    }
+    if (signedOutOnPurpose() || accountDeletionNeedsConfirmation()) return;
     const data = store.syncState();
     if (data.server === server && data.account === asked) {
       latest.current.change((current) => current.forgetAccount());
@@ -1298,6 +1303,7 @@ function ConsentPrompt({
   return (
     <Dialog
       eyebrow="Sync your workouts"
+      scroll
       confirm={{
         label: busy === "agree" ? "Saving…" : "Agree and sync",
         onPress: () =>

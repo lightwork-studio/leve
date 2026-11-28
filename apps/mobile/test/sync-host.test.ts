@@ -670,6 +670,18 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(screen()).not.toContain(question);
   });
 
+  it("lets people scroll to all the actions below the consent text", async () => {
+    await render();
+    const dialog = document.querySelector("[role=dialog]");
+    const scroller = [...(dialog?.querySelectorAll("div") ?? [])].find(
+      (view) => getComputedStyle(view).overflowY === "auto",
+    );
+    expect(scroller?.textContent).toContain(question);
+    expect(scroller?.textContent).toContain("Agree and sync");
+    expect(scroller?.textContent).toContain("Don't sync and sign out");
+    expect(scroller?.textContent).toContain("Delete account in Settings");
+  });
+
   it("keeps when consent was first given if another phone agreed meanwhile", async () => {
     await render();
     // Another phone agreed after this one asked; this phone's copy of the account doesn't know yet.

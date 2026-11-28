@@ -12,6 +12,8 @@ import {
 } from "../sync/sync-config.ts";
 import {
   accountBeingDeleted,
+  accountDeletionNeedsConfirmation,
+  requireAccountDeletionConfirmation,
   setAccountBeingDeleted,
   setSignedOutOnPurpose,
   setSyncPaused,
@@ -29,9 +31,11 @@ import { themedStyles, useStyles } from "../ui/themed.ts";
 import {
   appleConfirmation,
   DELETION_FAILED,
+  DELETION_UNFINISHED,
   DeletionProblem,
   requestAccountDeletion,
   setAccountDeletionState,
+  useAccountDeletionState,
 } from "./account-deletion.ts";
 import { signInProblem, useAppleSignIn } from "./apple-sign-in.ts";
 import { AppleSignInButton } from "./apple-sign-in-button.tsx";
@@ -71,6 +75,7 @@ export function AccountSection({ deleteOnly = false }: { deleteOnly?: boolean })
 function Account({ deleteOnly }: { deleteOnly: boolean }) {
   const styles = useStyles(sheet);
   const { isLoaded, isSignedIn, userId, getToken, signOut } = useAuth();
+  const deletion = useAccountDeletionState(userId ?? null);
   const { user } = useUser();
   const { store, change } = useAppData();
   const appleSignIn = useAppleSignIn();
@@ -135,7 +140,7 @@ function Account({ deleteOnly }: { deleteOnly: boolean }) {
    * This phone keeps its data as its own once the account's synced data is gone: everything it
    * shows stays, unsynced, as if it had never signed in. Only data of this account and server.
    */
-  const forgetDeletedAccount = (account: string) => {
+  const forgetDeletedAccount = (account: string, result: "data_deleted" | "deleted") => {
     const bound = store.syncState();
     if (bound.server === syncServerUrl && bound.account === account) {
       change((current) => current.forgetAccount());
@@ -143,7 +148,7 @@ function Account({ deleteOnly }: { deleteOnly: boolean }) {
     }
     setAccountBeingDeleted(null);
     // Nothing of it is left to sync, even if signing out fails below.
-    setAccountDeletionState(account, "deleted");
+    setAccountDeletionState(account, result);
   };
 
   const deleteAccount = () =>
@@ -157,6 +162,7 @@ function Account({ deleteOnly }: { deleteOnly: boolean }) {
         // Sync stops meanwhile. If no answer comes back, sync finds out later whether it worked.
         // An earlier attempt may still be unsettled: this one failing can't settle it.
         const earlier = accountBeingDeleted();
+        const earlierNeedsConfirmation = accountDeletionNeedsConfirmation();
         setAccountDeletionState(account, "deleting");
         setAccountBeingDeleted(account);
         try {
@@ -165,21 +171,28 @@ function Account({ deleteOnly }: { deleteOnly: boolean }) {
           await requestAccountDeletion({ server: syncServerUrl, token, apple });
         } catch (error) {
           const outcome = error instanceof DeletionProblem ? error.deleted : "nothing";
-          if (outcome === "data") forgetDeletedAccount(account);
+          if (outcome === "data") forgetDeletedAccount(account, "data_deleted");
           else {
-            setAccountDeletionState(account, null);
-            if (outcome === "nothing") setAccountBeingDeleted(earlier);
+            // The earlier attempt already deleted data. A failed retry can't restore it.
+            setAccountDeletionState(account, deletion === "data_deleted" ? deletion : null);
+            if (outcome === "nothing") {
+              setAccountBeingDeleted(earlier);
+              if (earlierNeedsConfirmation) requireAccountDeletionConfirmation();
+            }
           }
           throw error;
         }
-        forgetDeletedAccount(account);
+        forgetDeletedAccount(account, "deleted");
         setSignedOutOnPurpose(false);
         setSyncPaused(false);
         setDeleted(true);
         haptic.success();
         announce(DELETED_NOTE);
         // The server ended the session with the account; this only tidies up the phone.
-        await signOut().catch(() => {});
+        await signOut().catch(() => {
+          setProblem(SIGN_OUT_FAILED);
+          announce(SIGN_OUT_FAILED);
+        });
       },
       (error) => (error instanceof DeletionProblem ? error.message : DELETION_FAILED),
     );
@@ -203,15 +216,19 @@ function Account({ deleteOnly }: { deleteOnly: boolean }) {
         : user && !hasHealthDataConsent(user.unsafeMetadata)
           ? SYNC_CONSENT_NOTE
           : SYNC_SIGNED_IN_NOTE;
-    const footnote = problem ?? (deleted ? DELETED_NOTE : deleteOnly ? null : syncNote);
+    const deletedAccount = deletion === "deleted";
+    const footnote = deletedAccount
+      ? [DELETED_NOTE, problem].filter(Boolean).join(" ")
+      : (problem ??
+        (deletion === "data_deleted" ? DELETION_UNFINISHED : deleteOnly ? null : syncNote));
     return (
       <Group label={deleteOnly ? "Leve account" : "Account"} {...(footnote ? { footnote } : {})}>
-        {!deleteOnly ? (
+        {!deleteOnly && !deletedAccount ? (
           <SettingRow label="Signed in with Apple" {...(email ? { hint: email } : {})}>
             {null}
           </SettingRow>
         ) : null}
-        {!deleteOnly && syncing ? (
+        {!deleteOnly && syncing && deletion === null ? (
           <ActionRow
             label={paused ? "Resume sync" : "Pause sync"}
             divider
@@ -223,7 +240,12 @@ function Account({ deleteOnly }: { deleteOnly: boolean }) {
             onPress={() => setSyncPaused(!paused)}
           />
         ) : null}
-        {!deleteOnly ? (
+        {deletedAccount ? (
+          <ActionRow
+            label={busy ? "Signing out…" : "Retry sign-out"}
+            onPress={() => void run(signOut, () => SIGN_OUT_FAILED)}
+          />
+        ) : !deleteOnly ? (
           <ActionRow
             label={busy ? "Signing out…" : "Sign out"}
             divider
@@ -235,7 +257,7 @@ function Account({ deleteOnly }: { deleteOnly: boolean }) {
             }}
           />
         ) : null}
-        {canDelete && !deleted ? (
+        {canDelete && !deletedAccount ? (
           <ActionRow
             label="Delete account"
             danger

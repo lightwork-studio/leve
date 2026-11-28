@@ -25,6 +25,7 @@ export function signedOutOnPurpose(): boolean {
 }
 
 export function setSignedOutOnPurpose(value: boolean): void {
+  if (value && accountBeingDeleted() !== null) requireAccountDeletionConfirmation();
   writeDevicePreference(SIGNED_OUT, value);
 }
 
@@ -46,6 +47,7 @@ export function setSyncPaused(value: boolean): void {
 }
 
 const DELETING = "sync.deletingAccount";
+const DELETION_CONFIRMATION = "sync.deletionNeedsConfirmation";
 
 /**
  * The account this phone asked its server to delete, while it can't yet tell whether that
@@ -58,7 +60,18 @@ export function accountBeingDeleted(): string | null {
 }
 
 export function setAccountBeingDeleted(account: string | null): void {
+  const previous = accountBeingDeleted();
   writeDevicePreference(DELETING, account ?? "");
+  if (previous !== account) writeDevicePreference(DELETION_CONFIRMATION, false);
+}
+
+/** Signing out or seeing another account ends the link between the pending request and Clerk. */
+export function requireAccountDeletionConfirmation(): void {
+  if (!accountDeletionNeedsConfirmation()) writeDevicePreference(DELETION_CONFIRMATION, true);
+}
+
+export function accountDeletionNeedsConfirmation(): boolean {
+  return readDevicePreference(DELETION_CONFIRMATION) === true;
 }
 
 export function readLastSynced(): number | null {

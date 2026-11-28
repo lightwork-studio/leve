@@ -24,6 +24,8 @@ interface Stored {
   previous: OwnServer | null;
   // These are additive so a rollback still sees the chosen pairing while sync is paused.
   mode?: "leve" | "local";
+  // Local mode requires Apple sign-in before returning to Leve, even through a paired server.
+  leveSignInRequired?: true;
 }
 
 let cached: Stored | null = null;
@@ -51,6 +53,7 @@ function read(): Stored | null {
       current: isOwnServer(value?.current) ? value.current : null,
       previous: isOwnServer(value?.previous) ? value.previous : null,
       ...(mode === "leve" || mode === "local" ? { mode } : {}),
+      ...(value?.leveSignInRequired === true ? { leveSignInRequired: true } : {}),
     };
   } catch (error) {
     // A damaged value counts as none. A keychain that can't be read (a locked phone) is unknown:
@@ -79,6 +82,15 @@ export function readServerChoice(): ServerChoice | undefined {
   return stored ? (stored.mode ?? stored.current) : undefined;
 }
 
+function signInRequirement(stored: Stored): Pick<Stored, "leveSignInRequired"> {
+  return stored.mode === "local" || stored.leveSignInRequired ? { leveSignInRequired: true } : {};
+}
+
+export function leveSignInRequired(): boolean {
+  const stored = read();
+  return !!stored && signInRequirement(stored).leveSignInRequired === true;
+}
+
 function matches(server: OwnServer | null, bound: BoundAccount): server is OwnServer {
   return server !== null && server.server === bound.server && server.account === bound.account;
 }
@@ -100,10 +112,11 @@ function editableChoice(): Stored {
 
 /** Use this paired server from now on. Throws when the keychain refuses it; nothing changes then. */
 export function chooseOwnServer(server: OwnServer, bound?: BoundAccount): void {
-  const { current, previous } = editableChoice();
+  const stored = editableChoice();
+  const { current, previous } = stored;
   const recovery =
     bound && !matches(current, bound) && matches(previous, bound) ? previous : current;
-  write({ current: server, previous: recovery });
+  write({ current: server, previous: recovery, ...signInRequirement(stored) });
 }
 
 /** Go back to the build's own server, keeping a paired server for data recovery. */
@@ -125,14 +138,17 @@ export function chooseLocalSync(): void {
 
 /** Swap the current and the previous choice. */
 export function switchBack(): void {
-  const { current, previous } = editableChoice();
-  write({ current: previous, previous: current });
+  const stored = editableChoice();
+  const { current, previous } = stored;
+  write({ current: previous, previous: current, ...signInRequirement(stored) });
 }
 
 /** Restore only credentials that still match the data at the time the user confirms. */
 export function restorePairedServer(bound: BoundAccount): void {
-  const { current, previous, mode } = editableChoice();
-  if (mode === "local" && matches(current, bound)) write({ current, previous });
+  const stored = editableChoice();
+  const { current, previous, mode } = stored;
+  if (mode === "local" && matches(current, bound))
+    write({ current, previous, ...signInRequirement(stored) });
   else if (matches(previous, bound)) switchBack();
   else throw new Error("the previous pairing is no longer available");
 }

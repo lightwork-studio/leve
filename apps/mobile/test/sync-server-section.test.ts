@@ -3,6 +3,10 @@
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  forgetAccountDeletionStates,
+  setAccountDeletionState,
+} from "../src/account/account-deletion.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import {
   chooseOwnServer,
@@ -104,6 +108,7 @@ beforeEach(() => {
   files.clear();
   forgetDevicePreferences();
   clerk.reset();
+  forgetAccountDeletionStates();
   Object.assign(bound, { server: null, account: null, waiting: 0, workout: false });
   offered.own = true;
   offered.builtIn = true;
@@ -320,6 +325,37 @@ it("keeps local sync off when automatic sign-out fails and lets the person retry
   expect(clerk.calls).toEqual(["signOut", "signOut"]);
 });
 
+it("requires Apple sign-in after a failed local sign-out even through a paired server", async () => {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  await render();
+  await tap("Change destination");
+  await tap("On this iPhone");
+  await tap("Turn sync off");
+  expect(screen()).toContain("Retry Leve sign-out");
+
+  await tap("Use your own server");
+  await type(`https://sync.home.example/connect#code=${CODE}`);
+  await tap("Review server");
+  await tap("Connect to sync.home.example");
+  expect(ownServer()?.server).toBe("https://sync.home.example");
+  forgetServerChoice();
+  await render();
+
+  await tap("Change destination");
+  await tap("Leve");
+  expect(screen()).toContain("Back up with Apple");
+  await tap("Sign in with Apple");
+  expect(screen()).toContain("Signing out didn't work");
+  expect(ownServer()?.server).toBe("https://sync.home.example");
+  expect(clerk.calls).toEqual(["signOut", "signOut"]);
+
+  clerk.signOutFails = false;
+  await tap("Sign in with Apple");
+  expect(readServerChoice()).toBe("leve");
+  expect(clerk.calls).toEqual(["signOut", "signOut", "signOut", "apple", "setActive sess_1"]);
+});
+
 it("shows consent is needed in Settings while a local workout defers the question", async () => {
   clerk.signedIn = true;
   clerk.metadata = {};
@@ -328,6 +364,16 @@ it("shows consent is needed in Settings while a local workout defers the questio
   expect(screen()).toContain("Consent needed");
   expect(screen()).not.toContain("Sync on");
   expect(screen()).not.toContain("Agree and sync");
+});
+
+it("shows a deleted account as off while Clerk still has the session", async () => {
+  clerk.signedIn = true;
+  await render();
+  expect(screen()).toContain("Sync on");
+  await act(async () => setAccountDeletionState(clerk.userId, "deleted"));
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("Sync on");
+  expect(screen()).not.toContain("Pause sync");
 });
 
 it("keeps the destination visible after a legacy Leve sign-in runs out", async () => {
