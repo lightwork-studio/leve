@@ -60,7 +60,7 @@ EAS `development` and `preview` environments, and in your shell or `.env` for a 
 App Store builds, configure both variables in the EAS `production` environment using the
 production Clerk instance and Worker (`leve-sync-prod`). Browsers never sync.
 
-Development and TestFlight builds can also sync with a server the person runs
+Every build can also sync with a server the person runs
 ([apps/sync-node](../sync-node/README.md)), whatever server the build has. Under Settings, Sync
 server, they paste the pairing link its operator gives them, or open it on the phone; the app
 names the server and asks before connecting. The phone then signs in with a device token of its

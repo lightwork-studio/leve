@@ -20,7 +20,7 @@ permission that the server operator must enable. The
 ## Host your own sync server
 
 The [Node sync server](apps/sync-node/README.md) keeps synced data on your own infrastructure, with
-one SQLite file per account. Leve Dev and TestFlight builds can pair with it in Settings.
+one SQLite file per account. The app can pair with it in Settings.
 
 <!-- Replace the App Store placeholder with the Leve listing URL when it is available. -->
 [app-store]: https://apps.apple.com/
