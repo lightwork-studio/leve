@@ -626,13 +626,17 @@ describe("rate limits", () => {
     expect(reached.at(-1)?.account).toBe("user_bob");
   });
 
-  it("counts MCP requests against the same account", async () => {
+  it("counts an account's MCP requests apart from its phones' sync", async () => {
     const accounts = fakeLimiter(1);
     const { send, reached } = mcpSetup({ ACCOUNT_RATE_LIMIT: accounts.limiter });
     expect((await send(await signAccess({ sub: "user_alice" }))).status).toBe(200);
     await expectTooMany(await send(await signAccess({ sub: "user_alice", jti: "oat_2" })));
-    expect(reached).toHaveLength(1);
-    expect(accounts.keys).toEqual(["user_alice", "user_alice"]);
+    // A looping agent has used up its allowance; the phone still syncs.
+    const phone = await sign({ sub: "user_alice" });
+    expect((await send(phone, { path: "/sync/hello" })).status).toBe(200);
+    await expectTooMany(await send(phone, { path: "/sync/pull" }));
+    expect(reached.map((r) => r.account)).toEqual(["user_alice", "user_alice"]);
+    expect(accounts.keys).toEqual(["mcp:user_alice", "mcp:user_alice", "user_alice", "user_alice"]);
   });
 
   it("limits requests that reach no account by the client's address", async () => {
@@ -688,8 +692,8 @@ describe("rate limits", () => {
     expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
   });
 
-  it("limits deleting an account like sync: by account, or by address without a token", async () => {
-    const accounts = fakeLimiter(1);
+  it("never holds back deleting an account for its allowance, only tokenless floods", async () => {
+    const accounts = fakeLimiter(0);
     const addresses = fakeLimiter(1);
     const { send, reached } = setup({
       ACCOUNT_RATE_LIMIT: accounts.limiter,
@@ -699,11 +703,13 @@ describe("rate limits", () => {
     expect((await send(ACCOUNT_DELETE_PATH, null, from)).status).toBe(401);
     await expectTooMany(await send(ACCOUNT_DELETE_PATH, "not-a-jwt", from));
     expect(addresses.keys).toEqual(["203.0.113.60", "203.0.113.60"]);
-    // A signed-in person deletes under their account's allowance, not the address's.
+    // Phones and agents have used up the account's allowance (here, all of it): deleting still
+    // goes through, and uses up nothing, whatever the address used.
+    await expectTooMany(await send("/sync/hello", await sign({}), from));
     expect((await send(ACCOUNT_DELETE_PATH, await sign({}), from)).status).toBe(200);
-    await expectTooMany(await send(ACCOUNT_DELETE_PATH, await sign({}), from));
-    expect(accounts.keys).toEqual(["user_alice", "user_alice"]);
-    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
+    expect((await send(ACCOUNT_DELETE_PATH, await sign({}), from)).status).toBe(200);
+    expect(accounts.keys).toEqual(["user_alice"]);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice", "user_alice"]);
   });
 
   it("limits discovery and refused MCP sign-ins by address too", async () => {

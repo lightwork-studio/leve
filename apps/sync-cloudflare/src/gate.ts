@@ -43,8 +43,9 @@ export interface GateEnv {
   /** Only the string "true" enables MCP writes. */
   MCP_WRITES_ENABLED?: string;
   /**
-   * Requests per signed-in account (phones and MCP clients together), keyed on the account id.
-   * Without the binding, accounts aren't limited.
+   * Requests per signed-in account: its phones' sync keyed on the account id, its MCP clients on
+   * `mcp:` and the id, so a looping agent can't hold back sync. Without the binding, accounts
+   * aren't limited.
    */
   ACCOUNT_RATE_LIMIT?: RateLimiter;
   /**
@@ -54,12 +55,15 @@ export interface GateEnv {
   IP_RATE_LIMIT?: RateLimiter;
 }
 
-/** Where an admitted request goes, and whether it counts against the account's rate limit. */
+/** Where an admitted request goes, and which of the account's allowances it uses, if any. */
 interface Admitted {
   account: string;
   extra?: Record<string, string>;
-  /** The operator's requests don't use up the person's allowance. */
-  limited: boolean;
+  /**
+   * The rate-limit key, or null for requests that aren't counted: the operator's, and deleting the
+   * account, which nothing the account's phones or agents do may hold back.
+   */
+  limitKey: string | null;
 }
 
 /** Where the signed-in person deletes their own account (see account-object.ts). */
@@ -107,7 +111,7 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     if (!unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
     return admitted;
   }
-  if (admitted.limited && !(await allowed(env.ACCOUNT_RATE_LIMIT, admitted.account))) {
+  if (admitted.limitKey !== null && !(await allowed(env.ACCOUNT_RATE_LIMIT, admitted.limitKey))) {
     return tooManyRequests();
   }
   return forward(request, env, admitted.account, admitted.extra);
@@ -161,7 +165,7 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
   const authorization = request.headers.get("authorization");
 
   let account: string;
-  let limited = true;
+  let limited = url.pathname !== ACCOUNT_DELETE_PATH;
   if (url.pathname.startsWith("/sync/") || url.pathname === ACCOUNT_DELETE_PATH) {
     if (!env.CLERK_ISSUER || !env.CLERK_JWT_KEY) {
       console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
@@ -206,7 +210,7 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
     return reply(400, errorReply("invalid_request", "unknown endpoint").body);
   }
 
-  return { account, limited };
+  return { account, limitKey: limited ? account : null };
 }
 
 /**
@@ -335,7 +339,7 @@ async function handleMcp(request: Request, env: GateEnv): Promise<Admitted | Res
   }
   return {
     account: principal.account,
-    limited: true,
+    limitKey: `mcp:${principal.account}`,
     extra: {
       // Encoded: a client id is a URL for metadata-document clients, and headers must stay ASCII.
       [CLIENT_HEADER]: encodeURIComponent(principal.client.id),

@@ -72,8 +72,9 @@ Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
 What one account or client can cost is bounded, and every limit tells the phone why.
 
 - **Requests:** Workers rate limiting (`ratelimits` in `wrangler.jsonc`, the same settings on both
-  Workers): 120 a minute per signed-in account (phones and MCP clients together, keyed on the
-  Clerk user id), and 30 a minute per client address (`CF-Connecting-IP`) for requests that reach
+  Workers): 120 a minute per signed-in account for its phones' sync and another 120 for its MCP
+  clients (keyed on the Clerk user id, and on `mcp:` with the id), so a busy agent can't hold back
+  sync, and 30 a minute per client address (`CF-Connecting-IP`) for requests that reach
   no account: requests without a readable token (counted before any signature check), refused
   sign-ins, OAuth discovery, unknown endpoints. Over either, the Worker answers 429 with
   `Retry-After: 60` and the protocol's `unavailable` error, which every app build retries; current
@@ -87,12 +88,13 @@ What one account or client can cost is bounded, and every limit tells the phone 
   slip past: 100 MB (10^8 bytes) of record content and 200,000 live records (`ACCOUNT_LIMITS` in
   `src/account-db.ts`). Past one, uploads that would grow the account get `quota_exceeded` (507);
   downloads, deletions of records the account has and edits that don't grow it still work, so the
-  person can export or make room. Deleting ids the account never had leaves markers, at most
-  200,000 of them and none while the account is over a quota. The app keeps the refused changes,
-  says the account is full and tries again every 15 minutes, and after each change on the phone.
-- **Account deletion** (below) counts against the account's request limit like sync, and a
-  request without a readable token against its address. A full account can always be deleted:
-  deleting it doesn't write records.
+  person can export or make room. Deleting an id the account never had stores a marker until the
+  account keeps 200,000 markers; past that it is still accepted, without one. The app keeps the
+  refused changes, says the account is full and tries again every 15 minutes, and after each
+  change on the phone.
+- **Account deletion** (below) isn't counted against the account's request limit, so nothing an
+  account's phones or agents do can hold it back; a request without a readable token counts
+  against its address. A full account can always be deleted: deleting it doesn't write records.
 - **MCP writes:** 30 write tool calls a minute per account (`HOSTED_LIMITS` in `@leve/sync`), each
   refused one answered with a tool error naming the limit.
 
