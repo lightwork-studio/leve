@@ -164,11 +164,13 @@ is running on your phone. The app version can stay at `0.1.0` across multiple re
 
 The TestFlight environment needs `EXPO_TOKEN`, `ASC_API_KEY_P8` (the App Store Connect API key
 file's contents), `ASC_API_KEY_ID` and `ASC_API_ISSUER_ID`. Signing certificates and profiles are
-kept on EAS.
+kept on EAS, which hands them to the runner for the build. The App Store Connect key only reaches
+the macOS job, and its build steps don't see it: it is written to a file just for the upload.
 
-A failed build or TestFlight upload fails the **build-ios** job, and nothing is recorded, so the
-next push with that runtime builds again; running the workflow manually with "build" set retries
-at once. Builds made on EAS's servers before the move to runners still count as builds for their
+A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
+push with that runtime builds again; running the workflow manually with "build" set retries at
+once. If only the recording fails, TestFlight already has the build and the next push adds
+another one. Builds made on EAS's servers before the move to runners still count as builds for their
 runtime.
 
 ## App Store

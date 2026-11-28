@@ -10,8 +10,9 @@
 # (`build=true` in GITHUB_OUTPUT) and the Release workflow runs it again on macOS with
 # LEVE_BUILD_HERE=true. That run decides afresh, so a build that landed meanwhile gets an update.
 #
-# Needs EXPO_TOKEN. A build also needs ASC_API_KEY_PATH (a .p8 file outside the project, so it is
-# never part of the build), ASC_API_KEY_ID and ASC_API_ISSUER_ID.
+# Needs EXPO_TOKEN. A build also needs ASC_API_KEY_P8 (the App Store Connect API key's contents),
+# ASC_API_KEY_ID and ASC_API_ISSUER_ID. The key is kept from the build's environment and written to
+# a file outside the project only for the upload to TestFlight.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Builds run only in CI, whose
 # fresh checkout holds nothing but committed files: the build takes the working tree.
 set -euo pipefail
@@ -63,10 +64,11 @@ if [ -z "$runtime" ]; then
 fi
 echo "Release $release, commit $commit, iOS runtime version $runtime"
 
+# Counts the builds on stdin that are queued, running or done; simulator builds never count.
 count_builds() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{
     const ok=new Set(["NEW","IN_QUEUE","IN_PROGRESS","FINISHED"]);
-    console.log(JSON.parse(s||"[]").filter(b=>ok.has(b.status)).length)})'
+    console.log(JSON.parse(s||"[]").filter(b=>ok.has(b.status)&&!b.isForIosSimulator).length)})'
 }
 
 # A build that is queued or running counts too: an update published now reaches it once installed.
@@ -108,16 +110,17 @@ if [ "${LEVE_BUILD_HERE:-false}" != "true" ]; then
   report "Release $release needs a new build, made on macOS."
   exit 0
 fi
-: "${ASC_API_KEY_PATH:?A new build needs ASC_API_KEY_PATH}"
+: "${ASC_API_KEY_P8:?A new build needs ASC_API_KEY_P8}"
 : "${ASC_API_KEY_ID:?A new build needs ASC_API_KEY_ID}"
 : "${ASC_API_ISSUER_ID:?A new build needs ASC_API_ISSUER_ID}"
 
 echo "No build for this runtime yet; building here and uploading to TestFlight."
-# The release, commit, and submission key are added to eas.json for this run only.
+# The release and commit, then the submission key, are added to eas.json for this run only.
 backup="$(mktemp)"
-ipa="$(mktemp -d)/LevePreview.ipa"
+work="$(mktemp -d)"
+ipa="$work/LevePreview.ipa"
 cp eas.json "$backup"
-trap 'cp "$backup" eas.json; rm -rf "$backup" "$(dirname "$ipa")"' EXIT
+trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
 COMMIT="$commit" RELEASE_NUMBER="$release" node -e '
   const fs = require("fs");
   const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
@@ -126,6 +129,17 @@ COMMIT="$commit" RELEASE_NUMBER="$release" node -e '
     EXPO_PUBLIC_COMMIT: process.env.COMMIT,
     EXPO_PUBLIC_RELEASE_NUMBER: process.env.RELEASE_NUMBER,
   };
+  fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
+'
+# The build runs dependency code (install scripts, CocoaPods, Xcode phases): it gets no ASC key.
+env -u ASC_API_KEY_P8 -u ASC_API_KEY_ID -u ASC_API_ISSUER_ID \
+  npx --yes "$EAS_CLI" build --platform ios --profile preview --local --non-interactive \
+  --output "$ipa"
+key="$work/asc-api-key.p8"
+(umask 077 && printf '%s\n' "$ASC_API_KEY_P8" > "$key")
+ASC_API_KEY_PATH="$key" node -e '
+  const fs = require("fs");
+  const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
   config.submit.preview.ios = {
     ...config.submit.preview.ios,
     ascApiKeyPath: process.env.ASC_API_KEY_PATH,
@@ -134,8 +148,8 @@ COMMIT="$commit" RELEASE_NUMBER="$release" node -e '
   };
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
-eas build --platform ios --profile preview --local --non-interactive --output "$ipa"
 eas submit --platform ios --profile preview --path "$ipa" --non-interactive
-# Only a build testers can get is recorded, so later commits with this runtime ship as updates.
+# Recorded only once TestFlight has it, so later commits with this runtime ship as updates. If
+# recording fails, the next push builds and submits again.
 eas upload --platform ios --build-path "$ipa" --fingerprint "$runtime" --non-interactive
 report "Release $release built and uploaded to TestFlight."

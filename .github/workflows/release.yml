@@ -84,8 +84,9 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+    # One group with deploy-ios: both can publish updates, which must go out in commit order.
     concurrency:
-      group: build-ios-${{ github.ref }}
+      group: deploy-ios-${{ github.ref }}
       queue: max
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -97,17 +98,12 @@ jobs:
         with:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
-      - name: Write the App Store Connect key outside the project
-        env:
-          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
-        run: |
-          umask 077
-          printf '%s\n' "$ASC_API_KEY_P8" > "$RUNNER_TEMP/asc-api-key.p8"
       - name: Build, upload to TestFlight, or publish an update
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          ASC_API_KEY_PATH: ${{ runner.temp }}/asc-api-key.p8
+          # The script keeps it from the build and writes it to a file only for the upload.
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           COMMIT: ${{ github.sha }}

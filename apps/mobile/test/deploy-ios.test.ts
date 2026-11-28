@@ -17,6 +17,10 @@ type Call = {
   args: string[];
   release?: string;
   submitKey?: string;
+  /** The submission key file's contents while the command ran, if it existed. */
+  submitKeyFile?: string;
+  /** Names of App Store Connect variables in the command's environment. */
+  ascEnv: string[];
 };
 
 let cwd: string;
@@ -46,7 +50,7 @@ beforeEach(() => {
   writeFileSync(
     join(bin, "npx"),
     `#!/usr/bin/env node
-const { appendFileSync, readFileSync } = require("node:fs");
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const args = process.argv.slice(2);
 if (process.env.LEVE_APP_VARIANT !== "preview") process.exit(2);
 const command = args[2];
@@ -63,6 +67,10 @@ appendFileSync(process.env.TEST_EAS_LOG, JSON.stringify({
     ? process.env.EXPO_PUBLIC_RELEASE_NUMBER
     : config.build.preview.env.EXPO_PUBLIC_RELEASE_NUMBER,
   submitKey: config.submit.preview.ios.ascApiKeyPath,
+  submitKeyFile: config.submit.preview.ios.ascApiKeyPath && existsSync(config.submit.preview.ios.ascApiKeyPath)
+    ? readFileSync(config.submit.preview.ios.ascApiKeyPath, "utf8")
+    : undefined,
+  ascEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_")),
 }) + "\\n");
 if (command === "build:list") {
   console.log(args.includes("--fingerprint-hash")
@@ -119,7 +127,7 @@ function deploy({
       COMMIT: "",
       LEVE_RELEASE_BASE: releaseBase,
       LEVE_BUILD_HERE: buildHere ? "true" : "false",
-      ASC_API_KEY_PATH: join(cwd, "test.p8"),
+      ASC_API_KEY_P8: "test-key",
       ASC_API_KEY_ID: "test",
       ASC_API_ISSUER_ID: "test",
       TEST_EAS_LOG: log,
@@ -152,16 +160,20 @@ it("builds on the macOS runner, uploads to TestFlight, then records the build", 
   expect(build?.args).toEqual(expect.arrayContaining(["--local", "--profile", "preview"]));
   expect(build?.args).not.toContain("--auto-submit");
   expect(build?.release).toBe("1");
+  // The build runs dependency code: no App Store Connect key in its environment or in eas.json.
+  expect(build?.ascEnv).toEqual([]);
+  expect(build?.submitKey).toBeUndefined();
   const ipa = flag(build, "--output");
   expect(ipa).toMatch(/LevePreview\.ipa$/);
   expect(flag(submit, "--path")).toBe(ipa);
-  expect(submit?.submitKey).toBe(join(cwd, "test.p8"));
+  expect(submit?.submitKeyFile).toBe("test-key\n");
   expect(flag(upload, "--build-path")).toBe(ipa);
   // The fingerprint is the runtime version later commits look builds up by.
   expect(flag(upload, "--fingerprint")).toBe("test-runtime");
   expect(readFileSync(output, "utf8")).toBe("");
   expect(readFileSync(profile, "utf8")).toBe(easConfig);
   expect(existsSync(ipa ?? "")).toBe(false);
+  expect(existsSync(submit?.submitKey ?? "")).toBe(false);
 });
 
 it("records nothing when TestFlight refuses the build, so the next commit builds again", {
@@ -197,7 +209,9 @@ it("updates a build made on a runner or on EAS's servers, numbering releases", {
   );
   // The macOS job decides again: a build recorded while it waited gets an update instead.
   expect(deploy({ runnerBuilds: '[{"status":"FINISHED"}]', buildHere: true })).toEqual(update("2"));
-  // A failed or cancelled build doesn't count.
+  // A failed or cancelled build doesn't count, nor does a simulator build with the fingerprint.
   expect(deploy({ serverBuilds: '[{"status":"ERRORED"}]' })).toEqual([]);
+  expect(readFileSync(output, "utf8")).toBe("build=true\n");
+  expect(deploy({ runnerBuilds: '[{"status":"FINISHED","isForIosSimulator":true}]' })).toEqual([]);
   expect(readFileSync(output, "utf8")).toBe("build=true\n");
 });
