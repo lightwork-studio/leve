@@ -397,8 +397,9 @@ it("holds the popup back while that workout is logged on this phone, says so, an
   expect(screen()).toContain("Sync has a question for you. It comes up once this workout ends.");
 
   // Finished (on the other phone): the popup comes up as soon as this phone hears of it.
-  const workout = a.store.get("workout", running)!;
-  a.store.put("workout", running, { ...workout.content!, endedAt: new Date().toISOString() });
+  const workout = a.store.get("workout", running)?.content;
+  if (!workout) throw Error("Missing the running workout");
+  a.store.put("workout", running, { ...workout, endedAt: new Date().toISOString() });
   await a.sync();
   await b.sync();
   expect(b.store.activeWorkout()).toBeNull();

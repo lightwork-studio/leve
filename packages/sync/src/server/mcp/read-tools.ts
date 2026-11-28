@@ -199,7 +199,7 @@ function weekOf(time: number, firstWeekday: number, date: Intl.DateTimeFormat) {
 }
 
 export function registerReadTools(server: McpServer, load: ViewLoader): void {
-  const readOnly = { readOnlyHint: true, openWorldHint: false } as const;
+  const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 
   server.registerTool(
     "get_settings",

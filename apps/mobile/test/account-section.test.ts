@@ -11,6 +11,8 @@ import { AccountProvider } from "../src/account/account-provider.tsx";
 import { AccountSection, signInProblem } from "../src/account/account-section.tsx";
 import {
   accountBeingDeleted,
+  accountDeletionNeedsConfirmation,
+  requireAccountDeletionConfirmation,
   setAccountBeingDeleted,
   signedOutOnPurpose,
   syncPaused,
@@ -126,9 +128,9 @@ afterEach(async () => {
   host.remove();
 });
 
-const render = (deleteOnly = false) => act(() => root.render(h(AccountSection, { deleteOnly })));
+const render = () => act(() => root.render(h(AccountSection)));
 const text = () => host.textContent ?? "";
-async function tap(label: string, deleteOnly = false) {
+async function tap(label: string) {
   const target = [...host.querySelectorAll<HTMLElement>("button, [role=button]")].find(
     (element) =>
       element.textContent?.includes(label) || element.getAttribute("aria-label") === label,
@@ -138,7 +140,7 @@ async function tap(label: string, deleteOnly = false) {
     target.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  await render(deleteOnly);
+  await render();
 }
 
 it("isn't there without a Clerk instance or off iOS", async () => {
@@ -149,15 +151,6 @@ it("isn't there without a Clerk instance or off iOS", async () => {
   platform.OS = "android";
   await render();
   expect(text()).toBe("");
-});
-
-it("offers account deletion without repeating the destination's controls", async () => {
-  syncing.on = true;
-  clerk.signedIn = true;
-  await act(() => root.render(h(AccountSection, { deleteOnly: true })));
-  expect(text()).toContain("Delete account");
-  expect(text()).not.toContain("Pause sync");
-  expect(text()).not.toContain("Sign out");
 });
 
 it("signs in with Apple, then shows who is signed in and signs out again", async () => {
@@ -352,14 +345,14 @@ function deletionServer(answer: () => Promise<Response>) {
 }
 
 const dialog = () => document.querySelector<HTMLElement>("[role=dialog]");
-async function confirmDeletion(deleteOnly = false) {
+async function confirmDeletion() {
   await act(async () => {
     [...(dialog()?.querySelectorAll<HTMLElement>("[role=button]") ?? [])]
       .find((element) => element.textContent?.includes("Delete account"))
       ?.click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  await render(deleteOnly);
+  await render();
 }
 
 it("deletes the account after a clear warning and Apple, keeps the phone's data and signs out", async () => {
@@ -408,28 +401,6 @@ it("deletes nothing when the Apple sheet is dismissed", async () => {
   expect(text()).toContain("Signed in with Apple");
 });
 
-it("offers a sign-out retry after deletion succeeds but local session cleanup fails", async () => {
-  syncing.on = true;
-  clerk.signedIn = true;
-  clerk.signOutFails = true;
-  const sent = deletionServer(async () => Response.json({ deleted: true }));
-  await render(true);
-  await tap("Delete account", true);
-  await confirmDeletion(true);
-  expect(data.forgotten).toBe(1);
-  expect(accountDeletionState("user_1")).toBe("deleted");
-  expect(text()).toContain("Your Leve account is deleted");
-  expect(text()).toContain("Signing out didn't work");
-  expect(text()).not.toContain("Delete account");
-
-  clerk.signOutFails = false;
-  await tap("Retry sign-out", true);
-  expect(clerk.signedIn).toBe(false);
-  expect(clerk.calls).toEqual(["apple sheet", "signOut", "signOut"]);
-  expect(sent).toHaveLength(1);
-  expect(data.forgotten).toBe(1);
-});
-
 it("forgets the account but stays signed in when only the sign-in part failed, so it can be retried", async () => {
   clerk.signedIn = true;
   deletionServer(async () =>
@@ -442,7 +413,7 @@ it("forgets the account but stays signed in when only the sign-in part failed, s
   await tap("Delete account");
   await confirmDeletion();
   expect(data.forgotten).toBe(1);
-  expect(accountDeletionState("user_1")).toBe("data_deleted");
+  expect(accountDeletionState("user_1")).toBe("deleted");
   expect(accountBeingDeleted()).toBeNull();
   expect(clerk.calls).not.toContain("signOut");
   expect(text()).toContain("Try again to finish it.");
@@ -515,6 +486,20 @@ it("keeps an earlier unanswered deletion to settle when a retry gets nowhere", a
   await tap("Delete account");
   await confirmDeletion();
   expect(accountBeingDeleted()).toBe("user_1");
+  expect(data.forgotten).toBe(0);
+});
+
+it("keeps another account's unanswered deletion for the server to settle when a retry gets nowhere", async () => {
+  // Asked before this account signed in: losing a sign-in can no longer settle it.
+  setAccountBeingDeleted("user_0");
+  requireAccountDeletionConfirmation();
+  clerk.signedIn = true;
+  clerk.noToken = true;
+  await render();
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(accountBeingDeleted()).toBe("user_0");
+  expect(accountDeletionNeedsConfirmation()).toBe(true);
   expect(data.forgotten).toBe(0);
 });
 

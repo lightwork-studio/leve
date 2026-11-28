@@ -23,7 +23,7 @@ export class DeletionProblem extends Error {
 
 export const DELETION_FAILED =
   "Leve couldn't delete your account. Check the connection and try again.";
-export const DELETION_UNFINISHED =
+const UNFINISHED =
   "Your synced workouts are deleted from the server, but deleting your account didn't finish. Try again to finish it.";
 const OTHER_APPLE_ID =
   "Apple didn't confirm this account. Try again with the Apple ID you use for Leve.";
@@ -116,7 +116,7 @@ export async function requestAccountDeletion({
     case "unavailable":
       throw new DeletionProblem(DELETION_FAILED);
     case "sign_in":
-      throw new DeletionProblem(DELETION_UNFINISHED, "data");
+      throw new DeletionProblem(UNFINISHED, "data");
     default:
       // Say a server error partway through: whether anything was deleted is for sync to find out.
       throw new DeletionProblem(DELETION_FAILED, "unknown");
@@ -126,15 +126,17 @@ export async function requestAccountDeletion({
 /* While the app runs: accounts being deleted, or deleted, from this phone. Neither syncs, even
    while Clerk still lists its session (signing out after a deletion can fail offline). */
 
-type DeletionState = "deleting" | "data_deleted" | "deleted";
-const states = new Map<string, DeletionState>();
+const states = new Map<string, "deleting" | "deleted">();
 const listeners = new Set<() => void>();
 
-export function accountDeletionState(account: string | null): DeletionState | null {
+export function accountDeletionState(account: string | null): "deleting" | "deleted" | null {
   return account === null ? null : (states.get(account) ?? null);
 }
 
-export function setAccountDeletionState(account: string, state: DeletionState | null): void {
+export function setAccountDeletionState(
+  account: string,
+  state: "deleting" | "deleted" | null,
+): void {
   if (state === null) states.delete(account);
   else states.set(account, state);
   for (const listener of [...listeners]) listener();
@@ -145,7 +147,8 @@ export function subscribeAccountDeletion(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function useAccountDeletionState(account: string | null) {
+/** The deletion state of `account`, kept current. */
+export function useAccountDeletionState(account: string | null): "deleting" | "deleted" | null {
   const read = () => accountDeletionState(account);
   return useSyncExternalStore(subscribeAccountDeletion, read, read);
 }

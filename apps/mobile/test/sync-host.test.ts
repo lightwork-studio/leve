@@ -152,6 +152,13 @@ vi.mock("../src/data/app-data.tsx", () => ({
   }),
 }));
 const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+/** The update channel built into the app: none, like a development build, unless a test sets it. */
+const updates = vi.hoisted(() => ({ channel: null as string | null }));
+vi.mock("expo-updates", () => ({
+  get channel() {
+    return updates.channel;
+  },
+}));
 /** Links the app opened. */
 const opened = vi.hoisted(() => [] as string[]);
 vi.mock("react-native", async () => {
@@ -238,6 +245,8 @@ beforeEach(() => {
   Object.assign(pending, { conflicts: [], settled: [], refuse: null });
   Object.assign(route, { path: "/exercises", pushed: [] });
   sessions.created.length = 0;
+  updates.channel = null;
+  opened.length = 0;
   keychain.reset();
   forgetServerChoice();
   host = document.createElement("div");
@@ -465,6 +474,32 @@ it("can't put off an update: pausing sync is the way out, and every screen says 
   expect(syncPaused()).toBe(false);
   expect(sessions.created).toHaveLength(sessionsWhilePaused + 1);
   expect(screen()).not.toContain("Sync paused");
+});
+
+it("leads each build to where its update comes from", async () => {
+  // The App Store build (production channel) syncs too: its update is on Leve's App Store page.
+  updates.channel = "production";
+  await render();
+  await report({ prompt: { kind: "update" } });
+  expect(screen()).toContain("This version of Leve can't sync anymore.");
+  expect(screen()).not.toContain("Open TestFlight");
+  await tap("Open App Store");
+  expect(opened).toEqual(["itms-apps://apps.apple.com/app/id6838507749"]);
+
+  // TestFlight builds (preview channel) update from TestFlight.
+  updates.channel = "preview";
+  await render();
+  expect(screen()).not.toContain("Open App Store");
+  await tap("Open TestFlight");
+  expect(opened.at(-1)).toBe("itms-beta://");
+
+  // Development builds are rebuilt: no store to open, only pausing.
+  updates.channel = null;
+  await render();
+  expect(screen()).toContain("This version of Leve can't sync anymore.");
+  expect(screen()).not.toContain("Open App Store");
+  expect(screen()).not.toContain("Open TestFlight");
+  expect(screen()).toContain("Pause sync");
 });
 
 it("asks to sign in again whenever the sign-in ran out, with pausing as the way out", async () => {
