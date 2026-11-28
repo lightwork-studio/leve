@@ -18,7 +18,7 @@ import { errorReply, type Reply } from "@leve/sync/server";
 
 // The parts of an account object that don't need the Workers runtime, so they can be tested on Node.
 
-const APP_VERSION = "sync-cloudflare-spike";
+const APP_VERSION = "sync-cloudflare";
 
 /** Runs `fn` in one transaction of the connection, which must bring its own transaction call. */
 function inTransaction<T>(db: SqlConnection, fn: () => T): T {

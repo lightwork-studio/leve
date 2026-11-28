@@ -353,7 +353,7 @@ function Sync({
       store,
       server,
       account: userId,
-      app: `leve-preview ${buildInfo.commit}`,
+      app: `leve ${buildInfo.commit}`,
       // Only the account this session syncs: a request still on its way when someone else signs in
       // fails as offline rather than reach the new account.
       token: async (fresh) => {
