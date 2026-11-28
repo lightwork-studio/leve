@@ -2,6 +2,7 @@ import type { DeviceStore } from "@leve/storage";
 import { useNavigation } from "expo-router";
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { recordsByWorkout } from "../model/progress.ts";
+import type { WeekBarMode } from "../model/week-bar.ts";
 import { whenIdle } from "../ui/when-idle.ts";
 import { useAppData } from "./app-data.tsx";
 import {
@@ -123,32 +124,37 @@ export function useProgress() {
 }
 
 /**
- * The week bar over the tabs, read again when finished workouts change or the day does. Records
- * need the whole history read, which an edit must not wait for: the bar takes them from the
- * progress index once another screen has read it, and keeps the last ones it had until then. While
- * the tabs are on show and `wantsRecords` (the bar shows them), an idle moment reads it.
+ * The week bar over the tabs, read again when finished workouts change or the day does. Train's
+ * records and Progress's strength estimates share the progress index. If the index is cold,
+ * refresh at idle so the bar doesn't make edits wait for a whole-history read.
  */
-export function useWeekBar(today: number, wantsRecords: boolean) {
+export function useWeekBar(today: number, mode: WeekBarMode) {
   const { store, historyVersion } = useAppData();
   const navigation = useNavigation();
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   // Coming back to the tabs looks again, for changes made on a screen over them.
   const [returns, returned] = useReducer((n: number) => n + 1, 0);
   useEffect(() => navigation.addListener("focus", returned), [navigation]);
-  const cached = cachedProgress(store, historyVersion);
+  const cached = mode === "history" ? null : cachedProgress(store, historyVersion);
   const held = useRef<ReadonlyMap<string, readonly unknown[]> | null>(null);
-  if (cached) held.current = recordsByWorkout(cached.index);
+  if (cached && mode === "train") held.current = recordsByWorkout(cached.index);
   // biome-ignore lint/correctness/useExhaustiveDependencies: returns marks a return to the tabs.
   useEffect(() => {
-    if (!wantsRecords || !navigation.isFocused() || cachedProgress(store, historyVersion)) return;
+    if (mode === "history" || !navigation.isFocused() || cached) return;
     return whenIdle(() => {
       sharedProgress(store, historyVersion);
       refresh();
     });
-  }, [store, historyVersion, wantsRecords, navigation, returns]);
+  }, [store, historyVersion, mode, navigation, returns, cached]);
   return useWhileFocused(
-    () => weekBarData(store, today, held.current),
-    [store, historyVersion, today, cached],
+    () =>
+      weekBarData(
+        store,
+        today,
+        held.current,
+        mode === "progress" ? cached?.index.exercises : undefined,
+      ),
+    [store, historyVersion, today, cached, mode],
   );
 }
 

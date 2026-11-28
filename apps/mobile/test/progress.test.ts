@@ -26,6 +26,7 @@ import {
   workoutRecords,
 } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
+import { weekBar } from "../src/model/week-bar.ts";
 import { chartName, metricTick } from "../src/ui/exercise-metrics.ts";
 import { sessionSetLabel } from "../src/ui/set-values.ts";
 
@@ -114,6 +115,54 @@ const options = (over: Partial<ProgressOptions> = {}): ProgressOptions => ({
   bodyweightAt: () => 80,
   usesBodyweight: (id) => id === "pullup",
   ...over,
+});
+
+it("compares each day's best estimate per lift with that lift's last usable session", () => {
+  const single = (exerciseId: string, kg: number): EntrySpec => ({
+    exerciseId,
+    sets: [{ kg, reps: 1 }],
+  });
+  const trees = [
+    tree(local(2026, 11, 13), 30, [single("bench", 200)]), // A future date.
+    tree(local(2026, 11, 12), null, [single("bench", 200)]), // Still running.
+    tree(local(2026, 11, 11), 30, [single("bench", 90)]),
+    tree(local(2026, 11, 10), 30, [single("press", 60)]), // New lift.
+    tree(local(2026, 11, 9, 18), 30, [single("bench", 100), single("squat", 147)]),
+    tree(local(2026, 11, 9, 7), 30, [
+      {
+        exerciseId: "bench",
+        sets: [
+          { kg: 100, reps: 3 },
+          { kg: 200, reps: 1, type: "warmup" },
+        ],
+      },
+      single("row", 62.4),
+    ]),
+    tree(local(2026, 11, 8), 30, [{ exerciseId: "bench", sets: [{ kg: 0, reps: 1 }] }]),
+    tree(local(2026, 11, 7), 30, [single("bench", 100), single("squat", 150), single("row", 60)]),
+    tree(local(2026, 11, 1), 30, [single("bench", 120)]), // Older personal best.
+  ];
+  const index = buildProgress(trees, options());
+  const week = weekBar(
+    {
+      workouts: trees.map(({ workout }) => workout),
+      routines: [],
+      now: NOW,
+      firstWeekday: MONDAY,
+      exercises: index.exercises,
+    },
+    () => 0,
+  );
+  // Monday: bench +10%, squat -2%, row +4%. Wednesday: bench 90 against Monday evening's 100.
+  expect(week.days.map(({ strength }) => strength)).toEqual([
+    { percent: 4, lifts: 3 },
+    null,
+    { percent: -10, lifts: 1 },
+    null,
+    null,
+    null,
+    null,
+  ]);
 });
 
 it("counts local training dates once in the most recent and previous 28 calendar days", () => {

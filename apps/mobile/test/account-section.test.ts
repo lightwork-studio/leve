@@ -220,6 +220,15 @@ it("in a build that syncs, pauses and resumes sync, and says while it is paused"
   expect(text()).toContain("Your workouts sync with this account.");
 });
 
+it("in a build that syncs, says nothing syncs until the person agrees", async () => {
+  syncing.on = true;
+  clerk.metadata = {};
+  await render();
+  await tap("Sign in with Apple");
+  expect(text()).toContain("Nothing syncs until you agree");
+  expect(text()).not.toContain("Your workouts sync with this account.");
+});
+
 it("stays quietly signed out when the Apple sheet is dismissed", async () => {
   clerk.appleFlow = async () => ({ createdSessionId: null });
   await render();

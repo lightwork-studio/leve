@@ -12,6 +12,17 @@ export const clerk = {
   /** Signed in, but Clerk can't hand out a token (it can't be reached). */
   noToken: false,
   email: undefined as string | undefined,
+  /** The signed-in user's metadata; by default they agreed to sync (see health-data-consent). */
+  metadata: { healthDataConsent: { version: 1, givenAt: "2026-11-01T00:00:00.000Z" } } as Record<
+    string,
+    unknown
+  >,
+  /** Clerk can't be reached to update the user. */
+  updateFails: false,
+  /** What Clerk holds when it differs from the phone's copy (another phone answered meanwhile). */
+  server: null as Record<string, unknown> | null,
+  /** Clerk hasn't loaded the user yet. */
+  userLoading: false,
   /** What tapping Sign in with Apple does; by default it signs in as someone. */
   appleFlow: (async () => ({ createdSessionId: "sess_1" })) as Flow,
   calls: [] as string[],
@@ -30,6 +41,10 @@ export const clerk = {
     clerk.userId = "user_1";
     clerk.noToken = false;
     clerk.email = undefined;
+    clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-01T00:00:00.000Z" } };
+    clerk.updateFails = false;
+    clerk.server = null;
+    clerk.userLoading = false;
     clerk.appleFlow = async () => ({ createdSessionId: "sess_1" });
     clerk.appleSheet = async () => ({
       authorizationCode: "apple-code",
@@ -70,9 +85,30 @@ export function useAuth() {
 }
 
 export function useUser() {
+  if (!clerk.signedIn || clerk.userLoading) return { user: clerk.signedIn ? undefined : null };
+  return { user: clerkUser(clerk.metadata) };
+}
+
+/** A copy of the user holding `metadata`; Clerk itself holds `clerk.server` when that is set. */
+function clerkUser(metadata: Record<string, unknown>): {
+  unsafeMetadata: Record<string, unknown>;
+  reload(): Promise<ReturnType<typeof clerkUser>>;
+  update(params: { unsafeMetadata: Record<string, unknown> }): Promise<void>;
+} {
   return {
-    user:
-      clerk.signedIn && clerk.email ? { primaryEmailAddress: { emailAddress: clerk.email } } : null,
+    ...(clerk.email ? { primaryEmailAddress: { emailAddress: clerk.email } } : {}),
+    unsafeMetadata: metadata,
+    reload: async () => {
+      clerk.calls.push("reload user");
+      if (clerk.updateFails) throw new TypeError("Network request failed");
+      return clerkUser(clerk.server ?? clerk.metadata);
+    },
+    update: async ({ unsafeMetadata }) => {
+      clerk.calls.push("update user");
+      if (clerk.updateFails) throw new TypeError("Network request failed");
+      clerk.metadata = unsafeMetadata;
+      clerk.server = null;
+    },
   };
 }
 

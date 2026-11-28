@@ -180,6 +180,13 @@ an OTA fix, dispatch the workflow from `main` with that tag and the final commit
 fix. EAS checks that the fix matches the approved build's native runtime. Use a new store build
 for native changes and changes that require App Review.
 
+Apple requires a privacy manifest that gives a reason for each required-reason API the app
+uses. When CocoaPods installs, React Native combines the manifests that the native libraries ship
+into the app's `PrivacyInfo.xcprivacy`. The patched `expo-widgets` ships its own manifest, because
+the app and the Live Activity extension keep widget state in the App Group's `UserDefaults`. When
+native code starts using another required-reason API, declare it in the manifest of the library
+that uses it.
+
 Keep release-specific values such as `LEVE_STORE_VERSION`, `LEVE_APP_VARIANT` and
 `EXPO_PUBLIC_RELEASE_NUMBER` in the release script or build profile so that EAS environment
 variables cannot override them during OTA publishing.

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Routine, Workout } from "../src/model/types.ts";
 import {
-  dayChange,
   weekBarDayLabel as dayLabel,
   dayMonograms,
   FOLD_PAST,
@@ -116,24 +115,8 @@ describe("week bar", () => {
     // Five weeks back: outside the habit.
     workout("old", local(2026, 10, 7), "lower"),
   ];
-  const volumes: Record<string, number> = { mon: 6200, m4: 6000, wed: 5600, w2: 5700, wed2: 0 };
   const records: Record<string, number> = { mon: 2 };
-  const bar = weekBar(
-    { workouts, routines, now, firstWeekday: 1 },
-    (id) => ({ volumeKg: volumes[id] ?? 0, records: records[id] ?? 0 }),
-    (routineId, before, id) => {
-      const earlier = workouts
-        .filter(
-          (w) =>
-            w.id !== id &&
-            w.content.routineId === routineId &&
-            w.content.endedAt !== null &&
-            Date.parse(w.content.startedAt) < before,
-        )
-        .sort((a, b) => Date.parse(b.content.startedAt) - Date.parse(a.content.startedAt))[0];
-      return earlier ? (volumes[earlier.id] ?? 0) : null;
-    },
-  );
+  const bar = weekBar({ workouts, routines, now, firstWeekday: 1 }, (id) => records[id] ?? 0);
 
   it("lays out the week from the first weekday, with today and the days ahead", () => {
     expect(bar.start).toBe(local(2026, 11, 9, 0));
@@ -166,36 +149,6 @@ describe("week bar", () => {
     );
   });
 
-  it("compares each day's volume with the last session of the same routines", () => {
-    // Monday: 6200 against 6000. Wednesday: the run has no routine, so only Lower Body counts.
-    expect(bar.days.map(dayChange)).toEqual([3, null, -2, null, null, null, null]);
-    expect(dayLabel(bar.days[0] as never, "progress")).toBe("Monday 9, volume up 3% on last time");
-    // A routine's first session has nothing to compare with.
-    const first = weekBar(
-      { workouts: [workout("new", local(2026, 11, 10), "upper")], routines, now, firstWeekday: 1 },
-      () => ({ volumeKg: 5000, records: 0 }),
-      () => null,
-    );
-    expect(dayChange(first.days[1] as never)).toBeNull();
-    // An earlier session that moved no weight is still an earlier session: no "New", and no
-    // percentage of nothing.
-    const fromZero = (volumeKg: number) =>
-      weekBar(
-        {
-          workouts: [workout("cardio", local(2026, 11, 10), "upper")],
-          routines,
-          now,
-          firstWeekday: 1,
-        },
-        () => ({ volumeKg, records: 0 }),
-        () => 0,
-      ).days[1] as never;
-    expect(dayChange(fromZero(0))).toBe(0);
-    expect(dayChange(fromZero(500))).toBe("up");
-    expect(dayLabel(fromZero(0), "progress")).toBe("Tuesday 10, same volume as last time");
-    expect(dayLabel(fromZero(500), "progress")).toBe("Tuesday 10, volume up on last time");
-  });
-
   it("marks the right days in a week whose first midnight doesn't exist", () => {
     const previous = process.env.TZ;
     // Santiago skips from 00:00 to 01:00 on Sunday 6 September 2026.
@@ -211,8 +164,7 @@ describe("week bar", () => {
           now: local(2026, 9, 8, 20),
           firstWeekday: 0,
         },
-        () => ({ volumeKg: 0, records: 0 }),
-        () => null,
+        () => 0,
       );
       expect(
         week.days.map((d) => `${d.letter}${d.workouts.length ? "+" : ""}${d.today ? "!" : ""}`),
@@ -247,8 +199,6 @@ describe("the folded week", () => {
           title: monogram,
           monogram,
           records: 0,
-          volumeKg: 0,
-          lastVolumeKg: null,
         })),
       }) as unknown as Parameters<typeof dayMonograms>[0];
     expect(dayMonograms(day())).toBe("");
