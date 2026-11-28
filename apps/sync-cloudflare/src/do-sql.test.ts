@@ -115,12 +115,8 @@ describe("a Durable Object's database as account storage", () => {
 });
 
 describe("an account's quotas on the object", () => {
-  it("are 100 MB of content, 200,000 records and markers, and 30 MCP writes a minute", () => {
-    expect(ACCOUNT_LIMITS).toEqual({
-      maxContentBytes: 100_000_000,
-      maxRecords: 200_000,
-      maxDeletionMarkers: 200_000,
-    });
+  it("are 100 MB of content, 200,000 records and 30 MCP writes a minute", () => {
+    expect(ACCOUNT_LIMITS).toEqual({ maxContentBytes: 100_000_000, maxRecords: 200_000 });
     expect(HOSTED_LIMITS.mcpWritesPerMinute).toBe(30);
   });
 
@@ -135,7 +131,6 @@ describe("an account's quotas on the object", () => {
     expect(held).toEqual({
       records: 1,
       bytes: JSON.stringify(named("é".repeat(50))).length + 50,
-      markers: 0,
     });
     const service = new SyncService({
       storage: { account: async () => store },

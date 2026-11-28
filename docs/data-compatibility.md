@@ -249,14 +249,13 @@ The server answers each submission:
   importing one file on two devices, or offering records again after a restore, work without
   conflicts.
 - Deleting an already deleted record, or one the server never had, is `accepted` and leaves a
-  marker. A server with account caps stores no marker for an id it never had once the account
-  keeps as many markers as its cap allows (by default its record cap), and still accepts the
-  deletion, naming its current revision.
+  marker. Account caps never refuse such a deletion or keep its marker from being stored.
 - A server may cap what one account holds (content bytes, live records). A push that would grow the
   account past a cap is answered `quota_exceeded`, naming the limit and how many submissions it
   decided: those before the refused one are decided as usual, and resending them gets their
-  receipts' answers; the refused one and those after it are not decided. Deletions of records the
-  account has, deletions of ids it never had, and edits that don't grow it are always accepted.
+  receipts' answers; the refused one and those after it are not decided. Deletions (with their
+  markers, also for ids the account never had) and edits that don't grow the account are always
+  accepted.
   The device resends what was decided, takes the rest out of flight (they stay pending and are sent
   later as new submissions; a refused one was never stored, so it doesn't count as an earlier
   attempt, and a refused new record already deleted on the device is forgotten there), sends its
