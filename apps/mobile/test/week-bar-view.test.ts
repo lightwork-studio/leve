@@ -5,6 +5,8 @@ import type { WeekBar as Week, WeekBarDay, WeekBarWeeks } from "../src/model/wee
 
 // Where the week pager was told to scroll to, outside a swipe.
 const scrolledTo = vi.hoisted((): number[] => []);
+// The platform the bar is drawn for, changed by a test of the web.
+const platform = vi.hoisted(() => ({ OS: "ios" }));
 // What a screen reader was told: where focus went, and what was said.
 const accessibility = vi.hoisted(() => ({
   sendAccessibilityEvent: vi.fn(),
@@ -41,7 +43,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     FlatList,
-    Platform: { OS: "ios" },
+    Platform: platform,
     AccessibilityInfo: accessibility,
     StyleSheet: { create: (s: object) => s },
   };
@@ -462,8 +464,15 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
     const pill = () =>
       root.findAll((n) => isType(n, "Tap") && n.props.accessibilityLabel === "Back to this week");
     const list = () => root.find((n) => isType(n, "FlatList"));
-    const scroll = (event: string, x: number) =>
-      act(() => list().props[event]({ nativeEvent: { contentOffset: { x } } }));
+    const scroll = (event: string, x: number, target?: number) =>
+      act(() =>
+        list().props[event]({
+          nativeEvent: {
+            contentOffset: { x },
+            ...(target === undefined ? {} : { targetContentOffset: { x: target } }),
+          },
+        }),
+      );
     // A swipe: the list moves, then comes to rest on a page at the end of its snap.
     const swipe = (x: number) => scroll("onMomentumScrollEnd", x);
     // The page on show: the others are hidden from assistive tech.
@@ -487,9 +496,13 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
     );
     await act(() => days.props.onLayout({ nativeEvent: { layout: { width: 330, height: 34 } } }));
     expect(list().props.data).toEqual([2, 1, 0]);
-    expect(list().props.initialScrollIndex).toBe(2);
-    // Already on this week in the first frame, before the list has measured anything.
+    // Already on this week in the first frame, before the list has measured anything, with the
+    // week before drawn too, ready for the first swipe.
     expect(list().props.contentOffset).toEqual({ x: 660, y: 0 });
+    expect(list().props.initialScrollIndex).toBe(1);
+    expect(list().props.initialNumToRender).toBe(3);
+    // On a phone the week settles once the list rests, never while it moves.
+    expect(list().props.onScroll).toBeUndefined();
     expect(list().props.pagingEnabled).toBe(true);
 
     // Swiping right shows last week: named on top, with its own marks, and a way back.
@@ -530,14 +543,17 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
     ]);
     expect(text(pill()[0] as never)).toEqual(["This week"]);
     // A drag past half a page that springs back doesn't change the week, even for a moment.
-    await scroll("onScroll", 120);
-    await scroll("onScrollEndDrag", 120);
+    await scroll("onScrollEndDrag", 120, 330);
     expect(head()).toBe("Week · 2–8 Nov");
     expect(pill()).toHaveLength(1);
     await swipe(330);
     expect(head()).toBe("Week · 2–8 Nov");
+    // Nor does one let go on the way to a page, until the snap there ends.
+    await scroll("onScrollEndDrag", 40, 0);
+    expect(head()).toBe("Week · 2–8 Nov");
+    await swipe(330);
     // A drag let go right on a page has no snap to wait for.
-    await scroll("onScrollEndDrag", 0);
+    await scroll("onScrollEndDrag", 0, 0);
     expect(head()).toBe("Week · 26 Oct – 1 Nov");
     await swipe(330);
     expect(head()).toBe("Week · 2–8 Nov");
@@ -617,21 +633,60 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
 it("names the year of a week from another year", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let tree: ReactTestRenderer | undefined;
-  // Wednesday 6 January 2027, looking back at November 2026.
+  // Friday 1 January 2027, in a week from 2026, looking back at November 2026.
   const january: WeekBarWeeks = {
-    now: new Date(2027, 0, 6, 12).getTime(),
-    earliest: 8,
-    week: (back) => (back === 0 ? pastWeek(new Date(2027, 0, 4)) : week),
+    now: new Date(2027, 0, 1, 12).getTime(),
+    earliest: 7,
+    week: (back) => (back === 0 ? pastWeek(new Date(2026, 11, 28)) : week),
   };
   try {
     await act(() => {
-      tree = create(h(WeekBar, { weeks: january, back: 8, mode: "train", action: null }));
+      tree = create(h(WeekBar, { weeks: january, back: 7, mode: "train", action: null }));
     });
     expect(text((tree as ReactTestRenderer).root)[0]).toBe("Week · 9–15 Nov 2026");
     await act(() => tree?.update(h(WeekBar, { weeks: january, mode: "train", action: null })));
-    expect(text((tree as ReactTestRenderer).root)[0]).toBe("This week · 4–10 Jan");
+    // This week is this week, whichever years it spans.
+    expect(text((tree as ReactTestRenderer).root)[0]).toBe("This week · 28 Dec – 3 Jan");
   } finally {
     await act(() => tree?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("settles the week on the web where a scroll reaches a page edge", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  platform.OS = "web";
+  let tree: ReactTestRenderer | undefined;
+  const today = new Date(2026, 10, 12).getTime();
+  try {
+    await act(() => {
+      tree = create(h(Shared, { today }));
+    });
+    const root = (tree as ReactTestRenderer).root;
+    const head = () => text(root)[0];
+    const days = root.find(
+      (n) => isType(n, "AnimatedView") && "accessibilityElementsHidden" in n.props,
+    );
+    await act(() => days.props.onLayout({ nativeEvent: { layout: { width: 330, height: 34 } } }));
+    const list = () => root.find((n) => isType(n, "FlatList"));
+    // The web ignores a content offset, and the list scrolls to its first index only without one.
+    expect(list().props.contentOffset).toBeUndefined();
+    expect(list().props.initialScrollIndex).toBe(2);
+    const scroll = (x: number) =>
+      act(() => list().props.onScroll({ nativeEvent: { contentOffset: { x } } }));
+    // Past half a page, but not yet at its edge: still this week.
+    await scroll(300);
+    expect(head()).toBe("This week · 9–15 Nov");
+    // Snapped onto last week's page.
+    await scroll(330);
+    expect(head()).toBe("Week · 2–8 Nov");
+    await scroll(500);
+    expect(head()).toBe("Week · 2–8 Nov");
+    await scroll(660);
+    expect(head()).toBe("This week · 9–15 Nov");
+  } finally {
+    await act(() => tree?.unmount());
+    platform.OS = "ios";
     vi.unstubAllGlobals();
   }
 });

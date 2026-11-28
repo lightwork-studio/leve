@@ -5,6 +5,7 @@ import {
   type HostInstance,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  Platform,
   Text,
   View,
 } from "react-native";
@@ -128,7 +129,9 @@ export function WeekBar({
   const dots = useAnimatedStyle(() => ({ opacity: fold.value }));
   const back = Math.max(0, Math.min(weeks.earliest, Math.floor(wanted)));
   const week = weeks.week(back);
-  const named = (at: number) => weekLabel(weeks.week(at).start, undefined, weeks.now);
+  // An earlier week from another year says which; this week never needs to.
+  const named = (at: number) =>
+    weekLabel(weeks.week(at).start, undefined, at === 0 ? undefined : weeks.now);
   const go = (to: number) => {
     const next = Math.max(0, Math.min(weeks.earliest, to));
     if (next !== back) onBack?.(next);
@@ -348,12 +351,21 @@ function WeekPager({
     page.current = next;
     onBack(next);
   };
-  // The end of a snap settles the week. A drag let go right on a page has no snap to wait for, and
-  // the web sends no snap events at all: there, a scroll that reaches a page edge settles it.
+  // On a phone the end of a snap settles the week, or the end of a drag let go right on a page,
+  // with no snap to follow. The web sends neither: there, a scroll that reaches a page edge does.
+  const web = Platform.OS === "web";
   const onRest = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
     settle(nativeEvent.contentOffset.x, true);
+  const onDragEnd = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const x = nativeEvent.contentOffset.x;
+    const target = nativeEvent.targetContentOffset?.x;
+    // A snap is still to come: its end settles the week.
+    if (target !== undefined && Math.abs(target - x) > 1) return;
+    settle(x, false);
+  };
   const onMove = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
     settle(nativeEvent.contentOffset.x, false);
+  const shown = earliest - back;
   return (
     <FlatList
       // Laid out afresh when the width or the weeks change, opening on the shown week.
@@ -364,16 +376,18 @@ function WeekPager({
       showsHorizontalScrollIndicator={false}
       data={pages}
       extraData={render}
-      initialScrollIndex={earliest - back}
-      // Placed on the shown week from the first frame, before the list has measured its pages.
-      contentOffset={{ x: (earliest - back) * width, y: 0 }}
-      initialNumToRender={1}
+      // On a phone the list opens on the shown week from its first frame, and its first window
+      // starts a page earlier so the week before is drawn too, ready for the first swipe. The web
+      // ignores the offset, and the list scrolls itself to the first index only without one.
+      initialScrollIndex={web ? shown : Math.max(0, shown - 1)}
+      {...(web ? {} : { contentOffset: { x: shown * width, y: 0 } })}
+      initialNumToRender={3}
       windowSize={3}
       keyExtractor={(at) => String(at)}
       getItemLayout={(_, at) => ({ length: width, offset: width * at, index: at })}
       onMomentumScrollEnd={onRest}
-      onScrollEndDrag={onMove}
-      onScroll={onMove}
+      onScrollEndDrag={onDragEnd}
+      onScroll={web ? onMove : undefined}
       scrollEventThrottle={32}
       renderItem={({ item: at }) => (
         <View style={{ width }} {...outOfReach(at !== back)}>
