@@ -17,7 +17,7 @@ import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import FinishScreen from "../app/workout/finish.tsx";
 import { workoutFrame } from "../src/activity/frame.ts";
 import { type WorkoutContent, workoutSession } from "../src/activity/session.ts";
-import { pickerLibrary } from "../src/data/custom-exercises.ts";
+import { createCustomExercise, pickerLibrary } from "../src/data/custom-exercises.ts";
 import {
   readDevicePreference,
   writeDevicePreference,
@@ -3575,6 +3575,22 @@ it("shows an exercise's image at the top of its sheet and its screen, and leaves
   expect(host.textContent).toContain("[muscles with figure]");
   expect(order()).toBe("notes first");
   expect(host.textContent).toContain("This exercise");
+});
+
+it("names an exercise of the user's own on its page before it is ever logged", async () => {
+  const own = createCustomExercise(store, {
+    name: "Landmine row",
+    type: "weight_reps",
+    equipment: "plate",
+    primaryMuscle: "lats",
+    secondaryMuscles: [],
+    usesBodyweight: false,
+  });
+  activeEntryId = undefined;
+  detailId = own.id;
+  await act(() => root.render(h(ExerciseScreen)));
+  // The eyebrow, then the title: the exercise's own name, not the "Exercise" placeholder.
+  expect(host.textContent).toContain("ExerciseLandmine rowNo workouts with this exercise.");
 });
 
 it("shows each card's thumbnail beside its name, or its number without one, with the rest time under the name", async () => {

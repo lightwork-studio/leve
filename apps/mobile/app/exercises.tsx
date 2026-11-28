@@ -42,9 +42,10 @@ const FILTERS: { value: CatalogFilter; label: string }[] = [
 const openExercise = (id: string) => router.push({ pathname: "/exercise/[id]", params: { id } });
 
 /**
- * Every exercise the user has logged, most done first, and their own ones not logged yet. A search
- * by name or muscle and filters for their own exercises and each muscle region narrow it; each row
- * opens the exercise's records and history. ⊕ creates an exercise of their own and opens it.
+ * Every exercise the user has logged, most done first, their own ones not logged yet, and their
+ * archived ones at the end. A search by name or muscle and filters for their own exercises and
+ * each muscle region narrow it; each row opens the exercise's records and history. ⊕ creates an
+ * exercise of their own and opens it.
  */
 export default function ExercisesScreen() {
   const { catalog } = useProgress();
@@ -69,12 +70,21 @@ export default function ExercisesScreen() {
     () => findCatalogExercises(query, filter, catalog),
     [query, filter, catalog],
   );
+  // Archived exercises of the user's own come last, apart, so they can be opened and restored.
   const sections = useMemo(
-    () => [{ key: "most", title: "Most done", data: [...matching] }],
+    () => [
+      { key: "most", title: "Most done", data: matching.filter((exercise) => !exercise.archived) },
+      {
+        key: "archived",
+        title: "Archived",
+        data: matching.filter((exercise) => exercise.archived),
+      },
+    ],
     [matching],
   );
+  // Everything ever logged counts as done, archived or not; "your own" leaves out archived ones.
   const done = catalog.filter((exercise) => exercise.lastDone !== null).length;
-  const own = catalog.filter((exercise) => exercise.custom).length;
+  const own = catalog.filter((exercise) => exercise.custom && !exercise.archived).length;
   const insets = useSafeAreaInsets();
   // Rows change with the day ("yesterday"), not the minute.
   const now = useToday();

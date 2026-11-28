@@ -38,7 +38,11 @@ export default function ProgressScreen() {
   const today = useToday();
   const records = useMemo(() => recentRecords(index, RECORDS_SHOWN), [index]);
   const lifts = useMemo(() => mainLifts(index, today, LIFTS_SHOWN), [index, today]);
-  const own = useMemo(() => catalog.filter((exercise) => exercise.custom).length, [catalog]);
+  // The user's own exercises still in use: archived ones are left out of the count.
+  const own = useMemo(
+    () => catalog.filter((exercise) => exercise.custom && !exercise.archived).length,
+    [catalog],
+  );
 
   return (
     <TabScreen hasTextInput>

@@ -79,9 +79,12 @@ export function findLoggedExercises<T extends { exerciseId: string; name: string
 /** An exercise in the Exercises list: one the user has logged, or one of their own. */
 export interface CatalogExercise {
   exerciseId: string;
+  /** Its name now: an exercise of the user's own goes by its current name, renamed or not. */
   name: string;
   /** One the user created. */
   custom: boolean;
+  /** One of the user's own they archived: listed apart, so it can still be opened and restored. */
+  archived: boolean;
   /** Sets that count, over all sessions; 0 for one not logged yet. */
   sets: number;
   /** When it was last done, ms; null when it hasn't been. */
@@ -91,39 +94,49 @@ export interface CatalogExercise {
 
 /**
  * Every exercise the user has logged, most sets first (the most recently done first among equals),
- * then their own exercises not logged yet, by name. An archived exercise of their own shows only
- * once it has been logged.
+ * then their own exercises not logged yet, by name, then their archived ones, logged or not, by
+ * name.
  */
 export function exerciseCatalog(
   logged: readonly ExerciseHistory[],
   custom: readonly { id: string; name: string; archived: boolean }[],
   targets: TargetLookup,
 ): CatalogExercise[] {
-  const own = new Set(custom.map((exercise) => exercise.id));
-  const done = logged
-    .map((history) => ({
-      exerciseId: history.exerciseId,
-      name: history.name,
-      custom: own.has(history.exerciseId),
-      sets: history.sets,
-      lastDone: history.sessions[0]?.time ?? null,
-      targets: targets(history.exerciseId),
-    }))
-    // A stable sort keeps the history's newest-first order among equal counts.
-    .sort((a, b) => b.sets - a.sets);
+  const own = new Map(custom.map((exercise) => [exercise.id, exercise]));
   const loggedIds = new Set(logged.map((history) => history.exerciseId));
-  const notYet = custom
-    .filter((exercise) => !exercise.archived && !loggedIds.has(exercise.id))
-    .map((exercise) => ({
-      exerciseId: exercise.id,
-      name: exercise.name,
-      custom: true,
-      sets: 0,
-      lastDone: null,
-      targets: targets(exercise.id),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return [...done, ...notYet];
+  const byName = (a: CatalogExercise, b: CatalogExercise) => a.name.localeCompare(b.name);
+  const entries = [
+    ...logged.map((history) => {
+      const record = own.get(history.exerciseId);
+      return {
+        exerciseId: history.exerciseId,
+        name: record?.name ?? history.name,
+        custom: !!record,
+        archived: !!record?.archived,
+        sets: history.sets,
+        lastDone: history.sessions[0]?.time ?? null,
+        targets: targets(history.exerciseId),
+      };
+    }),
+    ...custom
+      .filter((exercise) => !loggedIds.has(exercise.id))
+      .map((exercise) => ({
+        exerciseId: exercise.id,
+        name: exercise.name,
+        custom: true,
+        archived: exercise.archived,
+        sets: 0,
+        lastDone: null,
+        targets: targets(exercise.id),
+      })),
+  ];
+  const active = entries.filter((entry) => !entry.archived);
+  return [
+    // A stable sort keeps the history's newest-first order among equal counts.
+    ...active.filter((entry) => entry.lastDone !== null).sort((a, b) => b.sets - a.sets),
+    ...active.filter((entry) => entry.lastDone === null).sort(byName),
+    ...entries.filter((entry) => entry.archived).sort(byName),
+  ];
 }
 
 /** What the Exercises list shows: everything, the user's own, or a region's by primary muscle. */

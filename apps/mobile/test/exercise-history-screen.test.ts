@@ -14,6 +14,7 @@ import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/wo
 import { CustomExerciseForm } from "../src/ui/custom-exercise-form.tsx";
 
 const push = vi.hoisted(() => vi.fn());
+const scopes = vi.hoisted(() => [] as unknown[]);
 vi.mock("expo-router", () => ({ Link: "Link", router: { push } }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
@@ -71,7 +72,13 @@ vi.mock("../src/ui/use-now.ts", () => ({ useToday: () => Date.parse("2026-11-12T
 
 let store: DeviceStore;
 vi.mock("../src/data/app-data.tsx", () => ({
-  useAppData: () => ({ store, change: <T>(write: (s: DeviceStore) => T) => write(store) }),
+  useAppData: () => ({
+    store,
+    change: <T>(write: (s: DeviceStore) => T, scope?: string) => {
+      scopes.push(scope);
+      return write(store);
+    },
+  }),
 }));
 vi.mock("../src/data/queries.ts", () => ({ useProgress: () => progressData(store) }));
 
@@ -110,12 +117,17 @@ it("lists every exercise done and the user's own, with search, filters and links
     const pulldown = createCustomExercise(store, draft("Latzug eng", "lats"));
     const sled = createCustomExercise(store, draft("Sled push", "quadriceps"));
     const retired = createCustomExercise(store, draft("Old move", "chest"));
-    const content = store.get("custom_exercise", retired.id)?.content;
-    store.put("custom_exercise", retired.id, { ...content, archived: true });
+    const hack = createCustomExercise(store, draft("Hack squat", "quadriceps"));
     train("2026-11-02", [EXERCISES.bench, EXERCISES.pushdown]);
     train("2026-11-09", [EXERCISES.bench, pulldown]);
-    train("2026-11-11", [EXERCISES.bench]);
+    train("2026-11-11", [EXERCISES.bench, hack]);
     vi.useRealTimers();
+    const edit = (id: string, change: object) =>
+      store.put("custom_exercise", id, { ...store.get("custom_exercise", id)?.content, ...change });
+    // One archived before it was ever done, one after; one renamed since it was done.
+    edit(retired.id, { archived: true });
+    edit(hack.id, { archived: true });
+    edit(pulldown.id, { name: "Close-grip pulldown" });
 
     await act(() => {
       screen = create(createElement(ExercisesScreen));
@@ -146,47 +158,71 @@ it("lists every exercise done and the user's own, with search, filters and links
       act(() => root.findByProps({ accessibilityLabel: `Show ${label}` }).props.onPress());
 
     // Most sets first, the more recent first among equals, then the user's own not done yet. The
-    // archived one never done is left out.
-    expect(shown()).toEqual([
+    // archived ones, done or not, come apart at the end, and a renamed one goes by its new name.
+    const all = [
       "# Most done",
       "Bench Press",
-      "Latzug eng",
+      "Close-grip pulldown",
       "Triceps Pushdown",
       "Sled push",
-    ]);
-    expect(texts(root)).toContain("3 done · 2 of your own");
+      "# Archived",
+      "Hack squat",
+      "Old move",
+    ];
+    expect(shown()).toEqual(all);
+    // Everything done counts, archived or not; the user's own leave out archived ones.
+    expect(texts(root)).toContain("4 done · 2 of your own");
     const rows = root.findAllByType(Link).map(texts);
     expect(rows[0]).toEqual(["Bench Press", "Chest · 3 sets · yesterday"]);
-    expect(rows[1]).toEqual(["Latzug eng", "Lats · custom · 1 set · 3 days ago"]);
+    expect(rows[1]).toEqual(["Close-grip pulldown", "Lats · custom · 1 set · 3 days ago"]);
     expect(rows[3]).toEqual(["Sled push", "Quadriceps · custom · not done yet"]);
+    expect(rows[4]).toEqual(["Hack squat", "Quadriceps · custom · 1 set · yesterday"]);
 
-    // Each row opens its exercise, the one not done yet included.
+    // Each row opens its exercise, the one not done yet and the archived ones included.
     const hrefs = root.findAllByType(Link).map((link) => link.props.href);
-    expect(hrefs.at(-1)).toEqual({ pathname: "/exercise/[id]", params: { id: sled.id } });
-    expect(hrefs[0]).toEqual({ pathname: "/exercise/[id]", params: { id: EXERCISES.bench.id } });
+    const page = (id: string) => ({ pathname: "/exercise/[id]", params: { id } });
+    expect(hrefs).toEqual([
+      page(EXERCISES.bench.id),
+      page(pulldown.id),
+      page(EXERCISES.pushdown.id),
+      page(sled.id),
+      page(hack.id),
+      page(retired.id),
+    ]);
 
-    // Search by name or by muscle.
+    // Search by name, the current one only, or by muscle.
+    await search("close grip");
+    expect(shown()).toEqual(["# Most done", "Close-grip pulldown"]);
     await search("latzug");
-    expect(shown()).toEqual(["# Most done", "Latzug eng"]);
-    await search("quadriceps");
-    expect(shown()).toEqual(["# Most done", "Sled push"]);
-    await search("old move");
     expect(shown()).toEqual([]);
     expect(texts(root)).toContain("No matching exercises");
+    await search("quadriceps");
+    expect(shown()).toEqual(["# Most done", "Sled push", "# Archived", "Hack squat"]);
+    await search("old move");
+    expect(shown()).toEqual(["# Archived", "Old move"]);
     await search("");
 
-    // The user's own, then muscle regions by primary muscle.
+    // The user's own, archived ones included, then muscle regions by primary muscle.
     await filter("your own exercises");
-    expect(shown()).toEqual(["# Most done", "Latzug eng", "Sled push"]);
+    expect(shown()).toEqual([
+      "# Most done",
+      "Close-grip pulldown",
+      "Sled push",
+      "# Archived",
+      "Hack squat",
+      "Old move",
+    ]);
     await search("sled");
     expect(shown()).toEqual(["# Most done", "Sled push"]);
     await search("");
     await filter("back");
-    expect(shown()).toEqual(["# Most done", "Latzug eng"]);
+    expect(shown()).toEqual(["# Most done", "Close-grip pulldown"]);
     await filter("arms");
     expect(shown()).toEqual(["# Most done", "Triceps Pushdown"]);
+    await filter("legs");
+    expect(shown()).toEqual(["# Most done", "Sled push", "# Archived", "Hack squat"]);
     await filter("all exercises");
-    expect(shown()).toHaveLength(5);
+    expect(shown()).toEqual(all);
 
     // The list is reached from Progress, so back leads there.
     expect(root.findByType("Back" as never).props).toMatchObject({
@@ -209,6 +245,7 @@ it("creates an exercise of the user's own from ⊕ and opens its page", async ()
     appVersion: "test",
   });
   push.mockClear();
+  scopes.length = 0;
   let screen: ReactTestRenderer | undefined;
   try {
     await act(() => {
@@ -223,6 +260,8 @@ it("creates an exercise of the user's own from ⊕ and opens its page", async ()
     );
     const created = store.list("custom_exercise")[0];
     expect(created?.content).toMatchObject({ name: "Landmine row", archived: false });
+    // Written with the default scope, so every screen reading history sees it.
+    expect(scopes).toEqual([undefined]);
     expect(push).toHaveBeenCalledWith({
       pathname: "/exercise/[id]",
       params: { id: created?.id },
