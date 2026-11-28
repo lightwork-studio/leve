@@ -65,6 +65,34 @@ Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
 
 [clerk-mcp]: https://clerk.com/docs/guides/ai/mcp/build-mcp-server
 
+## Limits
+
+What one account or client can cost is bounded, and every limit tells the phone why.
+
+- **Requests:** Workers rate limiting (`ratelimits` in `wrangler.jsonc`, the same on both Workers):
+  120 a minute per signed-in account (phones and MCP clients together, keyed on the Clerk user id),
+  and 30 a minute per client address (`CF-Connecting-IP`) for requests that reach no account:
+  refused sign-ins, OAuth discovery, unknown endpoints. Over either, the Worker answers 429 with
+  `Retry-After: 60` and the protocol's `unavailable` error, which every app build retries; current
+  builds wait as long as `Retry-After` says. Operator requests aren't counted. A limiter that fails
+  lets requests through. The namespace ids are 1101 (accounts) and 1102 (addresses); they must be
+  unique within the Cloudflare account, so pick others if something else there already uses them.
+  Limits are counted per Cloudflare location and are approximate.
+- **Account quotas,** enforced inside the account's object, so concurrent requests can't both
+  slip past: 100 MB (10^8 bytes) of record content and 200,000 live records (`ACCOUNT_LIMITS` in
+  `src/account-db.ts`). Past one, uploads that would grow the account get `quota_exceeded` (507);
+  downloads, deletions and edits that don't grow it still work, so the person can export or make
+  room. The app keeps the refused changes and says the account is full.
+- **MCP writes:** 30 write tool calls a minute per account (`HOSTED_LIMITS` in `@leve/sync`), each
+  refused one answered with a tool error naming the limit.
+
+Sessions aren't limited here: Clerk signs phones in, and the Worker keeps no list of devices or
+sessions. Clerk's own session settings apply.
+
+**Changing them:** edit the limits above and deploy. To turn a rate limiter off, remove its entry
+from both environments' `ratelimits` and deploy: without the binding, the Worker doesn't limit.
+`npx wrangler@4.158.0 rollback` returns to a version from before the limits.
+
 ## Workers
 
 | Worker           | Clerk instance | Used by                          | Deployed by CI                                          |

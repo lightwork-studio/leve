@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: Leve contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { errorResponseSchema, validate } from "@leve/contract";
 import { describe, expect, it } from "vitest";
 import {
   ACCOUNT_HEADER,
   CLIENT_HEADER,
   type GateEnv,
   handleRequest,
+  type RateLimiter,
+  RETRY_AFTER_SECONDS,
   SCOPES_HEADER,
 } from "./gate.ts";
 import { verifySessionToken } from "./session-token.ts";
@@ -542,5 +545,134 @@ describe("signing in to MCP", () => {
       expect((await send(await signAccess())).status).toBe(503);
       expect(reached).toEqual([]);
     }
+  });
+});
+
+// ——— Rate limits ———
+
+/** A rate limiting binding that allows `allowance` requests per key, recording each key asked. */
+function fakeLimiter(allowance: number): { limiter: RateLimiter; keys: string[] } {
+  const counts = new Map<string, number>();
+  const keys: string[] = [];
+  return {
+    keys,
+    limiter: {
+      limit: async ({ key }) => {
+        keys.push(key);
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return { success: count <= allowance };
+      },
+    },
+  };
+}
+
+async function expectTooMany(response: Response) {
+  expect(response.status).toBe(429);
+  expect(response.headers.get("retry-after")).toBe(String(RETRY_AFTER_SECONDS));
+  const body = await response.json();
+  // Every app build knows this answer: a server that is briefly unavailable.
+  expect(validate(errorResponseSchema, body)).toEqual([]);
+  expect(body).toMatchObject({ error: { code: "unavailable" } });
+}
+
+describe("rate limits", () => {
+  it("answers 429 with Retry-After once an account used its allowance, whichever session asks", async () => {
+    const accounts = fakeLimiter(2);
+    const addresses = fakeLimiter(30);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+    });
+    const phone = await sign({ sid: "sess_phone" });
+    const tablet = await sign({ sid: "sess_tablet" });
+    expect((await send("/sync/hello", phone)).status).toBe(200);
+    expect((await send("/sync/pull", tablet)).status).toBe(200);
+    // A third request from either session is one too many for the account.
+    await expectTooMany(await send("/sync/push", phone));
+    await expectTooMany(await send("/sync/push", await sign({ sid: "sess_new" })));
+    expect(reached).toHaveLength(2);
+    // Keyed on the account, never the token, and signed-in requests leave the address alone.
+    expect(new Set(accounts.keys)).toEqual(new Set(["user_alice"]));
+    expect(addresses.keys).toEqual([]);
+    // Another account has its own allowance.
+    expect((await send("/sync/hello", await sign({ sub: "user_bob" }))).status).toBe(200);
+    expect(reached.at(-1)?.account).toBe("user_bob");
+  });
+
+  it("counts MCP requests against the same account", async () => {
+    const accounts = fakeLimiter(1);
+    const { send, reached } = mcpSetup({ ACCOUNT_RATE_LIMIT: accounts.limiter });
+    expect((await send(await signAccess({ sub: "user_alice" }))).status).toBe(200);
+    await expectTooMany(await send(await signAccess({ sub: "user_alice", jti: "oat_2" })));
+    expect(reached).toHaveLength(1);
+    expect(accounts.keys).toEqual(["user_alice", "user_alice"]);
+  });
+
+  it("limits requests that reach no account by the client's address", async () => {
+    const accounts = fakeLimiter(120);
+    const addresses = fakeLimiter(2);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+    });
+    const from = (ip: string) => ({ "cf-connecting-ip": ip });
+    const stale = await sign({ exp: now() - 600, iat: now() - 660, nbf: now() - 665 });
+    expect((await send("/sync/hello", stale, from("203.0.113.7"))).status).toBe(401);
+    expect((await send("/sync/hello", null, from("203.0.113.7"))).status).toBe(401);
+    await expectTooMany(await send("/sync/hello", stale, from("203.0.113.7")));
+    await expectTooMany(await send("/unknown", null, from("203.0.113.7")));
+    // Another address still gets its answer, and a signed-in phone at the same one still syncs.
+    expect((await send("/sync/hello", stale, from("198.51.100.4"))).status).toBe(401);
+    expect((await send("/sync/hello", await sign({}), from("203.0.113.7"))).status).toBe(200);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
+    expect(addresses.keys).toEqual([
+      "203.0.113.7",
+      "203.0.113.7",
+      "203.0.113.7",
+      "203.0.113.7",
+      "198.51.100.4",
+    ]);
+  });
+
+  it("limits discovery and refused MCP sign-ins by address too", async () => {
+    const addresses = fakeLimiter(1);
+    const { send } = mcpSetup({ IP_RATE_LIMIT: addresses.limiter });
+    const headers = { "cf-connecting-ip": "203.0.113.9" };
+    expect(
+      (
+        await send(null, {
+          path: "/.well-known/oauth-protected-resource/mcp",
+          method: "GET",
+          headers,
+        })
+      ).status,
+    ).toBe(200);
+    await expectTooMany(await send(null, { headers }));
+  });
+
+  it("lets the operator through, and every request when a limiter fails", async () => {
+    const accounts = fakeLimiter(0);
+    const { send, reached } = setup({ ACCOUNT_RATE_LIMIT: accounts.limiter });
+    const response = await send("/admin/stats", ADMIN_TOKEN, { [ACCOUNT_HEADER]: "user_alice" });
+    expect(response.status).toBe(200);
+    expect(accounts.keys).toEqual([]);
+
+    const broken: RateLimiter = {
+      limit: async () => {
+        throw new Error("binding unavailable");
+      },
+    };
+    const failing = setup({ ACCOUNT_RATE_LIMIT: broken, IP_RATE_LIMIT: broken });
+    expect((await failing.send("/sync/hello", await sign({}))).status).toBe(200);
+    expect((await failing.send("/sync/hello", null)).status).toBe(401);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
+  });
+
+  it("limits nothing without the bindings, as before", async () => {
+    const { send, reached } = setup();
+    for (let i = 0; i < 5; i++)
+      expect((await send("/sync/hello", await sign({}))).status).toBe(200);
+    expect(reached).toHaveLength(5);
   });
 });

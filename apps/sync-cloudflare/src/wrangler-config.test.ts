@@ -32,6 +32,7 @@ const NOT_INHERITED = new Set([
   "define",
   "vars",
   "durable_objects",
+  "ratelimits",
   "kv_namespaces",
   "r2_buckets",
   "d1_databases",
@@ -68,6 +69,19 @@ describe("wrangler.jsonc", () => {
     expect(unmatchedKeys(config, production)).toEqual([]);
   });
 
+  it("limits requests the same way on both Workers", () => {
+    const expected = [
+      {
+        name: "ACCOUNT_RATE_LIMIT",
+        namespace_id: "1101",
+        simple: { limit: 120, period: 60 },
+      },
+      { name: "IP_RATE_LIMIT", namespace_id: "1102", simple: { limit: 30, period: 60 } },
+    ];
+    expect(config.ratelimits).toEqual(expected);
+    expect(production.ratelimits).toEqual(expected);
+  });
+
   it("knows whether each top-level key is inherited", () => {
     const unknown = Object.keys(config).filter(
       (key) => key !== "name" && key !== "env" && !INHERITED.has(key) && !NOT_INHERITED.has(key),
@@ -87,5 +101,13 @@ describe("wrangler.jsonc", () => {
       durable_objects: { bindings: [{ name: "ACCOUNTS", class_name: "AccountObject" }] },
     };
     expect(unmatchedKeys(changed, production)).toEqual(["durable_objects"]);
+    const looser = {
+      ...config,
+      ratelimits: [
+        { name: "ACCOUNT_RATE_LIMIT", namespace_id: "1101", simple: { limit: 1200, period: 60 } },
+        { name: "IP_RATE_LIMIT", namespace_id: "1102", simple: { limit: 30, period: 60 } },
+      ],
+    };
+    expect(unmatchedKeys(looser, production)).toEqual(["ratelimits"]);
   });
 });

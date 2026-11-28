@@ -1,9 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import { type JsonObject, MAX_REQUEST_BYTES } from "@leve/contract";
 import { WRITTEN_REVISIONS_HEADER } from "@leve/sync";
-import { SyncService } from "@leve/sync/server";
+import { HOSTED_LIMITS, SyncService } from "@leve/sync/server";
 import { describe, expect, it } from "vitest";
-import { openAccountDatabase, readSyncBody, startNewLineage, syncResponse } from "./account-db.ts";
+import {
+  ACCOUNT_LIMITS,
+  openAccountDatabase,
+  readSyncBody,
+  startNewLineage,
+  syncResponse,
+} from "./account-db.ts";
 import { durableObjectConnection, type ObjectSqlStorage, type SqlMeter } from "./do-sql.ts";
 
 // A stand-in for a Durable Object's storage on Node's SQLite. Like the real one it refuses
@@ -175,6 +181,65 @@ describe("a Durable Object's database as account storage", () => {
     steps.rows = 0;
     expect(db.get("SELECT x FROM u ORDER BY x")).toEqual({ x: 0 });
     expect(steps.rows).toBe(1);
+  });
+});
+
+describe("an account's quotas on the object", () => {
+  it("are 100 MB of content, 200,000 records and 30 MCP writes a minute", () => {
+    expect(ACCOUNT_LIMITS).toEqual({ maxContentBytes: 100_000_000, maxRecords: 200_000 });
+    expect(HOSTED_LIMITS.mcpWritesPerMinute).toBe(30);
+  });
+
+  it("refuse growth past them with 507, counting bytes of UTF-8, and still take deletions", async () => {
+    const { storage } = fakeObjectStorage();
+    const store = openAccountDatabase(durableObjectConnection(storage, meter()), true);
+    if (!store) throw new Error("no store");
+    const named = (title: string): JsonObject => ({ ...workout, title });
+    // Two-byte characters: a quota counted in characters would let this through.
+    store.transaction((tx) => tx.writeLive("workout", "w1", named("é".repeat(50))));
+    const held = store.transaction((tx) => tx.liveUsage());
+    expect(held).toEqual({ records: 1, bytes: JSON.stringify(named("é".repeat(50))).length + 50 });
+    const service = new SyncService({
+      storage: { account: async () => store },
+      limits: { maxContentBytes: held.bytes + 60, maxRecords: ACCOUNT_LIMITS.maxRecords },
+    });
+    const lineage = store.lineage();
+    const put = (submissionId: string, id: string, title: string) =>
+      service.push("a", {
+        release: "1.0",
+        lineage,
+        submissions: [
+          {
+            submissionId,
+            op: "put",
+            kind: "workout",
+            id,
+            baseRevision: null,
+            content: named(title),
+          },
+        ],
+      });
+    const refused = syncResponse(await put("s1", "w2", "Pull"));
+    expect(refused.status).toBe(507);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "quota_exceeded", limit: "storage" },
+    });
+    const deleted = await service.push("a", {
+      release: "1.0",
+      lineage,
+      submissions: [
+        {
+          submissionId: "s2",
+          op: "delete",
+          kind: "workout",
+          id: "w1",
+          baseRevision: 1,
+          descendants: [],
+        },
+      ],
+    });
+    expect(deleted.body).toMatchObject({ results: [{ status: "accepted" }] });
+    expect((await put("s1", "w2", "Pull")).status).toBe(200);
   });
 });
 
