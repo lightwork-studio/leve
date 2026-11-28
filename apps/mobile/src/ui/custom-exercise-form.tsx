@@ -1,3 +1,4 @@
+import { jsonEqual } from "@leve/contract";
 import {
   EQUIPMENT,
   type Equipment,
@@ -25,7 +26,8 @@ import { themedStyles, useColors, useStyles } from "./themed.ts";
  * open their lists, whether its volume counts the full bodyweight, and its secondary muscles as
  * chips. It creates a new exercise from a name alone, or edits one from its saved values; the type
  * is fixed once the exercise exists, so editing shows it without a list. `footer` goes under the
- * save button, for an action on the exercise itself.
+ * save button, for an action on the exercise itself; it is told whether the form has unsaved
+ * changes.
  */
 export function CustomExerciseForm({
   initial,
@@ -38,7 +40,7 @@ export function CustomExerciseForm({
   saveLabel?: string;
   /** Shows the type as it is, with no way to change it. */
   typeFixed?: boolean;
-  footer?: ReactNode;
+  footer?: (changed: boolean) => ReactNode;
   onSave: (draft: CustomExerciseDraft) => void;
 }) {
   const styles = useStyles(sheet);
@@ -51,6 +53,16 @@ export function CustomExerciseForm({
   const [secondary, setSecondary] = useState<MuscleGroup[]>(initial.secondaryMuscles ?? []);
   const [usesBodyweight, setUsesBodyweight] = useState(initial.usesBodyweight ?? false);
   const [error, setError] = useState("");
+  const draft = (): CustomExerciseDraft => ({
+    name,
+    type,
+    equipment,
+    primaryMuscle: primary,
+    secondaryMuscles: secondary,
+    usesBodyweight: isRepBased(type) && usesBodyweight,
+  });
+  const [opened] = useState(draft);
+  const changed = !jsonEqual(draft(), opened);
   const options = <T extends string>(values: readonly T[], nameOf: (value: T) => string) =>
     values.map((value) => ({ value, label: nameOf(value) }));
   return (
@@ -135,21 +147,14 @@ export function CustomExerciseForm({
             if (submitted.current) return;
             submitted.current = true;
             try {
-              onSave({
-                name,
-                type,
-                equipment,
-                primaryMuscle: primary,
-                secondaryMuscles: secondary,
-                usesBodyweight: isRepBased(type) && usesBodyweight,
-              });
+              onSave(draft());
             } catch (e) {
               submitted.current = false;
               setError(e instanceof Error ? e.message : "Could not save the exercise.");
             }
           }}
         />
-        {footer}
+        {footer?.(changed)}
       </View>
     </ScrollView>
   );

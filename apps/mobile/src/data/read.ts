@@ -26,6 +26,7 @@ import type {
 import { weekBar } from "../model/week-bar.ts";
 import { bestSet, loggedExercises } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
+import { customExerciseNames } from "./custom-exercises.ts";
 import { commentsByNote } from "./exercise-notes.ts";
 import { builtInExercise, builtInTargets } from "./exercises.ts";
 import { withoutHeldSet } from "./set-removal.ts";
@@ -257,7 +258,7 @@ export function trainData(store: DeviceStore, now: number) {
   const folders = records<Folder>(store, "routine_folder");
   return {
     settings,
-    groups: routineGroups(routines, folders, workouts, now),
+    groups: routineGroups(routines, folders, workouts, now, customExerciseNames(store)),
     upNext: upNextRoutine(routines, folders, workouts),
     active: store.activeWorkout(),
     reviews: trainReviews(store),

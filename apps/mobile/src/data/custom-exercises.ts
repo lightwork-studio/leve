@@ -1,3 +1,4 @@
+import { type JsonObject, jsonEqual } from "@leve/contract";
 import { type Exercise, isRepBased, LIMITS } from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
 import { exerciseLibrary } from "./exercises.ts";
@@ -34,11 +35,30 @@ export function customExercise(store: DeviceStore, id: string): StoredExercise |
   return record.content as unknown as StoredExercise;
 }
 
-function storedExercise(store: DeviceStore, id: string, openedVersion: string | undefined) {
+/**
+ * Current names of the user's own exercises by id. Routines keep the name an exercise had when it
+ * was planned, so they show and start with this one instead.
+ */
+export function customExerciseNames(store: DeviceStore): Map<string, string> {
+  return new Map(
+    store
+      .list("custom_exercise")
+      .flatMap((record) =>
+        typeof record.content?.name === "string" ? [[record.id, record.content.name]] : [],
+      ),
+  );
+}
+
+/**
+ * The exercise as stored now. With `opened`, the content the form opened with, it is refused if
+ * that content changed meanwhile, here or through sync; an upload of the same content being
+ * accepted changes nothing.
+ */
+function storedExercise(store: DeviceStore, id: string, opened: JsonObject | undefined) {
   const record = store.get("custom_exercise", id);
   const current = customExercise(store, id);
   if (!record?.content || !current) throw new Error("This exercise can’t be edited here.");
-  if (openedVersion !== undefined && store.editVersion("custom_exercise", id) !== openedVersion) {
+  if (opened !== undefined && !jsonEqual(record.content, opened)) {
     throw new Error("The exercise changed while you were editing. Close this and try again.");
   }
   return { content: record.content, current };
@@ -46,34 +66,29 @@ function storedExercise(store: DeviceStore, id: string, openedVersion: string | 
 
 /**
  * Saves an edit of the user's own exercise. The name is checked as on creation and the type stays
- * as it was created (the contract fixes it). `openedVersion`, the record's edit version when the
- * form opened, refuses the edit if the exercise changed meanwhile, here or through sync. Fields
- * this build doesn't know are kept.
+ * as it was created (the contract fixes it). `opened`, the content the form opened with, refuses
+ * the edit if the exercise changed meanwhile. Fields this build doesn't know are kept, and so is
+ * the bodyweight flag of a type that has no reps for it to apply to.
  */
 export function updateCustomExercise(
   store: DeviceStore,
   id: string,
   draft: CustomExerciseDraft,
-  openedVersion?: string,
+  opened?: JsonObject,
 ) {
-  const { content, current } = storedExercise(store, id, openedVersion);
+  const { content, current } = storedExercise(store, id, opened);
   const name = checkedName(draft.name);
   if (draft.type !== current.type) {
     throw new Error("An exercise’s type can’t change after it is created.");
   }
-  store.put(
-    "custom_exercise",
-    id,
-    {
-      ...content,
-      name,
-      equipment: draft.equipment,
-      primaryMuscle: draft.primaryMuscle,
-      secondaryMuscles: draft.secondaryMuscles,
-      usesBodyweight: isRepBased(current.type) && draft.usesBodyweight,
-    },
-    openedVersion,
-  );
+  store.put("custom_exercise", id, {
+    ...content,
+    name,
+    equipment: draft.equipment,
+    primaryMuscle: draft.primaryMuscle,
+    secondaryMuscles: draft.secondaryMuscles,
+    usesBodyweight: isRepBased(current.type) ? draft.usesBodyweight : current.usesBodyweight,
+  });
   return { id, name };
 }
 
@@ -85,10 +100,10 @@ export function setCustomExerciseArchived(
   store: DeviceStore,
   id: string,
   archived: boolean,
-  openedVersion?: string,
+  opened?: JsonObject,
 ) {
-  const { content } = storedExercise(store, id, openedVersion);
-  store.put("custom_exercise", id, { ...content, archived }, openedVersion);
+  const { content } = storedExercise(store, id, opened);
+  store.put("custom_exercise", id, { ...content, archived });
 }
 
 export function pickerLibrary(store: DeviceStore) {

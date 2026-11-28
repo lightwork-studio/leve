@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /// <reference lib="dom" />
 import { join } from "node:path";
+import { LIMITS } from "@leve/core";
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { act, createElement as h, type ReactNode, useLayoutEffect } from "react";
@@ -6769,18 +6770,30 @@ describe("editing a custom exercise from its page", () => {
     await press("Edit Latzug eng");
     expect(editSheet()).not.toBeNull();
     expect(nameField()?.value).toBe("Latzug eng");
-    // It has sets, so its type shows as it is, with nothing to open.
+    // The type shows as it is, with nothing to open: the contract fixes it once created.
     expect(editSheet()?.textContent).toContain("Fixed after creation");
     expect(editSheet()?.textContent).toContain("Weight and reps");
     expect(host.querySelector('button[aria-label^="Exercise type"]')).toBeNull();
     const saved = () => store.get("custom_exercise", exercise.id)?.content;
     const before = saved();
-    // A blank name is refused, saying why, and nothing is written.
-    await rename("   ");
-    await press("Save");
-    expect(editSheet()?.textContent).toContain("Enter an exercise name");
-    expect(saved()).toEqual(before);
+    // A blank or too long name is refused, saying why, and nothing is written.
+    const nameMessage = `Enter an exercise name between 1 and ${LIMITS.titleLength} characters.`;
+    for (const refused of ["   ", "x".repeat(LIMITS.titleLength + 1)]) {
+      await rename(refused);
+      await press("Save");
+      expect(editSheet()?.textContent).toContain(nameMessage);
+      expect(saved()).toEqual(before);
+    }
+    const archiveButton = () =>
+      Array.from(editSheet()?.querySelectorAll("button") ?? []).find(
+        (el) => el.textContent === "Archive exercise",
+      );
+    // Archiving would drop unsaved changes, so it waits for them to be saved or undone.
+    expect(archiveButton()?.disabled).toBe(true);
+    await rename("Latzug eng");
+    expect(archiveButton()?.disabled).toBe(false);
     await rename("Close-grip pulldown");
+    expect(archiveButton()?.disabled).toBe(true);
     // Biceps comes chosen from the saved exercise; Upper back is added to it.
     await press("Upper back");
     await press("Save");

@@ -9,13 +9,27 @@ import { expect, it, vi } from "vitest";
 import {
   type CustomExerciseDraft,
   createCustomExercise,
+  customExerciseNames,
   pickerLibrary,
   setCustomExerciseArchived,
   updateCustomExercise,
 } from "../src/data/custom-exercises.ts";
-import { type BuiltInExercise, findExercises } from "../src/data/exercises.ts";
-import { liveData, progressData, readWorkoutTree } from "../src/data/read.ts";
-import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
+import { type BuiltInExercise, EXERCISES, findExercises } from "../src/data/exercises.ts";
+import {
+  liveData,
+  progressData,
+  readSettings,
+  readWorkoutTree,
+  trainData,
+} from "../src/data/read.ts";
+import { createRoutine, openPlan, type StoredPlan } from "../src/data/routine-actions.ts";
+import {
+  addExercise,
+  beginRoutineWorkout,
+  beginWorkout,
+  finishWorkout,
+  logSet,
+} from "../src/data/workout-actions.ts";
 import { palettes } from "../src/theme.ts";
 import { ExercisePicker } from "../src/ui/exercise-picker.tsx";
 import { setColumns } from "../src/ui/set-values.ts";
@@ -627,7 +641,7 @@ it("saves an edit of a custom exercise and refuses a bad name, a new type or a s
       secondaryMuscles: ["biceps"],
       usesBodyweight: false,
     });
-    const opened = db.editVersion("custom_exercise", id) ?? undefined;
+    const opened = db.get("custom_exercise", id)?.content ?? undefined;
     const draft: CustomExerciseDraft = {
       name: "  Close-grip pulldown  ",
       type: "weight_reps",
@@ -639,14 +653,29 @@ it("saves an edit of a custom exercise and refuses a bad name, a new type or a s
     const saved = () => db.get("custom_exercise", id)?.content;
     const before = saved();
     // A name that is blank or too long, or a new type, is refused before anything is written.
-    for (const refused of <CustomExerciseDraft[]>[
-      { ...draft, name: "   " },
-      { ...draft, name: "x".repeat(LIMITS.titleLength + 1) },
-      { ...draft, type: "bodyweight_reps" },
+    const nameMessage = `Enter an exercise name between 1 and ${LIMITS.titleLength} characters.`;
+    for (const [refused, message] of <[CustomExerciseDraft, string][]>[
+      [{ ...draft, name: "   " }, nameMessage],
+      [{ ...draft, name: "x".repeat(LIMITS.titleLength + 1) }, nameMessage],
+      [
+        { ...draft, type: "bodyweight_reps" },
+        "An exercise’s type can’t change after it is created.",
+      ],
     ]) {
-      expect(() => updateCustomExercise(db, id, refused, opened)).toThrow();
+      expect(() => updateCustomExercise(db, id, refused, opened)).toThrow(message);
       expect(saved()).toEqual(before);
     }
+    // The upload of the exercise as created is accepted while the form is open: its edit version
+    // moves on, but nothing the form showed changed, so the save goes ahead.
+    const outgoing = db.prepareSubmissions("1.0");
+    db.applyPushResults(
+      outgoing.map(({ submission }, index) => ({
+        submissionId: submission.submissionId,
+        status: "accepted" as const,
+        revision: index + 1,
+      })),
+    );
+    expect(db.get("custom_exercise", id)?.status).toBe("synced");
     updateCustomExercise(db, id, draft, opened);
     expect(saved()).toEqual({
       name: "Close-grip pulldown",
@@ -667,6 +696,131 @@ it("saves an edit of a custom exercise and refuses a bad name, a new type or a s
     );
   } finally {
     db.close();
+  }
+});
+
+it("refuses an edit or archive from a form opened before another device's change came down", async () => {
+  const db = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/downloaded.db",
+    appVersion: "test",
+  });
+  try {
+    const draft: CustomExerciseDraft = {
+      name: "Latzug eng",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: [],
+      usesBodyweight: false,
+    };
+    const { id } = createCustomExercise(db, draft);
+    db.applyPushResults(
+      db.prepareSubmissions("1.0").map(({ submission }) => ({
+        submissionId: submission.submissionId,
+        status: "accepted" as const,
+        revision: 1,
+      })),
+    );
+    const opened = db.get("custom_exercise", id)?.content ?? undefined;
+    const elsewhere = { ...opened, name: "Renamed elsewhere" };
+    db.applyPull(
+      [{ kind: "custom_exercise", id, state: "live", revision: 2, content: elsewhere }],
+      2,
+    );
+    expect(db.get("custom_exercise", id)?.content).toEqual(elsewhere);
+    expect(() => updateCustomExercise(db, id, { ...draft, name: "Mine" }, opened)).toThrow(
+      /changed while you were editing/,
+    );
+    expect(() => setCustomExerciseArchived(db, id, true, opened)).toThrow(
+      /changed while you were editing/,
+    );
+    expect(db.get("custom_exercise", id)?.content).toEqual(elsewhere);
+  } finally {
+    db.close();
+  }
+});
+
+it("keeps the bodyweight flag of an exercise whose type has no reps", async () => {
+  const db = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/flag.db",
+    appVersion: "test",
+  });
+  try {
+    const draft: CustomExerciseDraft = {
+      name: "Weighted hold",
+      type: "weight_duration",
+      equipment: "none",
+      primaryMuscle: "abdominals",
+      secondaryMuscles: [],
+      usesBodyweight: false,
+    };
+    const { id } = createCustomExercise(db, draft);
+    const stored = db.get("custom_exercise", id)?.content;
+    db.put("custom_exercise", id, { ...stored, usesBodyweight: true });
+    updateCustomExercise(db, id, { ...draft, name: "Loaded hold" });
+    expect(db.get("custom_exercise", id)?.content).toMatchObject({
+      name: "Loaded hold",
+      usesBodyweight: true,
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it("shows and starts routines with a renamed exercise's current name, keeping the routine as stored", async () => {
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/routine-rename.db",
+    appVersion: "test",
+  });
+  try {
+    const draft: CustomExerciseDraft = {
+      name: "Latzug eng",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: [],
+      usesBodyweight: false,
+    };
+    const exercise = createCustomExercise(store, draft);
+    const routineId = createRoutine(
+      store,
+      "Pull",
+      null,
+      [
+        {
+          id: "pulldown",
+          exercise: { ...exercise, name: draft.name },
+          useRepRange: false,
+          sets: [{ id: "a", values: {} }],
+        },
+        {
+          id: "bench",
+          exercise: EXERCISES.bench,
+          useRepRange: false,
+          sets: [{ id: "b", values: {} }],
+        },
+      ],
+      readSettings(store),
+    );
+    updateCustomExercise(store, exercise.id, { ...draft, name: "Close-grip pulldown" });
+    const stored = store.get("routine", routineId)?.content as unknown as { exercises: StoredPlan };
+    expect(stored.exercises.map((e) => e.exerciseName)).toEqual(["Latzug eng", "Bench Press"]);
+    expect(
+      trainData(store, Date.now()).groups.flatMap((group) => group.routines)[0]?.exerciseNames,
+    ).toEqual(["Close-grip pulldown", "Bench Press"]);
+    expect(
+      openPlan(stored.exercises, customExerciseNames(store)).map((e) => e.exercise.name),
+    ).toEqual(["Close-grip pulldown", "Bench Press"]);
+    const workout = beginRoutineWorkout(store, routineId);
+    expect(
+      readWorkoutTree(store, workout)?.entries.map(({ entry }) => entry.content.exerciseName),
+    ).toEqual(["Close-grip pulldown", "Bench Press"]);
+    expect(store.get("routine", routineId)?.content).toEqual(stored);
+  } finally {
+    store.close();
   }
 });
 

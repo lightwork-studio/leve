@@ -5,6 +5,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
+import { customExerciseNames } from "../../src/data/custom-exercises.ts";
 import { deleteRoutine, organizeRoutine, routineEdited } from "../../src/data/organize-routine.ts";
 import { readSettings } from "../../src/data/read.ts";
 import {
@@ -147,7 +148,7 @@ function RoutineEditor({
     folderId: typeof initial.folderId === "string" ? initial.folderId : null,
   };
   const [settings] = useState(() => readSettings(store));
-  const [plan, setPlan] = useState(() => openPlan(opened.exercises));
+  const [plan, setPlan] = useState(() => openPlan(opened.exercises, customExerciseNames(store)));
   const openedScale = routineEffortScale(opened);
   const [effortScale, setEffortScale] = useState(openedScale);
   const [title, setTitle] = useState(opened.title);

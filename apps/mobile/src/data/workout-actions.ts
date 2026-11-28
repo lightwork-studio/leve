@@ -4,7 +4,7 @@ import type { DeviceRecord, DeviceStore } from "@leve/storage";
 import { autoTitle, emptyWorkoutSet, entryContent, startWorkout } from "../model/live.ts";
 import { missingMeasurements, setRangeError } from "../model/log-values.ts";
 import type { Routine, Workout, WorkoutEntry, WorkoutSet } from "../model/types.ts";
-import { pickerLibrary } from "./custom-exercises.ts";
+import { customExerciseNames, pickerLibrary } from "./custom-exercises.ts";
 import type { BuiltInExercise } from "./exercises.ts";
 import { newId } from "./ids.ts";
 import { parseRestSeconds } from "./settings-actions.ts";
@@ -47,6 +47,21 @@ export function beginRoutineWorkout(store: DeviceStore, routineId: string): stri
   return id;
 }
 
+/**
+ * The routine with each exercise of the user's own under its current name, so a workout started
+ * from it logs that name. The stored routine keeps the name it was planned with.
+ */
+function withCurrentNames(store: DeviceStore, routine: Routine): Routine {
+  const names = customExerciseNames(store);
+  return {
+    ...routine,
+    exercises: routine.exercises.map((exercise) => ({
+      ...exercise,
+      exerciseName: names.get(exercise.exerciseId) ?? exercise.exerciseName,
+    })),
+  };
+}
+
 /** The records a new workout starts with, from the routine when there is one, not yet stored. */
 export function workoutStart(store: DeviceStore, routineId?: string) {
   if (routineId) {
@@ -55,7 +70,10 @@ export function workoutStart(store: DeviceStore, routineId?: string) {
       throw new WorkoutActionError("This routine no longer exists.");
   }
   const routine = routineId
-    ? { id: routineId, content: content<Routine>(store, "routine", routineId) }
+    ? {
+        id: routineId,
+        content: withCurrentNames(store, content<Routine>(store, "routine", routineId)),
+      }
     : undefined;
   const started = startWorkout({ ...(routine ? { routine } : {}), now: Date.now(), newId });
   return {

@@ -28,12 +28,16 @@ export interface RoutineGroup {
   routines: RoutineCard[];
 }
 
-/** Routines grouped by folder in folder order, then the routines not in a folder. */
+/**
+ * Routines grouped by folder in folder order, then the routines not in a folder. `names` gives an
+ * exercise's current name where it differs from the one the routine was planned with.
+ */
 export function routineGroups(
   routines: WithId<Routine>[],
   folders: WithId<Folder>[],
   workouts: WithId<Workout>[],
   now: number,
+  names: ReadonlyMap<string, string> = new Map(),
 ): RoutineGroup[] {
   const last = new Map<string, number>();
   for (const w of workouts) {
@@ -46,7 +50,7 @@ export function routineGroups(
     return {
       id: r.id,
       title: r.content.title,
-      exerciseNames: r.content.exercises.map((e) => e.exerciseName),
+      exerciseNames: r.content.exercises.map((e) => names.get(e.exerciseId) ?? e.exerciseName),
       exerciseCount: r.content.exercises.length,
       // A clock running ahead on another device must not give "-1 days ago".
       daysSinceLast: at === undefined ? null : Math.max(0, calendarDaysBetween(at, now)),
