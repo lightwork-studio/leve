@@ -261,7 +261,7 @@ function NoteDetails() {
 /** Everything on screen, modals included. */
 const screen = () => document.body.textContent ?? "";
 
-it("stops the session in local mode and does not restart it with the retained Apple account", async () => {
+it("stops sync and signs out after switching to local mode", async () => {
   data.account = "user_1";
   data.server = "https://sync.test";
   await render();
@@ -269,15 +269,26 @@ it("stops the session in local mode and does not restart it with the retained Ap
   await act(async () => turnSyncOff());
   expect(active.calls).toContain("stop");
   expect(screen()).toContain("Changes stay on this phone");
-  expect(clerk.signedIn).toBe(true);
+  expect(clerk.signedIn).toBe(false);
 
-  // The local destination, rather than the pause bit or the Apple session, gates syncing.
+  // The saved local destination stays off even if the pause bit changes.
   await act(async () => setSyncPaused(false));
   forgetDevicePreferences();
   forgetServerChoice();
   await render();
   expect(sessions.created).toHaveLength(1);
   expect(screen()).not.toContain("Your sign-in has run out");
+});
+
+it("signs out an older local-mode session on launch before opening Settings", async () => {
+  route.path = "/";
+  turnSyncOff();
+  expect(clerk.signedIn).toBe(true);
+  await renderWithTag();
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(sessions.created).toHaveLength(0);
+  expect(header()).toBe("Sync off");
 });
 const session = () => {
   const current = sessions.created.at(-1);
@@ -727,6 +738,25 @@ describe("consent to keep workouts on the build's own server", () => {
     await tap("Agree and sync");
     expect(sessions.created).toHaveLength(1);
     expect(screen()).not.toContain("consent needed");
+  });
+
+  it("can present the consent question again from the Train header", async () => {
+    route.path = "/";
+    clerk.updateFails = true;
+    await renderWithTag();
+    expect(header()).toBe("Consent needed");
+    await tap("Agree and sync");
+    expect(screen()).toContain("Your answer wasn't saved");
+    expect(sessions.created).toHaveLength(0);
+
+    // If the native dialog was missed during navigation, its tag can try a fresh presentation.
+    await tap("Consent needed");
+    expect(screen()).toContain(question);
+    expect(screen()).not.toContain("Your answer wasn't saved");
+    clerk.updateFails = false;
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    expect(header()).toBe("");
   });
 
   it("asks again for consent to older wording", async () => {

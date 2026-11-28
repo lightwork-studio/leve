@@ -25,6 +25,8 @@ export const clerk = {
   userLoading: false,
   /** What tapping Sign in with Apple does; by default it signs in as someone. */
   appleFlow: (async () => ({ createdSessionId: "sess_1" })) as Flow,
+  /** Let a test hold the destination save after Clerk publishes the new active session. */
+  afterActivate: null as (() => Promise<void>) | null,
   calls: [] as string[],
   /** What the bare Apple sheet (expo-apple-authentication's signInAsync) answers. */
   appleSheet: (async () => ({
@@ -46,6 +48,7 @@ export const clerk = {
     clerk.server = null;
     clerk.userLoading = false;
     clerk.appleFlow = async () => ({ createdSessionId: "sess_1" });
+    clerk.afterActivate = null;
     clerk.appleSheet = async () => ({
       authorizationCode: "apple-code",
       identityToken: `e30.${btoa(JSON.stringify({ aud: "app.leve.dev" }))}.sig`,
@@ -123,6 +126,7 @@ export function useSignInWithApple() {
         setActive: async ({ session }: { session: string }) => {
           clerk.calls.push(`setActive ${session}`);
           clerk.signedIn = true;
+          await clerk.afterActivate?.();
         },
       };
     },

@@ -23,6 +23,8 @@ export interface SyncNote {
   tag: string;
   /** Why, in a few words, after the label on one line: "since 26 Nov". */
   short?: string;
+  /** What is blocking sync, even when its action must wait. */
+  reason?: "consent" | "local-sign-out-failed";
   /** The way back: "Resume", "Sign in", "Pause". `opensSettings` when that is all it does. */
   action?: {
     label: string;
@@ -48,6 +50,7 @@ const same = (a: SyncNote | null, b: SyncNote | null) =>
   a?.tone === b?.tone &&
   a?.tag === b?.tag &&
   a?.short === b?.short &&
+  a?.reason === b?.reason &&
   a?.action?.label === b?.action?.label &&
   a?.action?.hint === b?.action?.hint &&
   a?.action?.opensSettings === b?.action?.opensSettings &&
@@ -154,13 +157,14 @@ export function SyncTag() {
   // Once the note has gone, its details are closed: they don't come back by themselves with the next.
   if (!note && open) setOpen(false);
   if (!note) return null;
+  const { action } = note;
   return (
     <>
       <Tap
         accessibilityRole="button"
         accessibilityLabel={spoken(note)}
-        accessibilityHint={DETAILS_HINT}
-        onPress={() => setOpen(true)}
+        accessibilityHint={action?.opensPrompt ? action.hint : DETAILS_HINT}
+        onPress={action?.opensPrompt ? action.onPress : () => setOpen(true)}
         scaleTo={0.94}
         hitSlop={TAG_SLOP}
         style={[styles.tag, note.tone === "problem" && styles.tagProblem]}

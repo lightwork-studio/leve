@@ -6,7 +6,7 @@ import {
 } from "expo-apple-authentication";
 import { router, usePathname } from "expo-router";
 import { channel } from "expo-updates";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
 import {
   accountDeletionState,
@@ -42,6 +42,7 @@ import {
   syncEnabled,
   syncServerUrl,
 } from "./sync-config.ts";
+import { useLeveAccountBusy, withLeveAccount } from "./sync-destination.ts";
 import { publishSyncNote, type SyncNote } from "./sync-note.tsx";
 import {
   accountBeingDeleted,
@@ -101,7 +102,8 @@ export function SyncHost() {
   const choice = useServerChoice(pairing || (builtIn && syncEnabled()));
   // If the keychain is locked, wait before choosing which account to sync.
   if (choice === undefined) return null;
-  if (choice === "local") return <Disconnected local />;
+  if (choice === "local")
+    return builtIn && syncEnabled() ? <ClerkDisconnected /> : <Disconnected local />;
   const own = pairing && typeof choice === "object" ? choice : null;
   // A new pairing is a new session, even with the same account id.
   if (own && syncEnabled()) {
@@ -160,25 +162,89 @@ function useElsewhereNote(
   };
 }
 
-function Disconnected({ local = false }: { local?: boolean }) {
+/** A saved local choice also signs out of Leve on launch, even before Settings opens. */
+function ClerkDisconnected() {
+  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
+  const busy = useLeveAccountBusy();
+  // Clerk can publish its new session after signOut resolves. Only try once for each session
+  // unless the person retries explicitly.
+  const attempted = useRef<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const signOutHere = useCallback(
+    (account: string) =>
+      withLeveAccount(async () => {
+        attempted.current = account;
+        setFailed(null);
+        const previouslySignedOut = signedOutOnPurpose();
+        setSignedOutOnPurpose(true);
+        try {
+          await signOut();
+        } catch {
+          setSignedOutOnPurpose(previouslySignedOut);
+          setFailed(account);
+        }
+      }),
+    [signOut],
+  );
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!isSignedIn || !userId) {
+      attempted.current = null;
+      setFailed(null);
+      return;
+    }
+    // A sign-in can activate a session before Settings finishes saving the Leve destination.
+    if (!busy && attempted.current !== userId) void signOutHere(userId);
+  }, [busy, isLoaded, isSignedIn, userId, signOutHere]);
+  return (
+    <Disconnected
+      local
+      {...(failed !== null && failed === userId
+        ? { retrySignOut: () => void signOutHere(failed) }
+        : {})}
+    />
+  );
+}
+
+function Disconnected({
+  local = false,
+  retrySignOut,
+}: {
+  local?: boolean;
+  retrySignOut?: () => void;
+}) {
   const { store } = useAppData();
   const boundNote = useElsewhereNote(store.syncState());
-  const note: SyncNote | null =
-    boundNote ??
-    (local
-      ? {
-          label: "Sync off",
-          tone: "quiet",
-          tag: "Sync off",
-          message: "New workouts and changes stay on this phone.",
-          action: {
-            label: "Settings",
-            hint: "Opens Settings to choose where to sync",
-            onPress: () => router.push(SETTINGS),
-            opensSettings: true,
-          },
-        }
-      : null);
+  const note: SyncNote | null = retrySignOut
+    ? {
+        label: boundNote?.label ?? "Sync off",
+        tone: "problem",
+        tag: "Sign-out failed",
+        short: "sign-out failed",
+        reason: "local-sign-out-failed",
+        message:
+          "Leve couldn't sign out. Sync is off and your workouts stay on this phone. Check the connection and try again.",
+        action: {
+          label: "Retry Leve sign-out",
+          hint: "Tries signing out of Leve again",
+          onPress: retrySignOut,
+        },
+      }
+    : (boundNote ??
+      (local
+        ? {
+            label: "Sync off",
+            tone: "quiet",
+            tag: "Sync off",
+            message: "New workouts and changes stay on this phone.",
+            action: {
+              label: "Settings",
+              hint: "Opens Settings to choose where to sync",
+              onPress: () => router.push(SETTINGS),
+              opensSettings: true,
+            },
+          }
+        : null));
   useEffect(() => publishSyncNote(note));
   useEffect(() => () => publishSyncNote(null), []);
   return null;
@@ -284,6 +350,7 @@ function Sync({
   /** Signed in to the build's own server without having agreed to keep workouts there. */
   const needsConsent = isSignedIn && userId !== null && !consented && consent?.given === false;
   const [settingsConsentFor, setSettingsConsentFor] = useState<string | null>(null);
+  const [consentAttempt, setConsentAttempt] = useState(0);
   const { store, version, change, reset, exportData } = useAppData();
   const [status, setStatus] = useState<SyncStatus>(IDLE);
   /** A conflict being reviewed on its own screen, and whether that screen has opened yet. */
@@ -446,6 +513,7 @@ function Sync({
     if (needsConsent && deletion === null) {
       return (
         <ConsentPrompt
+          key={`${userId}:${consentAttempt}`}
           // This phone synced with the account before Leve asked, so its data is on the server.
           synced={bound.server === server && bound.account === userId}
           onAgree={async () => {
@@ -623,27 +691,32 @@ function Sync({
           tone: "quiet",
           tag: "Sync waits",
           short: question ? "question after this workout" : "waits for this workout",
+          ...(needsConsent ? { reason: "consent" as const } : {}),
           message: question
             ? "Sync has a question for you. It comes up once this workout ends."
             : "Sync is waiting for this workout to end.",
         },
       };
-    // Settings stays usable to change destination or delete the account. Offer the same
-    // question directly here so it can be answered without leaving Settings.
-    if (needsConsent && deletion === null && prompt?.kind !== "deleted" && pathname === SETTINGS)
+    // Keep a way to open the question if iOS couldn't present it during a screen transition.
+    // In Settings it only opens on request, leaving account and destination controls accessible.
+    if (needsConsent && deletion === null && prompt?.kind !== "deleted")
       return {
-        question: settingsConsentFor === userId ? question : null,
+        question: pathname !== SETTINGS || settingsConsentFor === userId ? question : null,
         note: {
           label: "Not syncing",
           tone: "quiet",
-          tag: "Not syncing",
+          tag: "Consent needed",
           short: "consent needed",
+          reason: "consent",
           message: "Nothing syncs until you agree to keep your workouts on Leve's server.",
           action: {
             label: "Review",
             hint: "Opens the sync consent question",
             opensPrompt: true,
-            onPress: () => setSettingsConsentFor(userId),
+            onPress: () => {
+              if (pathname === SETTINGS) setSettingsConsentFor(userId);
+              setConsentAttempt((attempt) => attempt + 1);
+            },
           },
         },
       };
