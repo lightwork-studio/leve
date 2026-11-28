@@ -498,6 +498,75 @@ export function removeWorkoutExercise(
   store.delete("workout_exercise", entryId);
 }
 
+const SET_VALUES = [
+  "weightKg",
+  "reps",
+  "distanceMeters",
+  "durationSeconds",
+  "count",
+  "rpe",
+  "repsInReserve",
+] as const satisfies readonly (keyof WorkoutSet)[];
+
+/**
+ * Swap the exercise of an entry nothing has been logged for yet, keeping its place, rest and
+ * number of sets. The sets keep their values when the new exercise is measured the same way and
+ * are cleared otherwise; either way they lose their routine targets, which were for the exercise
+ * replaced. `shownExerciseId` is the exercise the lifter chose to replace: a change meanwhile
+ * refuses the swap.
+ */
+export function replaceWorkoutExercise(
+  store: DeviceStore,
+  workoutId: string,
+  entryId: string,
+  shownExerciseId: string,
+  choice: BuiltInExercise,
+) {
+  const entry = activeEntry(store, workoutId, entryId);
+  const record = store.get("workout_exercise", entryId);
+  if (record?.status === "conflict" || entry.exerciseId !== shownExerciseId)
+    throw new WorkoutActionError("The exercise changed. Review it before replacing it.");
+  const exercise = pickerLibrary(store).find((item) => item.id === choice.id);
+  if (!exercise || exercise.type !== choice.type || exercise.name !== choice.name)
+    throw new WorkoutActionError(`${choice.name} changed. Choose the exercise again.`);
+  if (exercise.id === entry.exerciseId) return;
+  const sets = store.list("workout_set", { parentId: entryId });
+  if (sets.some((set) => set.status === "conflict" || !set.content))
+    throw new WorkoutActionError(
+      "Review the sets with a sync issue before replacing the exercise.",
+    );
+  if (sets.some((set) => set.content?.completedAt != null))
+    throw new WorkoutActionError(
+      "A set of this exercise is logged. Undo it to replace the exercise.",
+    );
+  const sameType = exercise.type === entry.exerciseType;
+  const writes: WorkoutWrite[] = [
+    {
+      kind: "workout_exercise",
+      id: entryId,
+      content: entryContent({
+        ...entry,
+        exerciseId: exercise.id,
+        exerciseName: exercise.name,
+        exerciseType: exercise.type,
+        // Counting dumbbells twice was a choice for the exercise replaced.
+        doubleDumbbellVolume: false,
+      }),
+    },
+  ];
+  for (const set of sets) {
+    const values = set.content as unknown as WorkoutSet;
+    // Only fields the set already has: an older sync server may not know the newer ones.
+    const updated: WorkoutSet = { ...values, ...(values.planSlot != null && { planSlot: null }) };
+    if (!sameType) {
+      for (const field of SET_VALUES) if (field in updated) updated[field] = null;
+    }
+    if (!jsonEqual(asJson(updated), asJson(values)))
+      writes.push({ kind: "workout_set", id: set.id, content: asJson(updated) });
+  }
+  store.putMany(writes);
+}
+
 /**
  * When a workout that started at `startedAt` ends if it lasted `seconds`: never before its start
  * and never after now, or the duration is refused.

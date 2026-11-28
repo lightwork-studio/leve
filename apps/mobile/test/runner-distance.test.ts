@@ -211,9 +211,6 @@ it("keeps malformed time feedback on the lower exercise and scrolls back to it o
       screen?.root.findAll((node) => node.props.onLayout && node.type === View) ?? [];
     const plank = cards()[1];
     if (!plank) throw Error("Missing plank card");
-    const expand = () => plank.findByProps({ accessibilityLabel: "Plank" }).props.onPress();
-    await act(expand);
-    await act(expand);
     // 1 9 9 on the pad reads as 1:99, which isn't a time.
     await act(() => plank.findByProps({ accessibilityLabel: "time for set 1" }).props.onPress());
     for (const key of ["1", "9", "9", "Done typing"])
