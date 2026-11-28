@@ -46,17 +46,28 @@ export interface ConsentRecord {
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const APP = /^[\x20-\x7e]{1,200}$/;
 
-/** Whether `value` is a record of an agreement to the current wording. */
-export function currentConsent(value: unknown): value is ConsentRecord {
-  if (typeof value !== "object" || value === null) return false;
-  const { version, recordedAt } = value as Partial<ConsentRecord>;
-  return (
-    typeof version === "number" &&
-    Number.isInteger(version) &&
-    version >= CONSENT_VERSION &&
-    typeof recordedAt === "string" &&
-    ISO.test(recordedAt)
-  );
+const SESSION = /^[\x21-\x7e]{1,200}$/;
+
+/**
+ * `value` as a record of an agreement to the current wording, or null when it isn't one. Only the
+ * wording this server asks for counts: an older one is asked again, and a version the server
+ * doesn't know was never shown. Fields Clerk's copy left out read as null.
+ */
+export function currentConsent(value: unknown): ConsentRecord | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { version, recordedAt, app, session, reportedGivenAt } = value as Record<string, unknown>;
+  if (version !== CONSENT_VERSION || typeof recordedAt !== "string" || !ISO.test(recordedAt)) {
+    return null;
+  }
+  return {
+    version,
+    recordedAt,
+    app: typeof app === "string" && APP.test(app) ? app : null,
+    session: typeof session === "string" && SESSION.test(session) ? session : null,
+    ...(typeof reportedGivenAt === "string" && ISO.test(reportedGivenAt)
+      ? { reportedGivenAt }
+      : {}),
+  };
 }
 
 /** What the phone sends to agree: the wording it showed and which build it is. */
@@ -98,6 +109,11 @@ export async function readClerkConsent(
     headers: { authorization: `Bearer ${secretKey}` },
   });
   if (response.status === 404) return null;
+  if (response.status === 401 || response.status === 403) {
+    // The Worker's key is the operator's to fix. Meanwhile the app asks, and the answer counts.
+    console.error(`Clerk refused CLERK_SECRET_KEY (HTTP ${response.status})`);
+    return null;
+  }
   if (!response.ok) throw new Error(`Clerk refused to read the user (HTTP ${response.status})`);
   const user = (await response.json()) as {
     public_metadata?: Record<string, unknown> | null;
@@ -109,10 +125,9 @@ export async function readClerkConsent(
     | null
     | undefined;
   return {
-    recorded: currentConsent(recorded) ? recorded : null,
+    recorded: currentConsent(recorded),
     reported:
-      typeof reported?.version === "number" &&
-      reported.version >= CONSENT_VERSION &&
+      reported?.version === CONSENT_VERSION &&
       typeof reported.givenAt === "string" &&
       ISO.test(reported.givenAt)
         ? { version: reported.version, givenAt: reported.givenAt }
@@ -121,8 +136,9 @@ export async function readClerkConsent(
 }
 
 /**
- * Keeps a copy of the record in the Clerk user's public metadata, which Clerk merges into what is
- * there. Throws when Clerk can't be reached or refuses.
+ * Keeps a copy of the record in the Clerk user's public metadata. Clerk merges it deeply into what
+ * is there and drops keys set to null, so every field is sent, null included: nothing of an earlier
+ * copy is left in it. Throws when Clerk can't be reached or refuses.
  */
 export async function copyConsentToClerk(
   secretKey: string,
@@ -133,7 +149,17 @@ export async function copyConsentToClerk(
   const response = await fetchFn(`${CLERK_API}/users/${encodeURIComponent(account)}/metadata`, {
     method: "PATCH",
     headers: { authorization: `Bearer ${secretKey}`, "content-type": "application/json" },
-    body: JSON.stringify({ public_metadata: { [CONSENT_KEY]: record } }),
+    body: JSON.stringify({
+      public_metadata: {
+        [CONSENT_KEY]: {
+          version: record.version,
+          recordedAt: record.recordedAt,
+          app: record.app,
+          session: record.session,
+          reportedGivenAt: record.reportedGivenAt ?? null,
+        },
+      },
+    }),
   });
   if (!response.ok) throw new Error(`Clerk refused to keep the consent (HTTP ${response.status})`);
 }

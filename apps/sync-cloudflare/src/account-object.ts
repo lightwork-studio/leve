@@ -3,6 +3,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { ServerAccountStore } from "@leve/storage/server";
+import { CONSENT_HEADER } from "@leve/sync";
 import { createMcpEndpoint } from "@leve/sync/mcp";
 import { errorReply, type Principal, type Reply, SyncService } from "@leve/sync/server";
 import { openAccountDatabase, readSyncBody, startNewLineage, syncResponse } from "./account-db.ts";
@@ -76,18 +77,25 @@ export class RestoreMarker extends DurableObject<Env> {
    * consent goes with the account.
    */
   async markDeleted(): Promise<void> {
+    // The consent goes first: once `deleted` is set, nothing records consent again (see below).
+    await this.ctx.storage.delete("consent");
     if ((await this.ctx.storage.get<string>("deleted")) === undefined) {
       await this.ctx.storage.put("deleted", new Date().toISOString());
     }
-    await this.ctx.storage.delete("consent");
   }
   /**
    * Keeps the owner's agreement, unless one to the current wording is already on record: that one
-   * stays, with when it was first recorded. Answers what is on record.
+   * stays, with when it was first recorded. Answers what is on record. Keeps nothing for a deleted
+   * account. Only storage is awaited here, so no other call to this object runs in between.
    */
   async recordConsent(record: ConsentRecord): Promise<ConsentRecord> {
-    const kept = await this.ctx.storage.get<unknown>("consent");
-    if (currentConsent(kept)) return kept;
+    const [deleted, stored] = await Promise.all([
+      this.ctx.storage.get<string>("deleted"),
+      this.ctx.storage.get<unknown>("consent"),
+    ]);
+    if (deleted !== undefined) return record;
+    const kept = currentConsent(stored);
+    if (kept) return kept;
     await this.ctx.storage.put("consent", record);
     return record;
   }
@@ -100,18 +108,31 @@ export class RestoreMarker extends DurableObject<Env> {
     return {
       pending: pending === true,
       deleted: deleted !== undefined,
-      consent: deleted === undefined && currentConsent(consent) ? consent : null,
+      consent: deleted === undefined ? currentConsent(consent) : null,
     };
   }
 }
 
 const deletedResponse = () =>
   json(410, errorReply("account_deleted", "This account was deleted").body);
-const consentResponse = () =>
-  json(
-    403,
-    errorReply("consent_required", "Agree in Leve to keep your workouts on this server first").body,
-  );
+/**
+ * The answer to sync for an account without consent. Only a client that says it can ask for consent
+ * hears `consent_required`. Earlier builds don't know that code and would only retry: they are told
+ * to update, which they ask the person, with pausing sync as the way out.
+ */
+const consentResponse = (request: Request) =>
+  request.headers.get(CONSENT_HEADER) === "ask"
+    ? json(
+        403,
+        errorReply("consent_required", "Agree in Leve to keep your workouts on this server first")
+          .body,
+      )
+    : json(
+        426,
+        errorReply("update_required", "Update Leve to agree to keep your workouts here", {
+          update: "client",
+        }).body,
+      );
 
 /**
  * One account: its SQLite database and the sync service in front of it. Cloudflare routes every
@@ -266,11 +287,13 @@ export class AccountObject extends DurableObject<Env> {
     if ("refused" in read) return syncResponse(read.refused);
     const asked = readConsentRequest(read.body);
     if ("refused" in asked) return json(400, errorReply("invalid_request", asked.refused).body);
-    if (asked.version < CONSENT_VERSION) {
-      // The phone showed wording the server no longer asks for.
+    if (asked.version !== CONSENT_VERSION) {
+      // The phone showed wording the server no longer asks for, or doesn't know yet.
+      const update = asked.version < CONSENT_VERSION ? "client" : "server";
       return json(
         426,
-        errorReply("update_required", "update Leve to agree", { update: "client" }).body,
+        errorReply("update_required", `the ${update} needs an update to record this`, { update })
+          .body,
       );
     }
     const session = decodeURIComponent(request.headers.get(CLIENT_HEADER) ?? "");
@@ -375,7 +398,7 @@ export class AccountObject extends DurableObject<Env> {
     const route = ROUTES[path as keyof typeof ROUTES];
     if (route) {
       // Nothing is stored or served for an account whose owner hasn't agreed to it.
-      if (!(await this.#consented(account))) return consentResponse();
+      if (!(await this.#consented(account))) return consentResponse(request);
       const read = await readSyncBody(request);
       if ("refused" in read) return syncResponse(read.refused);
       const reply: Reply<unknown> = await this.#service[route](account, read.body);

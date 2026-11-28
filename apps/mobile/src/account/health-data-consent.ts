@@ -47,7 +47,12 @@ export function hasHealthDataConsent(user: ConsentHolder | null | undefined): bo
 type Fetch = (
   url: string,
   init: { method: string; headers: Record<string, string>; body: string },
-) => Promise<{ status: number }>;
+) => Promise<{ status: number; json(): Promise<unknown> }>;
+
+/** The server asks for newer wording than this build shows: only an update lets the person agree. */
+export class ConsentNeedsUpdate extends Error {
+  override name = "ConsentNeedsUpdate";
+}
 
 /** How the server is told which build asked: printable ASCII, at most 200 characters. */
 const appName = (app: string) => app.replace(/[^\x20-\x7e]/g, "?").slice(0, 200) || "leve";
@@ -73,5 +78,12 @@ export async function recordHealthDataConsent({
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
     body: JSON.stringify({ version: CONSENT_VERSION, app: appName(app) }),
   });
-  if (response.status !== 200) throw new Error(`the server didn't record it (${response.status})`);
+  if (response.status === 200) return;
+  if (response.status === 426) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: { update?: unknown };
+    } | null;
+    if (body?.error?.update === "client") throw new ConsentNeedsUpdate("update Leve to agree");
+  }
+  throw new Error(`the server didn't record it (${response.status})`);
 }

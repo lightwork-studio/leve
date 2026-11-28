@@ -91,22 +91,38 @@ only for an account whose owner explicitly agreed. The server, not the phone, is
   server can write and every phone signed in to the account can read, so they don't ask again.
   If that copy fails, the record still counts and the copy is made again when the person next
   agrees.
-- **Enforcement.** Without a current record, `/sync/hello`, `/sync/push` and `/sync/pull` answer
-  `consent_required` (403) and nothing is created. The app then asks the consent question. MCP
-  write tools answer `consent_required` too: approving an agent's access consents to handing it
-  the data, not to storing new data here. MCP reads need only the approved access.
+- **Enforcement.** Without a current record, `/sync/hello`, `/sync/push` and `/sync/pull` create
+  nothing. A client that sends `leve-consent: ask` (the app from this version on) gets
+  `consent_required` (403) and asks the consent question. Earlier builds don't know that code, so
+  they get `update_required` (426, `update: "client"`) instead, which they show as the update
+  question with pausing sync as the way out. MCP write tools answer `consent_required` too:
+  approving an agent's access consents to handing it the data, not to storing new data here. MCP
+  reads need only the approved access, so data an account synced before Leve asked for consent
+  stays readable by agents it approved until the account is deleted.
 - **Earlier agreements.** Before the server recorded consent, the app kept the answer in the Clerk
   user's own `unsafe_metadata`. For an account without a record, the Worker reads the Clerk user,
   at most once a minute per account object. It takes on a copy in `public_metadata` as it is, and
   an agreement in `unsafe_metadata` as a new record dated by the server, keeping the phone's time
-  apart as `reportedGivenAt`. While Clerk can't be reached, sync answers `unavailable` (503), not
-  `consent_required`.
+  apart as `reportedGivenAt`. Any client signed in as the user can write `unsafe_metadata`, so such
+  a record is weaker evidence than one from the endpoint. Remove this path once no build that
+  writes it is in use. While Clerk can't be reached, sync answers `unavailable` (503), not
+  `consent_required`; when Clerk refuses the Worker's key, the Worker treats the account as having
+  no record and the app asks.
+- **Wording.** Only agreements to `CONSENT_VERSION` (`src/consent.ts`, with the app's) count.
+  Raising it makes every account agree again, and replaces each record when they do. The endpoint
+  answers `update_required` to a phone that shows other wording: `update: "client"` for older
+  wording, `update: "server"` for wording this server doesn't know.
 
 It uses `CLERK_SECRET_KEY` (see below) and needs no Clerk dashboard setting. Without the key,
 consent is still recorded and enforced in the marker, but earlier agreements aren't taken on and
-other phones don't see the copy, so they ask again. A higher wording version in `CONSENT_VERSION`
-(`src/consent.ts`, with the app's) makes every account agree again; the endpoint answers
-`update_required` to a phone that shows older wording.
+the copy at Clerk isn't made: each phone asks once more, then remembers the answer.
+
+**Turning it off:** there is no switch; consent is the condition for keeping health data here.
+Rolling the Worker back to a version without consent (`npx wrangler@4.158.0 rollback`) stops the
+checks, and the records in the markers stay unused until it is rolled forward. While rolled back,
+`POST /account/consent` answers 400, so a phone that hasn't recorded consent can't get past the
+question (pausing sync is its way out). Phones whose consent is in Clerk's copy or remembered on the
+phone keep syncing.
 
 ## Account deletion
 

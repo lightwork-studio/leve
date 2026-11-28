@@ -5,7 +5,12 @@ import { useAppData } from "../data/app-data.tsx";
 import { subscribeDevicePreferences } from "../data/device-preference-store.ts";
 import { ownServer, subscribeServerChoice } from "../sync/own-server-store.ts";
 import { ownServerAvailable, syncEnabled } from "../sync/sync-config.ts";
-import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "../sync/sync-preferences.ts";
+import {
+  consentRecordedFor,
+  setSignedOutOnPurpose,
+  setSyncPaused,
+  syncPaused,
+} from "../sync/sync-preferences.ts";
 import { unsyncedChanges } from "../sync/sync-session.ts";
 import { space, type } from "../theme.ts";
 import { ActionRow, SettingRow } from "../ui/choice-row.tsx";
@@ -51,7 +56,7 @@ export function AccountSection() {
 
 function Account() {
   const styles = useStyles(sheet);
-  const { isLoaded, isSignedIn, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
   const { user } = useUser();
   const { store } = useAppData();
   const appleSignIn = useAppleSignIn();
@@ -135,7 +140,7 @@ function Account() {
               ? SYNC_PAUSED_NOTE
               : syncing
                 ? // Unknown while Clerk loads the account: nothing to claim either way.
-                  user && !hasHealthDataConsent(user)
+                  user && !hasHealthDataConsent(user) && !consentRecordedFor(userId ?? null)
                   ? SYNC_CONSENT_NOTE
                   : SYNC_SIGNED_IN_NOTE
                 : SIGNED_IN_NOTE)

@@ -15,6 +15,7 @@ import {
 } from "../account/account-deletion.ts";
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import {
+  ConsentNeedsUpdate,
   hasHealthDataConsent,
   PRIVACY_POLICY_URL,
   recordHealthDataConsent,
@@ -45,8 +46,10 @@ import {
 import { publishSyncNote, type SyncNote } from "./sync-note.tsx";
 import {
   accountBeingDeleted,
+  consentRecordedFor,
   readLastSynced,
   setAccountBeingDeleted,
+  setConsentRecorded,
   setSignedOutOnPurpose,
   setSyncPaused,
   signedOutOnPurpose,
@@ -256,12 +259,15 @@ function ClerkSync() {
         getToken: (fresh) => getToken(fresh ? { skipCache: true } : undefined),
         signOut: () => signOut(),
         consent: {
-          given: user ? hasHealthDataConsent(user) : undefined,
+          given: user
+            ? hasHealthDataConsent(user) || consentRecordedFor(userId ?? null)
+            : undefined,
           give: async () => {
             const token = await getToken();
-            if (!token) throw new Error("no session token");
+            if (!token || !userId) throw new Error("no session token");
             // The server records it, by its own clock, and keeps a copy with the account.
             await recordHealthDataConsent({ server: syncServerUrl, token, app: SYNC_APP });
+            setConsentRecorded(userId);
             // Fetches that copy, so Settings knows too. The answer counts here already.
             await user?.reload().catch(() => {});
           },
@@ -1220,8 +1226,12 @@ function ConsentPrompt({
     setProblem(null);
     try {
       await work();
-    } catch {
-      setProblem(failed);
+    } catch (error) {
+      setProblem(
+        error instanceof ConsentNeedsUpdate
+          ? "Leve's server asks about newer terms than this version of Leve shows. Update Leve to agree, or pause sync until you can."
+          : failed,
+      );
     } finally {
       setBusy(null);
     }

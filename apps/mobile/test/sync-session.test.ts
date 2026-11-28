@@ -81,6 +81,13 @@ const connect =
       return { status: 401, body: { error: { code: "unauthorized", message: "sign in again" } } };
     }
     if (noConsent) {
+      // Only a client that says it can ask hears consent_required (see the Worker).
+      if (sent["leve-consent"] !== "ask") {
+        return {
+          status: 426,
+          body: { error: { code: "update_required", message: "update", update: "client" } },
+        };
+      }
       return {
         status: 403,
         body: { error: { code: "consent_required", message: "agree first" } },

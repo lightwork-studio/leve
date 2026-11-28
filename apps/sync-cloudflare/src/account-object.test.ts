@@ -42,6 +42,25 @@ let clerkMetadata: { public: Record<string, unknown>; unsafe: Record<string, unk
 /** Clerk answers with a server error. */
 let clerkDown: boolean;
 
+/** How Clerk updates metadata: a deep merge, where a key set to null is removed. */
+function clerkMerge(
+  current: Record<string, unknown>,
+  change: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = { ...current };
+  for (const [key, value] of Object.entries(change)) {
+    if (value === null) delete merged[key];
+    else if (typeof value === "object" && !Array.isArray(value)) {
+      const before = merged[key];
+      merged[key] = clerkMerge(
+        typeof before === "object" && before !== null ? (before as Record<string, unknown>) : {},
+        value as Record<string, unknown>,
+      );
+    } else merged[key] = value;
+  }
+  return merged;
+}
+
 beforeEach(() => {
   clerkUser = true;
   appleGrant = true;
@@ -58,7 +77,7 @@ beforeEach(() => {
       const { public_metadata } = JSON.parse(String(init.body)) as {
         public_metadata: Record<string, unknown>;
       };
-      clerkMetadata.public = { ...clerkMetadata.public, ...public_metadata };
+      clerkMetadata.public = clerkMerge(clerkMetadata.public, public_metadata);
       return Response.json({});
     }
     if (url === `${CLERK_API}/users/${ACCOUNT}`) {
@@ -316,8 +335,10 @@ describe("deleting an account from the phone", () => {
 });
 
 describe("consent to keep the account's data here", () => {
+  /** The app says it can ask for consent; earlier builds don't (see below). */
+  const asks = { "leve-consent": "ask" };
   const hello = (object: AccountObject) =>
-    post(object, "/sync/hello", { releases: ["1.0"], app: "test" });
+    post(object, "/sync/hello", { releases: ["1.0"], app: "test" }, asks);
   const refused = { status: 403, body: { error: { code: "consent_required" } } };
   const clerkReads = () => calls.filter((call) => call === `GET ${CLERK_API}/users/${ACCOUNT}`);
 
@@ -332,9 +353,11 @@ describe("consent to keep the account's data here", () => {
     const object = one.start();
     expect(await hello(object)).toMatchObject(refused);
     expect(
-      await post(object, "/sync/push", { release: "1.0", lineage: "x", submissions: [] }),
+      await post(object, "/sync/push", { release: "1.0", lineage: "x", submissions: [] }, asks),
     ).toMatchObject(refused);
-    expect(await post(object, "/sync/pull", { release: "1.0", cursor: 0 })).toMatchObject(refused);
+    expect(await post(object, "/sync/pull", { release: "1.0", cursor: 0 }, asks)).toMatchObject(
+      refused,
+    );
     // Nothing was created for the account.
     expect(one.tables()).toEqual([]);
 
@@ -364,6 +387,31 @@ describe("consent to keep the account's data here", () => {
     expect(calls).toEqual([]);
   });
 
+  it("tells earlier builds, which can't ask, to update instead", async () => {
+    const one = account();
+    const object = one.start();
+    const update = { status: 426, body: { error: { code: "update_required", update: "client" } } };
+    expect(await post(object, "/sync/hello", { releases: ["1.0"], app: "old" })).toMatchObject(
+      update,
+    );
+    expect(
+      await post(object, "/sync/push", { release: "1.0", lineage: "x", submissions: [] }),
+    ).toMatchObject(update);
+    expect(one.tables()).toEqual([]);
+    // Once consent is on record, they sync as before.
+    await agree(object);
+    expect((await post(object, "/sync/hello", { releases: ["1.0"], app: "old" })).status).toBe(200);
+  });
+
+  it("asks when Clerk refuses the Worker's key, rather than wait for the operator", async () => {
+    const one = account();
+    vi.stubGlobal("fetch", async (url: string) => {
+      calls.push(`GET ${url}`);
+      return Response.json({}, { status: 401 });
+    });
+    expect(await hello(one.start())).toMatchObject(refused);
+  });
+
   it("takes on an agreement an earlier app kept in the user's own metadata", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-28T10:00:00.000Z"));
@@ -382,19 +430,71 @@ describe("consent to keep the account's data here", () => {
       reportedGivenAt: "2026-11-20T08:00:00.000Z",
     };
     expect(one.markerStorage.get("consent")).toEqual(record);
-    expect(clerkMetadata.public).toEqual({ healthDataConsent: record });
+    // Clerk drops the null fields; reading the copy back gives the same record.
+    expect(clerkMetadata.public).toEqual({
+      healthDataConsent: {
+        version: 1,
+        recordedAt: "2026-11-28T10:00:00.000Z",
+        reportedGivenAt: "2026-11-20T08:00:00.000Z",
+      },
+    });
     expect(clerkReads()).toHaveLength(1);
     await hello(object);
     expect(clerkReads()).toHaveLength(1);
+    one.markerStorage.clear();
+    expect((await hello(one.start())).status).toBe(200);
+    expect(one.markerStorage.get("consent")).toEqual(record);
+
+    // A later agreement from the app replaces what the copy held, the phone's time included.
+    one.markerStorage.clear();
+    vi.setSystemTime(new Date("2026-11-29T10:00:00.000Z"));
+    await agree(one.start());
+    expect(clerkMetadata.public).toEqual({
+      healthDataConsent: {
+        version: 1,
+        recordedAt: "2026-11-29T10:00:00.000Z",
+        app: "leve-preview abc123",
+        session: "sess_phone",
+      },
+    });
   });
 
-  it("refuses an agreement the user kept themselves to older wording", async () => {
-    clerkMetadata.unsafe = {
-      healthDataConsent: { version: 0, givenAt: "2026-11-20T08:00:00.000Z" },
-    };
+  it("counts only agreements to the wording it asks for", async () => {
     const one = account();
-    expect(await hello(one.start())).toMatchObject(refused);
-    expect(one.markerStorage.has("consent")).toBe(false);
+    for (const version of [0, 2]) {
+      // Kept by the user themselves, or a server copy naming wording that was never shown.
+      clerkMetadata.unsafe = {
+        healthDataConsent: { version, givenAt: "2026-11-20T08:00:00.000Z" },
+      };
+      clerkMetadata.public = {
+        healthDataConsent: { version, recordedAt: "2026-11-20T08:00:00.000Z" },
+      };
+      expect(await hello(one.start()), String(version)).toMatchObject(refused);
+      expect(one.markerStorage.has("consent")).toBe(false);
+      // Nor does such a record in the marker.
+      one.markerStorage.set("consent", {
+        version,
+        recordedAt: "2026-11-20T08:00:00.000Z",
+        app: null,
+        session: null,
+      });
+      clerkMetadata.public = {};
+      clerkMetadata.unsafe = {};
+      expect(await hello(one.start()), String(version)).toMatchObject(refused);
+      one.markerStorage.delete("consent");
+    }
+  });
+
+  it("keeps no consent for a deleted account, even one recorded as the deletion runs", async () => {
+    const one = account();
+    await one.marker.markDeleted();
+    await one.marker.recordConsent({
+      version: 1,
+      recordedAt: "2026-11-28T10:00:00.000Z",
+      app: null,
+      session: "sess_phone",
+    });
+    expect([...one.markerStorage.keys()]).toEqual(["deleted"]);
   });
 
   it("asks Clerk at most once a minute while it shows no agreement, and waits while it is down", async () => {
@@ -451,6 +551,11 @@ describe("consent to keep the account's data here", () => {
     expect(await agree(object, { version: 0 })).toMatchObject({
       status: 426,
       body: { error: { code: "update_required", update: "client" } },
+    });
+    // Wording this server doesn't know was never shown by it.
+    expect(await agree(object, { version: 2 })).toMatchObject({
+      status: 426,
+      body: { error: { code: "update_required", update: "server" } },
     });
     for (const body of [
       { version: "1" },

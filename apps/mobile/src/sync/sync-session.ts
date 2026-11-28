@@ -1,6 +1,7 @@
 import { MAX_WAIT_MS } from "@leve/contract";
 import type { DeviceStore } from "@leve/storage";
 import {
+  CONSENT_HEADER,
   DEFAULT_TIMEOUT_MS,
   httpTransport,
   type RequestHeaders,
@@ -178,7 +179,10 @@ export class SyncSession {
         throw new TransportError(`no session token: ${(error as Error)?.message ?? error}`);
       }
       if (this.#stopped) throw new TransportError("this sync session has ended");
-      return token ? { authorization: `Bearer ${token}` } : {};
+      // This build asks for consent when the server holds none (see the "consent" prompt).
+      return token
+        ? { authorization: `Bearer ${token}`, [CONSENT_HEADER]: "ask" }
+        : { [CONSENT_HEADER]: "ask" };
     };
     const connect =
       options.connect ?? ((server, h) => httpTransport(server, h, DEFAULT_TIMEOUT_MS, expoFetch));

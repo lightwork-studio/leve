@@ -643,6 +643,8 @@ describe("consent to keep workouts on the build's own server", () => {
   const consentServer = {
     requests: [] as { url: string; authorization: string; body: unknown }[],
     answer: 200 as number | "offline",
+    /** Whether the server's copy at Clerk is made (it isn't without CLERK_SECRET_KEY). */
+    copies: true,
   };
   const recorded = {
     version: 1,
@@ -659,6 +661,7 @@ describe("consent to keep workouts on the build's own server", () => {
     opened.length = 0;
     consentServer.requests = [];
     consentServer.answer = 200;
+    consentServer.copies = true;
     vi.stubGlobal(
       "fetch",
       async (url: string, init: { headers: Record<string, string>; body: string }) => {
@@ -669,10 +672,14 @@ describe("consent to keep workouts on the build's own server", () => {
         });
         if (consentServer.answer === "offline") throw new TypeError("Network request failed");
         // The server records it and keeps its copy at Clerk, which the phone fetches next.
-        if (consentServer.answer === 200) {
+        if (consentServer.answer === 200 && consentServer.copies) {
           clerk.server = { publicMetadata: { healthDataConsent: recorded } };
         }
-        return { status: consentServer.answer };
+        const update = consentServer.answer === 426 ? "client" : undefined;
+        return {
+          status: consentServer.answer,
+          json: async () => ({ error: { code: "update_required", message: "update", update } }),
+        };
       },
     );
   });
@@ -737,6 +744,32 @@ describe("consent to keep workouts on the build's own server", () => {
       expect(sessions.created).toHaveLength(0);
       expect(screen()).not.toContain(question);
     }
+  });
+
+  it("doesn't ask again on this phone after a restart when the copy at Clerk is missing", async () => {
+    consentServer.copies = false;
+    await render();
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    // The app starts again: nothing at Clerk says so, but the phone remembers the server's answer.
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await render();
+    expect(clerk.publicMetadata).toEqual({});
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(2);
+    // Only for that account.
+    clerk.userId = "user_2";
+    await render();
+    expect(screen()).toContain(question);
+  });
+
+  it("says to update when the server asks about newer terms than this build shows", async () => {
+    consentServer.answer = 426;
+    await render();
+    await tap("Agree and sync");
+    expect(screen()).toContain("Update Leve to agree, or pause sync until you can");
+    expect(sessions.created).toHaveLength(0);
   });
 
   it("goes by the server's copy at Clerk, and by an answer an earlier Leve kept itself", async () => {
