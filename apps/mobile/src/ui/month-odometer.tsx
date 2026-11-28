@@ -1,5 +1,6 @@
 import type { WeightUnit } from "@leve/core";
-import { Text, View } from "react-native";
+import { useRef } from "react";
+import { type HostInstance, Text, View } from "react-native";
 import type { MonthDay, MonthOdometer } from "../model/past-workouts.ts";
 import { numeral, radius, space, type } from "../theme.ts";
 import { minutesLabel, monthLabel, totalWeight } from "./format.ts";
@@ -11,7 +12,7 @@ const LETTERS = ["S", "M", "T", "W", "T", "F", "S"];
 /**
  * A month at a glance: how many sessions in large numerals beside its volume, time and records,
  * then its dates, filled where trained and marked in brass where a record was set. Trained dates
- * are buttons that pick the date (`selected`), so the screen can list its sessions.
+ * are buttons that pick the date (`selected`), so the screen can show its sessions beside it.
  */
 export function MonthCard({
   odometer,
@@ -25,7 +26,8 @@ export function MonthCard({
   firstWeekday: number;
   /** The picked date's day of the month. */
   selected: number | null;
-  onSelect: (date: number) => void;
+  /** A trained date was tapped: its day of the month, and its cell, to find where it is. */
+  onSelect: (date: number, cell: HostInstance | null) => void;
 }) {
   const styles = useStyles(sheet);
   const { sessions, trainingDays, volumeKg, minutes, records } = odometer;
@@ -121,9 +123,10 @@ function DateCell({
 }: {
   day: MonthDay;
   selected: boolean;
-  onSelect: (date: number) => void;
+  onSelect: (date: number, cell: HostInstance | null) => void;
 }) {
   const styles = useStyles(sheet);
+  const cell = useRef<HostInstance>(null);
   const count = day.sessions.length;
   const written = new Date(day.start).toLocaleDateString(undefined, {
     month: "long",
@@ -152,10 +155,11 @@ function DateCell({
   if (!count) return <View style={style}>{text}</View>;
   return (
     <Tap
+      ref={cell}
       accessibilityRole="button"
       accessibilityLabel={`${label}, ${count} ${count === 1 ? "workout" : "workouts"}${day.record ? ", with a record" : ""}`}
       accessibilityState={{ expanded: selected }}
-      onPress={() => onSelect(day.date)}
+      onPress={() => onSelect(day.date, cell.current)}
       style={style}
     >
       {text}
