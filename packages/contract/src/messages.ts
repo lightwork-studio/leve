@@ -16,7 +16,9 @@ import {
 
 /*
  * Wire messages. The negotiation and error envelopes below are shared by every release, past and
- * future: they are how two builds that share no release find that out. Never change them.
+ * future: they are how two builds that share no release find that out. Never change them, except
+ * to add an error code or an optional error field: a build that doesn't know it finds the answer
+ * unreadable, which changes nothing on the device, and tries again later.
  */
 
 export const MAX_REVISION = Number.MAX_SAFE_INTEGER;
@@ -66,8 +68,32 @@ export const ERROR_CODES = [
   "update_required",
   "cursor_reset",
   "unavailable",
+  "quota_exceeded",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/**
+ * The account limits a server can enforce. `storage`: the content of its live records, in bytes.
+ * `records`: how many live records it holds.
+ */
+export const QUOTA_LIMITS = ["storage", "records"] as const;
+export type QuotaLimit = (typeof QUOTA_LIMITS)[number];
+
+/**
+ * HTTP statuses of the error codes. `unavailable` is also answered with 429 and a `Retry-After`
+ * header when the server limits how often a client or account may ask.
+ */
+export const ERROR_STATUS: Record<ErrorCode, number> = {
+  invalid_request: 400,
+  unauthorized: 401,
+  unsupported_release: 400,
+  update_required: 426,
+  cursor_reset: 409,
+  unavailable: 503,
+  quota_exceeded: 507,
+};
+/** The status of an `unavailable` answer that asks the client to slow down. */
+export const RATE_LIMITED_STATUS = 429;
 
 export const errorResponseSchema = object(
   {
@@ -79,8 +105,15 @@ export const errorResponseSchema = object(
         update: enumOf(["client", "server"]),
         /** For update_required and unsupported_release. */
         serverReleases: array(releaseId, 64),
+        /** For quota_exceeded: which account limit was reached. */
+        limit: enumOf(QUOTA_LIMITS),
+        /**
+         * For quota_exceeded on a push: how many submissions, from the first, were decided before
+         * the refused one. Resending them gets their answers.
+         */
+        decided: integer(0, MAX_SUBMISSIONS),
       },
-      ["update", "serverReleases"],
+      ["update", "serverReleases", "limit", "decided"],
     ),
   },
   [],
@@ -91,6 +124,8 @@ export interface ErrorResponse {
     message: string;
     update?: "client" | "server";
     serverReleases?: string[];
+    limit?: QuotaLimit;
+    decided?: number;
   };
 }
 
@@ -337,7 +372,7 @@ export const RELEASE_RULES = {
   invalid: `${invalidReasons} not_deletable: a delete of a singleton kind.`,
   pull: "Changes after cursor in revision order. limit defaults to 100 (at most 500); waitMs (default 0, at most 25000) waits for a first change. Kinds the release doesn't have are skipped. A record the release can't represent is sent as unavailable. Save the page's cursor together with its changes.",
   errors:
-    "invalid_request (HTTP 400): malformed request. unauthorized (401). unsupported_release (400): the server doesn't accept this release; serverReleases lists those it does. update_required (426): no common release; update names the side to update. cursor_reset (409): download everything again after connecting. unavailable (503): try again later.",
+    "invalid_request (HTTP 400): malformed request. unauthorized (401). unsupported_release (400): the server doesn't accept this release; serverReleases lists those it does. update_required (426): no common release; update names the side to update. cursor_reset (409): download everything again after connecting. unavailable (503): try again later; answered with 429 instead when the client or account asks too often, with Retry-After giving the seconds to wait. quota_exceeded (507): the account reached a limit the server sets (limit names it: storage or records). A push stops at the first submission that would grow the account past it: decided says how many submissions before it were decided as usual, with their receipts kept, so resending those gets their answers; none after it was decided. Deletions and changes that don't grow the account are accepted while it is over a limit, and downloads go on.",
 } as const;
 
 /** Shared-ID children are deleted only together with their owner. */

@@ -246,6 +246,12 @@ The server answers each submission:
   conflicts.
 - Deleting an already deleted record, or one the server never had, is `accepted` and leaves a
   marker.
+- A server may cap what one account holds (content bytes, live records). A push that would grow the
+  account past a cap is answered `quota_exceeded`: the submissions before the refused one are
+  decided as usual, and resending gets their receipts' answers; nothing after it is decided.
+  Deletions and edits that don't grow the account are always accepted. The device keeps every
+  refused change queued, sends its deletions on their own, keeps downloading, and tells the person
+  the account is full (see [Sync never stops silently](#sync-never-stops-silently)).
 - An update of a record the server doesn't have is `stale` without a current copy.
 - Every request carries the account lineage from connecting; a different one is answered
   `cursor_reset`.
