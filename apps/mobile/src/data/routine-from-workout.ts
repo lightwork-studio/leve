@@ -8,6 +8,7 @@ import {
 } from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
 import { routineEffortScale } from "../model/effort.ts";
+import { customExerciseNames } from "./custom-exercises.ts";
 import { newId } from "./ids.ts";
 import { readWorkoutTree } from "./read.ts";
 import { openPlan, type PlannedExercise, type StoredPlan } from "./routine-actions.ts";
@@ -36,6 +37,7 @@ export function routineFromWorkout(
     );
   if (unresolved) return { error: "Resolve this workout’s sync issues before copying its sets." };
 
+  const names = customExerciseNames(store);
   const exercises: StoredPlan = [];
   for (const {
     entry: { content: entry },
@@ -52,7 +54,8 @@ export function routineFromWorkout(
     exercises.push({
       id: newId(),
       exerciseId: entry.exerciseId,
-      exerciseName: entry.exerciseName,
+      // A new routine plans an exercise of the user's own under its current name.
+      exerciseName: names.get(entry.exerciseId) ?? entry.exerciseName,
       exerciseType,
       restSeconds: entry.restSeconds,
       supersetId: entry.supersetId,
