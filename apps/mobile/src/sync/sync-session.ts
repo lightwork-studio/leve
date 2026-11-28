@@ -1,6 +1,7 @@
 import { MAX_WAIT_MS, type QuotaLimit } from "@leve/contract";
 import type { DeviceStore } from "@leve/storage";
 import {
+  CONSENT_HEADER,
   DEFAULT_TIMEOUT_MS,
   httpTransport,
   type RequestHeaders,
@@ -33,7 +34,12 @@ export type SyncPrompt =
    * The account was deleted (here or on another phone). The phone keeps its data as data that
    * never synced, and only signing out is left.
    */
-  | { kind: "deleted" };
+  | { kind: "deleted" }
+  /**
+   * The server holds no consent from the account's owner to keep their workouts there. Nothing
+   * syncs until they agree (see health-data-consent).
+   */
+  | { kind: "consent" };
 
 export interface SyncStatus {
   prompt: SyncPrompt | null;
@@ -192,7 +198,10 @@ export class SyncSession {
         throw new TransportError(`no session token: ${(error as Error)?.message ?? error}`);
       }
       if (this.#stopped) throw new TransportError("this sync session has ended");
-      return token ? { authorization: `Bearer ${token}` } : {};
+      // This build asks for consent when the server holds none (see the "consent" prompt).
+      return token
+        ? { authorization: `Bearer ${token}`, [CONSENT_HEADER]: "ask" }
+        : { [CONSENT_HEADER]: "ask" };
     };
     const connect =
       options.connect ?? ((server, h) => httpTransport(server, h, DEFAULT_TIMEOUT_MS, expoFetch));
@@ -289,6 +298,12 @@ export class SyncSession {
     if (this.#stopped || prompt?.kind !== "switch" || prompt.reason !== "server") return;
     this.#options.store.moveTo(this.#options.server, this.#options.account);
     this.#options.onStoreChanged();
+    this.#resume();
+  }
+
+  /** The server recorded the owner's consent: sync now. */
+  consentGiven(): void {
+    if (this.#status.prompt?.kind !== "consent") return;
     this.#resume();
   }
 
@@ -568,6 +583,10 @@ export class SyncSession {
         // A full account is gone too: nothing waits for room in it any more.
         if (this.#status.quotaExceeded) this.#setStatus({ quotaExceeded: null });
         this.#ask({ kind: "deleted" });
+        return null;
+      case "consent_required":
+        // Everything stays queued; the app asks, and the answer resumes (see consentGiven).
+        this.#ask({ kind: "consent" });
         return null;
       case "update_required":
         if (outcome.update === "client") {

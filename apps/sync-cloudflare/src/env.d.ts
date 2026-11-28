@@ -8,6 +8,7 @@ interface Env {
   ACCOUNT_RATE_LIMIT: RateLimit;
   IP_RATE_LIMIT: RateLimit;
   DELETE_RATE_LIMIT: RateLimit;
+  PUBLIC_RATE_LIMIT: RateLimit;
   CLERK_ISSUER?: string;
   CLERK_JWT_KEY?: string;
   CLERK_AUTHORIZED_PARTIES?: string;

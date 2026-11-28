@@ -10,6 +10,8 @@ account.
   Clerk user: a request can't name any other account. Only session tokens of an active session
   count: JWT templates and access tokens signed by the same instance, a session with steps left to
   finish, and a web origin not listed in `CLERK_AUTHORIZED_PARTIES` are refused.
+- **Consent** (`POST /account/consent`) needs a Clerk session token like sync, and records the
+  signed-in user's own agreement to keep their data here (see [Consent](#consent)).
 - **Account deletion** (`POST /account/delete`) needs a Clerk session token like sync, and
   deletes only the signed-in user's own account (see [Account deletion](#account-deletion)).
 - **Admin** (`/admin/*`) needs the operator token (`ADMIN_TOKEN`, at least 32 characters) and names
@@ -80,30 +82,38 @@ secret is unset.
 What one account or client can cost is bounded, and every limit tells the phone why.
 
 - **Requests:** Workers rate limiting (`ratelimits` in `wrangler.jsonc`, the same settings on both
-  Workers): 120 a minute per signed-in account for its phones' sync and another 120 for its MCP
-  clients (keyed on the Clerk user id, and on `mcp:` with the id), so a busy agent can't hold back
-  sync, and 30 a minute per client address (`CF-Connecting-IP`) for requests that reach
-  no account: requests without a readable token (counted before any signature check), refused
-  sign-ins, OAuth discovery, unknown endpoints. Over either, the Worker answers 429 with
-  `Retry-After: 60` and the protocol's `unavailable` error, which every app build retries; current
-  builds wait as long as `Retry-After` says. Operator requests aren't counted. A limiter that fails
-  lets requests through. Each Worker counts in its own namespaces, so development traffic never
-  uses up production's: `leve-sync` uses 1101 (accounts), 1102 (addresses) and 1105 (account
-  deletion), `leve-sync-prod` 1103, 1104 and 1106. Namespace ids must be unique within a Cloudflare account, so pick others if
-  something else there already uses these. Limits are counted per Cloudflare location and are
-  approximate.
+  Workers):
+  - 120 a minute per signed-in account for its phones' sync, and another 120 for its MCP clients
+    (keyed on the Clerk user id, and on `mcp:` with the id), so a busy agent can't hold back sync.
+  - 5 a minute per account for deleting it and 5 for recording consent (`DELETE_RATE_LIMIT`, keyed
+    on `delete:` or `consent:` with the id): each reaches Clerk (deletion also Apple) with the
+    Worker's keys. Sync and MCP traffic never use these up.
+  - 30 a minute per client address (`CF-Connecting-IP`) for requests without a readable token,
+    counted before any signature is checked (`IP_RATE_LIMIT`).
+  - 600 a minute per client address for other requests that reach no account: refused tokens (an
+    expired one, say), OAuth discovery, unknown endpoints (`PUBLIC_RATE_LIMIT`). Hosted MCP
+    clients and phones behind carrier NAT share addresses, so their 401 must stay a 401 for them
+    to sign in again.
+
+  Over any of them, the Worker answers 429 with `Retry-After: 60` and the protocol's `unavailable`
+  error, which every app build retries; current builds wait as long as `Retry-After` says.
+  Operator requests aren't counted. A limiter that fails lets requests through. Each Worker counts
+  in its own namespaces, so development traffic never uses up production's: `leve-sync` uses 1101
+  (accounts), 1102 (addresses without a token), 1105 (deletion and consent) and 1107 (other
+  addresses); `leve-sync-prod` 1103, 1104, 1106 and 1108. Namespace ids must be unique within a
+  Cloudflare account, so pick others if something else there already uses these. Limits are
+  counted per Cloudflare location and are approximate.
 - **Account quotas,** enforced inside the account's object, so concurrent requests can't both
   slip past: 100 MB (10^8 bytes) of record content and 200,000 live records (`ACCOUNT_LIMITS` in
   `src/account-db.ts`). Past one, uploads that would grow the account get `quota_exceeded` (507);
-  downloads, deletions of records the account has and edits that don't grow it still work, so the
-  person can export or make room. Deletion markers aren't limited: every deletion, also of an id
-  the account never had, keeps its marker, so another phone's import or a restore can't bring the
-  record back. The app keeps the refused changes, says the account is full and tries again every
-  15 minutes, and after each change on the phone.
-- **Account deletion** (below) has its own limit, 5 a minute per account (`DELETE_RATE_LIMIT`,
-  keyed on `delete:` and the account id), since each request reaches Clerk and Apple with the
-  Worker's keys. Sync and MCP traffic never use it up. A request without a readable token counts
-  against its address first. A full account can always be deleted: deleting it doesn't write
+  downloads, deletions and edits that don't grow it still work, so the person can export or make
+  room. Deletion markers aren't limited: every deletion, also of an id the account never had,
+  keeps its marker, so another phone's import or a restore can't bring the record back. The app
+  keeps the refused changes and says the account is full. While it is, an edit on the phone sends
+  only deletions and edits of records the account has; everything, new records too, is tried again
+  every 15 minutes while the app is open, after a download, and after a deletion or a shrinking
+  edit goes through. The note goes once nothing is left to upload.
+- **Account deletion** (below) can always delete a full account: deleting it doesn't write
   records.
 - **MCP writes:** 30 write tool calls a minute per account (`HOSTED_LIMITS` in `@leve/sync`), each
   refused one answered with a tool error naming the limit.
@@ -114,6 +124,54 @@ sessions. Clerk's own session settings apply.
 **Changing them:** edit the limits above and deploy. To turn a rate limiter off, remove its entry
 from both environments' `ratelimits` and deploy: without the binding, the Worker doesn't limit.
 `npx wrangler@4.158.0 rollback` returns to a version from before the limits.
+
+## Consent
+
+Workouts and body measurements are health data under Article 9 GDPR, so this server keeps them
+only for an account whose owner explicitly agreed. The server, not the phone, is the authority:
+
+- **Recording.** When the person agrees in the app, the phone sends `POST /account/consent` with
+  `{ "version": 1, "app": "<build>" }`. The account's marker object records the wording version,
+  the time by the server's clock, the build and the Clerk session it came from. Agreeing again
+  keeps the first record. The marker lives outside the account's database, so a point-in-time
+  restore doesn't undo it, and deleting the account removes it. The Worker also copies the record
+  to the Clerk user's `public_metadata.healthDataConsent` through the Backend API, which only the
+  server can write and every phone signed in to the account can read, so they don't ask again.
+  If that copy fails, the record still counts and the copy is made again when the person next
+  agrees.
+- **Enforcement.** Without a current record, `/sync/hello`, `/sync/push` and `/sync/pull` create
+  nothing. A client that sends `leve-consent: ask` (the app from this version on) gets
+  `consent_required` (403) and asks the consent question. Earlier builds don't know that code, so
+  they get `update_required` (426, `update: "client"`) instead, which they show as the update
+  question with pausing sync as the way out. MCP write tools answer `consent_required` too:
+  approving an agent's access consents to handing it the data, not to storing new data here. MCP
+  reads need only the approved access, so data an account synced before Leve asked for consent
+  stays readable by agents it approved until the account is deleted.
+- **Earlier agreements.** Before the server recorded consent, the app kept the answer in the Clerk
+  user's own `unsafe_metadata`. For an account without a record, the Worker reads the Clerk user,
+  at most once a minute per account object for the app, and on every request from an earlier build
+  (which sends no `leve-consent` header and may just have agreed). It takes on a copy in
+  `public_metadata` as it is, and an agreement in `unsafe_metadata` as a new record dated by the server, keeping the phone's time
+  apart as `reportedGivenAt`. Any client signed in as the user can write `unsafe_metadata`, so such
+  a record is weaker evidence than one from the endpoint. Remove this path once no build that
+  writes it is in use. While Clerk can't be reached, sync answers `unavailable` (503), not
+  `consent_required`; when Clerk refuses the Worker's key, the Worker treats the account as having
+  no record and the app asks.
+- **Wording.** Only agreements to `CONSENT_VERSION` (`src/consent.ts`, with the app's) count.
+  Raising it makes every account agree again, and replaces each record when they do. The endpoint
+  answers `update_required` to a phone that shows other wording: `update: "client"` for older
+  wording, `update: "server"` for wording this server doesn't know.
+
+It uses `CLERK_SECRET_KEY` (see below) and needs no Clerk dashboard setting. Without the key,
+consent is still recorded and enforced in the marker, but earlier agreements aren't taken on and
+the copy at Clerk isn't made: each phone asks once more, then remembers the answer.
+
+**Turning it off:** there is no switch; consent is the condition for keeping health data here.
+Rolling the Worker back to a version without consent (`npx wrangler@4.158.0 rollback`) stops the
+checks, and the records in the markers stay unused until it is rolled forward. While rolled back,
+`POST /account/consent` answers 400, so a phone that hasn't recorded consent can't get past the
+question (pausing sync is its way out). Phones whose consent is in Clerk's copy or remembered on the
+phone keep syncing.
 
 ## Account deletion
 
@@ -164,7 +222,7 @@ operator for up to 30 days; Leve never restores a deleted account. Workers logs 
 failing step for their retention period, but no account data.
 
 **Turning it off:** delete `CLERK_SECRET_KEY` (`secret delete`). Deletion then answers 503 and
-deletes nothing, and sync is unaffected.
+deletes nothing. Sync goes on for accounts whose consent is on record (see [Consent](#consent)).
 
 ## Workers
 
@@ -262,7 +320,8 @@ node load/run.ts fanout fan 40      # 40 new accounts sync at once
 node load/run.ts stats heavy1       # also: export, bookmark, restore <bookmark>, delete
 ```
 
-Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. The Worker
+Each test user agrees to keep data here through `POST /account/consent` before its first sync, as
+the app does. Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. The Worker
 answers an account's 121st request in a minute with 429 (see [Limits](#limits)), so a large run on
 one account (a big `upload`, or many phones of one account) hits that limit and its client reports
 the server as unavailable; spread heavy runs over several accounts, as `fanout` does. On the free

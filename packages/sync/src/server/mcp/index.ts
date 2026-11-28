@@ -26,6 +26,11 @@ export interface McpEndpointOptions {
    * answer.
    */
   writeLimit?: RateWindow;
+  /**
+   * Whether the account's owner agreed to keep data on this server (a managed server asks first).
+   * Write tools answer `consent_required` until they did. Writes don't wait when it is omitted.
+   */
+  storageConsent?: (account: string) => Promise<boolean>;
 }
 
 /** Answered by the endpoint itself when a principal without read access gets this far. */
@@ -61,6 +66,7 @@ export function createMcpEndpoint(options: McpEndpointOptions) {
         if (options.writesEnabled) {
           registerWriteTools(server, options.service, principal, release, {
             ...(options.writeLimit ? { writeLimit: options.writeLimit } : {}),
+            ...(options.storageConsent ? { storageConsent: options.storageConsent } : {}),
           });
         }
         return server;

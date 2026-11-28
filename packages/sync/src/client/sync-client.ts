@@ -41,6 +41,11 @@ export type SyncOutcome =
    * account (`DeviceStore.forgetAccount`) turns into data that never synced.
    */
   | { state: "account_deleted" }
+  /**
+   * The server keeps nothing for the account until its owner consents to it: ask them, record the
+   * answer with the server, then sync again. Everything stays queued.
+   */
+  | { state: "consent_required" }
   /** The server answered something this build can't accept; nothing was applied. */
   | { state: "error"; error: string };
 
@@ -269,6 +274,7 @@ export class SyncClient {
       const { code, message } = this.#error(response.body);
       if (code === "unauthorized") throw new Stop({ state: "signed_out" });
       if (code === "account_deleted") throw new Stop({ state: "account_deleted" });
+      if (code === "consent_required") throw new Stop({ state: "consent_required" });
       if (code === "unavailable")
         throw new Stop({ state: "offline", error: `unavailable: ${message}` });
     }

@@ -4,11 +4,15 @@
 import { RATE_LIMITED_STATUS } from "@leve/contract";
 import { allows, authenticateBearer, bearerToken, errorReply, SCOPES } from "@leve/sync/server";
 import { clerkAgents } from "./access-token.ts";
+import { CONSENT_PATH } from "./consent.ts";
 import { clerkSessions } from "./session-token.ts";
 
 /** Names the account inside the Worker. Set by the gate, never taken from the client. */
 export const ACCOUNT_HEADER = "x-leve-account";
-/** For MCP requests: the signed-in client and its scopes. Set by the gate, never taken from the client. */
+/**
+ * The signed-in client: for MCP requests, the agent (with its scopes); for a phone recording its
+ * consent, its Clerk session. Set by the gate, never taken from the client.
+ */
 export const CLIENT_HEADER = "x-leve-client";
 export const SCOPES_HEADER = "x-leve-scopes";
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -49,14 +53,20 @@ export interface GateEnv {
    */
   ACCOUNT_RATE_LIMIT?: RateLimiter;
   /**
-   * Requests that reach no account (refused sign-ins, discovery, unknown endpoints), keyed on the
-   * client's address. Without the binding, they aren't limited.
+   * Requests without a readable token, keyed on the client's address and counted before any
+   * signature check. Without the binding, they aren't limited.
    */
   IP_RATE_LIMIT?: RateLimiter;
   /**
-   * Deleting an account, keyed on `delete:` and the account id. Each request reaches Clerk (and
-   * Apple), so it is limited on its own; sync and MCP traffic never use up this allowance. Without
-   * the binding, deletion isn't limited.
+   * Other requests that reach no account (refused tokens, OAuth discovery, unknown endpoints),
+   * keyed on the client's address, with a much higher limit: many clients can share an address.
+   * Without the binding, they aren't limited.
+   */
+  PUBLIC_RATE_LIMIT?: RateLimiter;
+  /**
+   * Deleting an account (keyed on `delete:` and the account id) and recording consent (`consent:`
+   * and the id). Each reaches Clerk (deletion also Apple), so they are limited on their own; sync
+   * and MCP traffic never use up these allowances. Without the binding, they aren't limited.
    */
   DELETE_RATE_LIMIT?: RateLimiter;
   /**
@@ -99,12 +109,15 @@ function sameSecret(given: string, expected: string): boolean {
 /**
  * Decides which account a request may touch and hands it to that account's Durable Object.
  *
- * - `/sync/*` and `/account/delete` need a Clerk session token; the account is the signed-in
- *   user, so a user can only ever reach (or delete) their own account.
+ * - `/sync/*`, `/account/consent` and `/account/delete` need a Clerk session token; the account is
+ *   the signed-in user, so a user can only ever reach (agree for, or delete) their own account.
  * - `/admin/*` needs the operator's token and names the account in `x-leve-account`.
  *
- * A request for an account counts against that account's rate limit; one the gate answers
- * itself (refused, misdirected or public) counts against the client's address. Over either, the
+ * A request for an account counts against that account's rate limit. One without a readable token
+ * counts against the client's address (30 a minute), before any signature is checked. Other
+ * requests that reach no account (a refused token, OAuth discovery, a wrong path) count against
+ * the address too, but under a much higher limit: hosted MCP clients and phones behind carrier
+ * NAT share addresses, and their 401 must stay a 401 so they sign in again. Over any limit, the
  * answer is 429 with Retry-After.
  */
 export async function handleRequest(request: Request, env: GateEnv): Promise<Response> {
@@ -113,12 +126,15 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   // its address before any signature is checked, so a flood of them costs no verification.
   const path = new URL(request.url).pathname;
   const unreadable =
-    (path.startsWith("/sync/") || path === MCP_PATH || path === ACCOUNT_DELETE_PATH) &&
+    (path.startsWith("/sync/") ||
+      path === MCP_PATH ||
+      path === ACCOUNT_DELETE_PATH ||
+      path === CONSENT_PATH) &&
     !readableJwt(request.headers.get("authorization"));
   if (unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
   const admitted = await admit(request, env);
   if (admitted instanceof Response) {
-    if (!unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
+    if (!unreadable && !(await allowed(env.PUBLIC_RATE_LIMIT, address))) return tooManyRequests();
     return admitted;
   }
   const { limit } = admitted;
@@ -178,7 +194,12 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
 
   let account: string;
   let limited = true;
-  if (url.pathname.startsWith("/sync/") || url.pathname === ACCOUNT_DELETE_PATH) {
+  const extra: Record<string, string> = {};
+  if (
+    url.pathname.startsWith("/sync/") ||
+    url.pathname === ACCOUNT_DELETE_PATH ||
+    url.pathname === CONSENT_PATH
+  ) {
     if (!env.CLERK_ISSUER || !env.CLERK_JWT_KEY) {
       console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
       return reply(503, errorReply("unavailable", "sync is temporarily unavailable").body);
@@ -201,6 +222,10 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
     // Only the lifter's own devices sync; agents get their own, scoped endpoints.
     if ("refused" in outcome || outcome.principal.client.kind !== "device") return unauthorized();
     account = outcome.principal.account;
+    // Consent is recorded with the session it came from, which Clerk keeps the details of.
+    if (url.pathname === CONSENT_PATH) {
+      extra[CLIENT_HEADER] = encodeURIComponent(outcome.principal.client.id);
+    }
     const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     if (type !== "application/json") {
       return reply(400, errorReply("invalid_request", "send application/json").body);
@@ -222,14 +247,18 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
     return reply(400, errorReply("invalid_request", "unknown endpoint").body);
   }
 
-  if (!limited) return { account, limit: null };
+  if (!limited) return { account, extra, limit: null };
   return {
     account,
-    // Deleting the account has its own allowance, so a busy phone or agent can't hold it back.
+    extra,
+    // Deleting the account and recording consent reach Clerk (and Apple) with the Worker's keys:
+    // they have their own small allowance, which a busy phone or agent can't use up.
     limit:
       url.pathname === ACCOUNT_DELETE_PATH
         ? { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` }
-        : { binding: "ACCOUNT_RATE_LIMIT", key: account },
+        : url.pathname === CONSENT_PATH
+          ? { binding: "DELETE_RATE_LIMIT", key: `consent:${account}` }
+          : { binding: "ACCOUNT_RATE_LIMIT", key: account },
   };
 }
 

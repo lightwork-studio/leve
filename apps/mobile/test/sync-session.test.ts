@@ -41,6 +41,8 @@ let pullTimes: number[];
 let refuseWaitAfter: number | null;
 /** What each upload sent: "op:id" per submission. */
 let uploads: string[][];
+/** When set, the server holds no consent from the account owner and answers consent_required. */
+let noConsent: boolean;
 let requests: string[];
 /** Called as a hello goes out, so a test can act in the middle of connecting. */
 let onHello: (() => void) | null;
@@ -68,6 +70,7 @@ beforeEach(() => {
   pullTimes = [];
   refuseWaitAfter = null;
   uploads = [];
+  noConsent = false;
   requests = [];
   onHello = null;
   holdPull = null;
@@ -91,6 +94,19 @@ const connect =
     requests.push(`${account ?? "?"} ${path}${waits}`);
     if (!account) {
       return { status: 401, body: { error: { code: "unauthorized", message: "sign in again" } } };
+    }
+    if (noConsent) {
+      // Only a client that says it can ask hears consent_required (see the Worker).
+      if (sent["leve-consent"] !== "ask") {
+        return {
+          status: 426,
+          body: { error: { code: "update_required", message: "update", update: "client" } },
+        };
+      }
+      return {
+        status: 403,
+        body: { error: { code: "consent_required", message: "agree first" } },
+      };
     }
     if (tooOld || serverTooOld) {
       const update = serverTooOld ? "server" : "client";
@@ -910,4 +926,28 @@ it("lets a full account be deleted, and stops saying it is full", async () => {
     ["f-1", "pending"],
     ["f-2", "pending"],
   ]);
+});
+
+it("asks for consent when the server holds none, keeps everything queued, and goes on once given", async () => {
+  noConsent = true;
+  const store = await phone();
+  folder(store, "f1", "Made before agreeing");
+  const { session } = start(store, "alice");
+  await until(() => session.status.prompt !== null);
+  expect(session.status.prompt).toEqual({ kind: "consent" });
+  expect(requests).toEqual(["alice /sync/hello"]);
+  expect(store.get("routine_folder", "f1")?.status).toBe("pending");
+
+  // Nothing goes out while the question is open.
+  session.nudge();
+  session.setForeground(true);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(requests).toEqual(["alice /sync/hello"]);
+
+  // The server recorded the answer: the same session syncs.
+  noConsent = false;
+  session.consentGiven();
+  await until(() => session.status.lastSynced !== null);
+  expect(session.status.prompt).toBeNull();
+  expect(await serverFolders("alice")).toEqual(["f1"]);
 });

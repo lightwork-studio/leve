@@ -123,8 +123,13 @@
         <p>
           Workouts and body measurements can reveal information about your health. I treat them as health data under
           Article 9 GDPR and store them on the sync server only with your explicit consent, which Leve asks for
-          before your first sync (Art. 9 (2) (a) GDPR). Your consent and when you gave it are kept with your account
-          at Clerk, so other iPhones signed in to it don’t ask again. You can withdraw your consent at any time by
+          before your first sync (Art. 9 (2) (a) GDPR). When you agree, the sync server records your consent with the
+          time it received it by its own clock, the version of the wording you agreed to, the version of Leve that
+          asked and the sign-in session it came from. It keeps a copy with your account at Clerk, so other iPhones
+          signed in to it don’t ask again. Without this record, the sync server accepts no data for your account,
+          from your iPhones or from tools you connect, and sends none to your iPhones. If you agreed in an earlier test version of Leve, which kept your answer with your account at Clerk
+          itself, the sync server records that answer the next time you sync, together with the time your iPhone
+          gave for it. You can withdraw your consent at any time by
           deleting your account, which stops sync and deletes your synced data. Withdrawal doesn’t affect what
           happened before it. Without consent, Leve signs you out and works as before, on your iPhone only.
         </p>
@@ -142,7 +147,9 @@
           (MCP). The tool asks you to sign in to Leve and approve its access on Clerk’s consent screen first. Clerk
           then issues the tool an access token for your account. Depending on the access you approve, the tool can
           read your synced workouts, progress, routines, notes, body measurements and settings, or also add, change
-          and delete them. Notes the tool writes are marked with its name or identifier.
+          and delete them. A tool can add, change or delete data only once you have agreed in Leve to keep your workouts on
+          the sync server (see Health data and your consent). Notes the tool writes are marked with its name or
+          identifier.
         </p>
         <p>
           Leve hands your data to the tool because you asked it to (Art. 6 (1) (b) GDPR) and, for health data, on your
@@ -242,7 +249,7 @@
           <li><strong>Your account and synced data</strong> stay while you have an account, including the markers for deleted items. Inactive accounts aren’t deleted automatically.</li>
           <li><strong>Deleting your account</strong>: in Leve, go to Settings and choose Delete account. This deletes your account at Clerk and your account’s database on the sync server right away, ends Leve’s access to your Apple sign-in, and stops sync. So that the account can’t be filled again, the sync server keeps only its identifier and the time it was deleted. The copy on your iPhone stays until you delete it or the app. Cloudflare can keep recovery copies of the database for up to 30 days before they are gone too. If you can’t use the app, email me and I’ll delete your account for you.</li>
           <li><strong>Server logs</strong> are deleted after 7 days, and receipts for synced changes after 90 days.</li>
-          <li><strong>Clerk</strong> keeps your account, your consent to sync and your sessions until your account is deleted. <strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
+          <li>The <strong>sync server</strong> keeps the record of your consent, and <strong>Clerk</strong> keeps your account, a copy of your consent to sync and your sessions, until your account is deleted. <strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
         </ul>
       </section>
 

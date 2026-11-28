@@ -3,6 +3,7 @@
 
 import { errorResponseSchema, validate } from "@leve/contract";
 import { describe, expect, it } from "vitest";
+import { CONSENT_PATH } from "./consent.ts";
 import {
   ACCOUNT_DELETE_PATH,
   ACCOUNT_HEADER,
@@ -74,8 +75,13 @@ async function sign(
 
 /** An account namespace that records which object each request reached and what it carried. */
 function fakeAccounts() {
-  const reached: { account: string; header: string | null; auth: string | null; body: string }[] =
-    [];
+  const reached: {
+    account: string;
+    header: string | null;
+    auth: string | null;
+    body: string;
+    client?: string;
+  }[] = [];
   const accounts: GateEnv["ACCOUNTS"] = {
     idFromName: (name: string) => ({ name }) as unknown as DurableObjectId,
     get: (id: DurableObjectId) =>
@@ -86,6 +92,9 @@ function fakeAccounts() {
             header: request.headers.get(ACCOUNT_HEADER),
             auth: request.headers.get("authorization"),
             body: await request.text(),
+            ...(request.headers.has(CLIENT_HEADER)
+              ? { client: request.headers.get(CLIENT_HEADER) as string }
+              : {}),
           });
           return new Response("{}", { headers: { "content-type": "application/json" } });
         },
@@ -197,6 +206,33 @@ describe("signing in to sync", () => {
       const answer = await attempt.send(ACCOUNT_DELETE_PATH, token, {
         [ACCOUNT_HEADER]: "user_bob",
       });
+      expect([name, answer.status]).toEqual([name, 401]);
+      expect([name, attempt.reached]).toEqual([name, []]);
+    }
+  });
+
+  it("records consent only for the signed-in user, naming the session it came from", async () => {
+    const { send, reached } = setup();
+    const response = await send(CONSENT_PATH, await sign({ sid: "sess_phone" }), {
+      [ACCOUNT_HEADER]: "user_bob",
+      [CLIENT_HEADER]: "sess_forged",
+    });
+    expect(response.status).toBe(200);
+    expect(reached.map((r) => [r.account, r.header, r.auth, r.client])).toEqual([
+      ["user_alice", "user_alice", null, "sess_phone"],
+    ]);
+    // Sync requests carry no client: only the gate names one, and only where it is used.
+    await send("/sync/hello", await sign({}), { [CLIENT_HEADER]: "sess_forged" });
+    expect(reached[1]?.client).toBeUndefined();
+    const refused: Record<string, string | null> = {
+      "no token": null,
+      "operator token": ADMIN_TOKEN,
+      "access token": await sign({}, { header: { alg: "RS256", typ: "at+jwt" } }),
+      expired: await sign({ iat: now() - 120, nbf: now() - 120, exp: now() - 60 }),
+    };
+    for (const [name, token] of Object.entries(refused)) {
+      const attempt = setup();
+      const answer = await attempt.send(CONSENT_PATH, token);
       expect([name, answer.status]).toEqual([name, 401]);
       expect([name, attempt.reached]).toEqual([name, []]);
     }
@@ -662,24 +698,32 @@ describe("rate limits", () => {
     expect(accounts.keys).toEqual(["mcp:user_alice", "mcp:user_alice", "user_alice", "user_alice"]);
   });
 
-  it("limits requests that reach no account by the client's address", async () => {
+  it("limits requests without a readable token by address, and other refusals far more loosely", async () => {
     const accounts = fakeLimiter(120);
     const addresses = fakeLimiter(2);
+    const publics = fakeLimiter(3);
     const { send, reached } = setup({
       ACCOUNT_RATE_LIMIT: accounts.limiter,
       IP_RATE_LIMIT: addresses.limiter,
+      PUBLIC_RATE_LIMIT: publics.limiter,
     });
     const from = (ip: string) => ({ "cf-connecting-ip": ip });
+    // Without a readable token: 30 a minute (here 2) per address, before any signature check.
+    expect((await send("/sync/hello", null, from("203.0.113.7"))).status).toBe(401);
+    expect((await send("/sync/hello", "not-a-jwt", from("203.0.113.7"))).status).toBe(401);
+    await expectTooMany(await send("/sync/hello", null, from("203.0.113.7")));
+    // A refused readable token (expired) and an unknown endpoint use the looser allowance.
     const stale = await sign({ exp: now() - 600, iat: now() - 660, nbf: now() - 665 });
     expect((await send("/sync/hello", stale, from("203.0.113.7"))).status).toBe(401);
-    expect((await send("/sync/hello", null, from("203.0.113.7"))).status).toBe(401);
+    expect((await send("/unknown", await sign({}), from("203.0.113.7"))).status).toBe(400);
+    expect((await send("/sync/hello", stale, from("203.0.113.7"))).status).toBe(401);
     await expectTooMany(await send("/sync/hello", stale, from("203.0.113.7")));
-    await expectTooMany(await send("/unknown", null, from("203.0.113.7")));
-    // Another address still gets its answer, and a signed-in phone at the same one still syncs.
+    // Another address still gets its answer, and a signed-in phone at the first one still syncs.
     expect((await send("/sync/hello", stale, from("198.51.100.4"))).status).toBe(401);
     expect((await send("/sync/hello", await sign({}), from("203.0.113.7"))).status).toBe(200);
     expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
-    expect(addresses.keys).toEqual([
+    expect(addresses.keys).toEqual(["203.0.113.7", "203.0.113.7", "203.0.113.7"]);
+    expect(publics.keys).toEqual([
       "203.0.113.7",
       "203.0.113.7",
       "203.0.113.7",
@@ -746,20 +790,55 @@ describe("rate limits", () => {
     expect(addresses.keys).toEqual(["203.0.113.60", "203.0.113.60"]);
   });
 
-  it("limits discovery and refused MCP sign-ins by address too", async () => {
-    const addresses = fakeLimiter(1);
-    const { send } = mcpSetup({ IP_RATE_LIMIT: addresses.limiter });
+  it("keeps an MCP client's sign-in challenge a 401 when its address used up the tokenless allowance", async () => {
+    const addresses = fakeLimiter(0);
+    const publics = fakeLimiter(600);
+    const { send } = mcpSetup({
+      IP_RATE_LIMIT: addresses.limiter,
+      PUBLIC_RATE_LIMIT: publics.limiter,
+    });
     const headers = { "cf-connecting-ip": "203.0.113.9" };
-    expect(
-      (
-        await send(null, {
-          path: "/.well-known/oauth-protected-resource/mcp",
-          method: "GET",
-          headers,
-        })
-      ).status,
-    ).toBe(200);
+    // Many connectors behind one address: the tokenless allowance is gone.
     await expectTooMany(await send(null, { headers }));
+    // Discovery and an expired access token still get their answers, so the client signs in again.
+    const metadata = await send(null, {
+      path: "/.well-known/oauth-protected-resource/mcp",
+      method: "GET",
+      headers,
+    });
+    expect(metadata.status).toBe(200);
+    const expired = await signAccess({ exp: now() - 600, iat: now() - 660, nbf: now() - 665 });
+    const refused = await send(expired, { headers });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
+    expect(refused.headers.get("www-authenticate")).toContain(METADATA);
+    expect(publics.keys).toEqual(["203.0.113.9", "203.0.113.9"]);
+  });
+
+  it("limits recording consent on its own, which sync never uses up", async () => {
+    const accounts = fakeLimiter(0);
+    const actions = fakeLimiter(5);
+    const addresses = fakeLimiter(1);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      DELETE_RATE_LIMIT: actions.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+    });
+    const from = { "cf-connecting-ip": "203.0.113.70" };
+    await expectTooMany(await send("/sync/hello", await sign({}), from));
+    const answers: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      answers.push((await send(CONSENT_PATH, await sign({}), from)).status);
+    }
+    expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429]);
+    expect(reached).toHaveLength(5);
+    expect(new Set(actions.keys)).toEqual(new Set(["consent:user_alice"]));
+    // The session the consent came from reaches the account, as before.
+    expect(reached[0]?.header).toBe("user_alice");
+    // Without a readable token, consent counts against the address first.
+    expect((await send(CONSENT_PATH, null, from)).status).toBe(401);
+    await expectTooMany(await send(CONSENT_PATH, "not-a-jwt", from));
+    expect(addresses.keys).toEqual(["203.0.113.70", "203.0.113.70"]);
   });
 
   it("lets the operator through, and every request when a limiter fails", async () => {

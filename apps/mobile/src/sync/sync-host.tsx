@@ -15,6 +15,8 @@ import {
 } from "../account/account-deletion.ts";
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import {
+  ConsentNeedsUpdate,
+  ConsentSlowDown,
   hasHealthDataConsent,
   PRIVACY_POLICY_URL,
   recordHealthDataConsent,
@@ -45,8 +47,10 @@ import {
 import { publishSyncNote, type SyncNote } from "./sync-note.tsx";
 import {
   accountBeingDeleted,
+  consentRecordedFor,
   readLastSynced,
   setAccountBeingDeleted,
+  setConsentRecorded,
   setSignedOutOnPurpose,
   setSyncPaused,
   signedOutOnPurpose,
@@ -68,6 +72,8 @@ export const STALE_AFTER_MS = 24 * 60 * 60_000;
 const SAVE_SYNCED_MS = 5 * 60_000;
 
 const IDLE: SyncStatus = { prompt: null, lastSynced: null, failingSince: null };
+/** How this build names itself to the sync server. */
+const SYNC_APP = `leve-preview ${buildInfo.commit}`;
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
@@ -254,10 +260,17 @@ function ClerkSync() {
         getToken: (fresh) => getToken(fresh ? { skipCache: true } : undefined),
         signOut: () => signOut(),
         consent: {
-          given: user ? hasHealthDataConsent(user.unsafeMetadata) : undefined,
+          given: user
+            ? hasHealthDataConsent(user) || consentRecordedFor(userId ?? null)
+            : undefined,
           give: async () => {
-            if (!user) throw new Error("the account hasn't loaded");
-            await recordHealthDataConsent(user);
+            const token = await getToken();
+            if (!token || !userId) throw new Error("no session token");
+            // The server records it, by its own clock, and keeps a copy with the account.
+            await recordHealthDataConsent({ server: syncServerUrl, token, app: SYNC_APP });
+            setConsentRecorded(userId);
+            // Fetches that copy, so Settings knows too. The answer counts here already.
+            await user?.reload().catch(() => {});
           },
         },
       }}
@@ -285,6 +298,11 @@ function Sync({
   const needsConsent = !consented && consent?.given === false;
   const { store, version, change, reset, exportData } = useAppData();
   const [status, setStatus] = useState<SyncStatus>(IDLE);
+  /**
+   * The server holds no consent for the account, whatever Clerk's copy says (say the record is
+   * older than the wording, or one an earlier build kept that the server couldn't take on): it asks, and nothing syncs until the person agrees.
+   */
+  const askConsent = needsConsent || status.prompt?.kind === "consent";
   /** A conflict being reviewed on its own screen, and whether that screen has opened yet. */
   const [reviewing, setReviewing] = useState<{
     key: string;
@@ -353,7 +371,7 @@ function Sync({
       store,
       server,
       account: userId,
-      app: `leve-preview ${buildInfo.commit}`,
+      app: SYNC_APP,
       // Only the account this session syncs: a request still on its way when someone else signs in
       // fails as offline rather than reach the new account.
       token: async (fresh) => {
@@ -443,7 +461,7 @@ function Sync({
       );
     // Asked before anything else: until it's answered, nothing syncs to ask about. Settings, where
     // the account can be deleted instead, stays uncovered (and says that sync waits).
-    if (isSignedIn && userId && needsConsent && deletion === null) {
+    if (isSignedIn && userId && askConsent && deletion === null) {
       return pathname === SETTINGS ? null : (
         <ConsentPrompt
           // This phone synced with the account before Leve asked, so its data is on the server.
@@ -451,6 +469,8 @@ function Sync({
           onAgree={async () => {
             await consent?.give();
             setConsentedHere(userId);
+            // A session the server stopped to ask goes on; otherwise one starts now.
+            session.current?.consentGiven();
           }}
           onSignOut={signOutHere}
           onSettings={() => router.push(SETTINGS)}
@@ -611,7 +631,7 @@ function Sync({
       };
     const question = ask();
     // Settings, left uncovered by the consent question: sync waits for the answer.
-    if (!question && isSignedIn && needsConsent && deletion === null)
+    if (!question && isSignedIn && askConsent && deletion === null)
       return {
         question: null,
         note: {
@@ -1222,8 +1242,14 @@ function ConsentPrompt({
     setProblem(null);
     try {
       await work();
-    } catch {
-      setProblem(failed);
+    } catch (error) {
+      setProblem(
+        error instanceof ConsentNeedsUpdate
+          ? "Leve's server asks about newer terms than this version of Leve shows. Update Leve to agree, or pause sync until you can."
+          : error instanceof ConsentSlowDown
+            ? "Leve couldn't save your answer just now. Try again in a minute."
+            : failed,
+      );
     } finally {
       setBusy(null);
     }
