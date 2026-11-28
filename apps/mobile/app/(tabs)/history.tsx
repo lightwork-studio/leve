@@ -1,8 +1,19 @@
 import type { WeightUnit } from "@leve/core";
 import { Link, useLocalSearchParams, useNavigation } from "expo-router";
-import { type ComponentRef, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  memo,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   FlatList,
+  type HostInstance,
+  type LayoutRectangle,
   Platform,
   SectionList,
   StyleSheet,
@@ -16,6 +27,7 @@ import {
   displayedWorkoutTitle,
   filterHistoryMonths,
   type HistorySearchWorkout,
+  type MonthOdometer,
   monthOdometer,
   monthPages,
   type WorkoutSummary,
@@ -23,9 +35,11 @@ import {
 import { recordsByWorkout, type WorkoutRecord } from "../../src/model/progress.ts";
 import { numeral, radius, space, touch, type } from "../../src/theme.ts";
 import { SetBarcode } from "../../src/ui/barcode.tsx";
+import { Enter } from "../../src/ui/enter.tsx";
 import { Flash, flashDuration } from "../../src/ui/flash.tsx";
-import { outOfReach } from "../../src/ui/focus.ts";
+import { moveFocus, outOfReach } from "../../src/ui/focus.ts";
 import {
+  dayLabel,
   durationLabel,
   historySetLabel,
   monthLabel,
@@ -52,6 +66,9 @@ import { WorkoutSyncReview } from "../../src/ui/workout-sync-review.tsx";
 type Month = ReturnType<typeof useHistory>["months"][number];
 type Records = ReadonlyMap<string, WorkoutRecord[]>;
 type Section = { month: Month; key: string; data: HistorySearchWorkout[] };
+type Day = NonNullable<MonthOdometer["cells"][number]>;
+/** A place on the screen, in window coordinates. */
+type Box = Pick<LayoutRectangle, "x" | "y" | "width" | "height">;
 const NO_RECORDS: WorkoutRecord[] = [];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /**
@@ -73,8 +90,17 @@ export default function HistoryScreen() {
   const styles = useStyles(sheet);
   const c = useColors();
   const search = useRef<ComponentRef<typeof TextInput>>(null);
+  // The calendar date whose workouts show in a popover under it, by the time it starts.
+  const [day, setDay] = useState<number | null>(null);
+  const closeDay = useCallback(() => setDay(null), []);
+  // Where the month card and the popover are while it is open: a touch anywhere else closes it.
+  const keep = useRef<Box[]>([]);
+  // Leaving History, for another tab or a workout, closes it too.
+  const navigation = useNavigation();
+  useEffect(() => navigation.addListener("blur", closeDay), [navigation, closeDay]);
   // The field heads the list: scroll back to it, then open it for typing.
   const openSearch = useCallback(() => {
+    setDay(null);
     list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: !reduced });
     search.current?.focus();
   }, [reduced]);
@@ -142,73 +168,102 @@ export default function HistoryScreen() {
     [unit],
   );
   return (
-    <SectionList
-      ref={list}
+    <View
       style={styles.scroll}
-      {...scrollProps}
-      contentContainerStyle={[tabContentStyle, { paddingTop, paddingBottom }]}
-      sections={sections}
-      keyboardShouldPersistTaps="handled"
-      keyExtractor={(workout) => workout.id}
-      stickySectionHeadersEnabled={false}
-      initialNumToRender={8}
-      maxToRenderPerBatch={8}
-      windowSize={7}
-      // A row not drawn yet can't be scrolled to exactly: head for about where it is, so it gets
-      // drawn, and try once more.
-      onScrollToIndexFailed={({ averageItemLength, index: at }) => {
-        list.current
-          ?.getScrollResponder()
-          ?.scrollTo({ y: averageItemLength * at, animated: false });
-        const location = retry.current;
-        retry.current = null;
-        if (location) setTimeout(() => list.current?.scrollToLocation(location), 100);
-      }}
-      ListHeaderComponent={
-        <View style={styles.head}>
-          {/* Search sits beside the week over the tabs: it brings the field into view and opens it. */}
-          <BarAction>
-            <BarButton label="Search workouts or exercises" onPress={openSearch}>
-              <SearchIcon color={c.fg2} size={18} />
-            </BarButton>
-          </BarAction>
-          {rejectedDeletions.map((record) => (
-            <WorkoutSyncReview
-              key={record.id}
-              workoutId={record.id}
-              record={record}
-              readOnlyReason={null}
+      // A touch away from the card and its popover only closes the popover (taps on the card's
+      // other dates move it or close it there). Scrolling closes it too.
+      onStartShouldSetResponderCapture={({ nativeEvent: { pageX, pageY } }) =>
+        day !== null && !keep.current.some((box) => contains(box, pageX, pageY))
+      }
+      onResponderGrant={closeDay}
+    >
+      <SectionList
+        ref={list}
+        style={styles.scroll}
+        {...scrollProps}
+        onScrollBeginDrag={closeDay}
+        contentContainerStyle={[tabContentStyle, { paddingTop, paddingBottom }]}
+        // Over the rows below, so a popover from the card's last week can reach over them.
+        ListHeaderComponentStyle={styles.over}
+        sections={sections}
+        keyboardShouldPersistTaps="handled"
+        keyExtractor={(workout) => workout.id}
+        stickySectionHeadersEnabled={false}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        // A row not drawn yet can't be scrolled to exactly: head for about where it is, so it gets
+        // drawn, and try once more.
+        onScrollToIndexFailed={({ averageItemLength, index: at }) => {
+          list.current
+            ?.getScrollResponder()
+            ?.scrollTo({ y: averageItemLength * at, animated: false });
+          const location = retry.current;
+          retry.current = null;
+          if (location) setTimeout(() => list.current?.scrollToLocation(location), 100);
+        }}
+        ListHeaderComponent={
+          <View style={styles.head}>
+            {/* Search sits beside the week over the tabs: it brings the field into view and opens it. */}
+            <BarAction>
+              <BarButton label="Search workouts or exercises" onPress={openSearch}>
+                <SearchIcon color={c.fg2} size={18} />
+              </BarButton>
+            </BarAction>
+            {rejectedDeletions.map((record) => (
+              <WorkoutSyncReview
+                key={record.id}
+                workoutId={record.id}
+                record={record}
+                readOnlyReason={null}
+              />
+            ))}
+            <MonthPager
+              months={months}
+              today={today}
+              unit={unit}
+              firstWeekday={settings.firstWeekday}
+              records={records}
+              day={day}
+              onDay={setDay}
+              keep={keep}
             />
-          ))}
-          <MonthPager
-            months={months}
-            today={today}
-            unit={unit}
-            firstWeekday={settings.firstWeekday}
-            records={records}
-          />
-          <SearchField
-            ref={search}
-            label="Search workouts or exercises"
-            placeholder="Search workouts or exercises"
-            value={query}
-            onChangeText={setQuery}
-          />
-        </View>
-      }
-      ListEmptyComponent={
-        query.trim() ? (
-          <NoResults query={query.trim()} onClear={() => setQuery("")} />
-        ) : (
-          <Text accessibilityLiveRegion="polite" style={styles.empty}>
-            No workouts yet.
-          </Text>
-        )
-      }
-      renderSectionHeader={renderSectionHeader}
-      renderItem={renderItem}
-    />
+            <SearchField
+              ref={search}
+              label="Search workouts or exercises"
+              placeholder="Search workouts or exercises"
+              value={query}
+              onChangeText={setQuery}
+            />
+          </View>
+        }
+        ListEmptyComponent={
+          query.trim() ? (
+            <NoResults query={query.trim()} onClear={() => setQuery("")} />
+          ) : (
+            <Text accessibilityLiveRegion="polite" style={styles.empty}>
+              No workouts yet.
+            </Text>
+          )
+        }
+        renderSectionHeader={renderSectionHeader}
+        renderItem={renderItem}
+      />
+    </View>
   );
+}
+
+const contains = (box: Box, x: number, y: number) =>
+  x >= box.x && x <= box.x + box.width && y >= box.y && y <= box.y + box.height;
+
+/** Where a view is on the screen, or nowhere in particular when that can't be told. */
+function measure(node: HostInstance | null, then: (box: Box) => void) {
+  const view = node as (HostInstance & { measureInWindow?: unknown }) | null;
+  if (!view || typeof view.measureInWindow !== "function") {
+    then({ x: 0, y: 0, width: 0, height: 0 });
+    return;
+  }
+  view.measureInWindow((x, y, width, height) => then({ x, y, width, height }));
 }
 
 /**
@@ -305,7 +360,7 @@ function NoResults({ query, onClear }: { query: string; onClear: () => void }) {
  * The month at a glance, a page per month laid out oldest to newest like a calendar, opening on the
  * current month at the right-hand end. Browsed by swiping (right goes back in time) or with the
  * buttons beside its name (disabled at either end, so both while there is one month). A trained
- * date lists its sessions under the card.
+ * date opens its sessions in a popover under it; paging closes it.
  */
 function MonthPager({
   months,
@@ -313,12 +368,20 @@ function MonthPager({
   unit,
   firstWeekday,
   records,
+  day,
+  onDay,
+  keep,
 }: {
   months: Month[];
   today: number;
   unit: WeightUnit;
   firstWeekday: number;
   records: Records;
+  /** The date whose popover is open, by the time it starts. */
+  day: number | null;
+  onDay: (day: number | null) => void;
+  /** Set to where the card and its popover are on the screen while it is open. */
+  keep: RefObject<Box[]>;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -326,7 +389,11 @@ function MonthPager({
   // The month on screen by its key, or null for the newest, so it stays put as months come and go.
   const [shown, setShown] = useState<string | null>(null);
   const list = useRef<FlatList<Month>>(null);
-  const [selected, setSelected] = useState<number | null>(null);
+  const frame = useRef<HostInstance>(null);
+  // Where the picked date's cell is in the card, once measured.
+  const [spot, setSpot] = useState<{ start: number; x: number; y: number; frame: Box } | null>(
+    null,
+  );
   const pages = useMemo(() => monthPages(months, today), [months, today]);
   const recordsIn = useCallback((id: string) => records.get(id)?.length ?? 0, [records]);
   const odometers = useMemo(
@@ -337,16 +404,36 @@ function MonthPager({
   const at = shown === null ? -1 : pages.findIndex((month) => month.key === shown);
   // A month that has gone, its last workout deleted, gives way to the newest.
   const current = at < 0 ? last : at;
-  const show = (to: number) => setShown(to >= last ? null : (pages[to]?.key ?? null));
-  const selectedDay = odometers[current]?.cells.find((day) => day?.start === selected);
+  const show = (to: number) => {
+    if (to !== current) onDay(null);
+    setShown(to >= last ? null : (pages[to]?.key ?? null));
+  };
+  const selectedDay = odometers[current]?.cells.find(
+    (cell) => cell?.start === day && cell.sessions.length > 0,
+  );
   // The picked date closes once its last session is gone, so one added later doesn't open it.
-  if (
-    selected !== null &&
+  const gone =
+    day !== null &&
     !odometers.some((odometer) =>
-      odometer.cells.some((day) => day?.start === selected && day.sessions.length > 0),
-    )
-  )
-    setSelected(null);
+      odometer.cells.some((cell) => cell?.start === day && cell.sessions.length > 0),
+    );
+  useEffect(() => {
+    if (gone) onDay(null);
+  }, [gone, onDay]);
+  const open = selectedDay && spot?.start === selectedDay.start ? spot : null;
+  useEffect(() => {
+    if (!open) keep.current = [];
+  }, [open, keep]);
+  const pick = (start: number, cell: HostInstance | null) => {
+    if (day === start) return onDay(null);
+    onDay(start);
+    measure(cell, (at) =>
+      measure(frame.current, (box) => {
+        keep.current = [box];
+        setSpot({ start, x: at.x - box.x + at.width / 2, y: at.y - box.y + at.height, frame: box });
+      }),
+    );
+  };
   const goTo = (to: number) => {
     if (to < 0 || to > last || !list.current) return;
     list.current.scrollToOffset({ offset: to * width, animated: false });
@@ -377,7 +464,14 @@ function MonthPager({
     </View>
   );
   return (
-    <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}>
+    <View
+      ref={frame}
+      style={styles.over}
+      onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+      // A tap on the card away from its trained dates closes the popover.
+      onStartShouldSetResponder={() => day !== null}
+      onResponderRelease={() => onDay(null)}
+    >
       {width > 0 && (
         <FlatList
           // Laid out afresh when the width or the months change, opening on the same month: one
@@ -385,6 +479,7 @@ function MonthPager({
           key={`${width}:${pages.map((month) => month.key).join()}`}
           ref={list}
           initialScrollIndex={current}
+          onScrollBeginDrag={() => onDay(null)}
           onScroll={({ nativeEvent }) =>
             show(Math.max(0, Math.round(nativeEvent.contentOffset.x / width)))
           }
@@ -393,14 +488,14 @@ function MonthPager({
           pagingEnabled
           showsHorizontalScrollIndicator={false}
           data={pages}
-          extraData={[current, selected, odometers]}
+          extraData={[current, day, odometers]}
           initialNumToRender={2}
           keyExtractor={(month) => month.key}
           getItemLayout={(_, at) => ({ length: width, offset: width * at, index: at })}
           renderItem={({ index: at }) => {
             const odometer = odometers[at];
             if (!odometer) return null;
-            const picked = odometer.cells.find((day) => day?.start === selected);
+            const picked = odometer.cells.find((cell) => cell?.start === day);
             return (
               <View style={{ width }} {...outOfReach(at !== current)}>
                 <MonthCard
@@ -408,10 +503,9 @@ function MonthPager({
                   unit={unit}
                   firstWeekday={firstWeekday}
                   selected={picked?.date ?? null}
-                  onSelect={(date) => {
-                    const start = new Date(odometer.year, odometer.month, date).getTime();
-                    setSelected((value) => (value === start ? null : start));
-                  }}
+                  onSelect={(date, cell) =>
+                    pick(new Date(odometer.year, odometer.month, date).getTime(), cell)
+                  }
                 />
               </View>
             );
@@ -421,24 +515,143 @@ function MonthPager({
       {/* Over the card's top right, beside the month's name. Shown with a single month too, greyed
           out, so the card reads as one that pages. */}
       {width > 0 && controls}
-      {selectedDay?.sessions.map((workout) => (
-        <Link
-          key={workout.id}
-          href={{ pathname: "/workout/[id]", params: { id: workout.id } }}
-          asChild
-        >
-          <Tap accessibilityRole="link" style={StyleSheet.flatten(styles.daySession)}>
-            <View style={styles.flex}>
-              <Text style={styles.rowTitle}>{displayedWorkoutTitle(workout)}</Text>
-              <Text style={styles.rowDetail}>
-                {timeLabel(workout.startedAt)} · {workoutMinutesLabel(workout.durationMinutes)}
-              </Text>
-            </View>
-            <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
-          </Tap>
-        </Link>
-      ))}
+      {open && selectedDay && (
+        <DayPopover
+          key={selectedDay.start}
+          day={selectedDay}
+          today={today}
+          unit={unit}
+          records={records}
+          top={open.y}
+          arrow={open.x}
+          width={width}
+          onClose={() => onDay(null)}
+          onLayout={(layout) => {
+            keep.current = [
+              open.frame,
+              { ...layout, x: open.frame.x + layout.x, y: open.frame.y + layout.y },
+            ];
+          }}
+        />
+      )}
     </View>
+  );
+}
+
+/** How far the popover keeps from the card's sides, and the size of the arrow pointing up. */
+const POPOVER_INSET = 10;
+const ARROW = 12;
+const POPOVER_RADIUS = 18;
+
+/**
+ * A date's sessions in a popover under its cell, its arrow pointing at the date: the date and how
+ * many workouts, then a row per workout that opens it. Kept within the card's width; under the
+ * last week it reaches over what follows the card. Escape closes it for a screen reader.
+ */
+function DayPopover({
+  day,
+  today,
+  unit,
+  records,
+  top,
+  arrow,
+  width,
+  onClose,
+  onLayout,
+}: {
+  day: Day;
+  today: number;
+  unit: WeightUnit;
+  records: Records;
+  /** The bottom of the date's cell, from the top of the card. */
+  top: number;
+  /** The middle of the date's cell, from the card's left edge. */
+  arrow: number;
+  width: number;
+  onClose: () => void;
+  onLayout: (layout: Box) => void;
+}) {
+  const styles = useStyles(sheet);
+  const c = useColors();
+  const heading = useRef<HostInstance>(null);
+  const count = day.sessions.length;
+  const date = dayLabel(new Date(day.start).toISOString(), undefined, today);
+  const counted = `${count} ${count === 1 ? "workout" : "workouts"}`;
+  // A screen reader moves into the popover as it opens, starting with what it lists.
+  useEffect(() => moveFocus(heading.current), []);
+  const inner = width - POPOVER_INSET * 2;
+  const point = Math.min(
+    Math.max(arrow - POPOVER_INSET - ARROW / 2, POPOVER_RADIUS),
+    inner - POPOVER_RADIUS - ARROW,
+  );
+  return (
+    <Enter
+      distance={-6}
+      role="menu"
+      aria-label={`${date}, ${counted}`}
+      onAccessibilityEscape={onClose}
+      accessibilityActions={[{ name: "escape", label: "Close" }]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === "escape") onClose();
+      }}
+      // Touches on it stay in it, rather than closing it from the card below.
+      onStartShouldSetResponder={() => true}
+      onLayout={({ nativeEvent }) => onLayout(nativeEvent.layout)}
+      style={[styles.popover, { top: top + ARROW / 2 + 3 }]}
+    >
+      <View aria-hidden style={[styles.arrow, { left: point }]} />
+      <View
+        ref={heading}
+        accessible
+        accessibilityLabel={`${date}, ${counted}`}
+        style={styles.popoverHead}
+      >
+        <Text style={styles.label}>{date}</Text>
+        <Text style={styles.label}>{counted}</Text>
+      </View>
+      {day.sessions.map((workout, i) => {
+        const held = records.get(workout.id)?.length ?? 0;
+        const figures = [
+          timeLabel(workout.startedAt),
+          workoutMinutesLabel(workout.durationMinutes),
+          effortText(workout, unit),
+        ].filter(Boolean);
+        return (
+          <Link
+            key={workout.id}
+            href={{ pathname: "/workout/[id]", params: { id: workout.id } }}
+            onPress={onClose}
+            asChild
+          >
+            <Tap
+              accessibilityRole="menuitem"
+              accessibilityLabel={[
+                displayedWorkoutTitle(workout),
+                held ? `${held} ${held === 1 ? "record" : "records"}` : null,
+                ...figures,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              scaleTo={0.98}
+              style={StyleSheet.flatten([styles.daySession, i > 0 && styles.divider])}
+            >
+              <View style={styles.rowMain}>
+                <View style={styles.titleLine}>
+                  <Text style={[styles.rowTitle, styles.shrink]} numberOfLines={1}>
+                    {displayedWorkoutTitle(workout)}
+                  </Text>
+                  {held > 0 && <RecordMark small />}
+                </View>
+                <Text style={styles.rowDetail} numberOfLines={1}>
+                  {figures.join(" · ")}
+                </Text>
+              </View>
+              <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
+            </Tap>
+          </Link>
+        );
+      })}
+    </Enter>
   );
 }
 
@@ -561,7 +774,6 @@ function effortText(workout: WorkoutSummary, unit: WeightUnit) {
 }
 
 const sheet = themedStyles((c) => ({
-  flex: { flex: 1 },
   shrink: { flexShrink: 1 },
   scroll: { flex: 1, backgroundColor: c.bg },
   head: { gap: space.xl, paddingBottom: space.sm },
@@ -577,15 +789,43 @@ const sheet = themedStyles((c) => ({
     justifyContent: "center",
   },
   disabled: { opacity: 0.3 },
+  over: { zIndex: 1 },
+  popover: {
+    position: "absolute",
+    left: POPOVER_INSET,
+    right: POPOVER_INSET,
+    backgroundColor: c.s2,
+    borderWidth: 1,
+    borderColor: c.line2,
+    borderRadius: POPOVER_RADIUS,
+    boxShadow: c.shadow,
+  },
+  arrow: {
+    position: "absolute",
+    top: -ARROW / 2 - 1,
+    width: ARROW,
+    height: ARROW,
+    backgroundColor: c.s2,
+    borderLeftWidth: 1,
+    borderTopWidth: 1,
+    borderColor: c.line2,
+    borderTopLeftRadius: 2,
+    transform: [{ rotate: "45deg" }],
+  },
+  popoverHead: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 10,
+    paddingTop: space.md,
+    paddingHorizontal: space.lg,
+  },
   daySession: {
     flexDirection: "row",
     alignItems: "center",
     gap: space.md,
-    minHeight: touch,
-    paddingHorizontal: space.sm,
-    paddingVertical: space.sm,
-    borderBottomWidth: 1,
-    borderColor: c.line,
+    minHeight: 54,
+    paddingHorizontal: space.lg,
+    paddingVertical: 10,
   },
   empty: { ...type.body, color: c.fg2, marginTop: space.xl },
   results: {
