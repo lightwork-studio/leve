@@ -16,6 +16,7 @@ import { announce } from "../ui/focus.ts";
 import { haptic } from "../ui/haptics.ts";
 import { themedStyles, useStyles } from "../ui/themed.ts";
 import {
+  accountDeletionState,
   appleConfirmation,
   DELETION_FAILED,
   DeletionProblem,
@@ -88,6 +89,8 @@ export function useAccountDeletion({
         // Sync stops meanwhile. If no answer comes back, sync finds out later whether it worked.
         // An earlier attempt may still be unsettled: this one failing can't settle it.
         const earlier = accountBeingDeleted();
+        // A retry after the data went keeps it gone, whatever this attempt does.
+        const before = accountDeletionState(account);
         setAccountDeletionState(account, "deleting");
         setAccountBeingDeleted(account);
         try {
@@ -98,7 +101,7 @@ export function useAccountDeletion({
           const outcome = error instanceof DeletionProblem ? error.deleted : "nothing";
           if (outcome === "data") forgetDeletedAccount(account);
           else {
-            setAccountDeletionState(account, null);
+            setAccountDeletionState(account, before === "deleted" ? "deleted" : null);
             if (outcome === "nothing") setAccountBeingDeleted(earlier);
           }
           throw error;

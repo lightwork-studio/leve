@@ -436,3 +436,46 @@ it("says why deleting the Leve account didn't work and keeps offering it", async
   expect(screen()).toContain("Delete account");
   expect(screen()).not.toContain("Your Leve account is deleted.");
 });
+
+it("offers signing out of a deleted Leve account when signing out failed offline", async () => {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  chooseBuiltInServer();
+  answer = () => Response.json({ deleted: true });
+  await render();
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(accountDeletionState("user_1")).toBe("deleted");
+  expect(clerk.signedIn).toBe(true);
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("Delete account");
+
+  clerk.signOutFails = false;
+  await tap("Sign out of Leve");
+  await render();
+  expect(clerk.calls).toEqual(["apple sheet", "signOut", "signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("Sign out of Leve");
+});
+
+it("keeps a Leve account's data deleted when a retry to finish the deletion fails", async () => {
+  clerk.signedIn = true;
+  chooseBuiltInServer();
+  Object.assign(bound, { server: "https://sync.leve.example", account: clerk.userId });
+  // The server deleted the synced data, but not the sign-in.
+  answer = () => Response.json({ step: "sign_in" }, { status: 503 });
+  await render();
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(bound.forgotten).toBe(1);
+  expect(accountDeletionState("user_1")).toBe("deleted");
+  expect(screen()).toContain("Try again to finish it.");
+
+  // Retrying gets nowhere: the data is still gone, so sync must not start again.
+  answer = () => Response.json({}, { status: 401 });
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(screen()).toContain("Sign in again, then delete your account.");
+  expect(accountDeletionState("user_1")).toBe("deleted");
+});

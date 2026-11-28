@@ -583,11 +583,24 @@ function LeveAccountGroup({
 
   if (!leve.signedIn && !deletion.deleted) return null;
   // Signed in still after deleting means signing out didn't work (offline): the session is gone on
-  // the server anyway. Only signing out is left to offer, while Leve isn't the destination.
+  // the server anyway, and signing out is all that's left. While the phone syncs somewhere else,
+  // that goes through the section's own question below.
   if (deletion.deleted && !(idle && leve.signedIn)) {
     return (
-      <Group label="Leve account" footnote={idle ? DELETED_IDLE_NOTE : DELETED_NOTE}>
+      <Group label="Leve account" footnote={problem ?? (idle ? DELETED_IDLE_NOTE : DELETED_NOTE)}>
         <SettingRow label="Account deleted">{null}</SettingRow>
+        {leve.signedIn ? (
+          <ActionRow
+            label={busy ? "Signing out…" : "Sign out of Leve"}
+            divider
+            onPress={() =>
+              void run(
+                () => leve.signOut(),
+                () => SIGN_OUT_FAILED,
+              )
+            }
+          />
+        ) : null}
       </Group>
     );
   }
