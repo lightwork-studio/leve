@@ -26,6 +26,12 @@ Like the sync Worker, there are two:
 - **Production** (`leve-hevy-import-prod`), used by App Store builds. The App Store workflow deploys
   it from the release tag's revision with the `sync-production` environment's credentials.
 
+Production answers only at `https://hevy.leve.timweb.app`, a custom domain declared in
+`wrangler.jsonc`, next to the production sync Worker's `sync.leve.timweb.app` in the account that
+holds the `timweb.app` zone. Its deploy token manages that domain, as the sync deploy already
+needs it to. The development Worker keeps its `workers.dev` address, since its account doesn't hold
+the zone.
+
 The app learns its Worker from `EXPO_PUBLIC_HEVY_IMPORT_URL` (see the
 [mobile README](../mobile/README.md#importing-hevy-routine-links)).
 

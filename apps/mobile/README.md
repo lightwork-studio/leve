@@ -50,8 +50,9 @@ the token as `LEVE_WEB_PREVIEW_CLOUDFLARE_API_TOKEN`. The repository variables
 
 Settings offers **Import Hevy routine link** when the build has an import Worker
 (`EXPO_PUBLIC_HEVY_IMPORT_URL`, see [apps/hevy-import](../hevy-import/README.md)), whether or not
-it syncs. Set the development Worker's URL in the EAS `development` and `preview` environments and
-the production Worker's in `production`. Browsers don't offer it: the Worker sends no CORS headers.
+it syncs. Set the development Worker's URL in the EAS `development` and `preview` environments.
+The App Store build and its OTA updates use the production Worker at `https://hevy.leve.timweb.app`,
+set in `eas.json`. Browsers don't offer it: the Worker sends no CORS headers.
 
 ## Sync
 
