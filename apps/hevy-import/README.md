@@ -31,18 +31,22 @@ The app learns its Worker from `EXPO_PUBLIC_HEVY_IMPORT_URL` (see the
 
 ## Secrets
 
-```sh
-npx wrangler@4.158.0 secret put HEVY_WEB_KEY          # the x-api-key hevy.com's own pages send
-npx wrangler@4.158.0 secret put HEVY_CANARY_ROUTINE   # short id of a shared routine you keep, for the check below
-```
+The deploys set the Worker's secrets: each passes the GitHub environment's `HEVY_WEB_KEY` (the
+`x-api-key` hevy.com's own pages send) and `HEVY_CANARY_ROUTINE` (the short id of a shared routine
+you keep, for the check below) to `wrangler deploy --secrets-file`, so they go up with the version
+itself (`scripts/secrets-file.ts`). Put them in the `sync-development` and `sync-production`
+environments as **secrets**, not variables: Actions logs are public, and only secrets are masked.
+Keep the canary routine's id out of the repository: its Hevy page shows its owner's account.
 
-Add `--env=production` to act on the production Worker. Each Worker keeps its own secrets. Keep the
-canary routine's id out of the repository: its Hevy page shows its owner's account.
+A secret the environment lacks is left out, and the Worker keeps the value it has: the deploy only
+adds and replaces. **Rotating the key:** when Hevy changes it (imports fail with
+`hevy import: Hevy refused the key` and the canary fails), update the GitHub secret and re-run the
+deploy job, or let the next deploy carry it.
 
-Without `HEVY_WEB_KEY` imports answer 503 and the app says it can't read from Hevy right now.
-**Turning it off:** `npx wrangler@4.158.0 secret delete HEVY_WEB_KEY`. Sync is never involved. If
-Hevy changes its key, imports fail with `hevy import: Hevy refused the key` in the logs: put the new
-one in `HEVY_WEB_KEY`.
+**Turning it off** at once, without a deploy: `npx wrangler@4.158.0 secret delete HEVY_WEB_KEY`
+(add `--env=production` for the production Worker). Imports then answer 503 and the app says it
+can't read from Hevy right now; sync is never involved. Remove the GitHub secret as well, or the
+next deploy puts the key back.
 
 ## The scheduled check
 

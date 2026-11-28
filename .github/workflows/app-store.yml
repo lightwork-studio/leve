@@ -216,9 +216,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The Worker's own secrets go up with each version (see apps/hevy-import/README.md).
+          HEVY_WEB_KEY: ${{ secrets.HEVY_WEB_KEY }}
+          HEVY_CANARY_ROUTINE: ${{ secrets.HEVY_CANARY_ROUTINE }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.verify.outputs.tag_commit }}
-        run: pnpm run deploy:prod --message="$RELEASE_TAG $RELEASE_COMMIT"
+        run: |
+          secrets="$RUNNER_TEMP/hevy-import-secrets.json"
+          trap 'rm -f "$secrets"' EXIT
+          node scripts/secrets-file.ts "$secrets"
+          pnpm run deploy:prod --message="$RELEASE_TAG $RELEASE_COMMIT" --secrets-file="$secrets"
   publish:
     needs: [verify, deploy-sync]
     # OTA runs skip deploy-sync; every other run publishes only after the server deployed.
