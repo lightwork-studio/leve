@@ -401,7 +401,8 @@ export function progressData(store: DeviceStore) {
   // exercises. Each workout keeps the name it was logged under on its own entry.
   for (const { id, content } of custom) {
     const history = index.byExercise.get(id);
-    if (history && typeof content.name === "string") history.name = content.name;
+    if (history && typeof content.name === "string" && !builtInExercise(id))
+      history.name = content.name;
   }
   const equipment = new Map(custom.map(({ id, content }) => [id, content.equipment]));
   return {

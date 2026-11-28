@@ -61,8 +61,14 @@ export function CustomExerciseForm({
     secondaryMuscles: secondary,
     usesBodyweight: isRepBased(type) && usesBodyweight,
   });
-  const [opened] = useState(draft);
-  const changed = !jsonEqual(draft(), opened);
+  // What saving would change: the trimmed name, and the secondary muscles in any order.
+  const comparable = ({ name, secondaryMuscles, ...rest }: CustomExerciseDraft) => ({
+    ...rest,
+    name: name.trim(),
+    secondaryMuscles: [...secondaryMuscles].sort(),
+  });
+  const [opened] = useState(() => comparable(draft()));
+  const changed = !jsonEqual(comparable(draft()), opened);
   const options = <T extends string>(values: readonly T[], nameOf: (value: T) => string) =>
     values.map((value) => ({ value, label: nameOf(value) }));
   return (

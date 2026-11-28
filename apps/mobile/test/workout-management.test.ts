@@ -6747,6 +6747,30 @@ describe("editing a custom exercise from its page", () => {
     expect(host.textContent).not.toContain("Custom");
   });
 
+  it("counts only what saving would change as unsaved: not spaces around the name or muscle order", async () => {
+    const exercise = createCustomExercise(store, {
+      name: "Cable row",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "upper_back",
+      secondaryMuscles: ["biceps", "lats"],
+      usesBodyweight: false,
+    });
+    detailId = exercise.id;
+    await act(() => root.render(h(ExerciseScreen)));
+    await press("Edit Cable row");
+    const archiveButton = () =>
+      Array.from(editSheet()?.querySelectorAll("button") ?? []).find(
+        (el) => el.textContent === "Archive exercise",
+      );
+    await rename("Cable row  ");
+    await press("Biceps");
+    await press("Biceps");
+    expect(archiveButton()?.disabled).toBe(false);
+    await press("Lats");
+    expect(archiveButton()?.disabled).toBe(true);
+  });
+
   it("edits a logged custom exercise in a sheet, with its type fixed, then archives and unarchives it", async () => {
     const exercise = createCustomExercise(store, {
       name: "Latzug eng",

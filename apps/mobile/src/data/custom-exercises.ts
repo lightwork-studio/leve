@@ -1,7 +1,7 @@
 import { type JsonObject, jsonEqual } from "@leve/contract";
 import { type Exercise, isRepBased, LIMITS } from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
-import { exerciseLibrary } from "./exercises.ts";
+import { builtInExercise, exerciseLibrary } from "./exercises.ts";
 import { newId } from "./ids.ts";
 
 type StoredExercise = Omit<Exercise, "custom" | "id">;
@@ -44,20 +44,25 @@ export function customExerciseNames(store: DeviceStore): Map<string, string> {
     store
       .list("custom_exercise")
       .flatMap((record) =>
-        typeof record.content?.name === "string" ? [[record.id, record.content.name]] : [],
+        typeof record.content?.name === "string" && !builtInExercise(record.id)
+          ? [[record.id, record.content.name]]
+          : [],
       ),
   );
 }
 
 /**
- * The exercise as stored now. With `opened`, the content the form opened with, it is refused if
- * that content changed meanwhile, here or through sync; an upload of the same content being
- * accepted changes nothing.
+ * The exercise as stored now. It is refused while sync has a question about it, or a restore
+ * offered it again, as every other edit is. With `opened`, the content the form opened with, it is
+ * also refused if that content changed meanwhile, here or through sync; an upload of the same
+ * content being accepted changes nothing.
  */
 function storedExercise(store: DeviceStore, id: string, opened: JsonObject | undefined) {
   const record = store.get("custom_exercise", id);
   const current = customExercise(store, id);
   if (!record?.content || !current) throw new Error("This exercise can’t be edited here.");
+  if (record.problem || record.fromRestore)
+    throw new Error("Resolve the sync issue on this exercise before changing it.");
   if (opened !== undefined && !jsonEqual(record.content, opened)) {
     throw new Error("The exercise changed while you were editing. Close this and try again.");
   }
@@ -81,7 +86,7 @@ export function updateCustomExercise(
   if (draft.type !== current.type) {
     throw new Error("An exercise’s type can’t change after it is created.");
   }
-  store.put("custom_exercise", id, {
+  putChanged(store, id, content, {
     ...content,
     name,
     equipment: draft.equipment,
@@ -103,7 +108,12 @@ export function setCustomExerciseArchived(
   opened?: JsonObject,
 ) {
   const { content } = storedExercise(store, id, opened);
-  store.put("custom_exercise", id, { ...content, archived });
+  putChanged(store, id, content, { ...content, archived });
+}
+
+/** Saves `next` unless it is what is stored already, so an unchanged save uploads nothing. */
+function putChanged(store: DeviceStore, id: string, stored: JsonObject, next: JsonObject) {
+  if (!jsonEqual(stored, next)) store.put("custom_exercise", id, next);
 }
 
 export function pickerLibrary(store: DeviceStore) {
