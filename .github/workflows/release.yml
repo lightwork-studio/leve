@@ -132,6 +132,66 @@ jobs:
           fi
           pnpm run deploy:dev --message="main $GITHUB_SHA"
 
+  # The development Hevy import Worker (`leve-hevy-import`), used by Leve Dev and TestFlight preview
+  # builds, on the development sync Worker's Cloudflare account. The production Worker deploys from
+  # release tags in the App Store workflow.
+  deploy-hevy-import-dev:
+    needs: check
+    environment: sync-development
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-hevy-import-dev
+      queue: max
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Check for Cloudflare credentials
+        id: credentials
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          ready="$(bash .github/scripts/release-credentials.sh \
+            CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
+          if [ "$ready" = false ]; then
+            echo "::warning::Cloudflare secrets are not configured. Skipping the Hevy import deploy."
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.credentials.outputs.ready == 'true'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.credentials.outputs.ready == 'true'
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+        if: steps.credentials.outputs.ready == 'true'
+      - name: Deploy the development Hevy import Worker
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        working-directory: apps/hevy-import
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The Worker's own secrets go up with each version (see apps/hevy-import/README.md).
+          HEVY_WEB_KEY: ${{ secrets.HEVY_WEB_KEY }}
+          HEVY_CANARY_ROUTINE: ${{ secrets.HEVY_CANARY_ROUTINE }}
+        run: |
+          # A queued older revision must not replace a newer one that already deployed.
+          tip="$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)"
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "$GITHUB_SHA is no longer the tip of $GITHUB_REF ($tip). Skipping."
+            exit 0
+          fi
+          secrets="$RUNNER_TEMP/hevy-import-secrets.json"
+          trap 'rm -f "$secrets"' EXIT
+          node scripts/secrets-file.ts "$secrets"
+          pnpm run deploy:dev --message="main $GITHUB_SHA" --secrets-file="$secrets"
+
   deploy-site:
     needs: check
     environment: cloudflare-pages

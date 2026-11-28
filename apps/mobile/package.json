@@ -18,6 +18,7 @@
     "@expo/ui": "~58.0.29",
     "@leve/contract": "workspace:*",
     "@leve/core": "workspace:*",
+    "@leve/hevy": "workspace:*",
     "@leve/storage": "workspace:*",
     "@leve/sync": "workspace:*",
     "expo": "~58.0.24",
