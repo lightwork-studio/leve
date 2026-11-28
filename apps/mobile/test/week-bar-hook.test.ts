@@ -4,9 +4,10 @@ import { expect, it, vi } from "vitest";
 
 // The data version the app is on, and the progress index read for each version so far.
 let historyVersion = 1;
-const built = new Map<number, { index: { version: number } }>();
+const snapshot = (version: number) => ({ index: { version, exercises: [`strength-${version}`] } });
+const built = new Map<number, ReturnType<typeof snapshot>>();
 const sharedProgress = vi.fn((_store: unknown, version: number) => {
-  const data = { index: { version } };
+  const data = built.get(version) ?? snapshot(version);
   built.set(version, data);
   return data;
 });
@@ -42,17 +43,23 @@ vi.mock("../src/model/progress.ts", () => ({
 vi.mock("../src/data/read.ts", () => ({
   cachedProgress: (_store: unknown, version: number) => built.get(version) ?? null,
   sharedProgress: (store: unknown, version: number) => sharedProgress(store, version),
-  weekBarData: (_store: unknown, _today: number, held: Map<string, number[]> | null) => ({
-    records: held?.get("w") ?? null,
-  }),
+  weekBarData: (
+    _store: unknown,
+    _today: number,
+    held: Map<string, number[]> | null,
+    exercises: string[] | undefined,
+  ) => ({ records: held?.get("w") ?? null, exercises }),
 }));
 
 const { useWeekBar } = await import("../src/data/queries.ts");
 
 let shown: unknown;
-function Bar({ train = true }: { train?: boolean }) {
-  // The mocked weekBarData hands back the records it was given, in place of a week.
-  shown = (useWeekBar(0, train) as unknown as { records: unknown }).records;
+let shownStrength: unknown;
+function Bar({ mode = "train" }: { mode?: "train" | "history" | "progress" }) {
+  // The mocked weekBarData hands back the records and exercises it was given.
+  const result = useWeekBar(0, mode) as unknown as { records: unknown; exercises: unknown };
+  shown = result.records;
+  shownStrength = result.exercises;
   return null;
 }
 
@@ -89,7 +96,7 @@ it("never reads the whole history in the render that follows an edit", async () 
 
     // On a tab that shows no records, an edit reads nothing, now or later.
     historyVersion = 4;
-    await act(() => tree?.update(h(Bar, { train: false })));
+    await act(() => tree?.update(h(Bar, { mode: "history" })));
     expect(idle).toHaveLength(0);
     // Nor does one made on a screen over the tabs, until the tabs are back on show.
     focused = false;
@@ -103,6 +110,19 @@ it("never reads the whole history in the render that follows an edit", async () 
     expect(idle).toHaveLength(1);
     await act(() => idle.shift()?.());
     expect(shown).toEqual([4]);
+
+    // The Progress header reuses the cache and catches up if the screen warms it after render.
+    await act(() => tree?.update(h(Bar, { mode: "progress" })));
+    expect(shownStrength).toEqual(["strength-4"]);
+    expect(idle).toHaveLength(0);
+    historyVersion = 5;
+    await act(() => tree?.update(h(Bar, { mode: "progress" })));
+    expect(shownStrength).toBeUndefined();
+    expect(idle).toHaveLength(1);
+    const warmed = snapshot(5);
+    built.set(5, warmed);
+    await act(() => idle.shift()?.());
+    expect(shownStrength).toBe(warmed.index.exercises);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();
