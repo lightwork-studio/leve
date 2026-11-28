@@ -438,17 +438,39 @@ export default function SettingsScreen() {
               </View>
             </Group>
 
-            <Group label="Display">
+            <Group label="Workout">
               <ChoiceRow
-                label="Appearance"
-                hint="Choose a theme or match your device"
-                value={appearance}
-                choices={APPEARANCE_CHOICES}
-                onChoose={(value) => {
-                  saveAppearanceSetting(value);
-                  haptic.select();
-                }}
+                label="Previous values"
+                hint="Last time's values for each set"
+                value={settings.previousValues}
+                choices={PREVIOUS_CHOICES}
+                onChoose={(value) => save({ previousValues: value })}
               />
+              <ToggleRow
+                label="Show targets"
+                hint="Routine goals under set values, weight until first logged"
+                on={showTargets}
+                onChange={saveShowTargets}
+                divider
+              />
+              {/* Hidden while the connected server can't keep the setting. */}
+              {canChangeTrackRir(store) && (
+                <ToggleRow
+                  label="Ask for effort"
+                  hint="An optional prompt after each working set"
+                  on={trackRir}
+                  onChange={(on) => {
+                    try {
+                      setTrackRir(on);
+                      haptic.select();
+                      setProblem(null);
+                    } catch (error) {
+                      showProblem((error as Error).message);
+                    }
+                  }}
+                  divider
+                />
+              )}
             </Group>
 
             <Group label="Rest timer">
@@ -489,47 +511,12 @@ export default function SettingsScreen() {
               )}
             </Group>
 
-            <Group
-              label="More"
-              footnote={
-                seedsSample
-                  ? "This preview keeps made-up workouts on this device only. Starting again deletes everything here, including your settings, and brings the made-up data back."
-                  : sampleOnRequest
-                    ? "Deleting everything removes your workouts and settings from this device. Leve then starts empty, or with made-up workouts when you start again with sample data."
-                    : "Deleting everything removes your workouts and settings from this device. Leve then starts empty."
-              }
-            >
+            <Group label="Progress">
               <ChoiceRow
-                label="Previous values"
-                hint="Last time's values, shown while logging"
-                value={settings.previousValues}
-                choices={PREVIOUS_CHOICES}
-                onChoose={(value) => save({ previousValues: value })}
-              />
-              {/* Hidden while the connected server can't keep the setting. */}
-              {canChangeTrackRir(store) && (
-                <ToggleRow
-                  label="Ask for effort"
-                  hint="An optional prompt after each working set"
-                  on={trackRir}
-                  onChange={(on) => {
-                    try {
-                      setTrackRir(on);
-                      haptic.select();
-                      setProblem(null);
-                    } catch (error) {
-                      showProblem((error as Error).message);
-                    }
-                  }}
-                  divider
-                />
-              )}
-              <ToggleRow
-                label="Show targets"
-                hint="Routine goals under set values, weight until first logged"
-                on={showTargets}
-                onChange={saveShowTargets}
-                divider
+                label="Week starts on"
+                value={settings.firstWeekday as StoredSettings["firstWeekday"]}
+                choices={WEEKDAY_CHOICES}
+                onChoose={(value) => save({ firstWeekday: value })}
               />
               <ToggleRow
                 label="Warm-ups in stats"
@@ -542,17 +529,25 @@ export default function SettingsScreen() {
                 }
                 divider
               />
+            </Group>
+
+            <Group label="Display">
               <ChoiceRow
-                label="Week starts on"
-                value={settings.firstWeekday as StoredSettings["firstWeekday"]}
-                choices={WEEKDAY_CHOICES}
-                onChoose={(value) => save({ firstWeekday: value })}
-                divider
+                label="Appearance"
+                hint="Choose a theme or match your device"
+                value={appearance}
+                choices={APPEARANCE_CHOICES}
+                onChoose={(value) => {
+                  saveAppearanceSetting(value);
+                  haptic.select();
+                }}
               />
+            </Group>
+
+            <Group label="Your data">
               <ActionRow
                 label={exporting ? "Exporting workouts…" : "Export workouts"}
                 hint="Every finished workout as a CSV file"
-                divider
                 onPress={() => void exportAll()}
               />
               <ActionRow
@@ -569,6 +564,18 @@ export default function SettingsScreen() {
                   onPress={openRoutineLink}
                 />
               )}
+            </Group>
+
+            <Group
+              label="Start over"
+              footnote={
+                seedsSample
+                  ? "This preview keeps made-up workouts on this device only. Starting again deletes everything here, including your settings, and brings the made-up data back."
+                  : sampleOnRequest
+                    ? "Deleting everything removes your workouts and settings from this device. Leve then starts empty, or with made-up workouts when you start again with sample data."
+                    : "Deleting everything removes your workouts and settings from this device. Leve then starts empty."
+              }
+            >
               <ActionRow
                 label={
                   seedsSample
@@ -576,7 +583,6 @@ export default function SettingsScreen() {
                     : "Delete everything on this device"
                 }
                 danger
-                divider
                 accessibilityHint="Asks before it does anything"
                 onPress={() => {
                   // An import still reading or writing this device's data finishes first.
