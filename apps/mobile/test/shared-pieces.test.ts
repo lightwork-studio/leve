@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 /// <reference lib="dom" />
-import { act, createElement as h, type ReactNode } from "react";
+import { act, type ComponentProps, createElement as h, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { PanResponder, type PanResponderGestureState } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { finishFolderCreation } from "../src/data/folder-actions.ts";
 import { DestructiveButton } from "../src/ui/action-sheet.tsx";
@@ -15,6 +16,7 @@ import { NewFolderDialog } from "../src/ui/new-folder-dialog.tsx";
 import { Banner, showToast, TOAST_MS, ToastHost } from "../src/ui/notice.tsx";
 import { MoreButton, menuPlacement } from "../src/ui/popover-menu.tsx";
 import { SearchField } from "../src/ui/search-field.tsx";
+import { SheetPage, SheetPageHost } from "../src/ui/sheet-page.tsx";
 
 vi.mock("react-native", () => vi.importActual("react-native-web"));
 vi.mock("../src/data/app-data.tsx", () => ({
@@ -58,6 +60,8 @@ vi.mock("react-native-svg", () => ({
   Rect: "rect",
 }));
 vi.mock("../src/ui/motion.ts", () => ({
+  easeIn: undefined,
+  easeOut: undefined,
   emphasised: undefined,
   pressScale: 1,
   spring: {},
@@ -233,6 +237,132 @@ describe("the ⋯ menu", () => {
     expect(drawn.at(-1)?.[1]).toBe(20);
     // Without one, the tile keeps its ⋯.
     expect(tile("Routine options").querySelector("svg")).not.toBeNull();
+  });
+});
+
+describe("a page inside a sheet", () => {
+  const show = (onBack: () => void, step = false) =>
+    act(() =>
+      root.render(
+        h(
+          SheetPageHost.Provider,
+          { value: { dragHandlers: { onStartShouldSetResponder: hostDrag } } },
+          h(
+            SheetPage,
+            {
+              title: "Add exercise",
+              backLabel: "Workout",
+              backLeaves: !step,
+              onBack,
+            } as ComponentProps<typeof SheetPage>,
+            h("p", null, "The list"),
+          ),
+        ),
+      ),
+    );
+  const hostDrag = vi.fn(() => false);
+  type Gesture = PanResponderGestureState;
+  const gesture = (dx: number, dy: number, x0: number, vx = 0) => ({ dx, dy, x0, vx }) as Gesture;
+  const edgeSwipe = () => {
+    const config = create.mock.calls.at(-1)?.[0];
+    if (!config) throw Error("Missing edge swipe");
+    return config;
+  };
+  const realCreate = PanResponder.create.bind(PanResponder);
+  const create = vi.spyOn(PanResponder, "create");
+  afterEach(() => {
+    motion.reduced = false;
+  });
+
+  it("starts on its way back, which slides it away before it leaves", async () => {
+    const back = vi.fn();
+    await show(back);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    // Focus moves to the way back once the page has slid in.
+    expect(document.activeElement).not.toBe(byLabel("Workout"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(byLabel("Workout")));
+    expect(document.body.textContent).toContain("Add exercise");
+    await press("Workout");
+    expect(back).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+    // With reduced motion, it goes at once.
+    motion.reduced = true;
+    await act(() => root.render(null));
+    const now = vi.fn();
+    await show(now);
+    await press("Workout");
+    expect(now).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes back on a swipe from the left edge far or fast enough, and only from the edge", async () => {
+    motion.reduced = true;
+    const back = vi.fn();
+    await show(back);
+    const swipe = edgeSwipe();
+    const takes = (g: Gesture) => swipe.onMoveShouldSetPanResponderCapture?.({} as never, g);
+    expect(takes(gesture(30, 4, 10))).toBe(true);
+    // Not from the middle, and not a drag down (that moves the sheet).
+    expect(takes(gesture(30, 4, 160))).toBe(false);
+    expect(takes(gesture(4, 30, 10))).toBe(false);
+    act(() => swipe.onPanResponderRelease?.({} as never, gesture(40, 0, 10)));
+    expect(back).not.toHaveBeenCalled();
+    act(() => swipe.onPanResponderRelease?.({} as never, gesture(40, 0, 10, 0.9)));
+    expect(back).toHaveBeenCalledTimes(1);
+    act(() => swipe.onPanResponderRelease?.({} as never, gesture(300, 0, 10)));
+    expect(back).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes back on Escape, unless something open over it takes the key", async () => {
+    motion.reduced = true;
+    const back = vi.fn();
+    await show(back);
+    const key = (target: EventTarget) =>
+      act(() => {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+    const over = document.createElement("div");
+    over.setAttribute("role", "dialog");
+    document.body.append(over);
+    await key(over);
+    expect(back).not.toHaveBeenCalled();
+    await key(document.body);
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("listens for a swipe back over the whole page, whatever is under the finger", async () => {
+    // Marks the view the swipe's handlers are given to.
+    create.mockImplementationOnce((config) => {
+      const real = realCreate(config);
+      const panHandlers = { ...real.panHandlers, testID: "swipe-back" };
+      return { ...real, panHandlers: panHandlers as typeof real.panHandlers };
+    });
+    await show(vi.fn());
+    const page = document.querySelector('[data-testid="swipe-back"]');
+    expect(page?.contains(byLabel("Workout"))).toBe(true);
+    expect(page?.textContent).toContain("The list");
+  });
+
+  it("steps back inside itself at once, and its bar drags the sheet it is in", async () => {
+    const back = vi.fn();
+    await show(back, true);
+    await press("Workout");
+    expect(back).toHaveBeenCalledTimes(1);
+    // A touch on the title starts the sheet's own drag, as on its header.
+    const title = [...document.querySelectorAll('[role="heading"]')].find(
+      (node) => node.textContent === "Add exercise",
+    );
+    if (!title) throw Error("Missing title");
+    hostDrag.mockClear();
+    act(() => {
+      title.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      title.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    expect(hostDrag).toHaveBeenCalled();
+    // The list is not part of the bar.
+    hostDrag.mockClear();
+    const list = [...document.querySelectorAll("p")].find((p) => p.textContent === "The list");
+    act(() => list?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    expect(hostDrag).not.toHaveBeenCalled();
   });
 });
 

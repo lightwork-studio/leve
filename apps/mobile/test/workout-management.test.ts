@@ -81,6 +81,8 @@ let preventRemoval = false;
 let detailId: string;
 let detailReturn: { back?: string; fromExercise?: string; from?: string } = {};
 let activeEntryId: string | undefined;
+/** When on, a press on anything that drags (a sheet's header) acts as a long drag down. */
+const dragging = vi.hoisted(() => ({ onPress: false }));
 const { pushRoute, replaceRoute, backRoute, canGoBack, navigateRoute, blurListeners } = vi.hoisted(
   () => ({
     backRoute: vi.fn(),
@@ -197,6 +199,7 @@ vi.mock("react-native-reanimated", () => ({
   withSpring: (value: number) => value,
 }));
 vi.mock("../src/ui/motion.ts", () => ({
+  easeIn: undefined,
   easeOut: undefined,
   fade: undefined,
   layout: undefined,
@@ -254,7 +257,16 @@ vi.mock("react-native", () => {
     useWindowDimensions: () => ({ width: 390, height: 844 }),
     Keyboard: { dismiss: () => (document.activeElement as HTMLElement | null)?.blur() },
     AccessibilityInfo: { sendAccessibilityEvent: vi.fn() },
-    PanResponder: { create: () => ({ panHandlers: {} }) },
+    PanResponder: {
+      create: (config: { onPanResponderRelease?: (event: object, gesture: object) => void }) => ({
+        panHandlers: dragging.onPress
+          ? {
+              onMouseDown: () =>
+                config.onPanResponderRelease?.({}, { dx: 0, dy: 200, vx: 0, vy: 2 }),
+            }
+          : {},
+      }),
+    },
     FlatList: ({
       data,
       renderItem,
@@ -1202,8 +1214,11 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
     ["Remove", true],
   ]);
   await press("Replace");
-  const picker = () => host.querySelector('[role="dialog"][aria-label="Replace exercise"]');
+  // A page inside the workout sheet, with the way back to the workout.
+  const picker = () => host.querySelector('button[aria-label="Workout"]');
   expect(picker()).not.toBeNull();
+  expect(host.textContent).toContain("Replace exercise");
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
   await press("Replace with Overhead Press, Weight and reps");
   expect(picker()).toBeNull();
   const [replaced, squat] = store.list("workout_exercise", { parentId: workout });
@@ -3536,7 +3551,7 @@ it.each([null, 0])(
   },
 );
 
-it("selects multiple exercises across searches, cancels cleanly and adds them in selection order", async () => {
+it("selects multiple exercises across searches in a page of the workout sheet, goes back cleanly and adds them in selection order", async () => {
   const id = beginWorkout(store);
   const show = () => act(() => root.render(h(ActiveWorkoutScreen)));
   const select = async (name: string) => {
@@ -3554,12 +3569,31 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+  const searchField = () => host.querySelector('input[aria-label="Search exercises"]');
+  // The workout's list, out of reach while the picker covers it.
+  const coveredList = () => host.querySelector("[inert]");
   await show();
   await press("Add exercise");
+  // A page inside the workout sheet, never a second sheet (a modal) over it.
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(searchField()).not.toBeNull();
+  expect(coveredList()).not.toBeNull();
+  expect(host.querySelector('button[aria-label="Workout"]')).not.toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Workout");
   await select("Bench Press");
-  await press("Cancel");
+  await press("Workout");
   expect(readWorkoutTree(store, id)?.entries).toHaveLength(0);
+  expect(searchField()).toBeNull();
+  expect(coveredList()).toBeNull();
+  // Focus comes back to where the picker was opened.
+  expect(document.activeElement?.textContent).toBe("Add exercise");
   await press("Add exercise");
+  // The custom exercise form is a step inside the page: its Back returns to the list.
+  await press("Create custom exercise");
+  expect(host.textContent).toContain("New exercise");
+  expect(searchField()).toBeNull();
+  await press("Back");
+  expect(searchField()).not.toBeNull();
   await select("Overhead Press");
   await select("Bench Press");
   await select("Bench Press");
@@ -3567,6 +3601,12 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
   await search("Plank");
   await select("Plank");
   expect(readWorkoutTree(store, id)?.entries).toHaveLength(0);
+  // The selection can be reviewed on a step of its own, and kept going back.
+  await press("Review selection");
+  expect(host.textContent).toContain("Selected exercises");
+  await press("Back");
+  expect(searchField()).not.toBeNull();
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
   const add = Array.from(host.querySelectorAll("button")).find(
     (button) => button.textContent === "Add 2 exercises",
   );
@@ -3586,6 +3626,36 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
     ["Plank", 1, null],
   ]);
   expect(host.querySelector('input[aria-label="Search exercises"]')).toBeNull();
+});
+
+it("minimises the workout when the picker page's bar is dragged down, as its header does", async () => {
+  beginWorkout(store);
+  dragging.onPress = true;
+  onTestFinished(() => {
+    dragging.onPress = false;
+  });
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await press("Add exercise");
+  // Pressing anywhere on its bar (here its way back) starts the drag.
+  const bar = host.querySelector('button[aria-label="Workout"]');
+  if (!bar) throw Error("Missing picker bar");
+  await act(() => bar.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  expect(backRoute).toHaveBeenCalledTimes(1);
+});
+
+it("finishes the set being typed as the picker opens, keeping what was typed", async () => {
+  const id = beginWorkout(store);
+  addExercise(store, id, EXERCISES.bench, 0);
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await typeInto("kg for set 1", "72.5");
+  await press("Add exercise");
+  // Opening it closed the pad, so keys typed now don't reach that set.
+  expect(host.querySelector('button[aria-label="Done typing"]')).toBeNull();
+  await act(() => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "9", bubbles: true }));
+  });
+  await press("Workout");
+  expect(fieldText("kg for set 1")).toBe("72.5");
 });
 
 it("drops pending exercise choices when a different active workout replaces the one being edited", async () => {
