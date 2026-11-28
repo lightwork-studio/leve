@@ -37,6 +37,8 @@ let slowDown: string | null;
 let refusePulls: boolean[];
 /** When each download (not a wait) was asked for, in ms. */
 let pullTimes: number[];
+/** When set, the next wait for changes is answered 429 (Retry-After: 1) after this many ms. */
+let refuseWaitAfter: number | null;
 let requests: string[];
 /** Called as a hello goes out, so a test can act in the middle of connecting. */
 let onHello: (() => void) | null;
@@ -62,6 +64,7 @@ beforeEach(() => {
   slowDown = null;
   refusePulls = [];
   pullTimes = [];
+  refuseWaitAfter = null;
   requests = [];
   onHello = null;
   holdPull = null;
@@ -91,6 +94,16 @@ const connect =
       return {
         status: 400,
         body: { error: { code: "update_required", message: "update", update } },
+      };
+    }
+    if (path === "/sync/pull" && waits && refuseWaitAfter !== null) {
+      const after = refuseWaitAfter;
+      refuseWaitAfter = null;
+      await new Promise((resolve) => setTimeout(resolve, after));
+      return {
+        status: 429,
+        body: { error: { code: "unavailable", message: "too many requests" } },
+        retryAfter: "1",
       };
     }
     if (path === "/sync/pull" && !waits) {
@@ -606,6 +619,27 @@ it("waits as long as a server that asks to slow down says, then sends", async ()
   await until(() => session.status.lastSynced !== null);
   expect(Date.now() - refusedAt).toBeGreaterThanOrEqual(950);
   expect(await serverFolders("alice")).toEqual(["f-later", "f-phone"]);
+});
+
+it("keeps the pause a refused wait asked for, even when an edit gave the wait up", async () => {
+  const store = await phone();
+  // The first wait for changes is answered 429 (Retry-After: 1) only 200 ms after it was sent.
+  refuseWaitAfter = 200;
+  const waits = () => requests.filter((request) => request === "alice /sync/pull wait").length;
+  const { session } = start(store, "alice", { timing: { wait: 10_000, nudge: 10 } });
+  await until(() => waits() === 1);
+  const waitSentAt = Date.now();
+  // An edit gives the wait up; its upload goes straight away.
+  folder(store, "f-edit", "Edited");
+  session.nudge();
+  await until(() => store.get("routine_folder", "f-edit")?.status === "synced", 2_000);
+  expect(Date.now() - waitSentAt).toBeLessThan(200);
+  // Then the given-up wait's 429 arrives. A later edit waits out the second it asked for.
+  await new Promise((resolve) => setTimeout(resolve, waitSentAt + 250 - Date.now()));
+  folder(store, "f-later", "Later");
+  session.nudge();
+  await until(() => store.get("routine_folder", "f-later")?.status === "synced", 5_000);
+  expect(Date.now() - (waitSentAt + 200)).toBeGreaterThanOrEqual(900);
 });
 
 it("waits exactly as long as asked between pages of a large download, however often asked", async () => {

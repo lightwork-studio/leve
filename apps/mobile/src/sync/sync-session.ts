@@ -4,6 +4,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   httpTransport,
   type RequestHeaders,
+  retryAfterMs,
   SyncClient,
   type SyncOutcome,
   type Transport,
@@ -339,6 +340,13 @@ export class SyncSession {
       // Closes the request too, so it doesn't hold a connection to the server for nothing.
       const abort = new AbortController();
       const request = inner(path, body, { signal: abort.signal });
+      // A wait given up for an edit can still have been answered 429: its pause holds anyway.
+      request.then(
+        (answer) => {
+          if (answer.status === 429) this.#holdFor(retryAfterMs(answer.retryAfter));
+        },
+        () => {},
+      );
       const response = await new Promise<TransportResponse>((resolve, reject) => {
         const stop = () => {
           this.#interrupted = true;
@@ -399,7 +407,11 @@ export class SyncSession {
           // Nothing to send: wait on the server for changes made elsewhere.
           this.#interrupted = false;
           const outcome = await this.#client.waitForChanges(this.#timing.wait);
-          if (this.#interrupted && outcome.state === "offline") continue;
+          if (this.#interrupted && outcome.state === "offline") {
+            // Given up for an edit; a server that asked to slow down still gets its pause.
+            this.#holdFor(outcome.retryAfterMs);
+            continue;
+          }
           delay = this.#handle(outcome, false, true);
         }
       } catch (error) {
@@ -518,7 +530,7 @@ export class SyncSession {
         // A server that was asked too often says how long to wait: exactly that, and it isn't a
         // failure to back off further from (a large download meets it page after page).
         if (outcome.retryAfterMs !== undefined) {
-          this.#notBefore = this.#now() + outcome.retryAfterMs;
+          this.#holdFor(outcome.retryAfterMs);
           if (this.#status.failingSince === null) this.#setStatus({ failingSince: this.#now() });
           return outcome.retryAfterMs;
         }
@@ -554,6 +566,12 @@ export class SyncSession {
         this.#options.log?.(`sync failed: ${outcome.error}`);
         return this.#retryAfter(this.#timing.error);
     }
+  }
+
+  /** Nothing goes out for `ms` from now (a server's Retry-After), or longer if already held. */
+  #holdFor(ms: number | undefined): void {
+    if (ms === undefined) return;
+    this.#notBefore = Math.max(this.#notBefore, this.#now() + ms);
   }
 
   #retryAfter(ms: number): number {

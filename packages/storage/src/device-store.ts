@@ -1469,8 +1469,15 @@ export class DeviceStore {
         .map(toSubmissionRow);
       // Every record in flight counts as such, whether or not it goes now.
       const inFlight = new Set(queued.map((row) => `${row.kind}/${row.id}`));
-      const outgoing: OutgoingSubmission[] = queued
-        .filter((row) => !full || row.op === "delete" || row.baseRevision !== null)
+      const resent = queued.filter(
+        (row) => !full || row.op === "delete" || row.baseRevision !== null,
+      );
+      // While the account is full, deletions in flight and new ones go before edits in flight, so
+      // an edit the server keeps refusing can't hold them back. Every submission in flight that
+      // goes at all is resent unchanged.
+      const resentEdits = full ? resent.filter((row) => row.op === "put") : [];
+      const outgoing: OutgoingSubmission[] = resent
+        .filter((row) => !resentEdits.includes(row))
         .map((row) => this.#outgoing(row));
       const pending = this.db
         .all("SELECT * FROM records WHERE status = 'pending'")
@@ -1493,7 +1500,17 @@ export class DeviceStore {
       let bytes = outgoing.reduce((total, item) => total + jsonBytes(item.submission), 0);
       // Deletions make room, so while the account is full they go first. One is never prepared
       // while anything below it is in the batch, and edits below it wait for it (see #ready).
-      for (const row of full ? [...deletes, ...puts] : [...puts, ...deletes]) {
+      const queue = full ? [...deletes, ...puts] : [...puts, ...deletes];
+      let edits = full ? deletes.length : Number.POSITIVE_INFINITY;
+      for (const [index, row] of queue.entries()) {
+        if (index === edits) {
+          edits = Number.POSITIVE_INFINITY;
+          for (const edit of resentEdits) {
+            const again = this.#outgoing(edit);
+            outgoing.push(again);
+            bytes += jsonBytes(again.submission);
+          }
+        }
         if (outgoing.length >= limit || (outgoing.length > 0 && bytes >= maxBytes)) break;
         if (!this.#ready(row, batch)) continue;
         // A legacy wire copy cannot confirm that a restored record matches our local version.
@@ -1524,6 +1541,10 @@ export class DeviceStore {
         outgoing.push(created);
         bytes += jsonBytes(created.submission);
         batch.add(`${row.kind}/${row.id}`);
+      }
+      // Edits in flight weren't reached above (no new edits, or the batch filled up first).
+      if (edits !== Number.POSITIVE_INFINITY) {
+        for (const edit of resentEdits) outgoing.push(this.#outgoing(edit));
       }
       return outgoing;
     });
