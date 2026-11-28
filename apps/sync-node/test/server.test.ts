@@ -5,11 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNodeSqliteEngine } from "@leve/storage/node";
 import { ServerStorage } from "@leve/storage/server";
-import { type AuthOutcome, bearerAuthentication } from "@leve/sync/server";
+import { type AccountLimits, type AuthOutcome, bearerAuthentication } from "@leve/sync/server";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { workout } from "../../../packages/sync/test/support/content.ts";
 import { Accounts, deviceAuthenticator } from "../src/accounts.ts";
 import { sharedTokenAuth } from "../src/auth.ts";
+import { readConfig } from "../src/config.ts";
 import { CONNECT_PAGE } from "../src/connect-page.ts";
 import { createSyncServer } from "../src/server.ts";
 
@@ -33,6 +34,7 @@ async function start(
     prepare?: (dir: string) => void;
     benchmark?: boolean;
     pairingOff?: boolean;
+    limits?: AccountLimits;
     /** Replaces the device-token sign-in, for broken variants. */
     authenticate?: (accounts: Accounts) => Authenticate;
   } = {},
@@ -59,6 +61,7 @@ async function start(
         options.authenticate?.(accounts) ?? bearerAuthentication(deviceAuthenticator(accounts)),
       accounts,
       ...(options.pairingOff ? { pairingOff: true } : {}),
+      ...(options.limits ? { limits: options.limits } : {}),
       onError: (error) => errors.push(error),
     });
   }
@@ -282,6 +285,33 @@ describe("a self-hosted server with accounts", () => {
     expect(policy).toContain("default-src 'none'");
     expect(policy).toMatch(/script-src 'sha256-[A-Za-z0-9+/=]+'/);
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+  });
+});
+
+describe("account limits on a self-hosted server", () => {
+  it("has none unless the operator sets them", async () => {
+    const server = await start({ limits: readConfig({}, tmpdir()).limits });
+    const alice = client(server.post, (await server.phone("Alice")).token);
+    for (const id of ["w1", "w2", "w3"]) {
+      expect((await alice.push(id, `Workout ${id}`)).status).toBe(200);
+    }
+  });
+
+  it("refuses growth past a limit the operator set, and still answers downloads", async () => {
+    const { limits } = readConfig({ LEVE_MAX_ACCOUNT_RECORDS: "2" }, tmpdir());
+    const server = await start({ limits });
+    const alice = client(server.post, (await server.phone("Alice")).token);
+    expect((await alice.push("w1", "Push")).status).toBe(200);
+    expect((await alice.push("w2", "Pull")).status).toBe(200);
+    const refused = await alice.push("w3", "Legs");
+    expect(refused.status).toBe(507);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "quota_exceeded", limit: "records" },
+    });
+    expect(await alice.titles()).toEqual(["Pull", "Push"]);
+    // Another account has its own allowance.
+    const bob = client(server.post, (await server.phone("Bob")).token);
+    expect((await bob.push("w3", "Legs")).status).toBe(200);
   });
 });
 

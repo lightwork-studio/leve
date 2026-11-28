@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { AccountLimits } from "@leve/sync/server";
 import { UsageError } from "./cli.ts";
 
 /** The server's settings, read from its environment. See main.ts for what each one means. */
@@ -16,11 +17,34 @@ export interface Config {
   host: string;
   port: number;
   wal: boolean;
+  /** Account quotas the operator asked for; none by default. */
+  limits: AccountLimits;
   /** Things worth telling the operator at start. */
   warnings: string[];
 }
 
 const PUBLIC_URL = /^https?:\/\/[^/?#\s]+(\/[^?#\s]*)?$/;
+
+/** A whole number of at least 1 from the environment, or undefined when the setting is unset. */
+function positive(env: NodeJS.ProcessEnv, name: string): number | undefined {
+  const text = env[name]?.trim();
+  if (!text) return undefined;
+  const value = Number(text);
+  if (!/^\d+$/.test(text) || value < 1 || !Number.isSafeInteger(value)) {
+    throw new UsageError(`${name} must be a whole number of at least 1, not ${env[name]}`);
+  }
+  return value;
+}
+
+/** Account quotas: off unless the operator sets them. */
+function readLimits(env: NodeJS.ProcessEnv): AccountLimits {
+  const megabytes = positive(env, "LEVE_MAX_ACCOUNT_MB");
+  const records = positive(env, "LEVE_MAX_ACCOUNT_RECORDS");
+  return {
+    ...(megabytes !== undefined ? { maxContentBytes: megabytes * 1_000_000 } : {}),
+    ...(records !== undefined ? { maxRecords: records } : {}),
+  };
+}
 
 export function readConfig(env: NodeJS.ProcessEnv, cwd = process.cwd()): Config {
   const directory = resolve(cwd, env.LEVE_DATA || "data");
@@ -72,6 +96,7 @@ export function readConfig(env: NodeJS.ProcessEnv, cwd = process.cwd()): Config 
     host: env.HOST || "127.0.0.1",
     port,
     wal: env.LEVE_SQLITE_WAL === "1",
+    limits: readLimits(env),
     warnings,
   };
 }
