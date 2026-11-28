@@ -6,6 +6,8 @@ import {
 } from "@leve/contract";
 import {
   builtInExercise,
+  EQUIPMENT,
+  type Equipment,
   type ExerciseType,
   exerciseLibrary,
   LIMITS,
@@ -28,31 +30,119 @@ export function normalizedName(name: string) {
 const sameEquipment = (a: string, b: string) =>
   normalizedName(a).replace(/s$/, "") === normalizedName(b).replace(/s$/, "");
 
-/** Hevy names that differ from the name of the same exercise in Leve's library. */
-export const HEVY_ALIASES = new Map([
-  ["bench press (barbell)", "builtin:barbell-bench-press"],
-  ["bench press (dumbbell)", "builtin:dumbbell-bench-press"],
-  ["incline bench press (barbell)", "builtin:barbell-incline-bench-press-medium-grip"],
-  ["incline bench press (dumbbell)", "builtin:incline-dumbbell-press"],
-  ["squat (barbell)", "builtin:back-squat"],
-  ["overhead press (barbell)", "builtin:overhead-press"],
-  ["triceps pushdown (cable)", "builtin:triceps-pushdown"],
-  ["bicep curl (dumbbell)", "builtin:biceps-curl"],
-  ["bicep curl (barbell)", "builtin:barbell-curl"],
-  ["hammer curl (dumbbell)", "builtin:hammer-curls"],
-  ["bent over row (barbell)", "builtin:barbell-row"],
-  ["lat pulldown (cable)", "builtin:wide-grip-lat-pulldown"],
-  ["leg extension (machine)", "builtin:leg-extensions"],
-  ["hip thrust (barbell)", "builtin:barbell-hip-thrust"],
-  ["chest fly (dumbbell)", "builtin:dumbbell-flyes"],
-  ["lunge (dumbbell)", "builtin:dumbbell-lunges"],
-  ["triceps dip", "builtin:dips-triceps-version"],
-  ["pull up", "builtin:pull-up"],
-  ["chin up", "builtin:chin-up"],
-  ["push up", "builtin:pushups"],
-  ["crunch", "builtin:crunches"],
-  ["running (treadmill)", "builtin:running-treadmill"],
-]);
+/**
+ * Hevy names that differ from the name of the same exercise in Leve's library. Hevy writes the
+ * names in the app's language, so German names are here too, with Hevy's spelling.
+ */
+export const HEVY_ALIASES = new Map(
+  (
+    [
+      ["Bench Press (Barbell)", "barbell-bench-press"],
+      ["Bench Press (Dumbbell)", "dumbbell-bench-press"],
+      ["Incline Bench Press (Barbell)", "barbell-incline-bench-press-medium-grip"],
+      ["Incline Bench Press (Dumbbell)", "incline-dumbbell-press"],
+      ["Squat (Barbell)", "back-squat"],
+      ["Overhead Press (Barbell)", "overhead-press"],
+      ["Triceps Pushdown (Cable)", "triceps-pushdown"],
+      ["Bicep Curl (Dumbbell)", "biceps-curl"],
+      ["Bicep Curl (Barbell)", "barbell-curl"],
+      ["Hammer Curl (Dumbbell)", "hammer-curls"],
+      ["Bent Over Row (Barbell)", "barbell-row"],
+      ["Lat Pulldown (Cable)", "wide-grip-lat-pulldown"],
+      ["Leg Extension (Machine)", "leg-extensions"],
+      ["Hip Thrust (Barbell)", "barbell-hip-thrust"],
+      ["Chest Fly (Dumbbell)", "dumbbell-flyes"],
+      ["Lunge (Dumbbell)", "dumbbell-lunges"],
+      ["Triceps Dip", "dips-triceps-version"],
+      ["Pull Up", "pull-up"],
+      ["Chin Up", "chin-up"],
+      ["Push Up", "pushups"],
+      ["Crunch", "crunches"],
+      ["Running (Treadmill)", "running-treadmill"],
+      ["Cable Crossovers", "cable-crossover"],
+      ["Seated Wrist Curl (Barbell)", "seated-palm-up-barbell-wrist-curl"],
+      // German
+      ["Bankdrücken (Kurzhantel)", "dumbbell-bench-press"],
+      ["Bankdrücken (Langhantel)", "barbell-bench-press"],
+      ["Beinbeugen sitzend", "seated-leg-curl"],
+      ["Beinbeugen sitzend (Maschine)", "seated-leg-curl"],
+      ["Beinpresse (Maschine)", "leg-press"],
+      ["Beinpresse sitzend", "leg-press"],
+      ["Beinstrecken", "leg-extensions"],
+      ["Beinstrecken (Maschine)", "leg-extensions"],
+      ["Bizepscurl (Kabel)", "standing-biceps-cable-curl"],
+      ["Bizepscurl (Kurzhantel)", "biceps-curl"],
+      ["Bizepscurl (Langhantel)", "barbell-curl"],
+      ["Bizepscurl (Maschine)", "machine-bicep-curl"],
+      ["Brustpresse (Maschine)", "leverage-chest-press"],
+      ["Crosstrainer", "elliptical-trainer"],
+      ["Crunch (Maschine)", "ab-crunch-machine"],
+      ["Crunch am Kabelzug", "cable-crunch"],
+      ["Curl hinter dem Rücken (Kabelzug)", "cable-behind-the-back-curl"],
+      ["Einarmiger Latzug", "one-arm-lat-pulldown"],
+      ["Einarmiges Rudern (Kabelzug)", "seated-one-arm-cable-pulley-rows"],
+      ["Einarmiges Rudern am Kabel", "seated-one-arm-cable-pulley-rows"],
+      ["Einarmiges Seitheben (Kabelzug)", "cable-lateral-raise"],
+      ["Fliegende (Maschine)", "butterfly"],
+      ["Hammer Curl (Kurzhantel)", "hammer-curls"],
+      ["Hip Thrust (Langhantel)", "barbell-hip-thrust"],
+      ["Hip Thrust (Maschine)", "machine-hip-thrust"],
+      ["Hängendes Beinheben", "hanging-leg-raise"],
+      ["Hängendes Knieheben", "hanging-knee-raise"],
+      ["Incline Curl sitzend (Kurzhantel)", "incline-dumbbell-curl"],
+      ["Iso-Laterales Rudern", "leverage-iso-row"],
+      ["Iso-Laterales Rudern (Maschine)", "leverage-iso-row"],
+      ["Klimmzug", "pull-up"],
+      ["Klimmzug (Unterstützt)", "assisted-pull-up"],
+      ["Klimmzüge (Unterstützt)", "assisted-pull-up"],
+      ["Kreuzheben (Langhantel)", "deadlift"],
+      ["Kurzhantel Rudern", "one-arm-dumbbell-row"],
+      ["Kurzhantel Rudern auf Schrägbank (Kurzhantel)", "dumbbell-incline-row"],
+      ["Latzug (Kabel)", "wide-grip-lat-pulldown"],
+      ["Latzug (Kabelzug)", "wide-grip-lat-pulldown"],
+      ["Latzug (Maschine)", "machine-lat-pulldown"],
+      ["Latzug - Enger Griff (Kabel)", "close-grip-front-lat-pulldown"],
+      ["Latzug - Enger Griff (Kabelzug)", "close-grip-front-lat-pulldown"],
+      ["Laufband", "running-treadmill"],
+      ["Liegendes Beinbeugen (Maschine)", "leg-curl"],
+      ["Liegestütz", "pushups"],
+      ["Preacher Curl (Maschine)", "machine-preacher-curls"],
+      ["Reverse Fliegende (Maschine)", "reverse-machine-flyes"],
+      ["Rudern am Kabel sitzend", "seated-cable-rows"],
+      ["Rumänisches Kreuzheben (Langhantel)", "romanian-deadlift"],
+      ["Rumpfbeugen mit dem Kabel", "cable-crunch"],
+      ["Rückenstrecken (Maschine)", "machine-back-extension"],
+      ["Schrägbankdrücken (Kurzhantel)", "incline-dumbbell-press"],
+      ["Schrägbankdrücken (Langhantel)", "barbell-incline-bench-press-medium-grip"],
+      ["Schulterdrücken (Kurzhantel)", "dumbbell-shoulder-press"],
+      ["Schulterdrücken (Langhantel)", "overhead-press"],
+      ["Schulterdrücken (Multipresse)", "smith-machine-overhead-shoulder-press"],
+      ["Schulterpresse sitzend (Maschine)", "machine-shoulder-military-press"],
+      ["Seitheben (Kabelzug)", "cable-lateral-raise"],
+      ["Seitheben (Kurzhantel)", "lateral-raise"],
+      ["Seitheben (Maschine)", "machine-lateral-raise"],
+      ["Seitheben im sitzen (Kurzhantel)", "seated-side-lateral-raise"],
+      ["Sitzendes Rudern - Stangengriff (Kabelzug)", "seated-cable-rows"],
+      ["Sitzendes Rudern - V-Griff (Kabelzug)", "seated-cable-rows"],
+      ["Sitzendes Rudern am Kabelzug - V-Griff (Kabel)", "seated-cable-rows"],
+      ["Squat (Langhantel)", "back-squat"],
+      ["Stirndrücken (Kurzhantel)", "lying-dumbbell-tricep-extension"],
+      ["Tiefe Cable Crossovers", "low-cable-crossover"],
+      ["Trizeps-Pushdown mit Seil (Kabelzug)", "triceps-pushdown-rope-attachment"],
+      ["Trizepsdrücken", "triceps-pushdown"],
+      ["Trizepsdrücken (Kabelzug)", "triceps-pushdown"],
+      ["Trizepsdrücken (Maschine)", "dip-machine"],
+      ["Trizepsdrücken mit dem Seil", "triceps-pushdown-rope-attachment"],
+      ["Unterarmstütz", "plank"],
+      ["Vorgebeugtes Rudern (Langhantel)", "barbell-row"],
+      ["Wadendrücken (Maschine)", "calf-press"],
+      ["Wadenheben (Maschine)", "calf-raise"],
+      ["Wadenpressen (Maschine)", "calf-press"],
+      ["Wrist Curl mit den Handflächen nach oben sitzend", "seated-dumbbell-palms-up-wrist-curl"],
+      ["Überkopf-Trizepsstrecken (Kabelzug)", "cable-rope-overhead-triceps-extension"],
+    ] as const
+  ).map(([name, id]) => [normalizedName(name), `builtin:${id}`]),
+);
 
 type LibraryExercise = (typeof exerciseLibrary)[number];
 const exercisesByName = new Map<string, LibraryExercise | null>();
@@ -132,22 +222,46 @@ function identifyExercise(key: string, entries: readonly HevyExercise[]) {
     (!assisted || type === "assisted_bodyweight") &&
     [...metrics.keys()].every((metric) => takes(type, metric));
   const name = entries[0]?.name ?? key;
-  if (builtIn && fits(builtIn.type)) return { name, type: builtIn.type, builtIn };
+  if (builtIn && fits(builtIn.type)) return { name, type: builtIn.type, builtIn, like: builtIn };
   const type = inferType(new Set(metrics.keys()), key, assisted);
   if (!fits(type)) {
     throw new HevyImportError(
       `Hevy CSV row ${firstUnfitRow(key, entries)} combines measurements Leve cannot import.`,
     );
   }
-  return { name, type, builtIn: null };
+  // A library exercise the sets don't fit, such as a pull-up with added weight, still gives the
+  // custom exercise its muscles and equipment.
+  return { name, type, builtIn: null, like: builtIn ?? null };
 }
 
 /**
  * "Assisted" in a name means assistance only for sets of reps: a timed or distance exercise of
- * that name, such as an assisted stretch, measures what its sets say.
+ * that name, such as an assisted stretch, measures what its sets say. Hevy's German names say
+ * "Unterstützt".
  */
 const namedAssisted = (key: string, metrics: ReadonlySet<SetMetric>) =>
-  /\bassisted\b/.test(key) && !metrics.has("distance") && !metrics.has("duration");
+  /(?<!\p{L})(assisted|unterstützt)(?!\p{L})/u.test(key) &&
+  !metrics.has("distance") &&
+  !metrics.has("duration");
+
+/** The library's equipment label as a custom exercise stores it. */
+function equipmentOf(label: string): Equipment {
+  const key = normalizedName(label).replace(/s$/, "");
+  if (key === "bodyweight") return "none";
+  if (key === "e z curl bar") return "barbell";
+  if (key === "band") return "resistance_band";
+  return EQUIPMENT.find((equipment) => equipment === key) ?? "other";
+}
+
+/** Muscles and equipment for a custom exercise, taken from the library exercise it is like. */
+function customDetails(like: LibraryExercise | null) {
+  if (!like) return { primaryMuscle: "other", secondaryMuscles: [], equipment: "other" };
+  const [primaryMuscle = "other", ...others] = like.primaryMuscles;
+  const secondaryMuscles = [...new Set([...others, ...like.secondaryMuscles])].filter(
+    (muscle) => muscle !== primaryMuscle && muscle !== "other",
+  );
+  return { primaryMuscle, secondaryMuscles, equipment: equipmentOf(like.equipment) };
+}
 
 /** The row whose set first makes the exercise's sets fit no type, read in file order. */
 function firstUnfitRow(key: string, entries: readonly HevyExercise[]) {
@@ -241,9 +355,7 @@ export async function prepareHevyImport(csv: string): Promise<WorkoutImport[]> {
       content: {
         name: identified.name,
         type: identified.type,
-        primaryMuscle: "other",
-        secondaryMuscles: [],
-        equipment: "other",
+        ...customDetails(identified.like),
         usesBodyweight:
           identified.type === "weighted_bodyweight" || identified.type === "assisted_bodyweight",
         archived: false,

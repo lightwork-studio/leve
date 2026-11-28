@@ -229,6 +229,43 @@ describe("Hevy CSV import", () => {
     expect(entries.map((entry) => entry.content.exerciseId)).toEqual([...HEVY_ALIASES.values()]);
   });
 
+  it("reads Hevy's German exercise names, and gives custom exercises the library's muscles", async () => {
+    const row = (exercise: string, index: number, weight: number, reps: number) =>
+      `"Ganzkörper","22 Nov. 2026, 20:19","22 Nov. 2026, 21:35","","${exercise}",,"",${index},"normal",${weight},${reps},,,`;
+    const csv = [
+      HEADER,
+      row("Latzug (Maschine)", 0, 55, 10),
+      row("Klimmzug (Unterstützt)", 0, 20, 8),
+      row("Überkopf-Trizepsstrecken (Kabelzug)", 0, 15, 12),
+      // Hevy's plain pull-up with added weight fits no library exercise.
+      row("Klimmzug", 0, 10, 6),
+      row("Dragonfly", 0, 0, 8),
+    ].join("\n");
+    importHevyWorkouts(store, await prepareHevyImport(csv));
+
+    const entries = store.list("workout_exercise").map((entry) => entry.content);
+    expect(entries).toMatchObject([
+      { exerciseId: "builtin:machine-lat-pulldown", exerciseName: "Latzug (Maschine)" },
+      { exerciseId: "builtin:assisted-pull-up", exerciseType: "assisted_bodyweight" },
+      { exerciseId: "builtin:cable-rope-overhead-triceps-extension" },
+      { exerciseName: "Klimmzug", exerciseType: "weight_reps" },
+      { exerciseName: "Dragonfly", exerciseType: "bodyweight_reps" },
+    ]);
+    const custom = new Map(
+      store.list("custom_exercise").map((record) => [record.content?.name, record.content]),
+    );
+    expect(custom.get("Klimmzug")).toMatchObject({
+      primaryMuscle: "lats",
+      equipment: "none",
+    });
+    expect(custom.get("Klimmzug")?.secondaryMuscles).not.toContain("lats");
+    expect(custom.get("Dragonfly")).toMatchObject({
+      primaryMuscle: "other",
+      secondaryMuscles: [],
+      equipment: "other",
+    });
+  });
+
   it("names the row of a value outside what Leve stores, before writing anything", async () => {
     const heavy = `${HEADER}\n"Push","17 Nov 2026, 07:30","17 Nov 2026, 08:00","","Bench Press (Barbell)",,"",0,"normal",80,5,,,\n"Push","17 Nov 2026, 07:30","17 Nov 2026, 08:00","","Bench Press (Barbell)",,"",1,"normal",2500,5,,,`;
     await expect(prepareHevyImport(heavy)).rejects.toThrow(
