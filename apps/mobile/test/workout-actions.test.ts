@@ -28,6 +28,7 @@ import {
   moveWorkoutExercise,
   removeWorkoutExercise,
   removeWorkoutSet,
+  replaceWorkoutExercise,
   setExerciseRest,
   unlogSet,
   updateRunningWorkoutDetails,
@@ -367,6 +368,103 @@ it("moves one exercise without editing its neighbours or source plan and handles
     expect(store.get("workout", id)?.content?.initialPlan).toEqual(initialPlan);
     expect(() => removeWorkoutExercise(store, "another-workout", selected)).toThrow();
     expect(rows().some((row) => row.id === selected)).toBe(true);
+  } finally {
+    store.close();
+  }
+});
+
+it("replaces an exercise nothing is logged for, keeping its sets and their values only for the same type", async () => {
+  const store = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/replace.db",
+    appVersion: "test",
+  });
+  try {
+    const routineId = createRoutine(
+      store,
+      "Strength",
+      null,
+      [EXERCISES.bench, EXERCISES.curl].map((exercise) => ({
+        id: exercise.id,
+        exercise,
+        sets: [
+          { id: "one", values: { reps: "6" } },
+          { id: "two", values: { reps: "6" } },
+        ],
+      })),
+      readSettings(store),
+    );
+    const id = beginWorkout(store, routineId);
+    const [bench, curl] = store.list("workout_exercise", { parentId: id });
+    if (!bench?.content || !curl?.content) throw Error("Missing routine entries");
+    const sets = () => store.list("workout_set", { parentId: bench.id });
+    const [first, second] = sets();
+    if (!first || !second) throw Error("Missing bench sets");
+    updateSet(store, first.id, { weightKg: 80, reps: 6 });
+    updateSet(store, second.id, { type: "warmup", weightKg: 40 });
+    const neighbour = store.get("workout_exercise", curl.id)?.content;
+
+    // Same type: the sets keep their values, type and order, but not the bench's targets.
+    replaceWorkoutExercise(store, id, bench.id, EXERCISES.bench.id, EXERCISES.ohp);
+    expect(store.get("workout_exercise", bench.id)?.content).toEqual({
+      ...bench.content,
+      exerciseId: EXERCISES.ohp.id,
+      exerciseName: "Overhead Press",
+      exerciseType: "weight_reps",
+    });
+    expect(sets().map((set) => set.id)).toEqual([first.id, second.id]);
+    expect(sets().map(({ content }) => [content?.type, content?.weightKg, content?.reps])).toEqual([
+      ["normal", 80, 6],
+      ["warmup", 40, null],
+    ]);
+    expect(sets().every(({ content }) => content?.planSlot === null)).toBe(true);
+    expect(store.get("workout_exercise", curl.id)?.content).toEqual(neighbour);
+
+    // The exercise shown has to be the one stored.
+    expect(() =>
+      replaceWorkoutExercise(store, id, bench.id, EXERCISES.bench.id, EXERCISES.plank),
+    ).toThrow("The exercise changed");
+    // Another type: the sets stay, emptied.
+    replaceWorkoutExercise(store, id, bench.id, EXERCISES.ohp.id, EXERCISES.plank);
+    expect(store.get("workout_exercise", bench.id)?.content).toMatchObject({
+      exerciseId: EXERCISES.plank.id,
+      exerciseName: "Plank",
+      exerciseType: "duration",
+      position: bench.content.position,
+      restSeconds: bench.content.restSeconds,
+    });
+    expect(sets().map(({ content }) => [content?.type, content?.weightKg, content?.reps])).toEqual([
+      ["normal", null, null],
+      ["warmup", null, null],
+    ]);
+    expect(verifyDeviceRecords(store.db, store.contract)).toEqual([]);
+
+    // Once a set is logged, the exercise stays.
+    logSet(store, first.id, { durationSeconds: 30 });
+    const logged = readWorkoutTree(store, id);
+    expect(() =>
+      replaceWorkoutExercise(store, id, bench.id, EXERCISES.plank.id, EXERCISES.bench),
+    ).toThrow("A set of this exercise is logged");
+    // So does a choice that no longer matches the catalog, or another workout's exercise.
+    unlogSet(store, first.id);
+    expect(() =>
+      replaceWorkoutExercise(store, id, bench.id, EXERCISES.plank.id, {
+        ...EXERCISES.bench,
+        type: "duration",
+      }),
+    ).toThrow("Bench Press changed");
+    expect(() =>
+      replaceWorkoutExercise(
+        store,
+        "another-workout",
+        bench.id,
+        EXERCISES.plank.id,
+        EXERCISES.bench,
+      ),
+    ).toThrow();
+    expect(readWorkoutTree(store, id)?.entries.map((e) => e.entry)).toEqual(
+      logged?.entries.map((e) => e.entry),
+    );
   } finally {
     store.close();
   }

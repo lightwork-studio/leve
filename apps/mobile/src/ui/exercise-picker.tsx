@@ -43,6 +43,10 @@ type PickerProps = {
   includedLabel?: string;
   /** A small line above the title, such as the workout being added to. */
   eyebrow?: string;
+  /** The list's title, "Add exercise" unless given. */
+  title?: string;
+  /** What choosing an exercise does, for screen readers when choosing one acts at once. */
+  pickVerb?: string;
   onClose: () => void;
 } & (
   | {
@@ -64,6 +68,8 @@ export function ExercisePicker({
   included,
   includedLabel = "Already added",
   eyebrow,
+  title: browseTitle = PAGE_TITLES.browse,
+  pickVerb = "Add",
   onClose,
   onPick,
   onPickMany,
@@ -175,7 +181,7 @@ export function ExercisePicker({
       </BottomSheet>
     );
   }
-  const title = PAGE_TITLES[page];
+  const title = page === "browse" ? browseTitle : PAGE_TITLES[page];
   const caption = eyebrow ?? (multi && selected.length ? `${selected.length} selected` : undefined);
   return (
     <BottomSheet
@@ -333,7 +339,7 @@ export function ExercisePicker({
               <Tap
                 accessibilityRole={multi ? "checkbox" : "button"}
                 accessibilityState={multi ? { checked } : undefined}
-                accessibilityLabel={`${multi ? "" : "Add "}${item.name}${includedAlready ? " again" : ""}, ${TYPE_NAMES[item.type]}${selectedMuscle ? `, ${selectedMuscle}` : ""}`}
+                accessibilityLabel={`${multi ? "" : `${pickVerb} `}${item.name}${includedAlready ? " again" : ""}, ${TYPE_NAMES[item.type]}${selectedMuscle ? `, ${selectedMuscle}` : ""}`}
                 onPress={() => choose(item)}
                 scaleTo={0.98}
                 style={[
