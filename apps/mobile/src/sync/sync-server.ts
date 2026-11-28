@@ -15,18 +15,12 @@ export function builtInServerConfigured(): boolean {
 }
 
 /**
- * Whether the person may pair the phone with a server they run. Every build offers it, the App Store
- * build included; pairing itself is iOS only (sync-config.ts).
- */
-export const ownServerOffered = true;
-
-/**
  * Whether this build could ever sync: it has a server of its own, or it lets the person pair one
  * (on iOS, known at build time from `EXPO_OS`). Such a build never seeds made-up data, which
  * would otherwise go up to the account once it syncs.
  */
 export function mayEverSync(): boolean {
-  return builtInServerConfigured() || (ownServerOffered && process.env.EXPO_OS === "ios");
+  return builtInServerConfigured() || process.env.EXPO_OS === "ios";
 }
 
 /**
@@ -35,5 +29,5 @@ export function mayEverSync(): boolean {
  * reads the keychain, a native module with a stand-in in tests.
  */
 export function syncConfigured(): boolean {
-  return builtInServerConfigured() || (ownServerOffered && ownServer() !== null);
+  return builtInServerConfigured() || ownServer() !== null;
 }
