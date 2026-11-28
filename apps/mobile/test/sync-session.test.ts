@@ -33,6 +33,10 @@ let tooOld: boolean;
 let serverTooOld: boolean;
 /** When set, pushes are answered 429 with this Retry-After. */
 let slowDown: string | null;
+/** Downloads (not waits) to answer 429 with Retry-After: 1, in order: true for each refused. */
+let refusePulls: boolean[];
+/** When each download (not a wait) was asked for, in ms. */
+let pullTimes: number[];
 let requests: string[];
 /** Called as a hello goes out, so a test can act in the middle of connecting. */
 let onHello: (() => void) | null;
@@ -56,6 +60,8 @@ beforeEach(() => {
   tooOld = false;
   serverTooOld = false;
   slowDown = null;
+  refusePulls = [];
+  pullTimes = [];
   requests = [];
   onHello = null;
   holdPull = null;
@@ -86,6 +92,16 @@ const connect =
         status: 400,
         body: { error: { code: "update_required", message: "update", update } },
       };
+    }
+    if (path === "/sync/pull" && !waits) {
+      pullTimes.push(Date.now());
+      if (refusePulls.shift()) {
+        return {
+          status: 429,
+          body: { error: { code: "unavailable", message: "too many requests" } },
+          retryAfter: "1",
+        };
+      }
     }
     if (slowDown !== null && path === "/sync/push") {
       return {
@@ -591,6 +607,30 @@ it("waits as long as a server that asks to slow down says, then sends", async ()
   expect(Date.now() - refusedAt).toBeGreaterThanOrEqual(950);
   expect(await serverFolders("alice")).toEqual(["f-later", "f-phone"]);
 });
+
+it("waits exactly as long as asked between pages of a large download, however often asked", async () => {
+  // Another phone puts 350 folders in the account: four pages to download.
+  const other = await phone();
+  for (let i = 0; i < 350; i++) folder(other, `f-${String(i).padStart(3, "0")}`, `Folder ${i}`);
+  const uploader = start(other, "alice").session;
+  await until(() => uploader.status.lastSynced !== null, 10_000);
+  uploader.stop();
+
+  const store = await phone();
+  // Every page after the first is refused once. Without Retry-After this phone would back off
+  // further after each failure: 20 ms, then 50 ms, then 5 s.
+  refusePulls = [false, true, false, true, false, true, false];
+  pullTimes = [];
+  const { session } = start(store, "alice", { timing: { offline: [20, 50, 5_000] } });
+  await until(() => session.status.lastSynced !== null, 10_000);
+  expect(store.list("routine_folder")).toHaveLength(350);
+  // Each refused page was asked for again a second later, never sooner and never 5 s later.
+  const gaps = [1, 3, 5].map((i) => (pullTimes[i + 1] as number) - (pullTimes[i] as number));
+  for (const gap of gaps) {
+    expect(gap).toBeGreaterThanOrEqual(950);
+    expect(gap).toBeLessThan(2_500);
+  }
+}, 20_000);
 
 it("tries a full account again now and then, and goes on once it has room", async () => {
   service = new SyncService({ storage, limits: { maxRecords: 1 } });

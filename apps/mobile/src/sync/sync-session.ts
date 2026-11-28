@@ -515,13 +515,15 @@ export class SyncSession {
         });
         return outcome.pushed > 0 ? this.#timing.nudge : null;
       case "offline": {
-        const steps = this.#timing.offline;
-        const backoff = steps[Math.min(this.#failures, steps.length - 1)] as number;
-        // A server that was asked too often says how long to wait: never sooner than that.
+        // A server that was asked too often says how long to wait: exactly that, and it isn't a
+        // failure to back off further from (a large download meets it page after page).
         if (outcome.retryAfterMs !== undefined) {
           this.#notBefore = this.#now() + outcome.retryAfterMs;
+          if (this.#status.failingSince === null) this.#setStatus({ failingSince: this.#now() });
+          return outcome.retryAfterMs;
         }
-        return this.#retryAfter(Math.max(backoff, outcome.retryAfterMs ?? 0));
+        const steps = this.#timing.offline;
+        return this.#retryAfter(steps[Math.min(this.#failures, steps.length - 1)] as number);
       }
       case "signed_out":
         // A token can lapse between being handed out and checked: try once with a new one.

@@ -106,7 +106,7 @@ export async function requestAccountDeletion({
   }
   if (response.status === 200) return;
   if (response.status === 401) throw new DeletionProblem(SIGN_IN_AGAIN);
-  // The account's requests ran over the server's rate limit: the request went no further.
+  // The server asked to slow down before reaching the account: the request went no further.
   if (response.status === 429) throw new DeletionProblem(SLOW_DOWN);
   // Which step failed: only `sign_in` comes after the server deleted the synced data.
   const body = (await response.json().catch(() => null)) as { step?: unknown } | null;
