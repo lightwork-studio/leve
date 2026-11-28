@@ -87,4 +87,19 @@ describe("dayPopoverPlacement", () => {
       }),
     ).toEqual({ scrollBy: 0, up: false, maxHeight: null });
   });
+
+  it("never shrinks a popover below its heading and a row, however little room is left", () => {
+    // A landscape-short screen: 5 pt over the date and 89 under it, both less than 100.
+    const short = { top: 128, bottom: 300 };
+    expect(
+      dayPopoverPlacement({
+        anchor: cell(150),
+        height: height(4),
+        gap,
+        visible: short,
+        scrollRoom: 0,
+        minHeight: 100,
+      }),
+    ).toEqual({ scrollBy: 0, up: false, maxHeight: 100 });
+  });
 });

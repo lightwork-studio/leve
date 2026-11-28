@@ -14,6 +14,7 @@ import {
 import {
   FlatList,
   type HostInstance,
+  Keyboard,
   type LayoutRectangle,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -120,8 +121,15 @@ export default function HistoryScreen() {
   const onDay = useCallback(
     (next: number | null) => {
       if (next === null) return closeDay();
-      scroll.current.anchor = scroll.current.y;
-      scroll.current.to = null;
+      const at = scroll.current;
+      // Still scrolling to make room for the last date's popover: stop where the list is, so the
+      // new date is measured where it stays.
+      if (at.to !== null)
+        list.current?.getScrollResponder()?.scrollTo({ y: at.y, animated: false });
+      at.anchor = at.y;
+      at.to = null;
+      // The keyboard would cover the popover, and typing would change the list under it.
+      Keyboard.dismiss();
       setDay(next);
     },
     [closeDay],
@@ -261,6 +269,14 @@ export default function HistoryScreen() {
         onContentSizeChange={(_, height) => {
           scroll.current.content = height;
         }}
+        // Where a scroll to make room ended, should its last onScroll not arrive.
+        onMomentumScrollEnd={({ nativeEvent }) => {
+          const at = scroll.current;
+          at.y = nativeEvent.contentOffset.y;
+          if (at.to === null) return;
+          at.anchor = at.y;
+          at.to = null;
+        }}
         onScrollBeginDrag={closeDay}
         extraData={hidden}
         contentContainerStyle={[tabContentStyle, { paddingTop, paddingBottom }]}
@@ -325,7 +341,7 @@ export default function HistoryScreen() {
         }
         ListEmptyComponent={
           query.trim() ? (
-            <NoResults query={query.trim()} onClear={() => setQuery("")} />
+            <NoResults query={query.trim()} onClear={() => setQuery("")} hidden={hidden} />
           ) : (
             <Text accessibilityLiveRegion="polite" style={styles.empty}>
               No workouts yet.
@@ -406,11 +422,20 @@ function useJustSaved(
  * A search that found nothing: what search looks at, and a row at the card's foot that clears it
  * (as the ✕ in the field does).
  */
-function NoResults({ query, onClear }: { query: string; onClear: () => void }) {
+function NoResults({
+  query,
+  onClear,
+  hidden = false,
+}: {
+  query: string;
+  onClear: () => void;
+  /** Covered by the month card's popover. */
+  hidden?: boolean;
+}) {
   const styles = useStyles(sheet);
   const c = useColors();
   return (
-    <View>
+    <View {...outOfReach(hidden)}>
       <View style={styles.results}>
         <Text style={styles.label}>0 results</Text>
         <Text style={styles.label}>Names and exercises</Text>
@@ -478,6 +503,7 @@ function MonthPager({
   const [shown, setShown] = useState<string | null>(null);
   const list = useRef<FlatList<Month>>(null);
   const frame = useRef<HostInstance>(null);
+  const frameY = useRef<number | undefined>(undefined);
   // The picked date's cell, for a screen reader to go back to when the popover closes.
   const cellNode = useRef<HostInstance | null>(null);
   // Where the picked date's cell is in the card once measured, and the popover's place once it
@@ -529,15 +555,19 @@ function MonthPager({
     );
   };
   // Measured, the popover goes where its rows stay clear of the bars, scrolling the list up first
-  // when that makes room.
+  // when that makes room. Placed again when its height changes, say a synced workout adding a row
+  // (unless its rows already scroll inside it).
   const place = (height: number) => {
-    if (!open || open.place) return;
+    if (!open) return;
+    if (open.place && (open.place.maxHeight !== null || Math.abs(open.place.height - height) < 1))
+      return;
     const placement = dayPopoverPlacement({
       anchor: { top: open.frame.y + open.top, bottom: open.frame.y + open.bottom },
       height,
       gap: POPOVER_GAP,
       visible: scroller.visible,
       scrollRoom: scroller.room(),
+      minHeight: POPOVER_MIN,
     });
     if (placement.scrollBy > 0) scroller.by(placement.scrollBy);
     const moved = { ...open.frame, y: open.frame.y - placement.scrollBy };
@@ -555,7 +585,7 @@ function MonthPager({
     setSpot({
       ...open,
       frame: moved,
-      place: { top, up: placement.up, maxHeight: placement.maxHeight },
+      place: { top, up: placement.up, maxHeight: placement.maxHeight, height: tall },
     });
   };
   const goTo = (to: number) => {
@@ -591,7 +621,12 @@ function MonthPager({
     <View
       ref={frame}
       style={styles.over}
-      onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+      onLayout={({ nativeEvent }) => {
+        setWidth(nativeEvent.layout.width);
+        // Moved down or up the list, say by a card arriving above it, its popover's place is stale.
+        if (day !== null && frameY.current !== nativeEvent.layout.y) onDay(null);
+        frameY.current = nativeEvent.layout.y;
+      }}
       // A tap on the card away from its trained dates closes the popover.
       onStartShouldSetResponder={() => day !== null}
       onResponderRelease={() => onDay(null)}
@@ -673,7 +708,7 @@ interface Spot {
   /** The card on the screen. */
   frame: Box;
   /** The popover's top in the card, once it has been measured and placed. */
-  place: { top: number; up: boolean; maxHeight: number | null } | null;
+  place: { top: number; up: boolean; maxHeight: number | null; height: number } | null;
 }
 
 /** How far the popover keeps from the card's sides and from its date, and its arrow's size. */
@@ -681,6 +716,8 @@ const POPOVER_INSET = 10;
 const ARROW = 12;
 const POPOVER_GAP = ARROW / 2 + 3;
 const POPOVER_RADIUS = 18;
+/** The least a popover shows, its heading and a row, however little room there is. */
+const POPOVER_MIN = 100;
 
 /**
  * A date's sessions in a popover by its cell, its arrow pointing at the date: the date and how many
@@ -809,9 +846,9 @@ function DayPopover({
       }}
       // Touches on it stay in it, rather than closing it from the card below.
       onStartShouldSetResponder={() => true}
-      onLayout={({ nativeEvent }) => {
-        if (!placed) onMeasure(nativeEvent.layout.height);
-      }}
+      onLayout={({ nativeEvent }) => onMeasure(nativeEvent.layout.height)}
+      // Measured out of sight, it takes no touches until it is shown.
+      pointerEvents={placed ? "auto" : "none"}
       {...outOfReach(!placed)}
       style={[styles.popoverFrame, { top: place?.top ?? below }, !placed && styles.unplaced]}
     >

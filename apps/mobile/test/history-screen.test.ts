@@ -23,45 +23,50 @@ let fixtureToday = new Date(2026, 10, 10).getTime();
 let screenHeight = 2000;
 
 // The History tab's navigation (its route params, and the stack it sits in), and its list.
-const { navigation, stackEvents, screenEvents, sessionList, listProps } = vi.hoisted(() => {
-  const stackEvents: { type: string; listener: (event: unknown) => void }[] = [];
-  const screenEvents: { type: string; listener: (event: unknown) => void }[] = [];
-  return {
-    stackEvents,
-    screenEvents,
-    navigation: {
-      setParams: vi.fn(),
-      addListener: (type: string, listener: (event: unknown) => void) => {
-        const entry = { type, listener };
-        screenEvents.push(entry);
-        return () => screenEvents.splice(screenEvents.indexOf(entry), 1);
-      },
-      getParent: () => ({
+const { navigation, stackEvents, screenEvents, sessionList, listProps, keyboard } = vi.hoisted(
+  () => {
+    const stackEvents: { type: string; listener: (event: unknown) => void }[] = [];
+    const screenEvents: { type: string; listener: (event: unknown) => void }[] = [];
+    return {
+      stackEvents,
+      screenEvents,
+      navigation: {
+        setParams: vi.fn(),
         addListener: (type: string, listener: (event: unknown) => void) => {
           const entry = { type, listener };
-          stackEvents.push(entry);
-          return () => stackEvents.splice(stackEvents.indexOf(entry), 1);
+          screenEvents.push(entry);
+          return () => screenEvents.splice(screenEvents.indexOf(entry), 1);
         },
-      }),
-    },
-    sessionList: { scrollToLocation: vi.fn(), getScrollResponder: vi.fn() },
-    listProps: {
-      current: null as {
-        onScrollBeginDrag?: () => void;
-        onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
-        onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
-        onContentSizeChange?: (width: number, height: number) => void;
-        renderItem?: (info: {
-          item: unknown;
-          index: number;
-          section: unknown;
-        }) => ReactElement<{ hidden?: boolean }>;
-        renderSectionHeader?: (info: { section: unknown }) => ReactElement<{ hidden?: boolean }>;
-        extraData?: unknown;
-      } | null,
-    },
-  };
-});
+        getParent: () => ({
+          addListener: (type: string, listener: (event: unknown) => void) => {
+            const entry = { type, listener };
+            stackEvents.push(entry);
+            return () => stackEvents.splice(stackEvents.indexOf(entry), 1);
+          },
+        }),
+      },
+      sessionList: { scrollToLocation: vi.fn(), getScrollResponder: vi.fn() },
+      keyboard: { dismiss: vi.fn() },
+      listProps: {
+        current: null as {
+          onScrollBeginDrag?: () => void;
+          onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+          onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+          onContentSizeChange?: (width: number, height: number) => void;
+          onMomentumScrollEnd?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+          ListEmptyComponent?: ReactElement<{ hidden?: boolean }>;
+          renderItem?: (info: {
+            item: unknown;
+            index: number;
+            section: unknown;
+          }) => ReactElement<{ hidden?: boolean }>;
+          renderSectionHeader?: (info: { section: unknown }) => ReactElement<{ hidden?: boolean }>;
+          extraData?: unknown;
+        } | null,
+      },
+    };
+  },
+);
 
 vi.mock("expo-router", () => ({
   Link: "Link",
@@ -83,6 +88,7 @@ vi.mock("react-native", () => ({
   },
   FlatList: "Pages",
   ScrollView: "Scroll",
+  Keyboard: keyboard,
   useWindowDimensions: () => ({ width: 390, height: screenHeight }),
   Platform: { OS: "web" },
   View: "View",
@@ -494,7 +500,10 @@ it("opens a trained date's sessions in a popover under it, moves it to another d
     expect(menus(root)).toHaveLength(0);
     expect(links()).toEqual([]);
 
+    // Opening it puts the keyboard away, should the search field have it.
+    keyboard.dismiss.mockClear();
     await tap(monday);
+    expect(keyboard.dismiss).toHaveBeenCalledOnce();
     expect(monday().props.accessibilityState.expanded).toBe(true);
     const date = dayLabel(new Date(2026, 10, 9).toISOString(), undefined, fixtureToday);
     expect(menu(root).props).toMatchObject({ role: "menu", "aria-label": `${date}, 2 workouts` });
@@ -502,7 +511,9 @@ it("opens a trained date's sessions in a popover under it, moves it to another d
     // its arrow at the cell's middle.
     expect(StyleSheet.flatten(menu(root).props.style).opacity).toBe(0);
     expect(menu(root).props["aria-hidden"]).toBe(true);
+    expect(menu(root).props.pointerEvents).toBe("none");
     await measurePopover(root, 150);
+    expect(menu(root).props.pointerEvents).toBe("auto");
     expect(StyleSheet.flatten(menu(root).props.style)).toMatchObject({ position: "absolute" });
     expect(StyleSheet.flatten(menu(root).props.style).opacity).toBeUndefined();
     expect(placedTop(root)).toBe(333);
@@ -646,9 +657,19 @@ it("closes the day's popover on a touch outside it, on scrolling or paging, and 
     expect(menus(root)).toHaveLength(0);
     expect(touchStart(40, 650)).toBe(false);
 
+    // The card moving down the list, say a review card arriving above it.
+    const frame = root.find((n) => n.type === View && n.props.onResponderRelease);
+    const frameAt = (y: number) =>
+      act(() => frame.props.onLayout({ nativeEvent: { layout: { width: CARD.width, y } } }));
+    await frameAt(0);
+    await open();
+    await frameAt(0);
+    expect(menus(root)).toHaveLength(1);
+    await frameAt(64);
+    expect(menus(root)).toHaveLength(0);
+
     // A tap on the card away from its trained dates.
     await open();
-    const frame = root.find((n) => n.type === View && n.props.onResponderRelease);
     expect(frame.props.onStartShouldSetResponder()).toBe(true);
     await act(() => frame.props.onResponderRelease());
     expect(menus(root)).toHaveLength(0);
@@ -793,8 +814,118 @@ it("scrolls the list up to make room for a popover that would run under the tabs
     // Now 359 to 519 pt down the screen, under the card that ends at 346.
     expect(capture({ nativeEvent: { pageX: 40, pageY: 500 } })).toBe(false);
     expect(capture({ nativeEvent: { pageX: 40, pageY: 530 } })).toBe(true);
-    // Moving on from there does.
-    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 190 } } }));
+    // Grown by a synced workout to 220 pt, it would run 60 pt under the tabs again: placed afresh,
+    // the list scrolls on to make room.
+    await measurePopover(root, 220);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 234, animated: true });
+    expect(menus(root)).toHaveLength(1);
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 234 } } }));
+    // Its taller self, now 299 to 519 pt down the screen, is all inside.
+    expect(capture({ nativeEvent: { pageX: 40, pageY: 510 } })).toBe(false);
+    // Moving on from there closes it.
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 250 } } }));
+    expect(menus(root)).toHaveLength(0);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    screenHeight = 2000;
+    sessionList.getScrollResponder.mockReset();
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("places the popover again when a synced workout makes it taller, so its new row counts as inside", async () => {
+  historyMonths = [monthOf(2026, 10, [session("Push", [2026, 10, 9, 18])])];
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard });
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    const pager = () => root.findByType(FlatList);
+    const label = `${longDate(2026, 10, 9)}, 1 workout`;
+    await act(() => {
+      page = create(pager().props.renderItem({ item: pager().props.data[0], index: 0 }), {
+        createNodeMock: measuredCells({ [label]: { x: 33, y: 380 } }),
+      });
+    });
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    // 433 to 533 pt down the screen.
+    await measurePopover(root, 100);
+    const capture = () =>
+      root
+        .find((n) => n.type === View && n.props.onStartShouldSetResponderCapture)
+        .props.onStartShouldSetResponderCapture({ nativeEvent: { pageX: 40, pageY: 570 } });
+    expect(capture()).toBe(true);
+    historyMonths = [
+      monthOf(2026, 10, [session("Push", [2026, 10, 9, 18]), session("Synced", [2026, 10, 9, 7])]),
+    ];
+    await act(() => screen.update(createElement(HistoryScreen)));
+    expect(menu(root).findAllByType(Link)).toHaveLength(2);
+    await measurePopover(root, 158);
+    expect(placedTop(root)).toBe(333);
+    expect(capture()).toBe(false);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("moves the popover to a date tapped while the list scrolls to make room, rather than closing it", async () => {
+  historyMonths = [
+    monthOf(2026, 10, [session("Wed", [2026, 10, 25, 18]), session("Fri", [2026, 10, 27, 18])]),
+  ];
+  screenHeight = 667;
+  const scrollTo = vi.fn();
+  sessionList.getScrollResponder.mockReturnValue({ scrollTo });
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard }, 140);
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    await act(() => {
+      listProps.current?.onLayout?.({ nativeEvent: { layout: { height: 667 } } });
+      listProps.current?.onContentSizeChange?.(390, 2000);
+    });
+    const pager = () => root.findByType(FlatList);
+    const renderPage = () => pager().props.renderItem({ item: pager().props.data[0], index: 0 });
+    const wednesday = `${longDate(2026, 10, 25)}, 1 workout`;
+    const friday = `${longDate(2026, 10, 27)}, 1 workout`;
+    await act(() => {
+      page = create(renderPage(), {
+        createNodeMock: measuredCells({
+          [wednesday]: { x: 131, y: 480 },
+          [friday]: { x: 229, y: 480 },
+        }),
+      });
+    });
+    const tap = async (label: string) => {
+      await act(() => page?.update(renderPage()));
+      await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    };
+    await tap(wednesday);
+    await measurePopover(root, 160);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 174, animated: true });
+    // Part way there, Friday: the scroll stops where it is and Friday's popover takes over.
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 60 } } }));
+    await tap(friday);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 60, animated: false });
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 60 } } }));
+    expect(menu(root).findByType(Link).props.href.params.id).toBe("Fri");
+    // Friday's own room is made from there; its scroll ending without a last onScroll still
+    // settles where the popover's place was worked out.
+    await measurePopover(root, 160);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 234, animated: true });
+    await act(() =>
+      listProps.current?.onMomentumScrollEnd?.({ nativeEvent: { contentOffset: { y: 234 } } }),
+    );
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 234 } } }));
+    expect(menus(root)).toHaveLength(1);
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 200 } } }));
     expect(menus(root)).toHaveLength(0);
   } finally {
     await act(() => {
@@ -892,6 +1023,9 @@ it("keeps what an open popover covers out of reach: the search field and the row
     };
     const header = () =>
       listProps.current?.renderSectionHeader?.({ section: { month: historyMonths[0] } }).props;
+    // A search that finds nothing, under the field.
+    await act(() => root.findByType(TextInput).props.onChangeText("zzz"));
+    expect(listProps.current?.ListEmptyComponent?.props.hidden).toBe(false);
     expect(field()?.props.pointerEvents).toBe("auto");
     expect(field()?.props["aria-hidden"]).toBeUndefined();
     expect(row()?.hidden).toBe(false);
@@ -906,6 +1040,7 @@ it("keeps what an open popover covers out of reach: the search field and the row
     });
     expect(row()?.hidden).toBe(true);
     expect(header()?.hidden).toBe(true);
+    expect(listProps.current?.ListEmptyComponent?.props.hidden).toBe(true);
     expect(listProps.current?.extraData).toBe(true);
     await act(() =>
       page?.update(pager().props.renderItem({ item: pager().props.data[0], index: 0 })),
