@@ -5,7 +5,12 @@ import type { DeviceRecord, DeviceStore } from "@leve/storage";
 import { workoutAsSaved } from "../model/finish-preview.ts";
 import { type TargetLookup, workoutMuscleSets } from "../model/muscle-map.ts";
 import { groupByMonth, summarize, type WorkoutTree } from "../model/past-workouts.ts";
-import { buildProgress, recordsByWorkout, workoutRecords } from "../model/progress.ts";
+import {
+  buildProgress,
+  type ExerciseHistory,
+  recordsByWorkout,
+  workoutRecords,
+} from "../model/progress.ts";
 import { compareBarcodes, versusLastTime } from "../model/session-compare.ts";
 import { routineGroups, upNextRoutine } from "../model/train.ts";
 import type {
@@ -260,52 +265,21 @@ export function trainData(store: DeviceStore, now: number) {
 }
 
 /**
- * The week bar over the tabs: this week's days with their workouts, and the weekdays trained in the
- * weeks before. `held` gives each workout's records (from the progress index); without it, none.
+ * The week bar over the tabs. Records and exercise estimates come from the shared progress index
+ * when needed, so this read does not open workout trees.
  */
 export function weekBarData(
   store: DeviceStore,
   now: number,
   held: ReadonlyMap<string, readonly unknown[]> | null,
+  exercises?: readonly ExerciseHistory[],
 ) {
   const settings = readSettings(store);
   const workouts = records<Workout>(store, "workout");
   const routines = records<Routine>(store, "routine");
-  const bodyweightAt = bodyweightLookup(store);
-  const usesBodyweight = bodyweightFlags(store);
-  // Each volume is worked out once, and only for the workouts the bar shows.
-  const volumes = new Map<string, number>();
-  const volumeOf = (w: WithId<Workout>) => {
-    const known = volumes.get(w.id);
-    if (known !== undefined) return known;
-    const tree = readWorkoutTree(store, w.id);
-    const volumeKg = tree
-      ? summarize(tree, {
-          countWarmups: settings.countWarmups,
-          bodyweightKg: bodyweightAt(Date.parse(w.content.startedAt)),
-          usesBodyweight,
-        }).volumeKg
-      : 0;
-    volumes.set(w.id, volumeKg);
-    return volumeKg;
-  };
-  const byId = new Map(workouts.map((w) => [w.id, w]));
   return weekBar(
-    { workouts, routines, now, firstWeekday: settings.firstWeekday },
-    (id) => {
-      const w = byId.get(id);
-      return { volumeKg: w ? volumeOf(w) : 0, records: held?.get(id)?.length ?? 0 };
-    },
-    (routineId, before, workoutId) => {
-      let latest: WithId<Workout> | null = null;
-      for (const w of workouts) {
-        const { routineId: other, endedAt, startedAt } = w.content;
-        if (w.id === workoutId || other !== routineId || endedAt === null) continue;
-        const at = Date.parse(startedAt);
-        if (at < before && (!latest || at > Date.parse(latest.content.startedAt))) latest = w;
-      }
-      return latest ? volumeOf(latest) : null;
-    },
+    { workouts, routines, now, firstWeekday: settings.firstWeekday, exercises },
+    (id) => held?.get(id)?.length ?? 0,
   );
 }
 

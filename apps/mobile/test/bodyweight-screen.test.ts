@@ -69,7 +69,7 @@ vi.mock("react-native-reanimated", () => ({ default: { View: "Animated", Text: "
 // A refused save shakes its field; here it only needs to hold the field.
 vi.mock("../src/ui/shake.tsx", () => ({ Shake: "Shake" }));
 vi.mock("../src/ui/live/sheet-drag.ts", () => ({
-  useSheetDrag: () => ({ handlers: {}, style: {} }),
+  useSheetDrag: () => ({ handlers: {}, style: {}, reset: () => {} }),
 }));
 const spoken = vi.hoisted(() => ({ toasts: [] as string[], announced: [] as string[] }));
 vi.mock("../src/ui/focus.ts", async (actual) => ({

@@ -2229,7 +2229,7 @@ function EntryCard({
             accessibilityLabel={`Manage ${name}`}
             accessibilityState={{ expanded: managing }}
             onPress={() => interact(() => setManaging(true))}
-            style={styles.chipIcon}
+            style={[styles.chipIcon, styles.cardMore]}
           >
             <MoreIcon color={c.fg2} size={18} />
           </Tap>
@@ -2885,9 +2885,11 @@ const sheet = themedStyles((c) => ({
     borderColor: c.line,
     overflow: "hidden",
   },
+  // The name lines up with the top of the picture. Centred, the rest button's tall target under
+  // it pushed the name above the picture.
   cardHead: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     gap: 12,
     paddingTop: 10,
     // The rest button's target already leaves room below its line.
@@ -2896,9 +2898,12 @@ const sheet = themedStyles((c) => ({
     paddingRight: 10,
   },
   cardIndex: { ...font.mono, fontSize: 12, color: c.fg3 },
-  cardTitle: { flex: 1, minWidth: 0, minHeight: 48, justifyContent: "center" },
+  cardTitle: { flex: 1, minWidth: 0, minHeight: 48 },
   cardToggle: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 },
-  exercise: { ...type.cardTitle, color: c.fg },
+  // Pulled up by the line's leading, so the letters rather than the line box meet the picture's top.
+  exercise: { ...type.cardTitle, color: c.fg, marginTop: -3 },
+  // Centred on the 48 pt picture.
+  cardMore: { marginTop: 2 },
   // A row as tall as the rest button's target, pulled up so the line sits close to the name.
   cardMeta: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: -4 },
   exerciseLine: { ...type.label, color: c.fg3, flexShrink: 1 },
