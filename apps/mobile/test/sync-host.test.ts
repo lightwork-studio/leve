@@ -152,10 +152,17 @@ vi.mock("../src/data/app-data.tsx", () => ({
   }),
 }));
 const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+/** Links the app opened. */
+const opened = vi.hoisted(() => [] as string[]);
 vi.mock("react-native", async () => {
   const web = await vi.importActual<Record<string, unknown>>("react-native-web");
   return {
     ...web,
+    Linking: {
+      openURL: async (url: string) => {
+        opened.push(url);
+      },
+    },
     AppState: {
       currentState: "active",
       addEventListener: (_event: string, listener: (state: string) => void) => {
@@ -591,6 +598,150 @@ it("notes a day without syncing only when changes are waiting", async () => {
   expect(screen()).toContain("Changes haven't synced since");
   await report({ lastSynced: Date.now() });
   expect(screen()).toBe("");
+});
+
+describe("consent to keep workouts on the build's own server", () => {
+  beforeEach(() => {
+    clerk.metadata = { theme: "kept" };
+    opened.length = 0;
+  });
+  const question = "Leve needs your explicit consent first";
+
+  it("syncs nothing until the person agrees, and keeps the answer with the account", async () => {
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(screen()).toContain(question);
+    // What is kept, where, and how to take it back.
+    expect(screen()).toContain(
+      "Leve keeps your workouts, routines, notes, body measurements and settings on its sync server, run on Cloudflare",
+    );
+    expect(screen()).toContain("You can withdraw it at any time by deleting your account");
+    expect(screen()).toContain("nothing from this phone goes to the server");
+    const policy = [...document.querySelectorAll<HTMLElement>("[role=link], a")].find((element) =>
+      element.textContent?.includes("Read the privacy policy"),
+    );
+    if (!policy) throw Error("Missing the privacy policy link");
+    await act(async () => policy.click());
+    expect(opened).toEqual(["https://leve-dfa.pages.dev/privacy"]);
+
+    await tap("Agree and sync");
+    expect(clerk.calls).toContain("update user");
+    // Kept with the account, with when it was given, alongside what was there already.
+    expect(clerk.metadata).toMatchObject({
+      theme: "kept",
+      healthDataConsent: { version: 1, givenAt: expect.any(String) },
+    });
+    expect(session().options).toMatchObject({ account: "user_1", server: "https://sync.test" });
+    expect(screen()).not.toContain(question);
+  });
+
+  it("signs out and syncs nothing when the person doesn't agree", async () => {
+    await render();
+    await tap("Don't sync and sign out");
+    expect(clerk.calls).toContain("signOut");
+    expect(clerk.signedIn).toBe(false);
+    expect(signedOutOnPurpose()).toBe(true);
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(screen()).not.toContain(question);
+  });
+
+  it("keeps asking when the answer can't be saved, with pausing as the way out", async () => {
+    clerk.updateFails = true;
+    await render();
+    await tap("Agree and sync");
+    expect(screen()).toContain("Your answer wasn't saved");
+    expect(sessions.created).toHaveLength(0);
+    await tap("Pause sync");
+    expect(syncPaused()).toBe(true);
+    expect(sessions.created).toHaveLength(0);
+    expect(screen()).not.toContain(question);
+  });
+
+  it("keeps when consent was first given if another phone agreed meanwhile", async () => {
+    await render();
+    // Another phone agreed after this one asked; this phone's copy of the account doesn't know yet.
+    const first = { version: 1, givenAt: "2026-11-20T08:00:00.000Z" };
+    clerk.server = { theme: "kept", healthDataConsent: first };
+    await tap("Agree and sync");
+    expect(clerk.calls).toContain("reload user");
+    expect(clerk.calls).not.toContain("update user");
+    expect(clerk.server).toMatchObject({ healthDataConsent: first });
+    expect(sessions.created).toHaveLength(1);
+  });
+
+  it("asks another account that signs in on this phone for its own consent", async () => {
+    await render();
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    clerk.userId = "user_2";
+    clerk.metadata = {};
+    await render();
+    expect(sessions.created).toHaveLength(1);
+    expect(screen()).toContain(question);
+  });
+
+  it("says that data synced before Leve asked stays until the account is deleted", async () => {
+    data.account = "user_1";
+    data.server = "https://sync.test";
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(screen()).toContain("Workouts synced before Leve asked stay on the server");
+    expect(screen()).not.toContain("nothing from this phone goes to the server");
+    await tap("Delete account in Settings");
+    expect(route.pushed).toEqual(["/settings"]);
+  });
+
+  it("leaves Settings uncovered to delete the account instead, and says sync waits", async () => {
+    // The account may have synced from another phone before Leve asked.
+    await render();
+    await tap("Delete account in Settings");
+    expect(route.pushed).toEqual(["/settings"]);
+    route.path = "/settings";
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("Nothing syncs until you agree");
+    expect(sessions.created).toHaveLength(0);
+    // Leaving Settings asks again.
+    route.path = "/exercises";
+    await render();
+    expect(screen()).toContain(question);
+  });
+
+  it("asks again for consent to older wording", async () => {
+    clerk.metadata = { healthDataConsent: { version: 0, givenAt: "2026-01-01T00:00:00.000Z" } };
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(screen()).toContain(question);
+  });
+
+  it("neither syncs nor asks while Clerk is still loading the account", async () => {
+    clerk.userLoading = true;
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(screen()).not.toContain(question);
+  });
+
+  it("waits for a workout being logged here before asking", async () => {
+    data.workout = true;
+    route.path = "/workout/active";
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("Sync has a question for you");
+  });
+
+  it("doesn't ask for a server the person paired", async () => {
+    chooseOwnServer({
+      server: "https://sync.home.example",
+      account: "acc-home",
+      device: "dev-1",
+      token: "device-token",
+    });
+    await render();
+    expect(session().options).toMatchObject({ server: "https://sync.home.example" });
+    expect(screen()).not.toContain(question);
+  });
 });
 
 describe("a server the person paired", () => {
