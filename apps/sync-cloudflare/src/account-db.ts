@@ -27,6 +27,7 @@ const APP_VERSION = "sync-cloudflare-spike";
 export const ACCOUNT_LIMITS: AccountLimits = {
   maxContentBytes: HOSTED_LIMITS.maxContentBytes,
   maxRecords: HOSTED_LIMITS.maxRecords,
+  maxDeletionMarkers: HOSTED_LIMITS.maxDeletionMarkers,
 };
 
 /** Runs `fn` in one transaction of the connection, which must bring its own transaction call. */

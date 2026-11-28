@@ -100,10 +100,13 @@ type DescendantRef = Pick<StoredRecord, "kind" | "id" | "revision">;
 /** What a decided submission is about to write, so quotas can be checked before it does. */
 type WriteEffect =
   | { state: "live"; current: StoredRecord | null; content: JsonObject }
-  | { state: "deleted" };
+  /** Deleting a live record: it and the live records below it become deletion markers. */
+  | { state: "deleted"; removed: () => readonly StoredRecord[] }
+  /** A deletion marker for an id the account doesn't have. */
+  | { state: "marker" };
 
-/** The usage a write leaves once committed, or that the account must be counted again. */
-type Counted = { from: number; usage: AccountUsage } | "unknown";
+/** The usage a write leaves once committed, and the revision it was counted at. */
+type Counted = { from: number; usage: AccountUsage };
 
 function sameDescendants(live: readonly DescendantRef[], known: readonly DescendantRef[]): boolean {
   const key = ({ kind, id, revision }: DescendantRef) => `${kind}/${id}@${revision}`;
@@ -161,12 +164,14 @@ export class SyncService {
     for (const release of this.releases) {
       if (!this.contract.releases.includes(release)) throw new Error(`unknown release ${release}`);
     }
-    const { maxContentBytes, maxRecords } = options.limits ?? {};
+    const { maxContentBytes, maxRecords, maxDeletionMarkers } = options.limits ?? {};
+    const markers = maxDeletionMarkers ?? maxRecords;
     this.#limits =
-      maxContentBytes !== undefined || maxRecords !== undefined
+      maxContentBytes !== undefined || maxRecords !== undefined || markers !== undefined
         ? {
             ...(maxContentBytes !== undefined ? { maxContentBytes } : {}),
             ...(maxRecords !== undefined ? { maxRecords } : {}),
+            ...(markers !== undefined ? { maxDeletionMarkers: markers } : {}),
           }
         : null;
   }
@@ -329,16 +334,43 @@ export class SyncService {
   /**
    * Refuses a write that would take the account past a quota (throwing, so its transaction rolls
    * back), and returns the usage it leaves once committed. Writes that don't grow the account,
-   * deletions above all, always pass, so an account over a limit can get back under it.
+   * deletions of records it has above all, always pass, so an account over a limit can get back
+   * under it. The usage is kept exact, so the account is counted only when this service hasn't
+   * seen its latest write.
    */
   #checkQuota(store: ServerAccountStore, tx: ServerTransaction, effect: WriteEffect): Counted {
-    // A deletion also removes descendants: count again when it next matters.
-    if (effect.state === "deleted") return "unknown";
     const limits = this.#limits ?? {};
     const from = tx.headRevision();
     const cached = this.#usage.get(store);
     const usage = cached?.revision === from ? cached.usage : tx.liveUsage();
     this.#usage.set(store, { revision: from, usage });
+    if (effect.state === "deleted") {
+      // Each removed record stays as a marker.
+      const removed = effect.removed();
+      const bytes = removed.reduce((total, record) => total + jsonBytes(record.content), 0);
+      return {
+        from,
+        usage: {
+          records: usage.records - removed.length,
+          bytes: usage.bytes - bytes,
+          markers: usage.markers + removed.length,
+        },
+      };
+    }
+    if (effect.state === "marker") {
+      // Markers for ids the account never had cost a row each and free nothing: bounded, and
+      // refused while the account is over a limit.
+      const over =
+        (limits.maxRecords !== undefined && usage.records > limits.maxRecords) ||
+        (limits.maxContentBytes !== undefined && usage.bytes > limits.maxContentBytes);
+      if (
+        over ||
+        (limits.maxDeletionMarkers !== undefined && usage.markers + 1 > limits.maxDeletionMarkers)
+      ) {
+        throw new QuotaExceededError("records");
+      }
+      return { from, usage: { ...usage, markers: usage.markers + 1 } };
+    }
     const live = effect.current?.state === "live" ? effect.current : null;
     const addRecords = live ? 0 : 1;
     const addBytes = jsonBytes(effect.content) - (live ? jsonBytes(live.content) : 0);
@@ -358,18 +390,18 @@ export class SyncService {
     }
     return {
       from,
-      usage: { records: usage.records + addRecords, bytes: usage.bytes + addBytes },
+      usage: { ...usage, records: usage.records + addRecords, bytes: usage.bytes + addBytes },
     };
   }
 
+  /** After a committed write: its usage, as of the revisions it took. */
   #remember(store: ServerAccountStore, counted: Counted | null): void {
     if (counted === null) return;
-    if (counted === "unknown" || this.#usage.get(store)?.revision !== counted.from) {
+    if (this.#usage.get(store)?.revision !== counted.from) {
       this.#usage.delete(store);
       return;
     }
-    // One write takes one revision.
-    this.#usage.set(store, { revision: counted.from + 1, usage: counted.usage });
+    this.#usage.set(store, { revision: store.headRevision(), usage: counted.usage });
   }
 
   #liveDescendants(tx: ServerTransaction, kind: string, id: string): StoredRecord[] {
@@ -489,7 +521,7 @@ export class SyncService {
         if (!owner) return { status: "retry_later", submissionId, reason: "parent_missing" };
         if (owner.state === "deleted") {
           if (current) return accept(current.revision);
-          quota?.(tx, { state: "deleted" });
+          quota?.(tx, { state: "marker" });
           return accept(tx.writeDeleted(kind, id));
         }
       }
@@ -502,7 +534,7 @@ export class SyncService {
         };
       }
       if (!current) {
-        quota?.(tx, { state: "deleted" });
+        quota?.(tx, { state: "marker" });
         return accept(tx.writeDeleted(kind, id));
       }
       if (current.state === "deleted") return accept(current.revision);
@@ -514,7 +546,13 @@ export class SyncService {
       if (!sameDescendants(descendants, submission.descendants)) {
         return conflict("stale", current);
       }
-      quota?.(tx, { state: "deleted" });
+      quota?.(tx, {
+        state: "deleted",
+        removed: () => [
+          current,
+          ...(agent ? this.#liveDescendants(tx, kind, id) : (descendants as StoredRecord[])),
+        ],
+      });
       return accept(tx.writeDeleted(kind, id));
     }
 

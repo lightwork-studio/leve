@@ -16,12 +16,18 @@ export interface AccountLimits {
   maxContentBytes?: number;
   /** How many live records the account may hold. */
   maxRecords?: number;
+  /**
+   * How many deletion markers the account may gain from deleting ids it never had (defaults to
+   * maxRecords). Deleting a record the account has is always accepted.
+   */
+  maxDeletionMarkers?: number;
 }
 
 /** The managed server's limits. */
 export const HOSTED_LIMITS = {
   maxContentBytes: 100 * 1_000_000,
   maxRecords: 200_000,
+  maxDeletionMarkers: 200_000,
   mcpWritesPerMinute: 30,
 } as const;
 
@@ -41,10 +47,11 @@ export class QuotaExceededError extends Error {
   }
 }
 
-/** What an account holds: its live records and the bytes of their content. */
+/** What an account holds: its live records, the bytes of their content, its deletion markers. */
 export interface AccountUsage {
   records: number;
   bytes: number;
+  markers: number;
 }
 
 /**

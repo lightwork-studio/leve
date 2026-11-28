@@ -429,15 +429,22 @@ export class ServerTransaction {
   }
 
   /**
-   * How many live records the account holds and the bytes of their stored content (UTF-8 JSON).
-   * Reads every live record, so callers keep the answer rather than ask for each write.
+   * How many live records the account holds, the bytes of their stored content (UTF-8 JSON), and
+   * how many deletion markers it keeps. Reads every record, so callers keep the answer rather than
+   * ask for each write.
    */
-  liveUsage(): { records: number; bytes: number } {
+  liveUsage(): { records: number; bytes: number; markers: number } {
     const row = this.#db.get(
-      `SELECT count(*) AS records, coalesce(sum(length(CAST(content AS BLOB))), 0) AS bytes
-       FROM records WHERE state = 'live'`,
+      `SELECT coalesce(sum(state = 'live'), 0) AS records,
+         coalesce(sum(CASE WHEN state = 'live' THEN length(CAST(content AS BLOB)) END), 0) AS bytes,
+         coalesce(sum(state = 'deleted'), 0) AS markers
+       FROM records`,
     );
-    return { records: Number(row?.records ?? 0), bytes: Number(row?.bytes ?? 0) };
+    return {
+      records: Number(row?.records ?? 0),
+      bytes: Number(row?.bytes ?? 0),
+      markers: Number(row?.markers ?? 0),
+    };
   }
 
   #nextRevision(): number {
