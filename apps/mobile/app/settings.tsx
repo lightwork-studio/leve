@@ -579,6 +579,11 @@ export default function SettingsScreen() {
                 divider
                 accessibilityHint="Asks before it does anything"
                 onPress={() => {
+                  // An import still reading or writing this device's data finishes first.
+                  if (importRunning.current) {
+                    haptic.tap();
+                    return;
+                  }
                   haptic.warning();
                   fresh.ask();
                 }}
@@ -590,6 +595,10 @@ export default function SettingsScreen() {
                   divider
                   accessibilityHint="Asks before it does anything"
                   onPress={() => {
+                    if (importRunning.current) {
+                      haptic.tap();
+                      return;
+                    }
                     haptic.warning();
                     sample.ask();
                   }}

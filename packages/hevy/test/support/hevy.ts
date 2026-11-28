@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Leve contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 /*
  * A made-up shared routine in the shape Hevy's routine_with_short_id endpoint answers with,
  * including the sharer's account details and media the server must not pass on.

@@ -22,11 +22,12 @@ export interface ImportOptions {
   log?: Pick<Console, "error">;
 }
 
-type ErrorCode = HevyRoutineErrorCode | "unknown_endpoint";
+type ErrorCode = HevyRoutineErrorCode | "unknown_endpoint" | "method_not_allowed";
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_request: 400,
   unknown_endpoint: 404,
+  method_not_allowed: 405,
   not_found: 404,
   unsupported: 422,
   too_many_requests: 429,
@@ -47,6 +48,25 @@ const reply = (status: number, body: unknown, extra: Record<string, string> = {}
 const failure = (code: ErrorCode, message: string, extra?: Record<string, string>) =>
   reply(STATUS[code], { error: { code, message } }, extra);
 
+/**
+ * Whose imports a request counts towards: its IPv4 address, or for IPv6 the /64 network, which a
+ * single host usually holds whole and could otherwise rotate through. Cloudflare sets
+ * `cf-connecting-ip` itself, so a caller can't choose it.
+ */
+export function limitKey(address: string | null): string {
+  if (!address) return "unknown";
+  if (!address.includes(":")) return address;
+  const [head = "", tail = ""] = address.toLowerCase().split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  // "::" stands for as many zero groups as the address leaves out.
+  const groups = address.includes("::")
+    ? [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back]
+    : front;
+  const network = groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, "") || "0");
+  return `${network.join(":")}::/64`;
+}
+
 export async function handleImport(
   request: Request,
   env: ImportEnv,
@@ -58,15 +78,16 @@ export async function handleImport(
     return failure("unknown_endpoint", "unknown endpoint");
   }
   if (request.method !== "GET") {
-    return failure("invalid_request", "use GET", { allow: "GET" });
+    return failure("method_not_allowed", "use GET", { allow: "GET" });
   }
   // Counted before anything else, so a flood of bad ids is limited too.
   if (!env.IMPORT_LIMIT) {
     log.error("hevy import: the IMPORT_LIMIT rate limit isn't bound; refusing imports");
     return failure("unavailable", "Leve can't read routines from Hevy right now. Try again later.");
   }
-  const address = request.headers.get("cf-connecting-ip") ?? "unknown";
-  const { success } = await env.IMPORT_LIMIT.limit({ key: address });
+  const { success } = await env.IMPORT_LIMIT.limit({
+    key: limitKey(request.headers.get("cf-connecting-ip")),
+  });
   if (!success) {
     return failure("too_many_requests", "That's a lot of imports at once. Wait a minute.", {
       "retry-after": "60",

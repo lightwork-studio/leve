@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: Leve contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { describe, expect, it } from "vitest";
 import { fetchHevyRoutine, normalizeHevyRoutine } from "../src/read.ts";
 import { hevyAnswer, SHORT_ID } from "./support/hevy.ts";
@@ -140,8 +143,25 @@ describe("reading a shared routine from Hevy", () => {
     expect(result.ok && result.routine.exercises).toHaveLength(4);
     expect(hevy.calls).toHaveLength(1);
     expect(hevy.calls[0]?.url).toBe(`https://api.hevyapp.com/routine_with_short_id/${SHORT_ID}`);
-    expect(hevy.calls[0]?.init.redirect).toBe("error");
+    // The Workers runtime refuses "error"; "manual" with every 3xx refused is the same promise.
+    expect(hevy.calls[0]?.init.redirect).toBe("manual");
     expect(hevy.calls[0]?.init.headers).toMatchObject({ "x-api-key": KEY });
+  });
+
+  it("never follows a redirect, so the key only goes to Hevy's endpoint", async () => {
+    const reasons: string[] = [];
+    for (const status of [301, 302, 307, 308]) {
+      const result = await fetchHevyRoutine(SHORT_ID, {
+        apiKey: KEY,
+        fetch: fakeHevy(
+          () => new Response(null, { status, headers: { location: "https://elsewhere.example/" } }),
+        ).fetch,
+        onError: (reason) => reasons.push(reason),
+      });
+      expect(result).toMatchObject({ ok: false, code: "unavailable" });
+    }
+    expect(reasons).toHaveLength(4);
+    expect(reasons.every((reason) => reason.startsWith("Hevy redirected"))).toBe(true);
   });
 
   it("refuses an id that isn't a short id without asking Hevy", async () => {

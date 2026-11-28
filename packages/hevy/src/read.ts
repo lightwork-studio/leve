@@ -218,7 +218,8 @@ export async function fetchHevyRoutine(
     try {
       response = await (options.fetch ?? fetch)(`${HEVY_API}${encodeURIComponent(shortId)}`, {
         headers: { accept: "application/json", "x-api-key": options.apiKey },
-        redirect: "error",
+        // Never followed: the key goes to Hevy's endpoint only. Workers don't take "error".
+        redirect: "manual",
         signal: controller.signal,
       });
     } catch (error) {
@@ -227,6 +228,12 @@ export async function fetchHevyRoutine(
           ? "Hevy didn't answer in time"
           : `couldn't reach Hevy: ${(error as Error)?.message ?? error}`,
       );
+      return { ok: false, code: "unavailable", message: UNAVAILABLE };
+    }
+    // With "manual", Workers hand back the redirect itself.
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      report(`Hevy redirected (${response.status}); the endpoint may have moved`);
       return { ok: false, code: "unavailable", message: UNAVAILABLE };
     }
     if (response.status === 404) {

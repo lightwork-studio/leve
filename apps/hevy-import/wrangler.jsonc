@@ -22,7 +22,7 @@
       // Bindings aren't inherited by an environment, so the limit is repeated here
       // (src/wrangler-config.test.ts checks that it matches).
       "ratelimits": [
-        { "name": "IMPORT_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+        { "name": "IMPORT_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
       ]
     }
   }

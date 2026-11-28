@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
-import { handleImport, type ImportEnv } from "./worker.ts";
+import { handleImport, type ImportEnv, limitKey } from "./worker.ts";
 
 const KEY = "test-web-key";
 const SHORT_ID = "Ab3dE5fG7h9";
@@ -80,6 +80,10 @@ describe("the Hevy import Worker", () => {
     });
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
+    // No CORS: a web page can't read the answer, so it can't use the Worker as a Hevy proxy.
+    expect(
+      [...response.headers.keys()].filter((name) => name.startsWith("access-control-")),
+    ).toEqual([]);
     const text = await response.text();
     expect(JSON.parse(text)).toMatchObject({
       routine: {
@@ -127,6 +131,30 @@ describe("the Hevy import Worker", () => {
     expect(limiter.keys.at(-1)).toBe("198.51.100.2");
   });
 
+  it("counts an IPv6 host's whole /64 network as one address", async () => {
+    const limiter = limit(10);
+    const upstream = hevy();
+    const statuses: number[] = [];
+    for (let i = 1; i <= 11; i++) {
+      const response = await handleImport(
+        request(`/routine/${SHORT_ID}`, { ip: `2001:db8:a:b::${i.toString(16)}` }),
+        env({ IMPORT_LIMIT: limiter.binding }),
+        { hevyFetch: upstream.fetch },
+      );
+      statuses.push(response.status);
+    }
+    expect(statuses).toEqual([...Array(10).fill(200), 429]);
+    expect(new Set(limiter.keys)).toEqual(new Set(["2001:db8:a:b::/64"]));
+    // Spellings of one network agree; another network and IPv4 stand apart.
+    expect(limitKey("2001:0db8:000a:000b:0000:0000:0000:0001")).toBe("2001:db8:a:b::/64");
+    expect(limitKey("2001:DB8:A:B:1:2:3:4")).toBe("2001:db8:a:b::/64");
+    expect(limitKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(limitKey("::1")).toBe("0:0:0:0::/64");
+    expect(limitKey("2001:db8:a:c::1")).toBe("2001:db8:a:c::/64");
+    expect(limitKey("203.0.113.7")).toBe("203.0.113.7");
+    expect(limitKey(null)).toBe("unknown");
+  });
+
   it("counts bad ids against the limit and never sends them to Hevy", async () => {
     const limiter = limit(10);
     const upstream = hevy();
@@ -146,7 +174,7 @@ describe("the Hevy import Worker", () => {
     const post = await handleImport(request(`/routine/${SHORT_ID}`, { method: "POST" }), env(), {
       hevyFetch: upstream.fetch,
     });
-    expect(post.status).toBe(400);
+    expect(post.status).toBe(405);
     expect(post.headers.get("allow")).toBe("GET");
     const elsewhere = await handleImport(request("/admin"), env(), { hevyFetch: upstream.fetch });
     expect(elsewhere.status).toBe(404);

@@ -21,12 +21,11 @@ describe("the import Worker's configuration", () => {
   const production = config.env?.production ?? {};
 
   it("limits each address to ten imports a minute, in both Workers", () => {
-    const expected = [
-      { name: "IMPORT_LIMIT", namespace_id: "1001", simple: { limit: 10, period: 60 } },
-    ];
-    expect(config.ratelimits).toEqual(expected);
-    // Wrangler doesn't pass bindings down to an environment: production needs its own copy.
-    expect(production.ratelimits).toEqual(expected);
+    const limit = { name: "IMPORT_LIMIT", simple: { limit: 10, period: 60 } };
+    expect(config.ratelimits).toEqual([{ ...limit, namespace_id: "1001" }]);
+    // Wrangler doesn't pass bindings down to an environment: production needs its own copy, with
+    // its own counter so development traffic never uses up an address's production imports.
+    expect(production.ratelimits).toEqual([{ ...limit, namespace_id: "1002" }]);
   });
 
   it("runs the Hevy check every 6 hours in both Workers", () => {
