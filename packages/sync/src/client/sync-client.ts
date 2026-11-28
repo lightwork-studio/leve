@@ -8,6 +8,7 @@ import {
   helloResponseSchema,
   jsonBytes,
   MAX_REQUEST_BYTES,
+  MAX_SUBMISSIONS,
   type PullResponse,
   type PushResponse,
   type QuotaLimit,
@@ -70,7 +71,10 @@ class Stop extends Error {
   }
 }
 
-/** Splits submissions into requests that stay below the server's request size limit. */
+/**
+ * Splits submissions into requests that stay below the server's request size limit and its
+ * number of submissions per request.
+ */
 function splitBySize<T>(submissions: readonly T[]): T[][] {
   const budget = MAX_REQUEST_BYTES - 64 * 1024;
   const requests: T[][] = [];
@@ -78,7 +82,7 @@ function splitBySize<T>(submissions: readonly T[]): T[][] {
   let bytes = 0;
   for (const submission of submissions) {
     const size = jsonBytes(submission);
-    if (current.length > 0 && bytes + size > budget) {
+    if (current.length >= MAX_SUBMISSIONS || (current.length > 0 && bytes + size > budget)) {
       requests.push(current);
       current = [];
       bytes = 0;
@@ -105,6 +109,8 @@ export class SyncClient {
   #bindingVersion = 0;
   /** The limit the server answered during this sync's uploads, if any. */
   #quota: QuotaLimit | null = null;
+  /** A limit the account is known to have reached, so the next sync starts as if answered so. */
+  #assumedQuota: QuotaLimit | null = null;
   /** Every network exchange runs in this lane, one at a time. */
   #lane: Promise<unknown> = Promise.resolve();
 
@@ -113,6 +119,15 @@ export class SyncClient {
     this.store = options.store;
     this.contract = options.contract ?? options.store.contract;
     this.releases = options.releases ?? CLIENT_RELEASES;
+  }
+
+  /**
+   * Starts the next syncs as if the server had already answered that the account is full: they
+   * send deletions and edits of records the server has, not the new records it refused. Null goes
+   * back to trying everything.
+   */
+  assumeFull(limit: QuotaLimit | null): void {
+    this.#assumedQuota = limit;
   }
 
   /** Whether a feature can be used for new entries. Local mode has every feature. */
@@ -179,7 +194,7 @@ export class SyncClient {
   }
 
   async #sync(attempt: number): Promise<SyncOutcome> {
-    this.#quota = null;
+    this.#quota = this.#assumedQuota;
     try {
       const release = await this.#connect();
       let pulled = 0;
@@ -358,9 +373,9 @@ export class SyncClient {
 
   /**
    * Sends one push request and applies its answers. When the account is full, the server says how
-   * many submissions it decided before the one it refused: those are sent again for their answers,
-   * and the rest come out of flight, so the next upload is made from the phone's records as they
-   * are then.
+   * many submissions it decided before the one it refused: those are sent again, so each gets an
+   * answer here (the original one for those accepted), and the rest come out of flight, so the next
+   * upload is made from the phone's records as they are then.
    */
   async #sendPush(
     release: ReleaseId,

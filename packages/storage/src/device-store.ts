@@ -1497,7 +1497,12 @@ export class DeviceStore {
         .filter((row) => row.localState === "deleted")
         .sort((a, b) => this.#depth(b.kind) - this.#depth(a.kind));
       const batch = new Set(inFlight);
-      let bytes = outgoing.reduce((total, item) => total + jsonBytes(item.submission), 0);
+      // Edits in flight go after the deletions, but count against the limits from the start, so
+      // the batch never grows past them.
+      let reserved = resentEdits.length;
+      let bytes =
+        outgoing.reduce((total, item) => total + jsonBytes(item.submission), 0) +
+        resentEdits.reduce((total, edit) => total + jsonBytes(edit.wireContent) + 256, 0);
       // Deletions make room, so while the account is full they go first. One is never prepared
       // while anything below it is in the batch, and edits below it wait for it (see #ready).
       const queue = full ? [...deletes, ...puts] : [...puts, ...deletes];
@@ -1505,13 +1510,11 @@ export class DeviceStore {
       for (const [index, row] of queue.entries()) {
         if (index === edits) {
           edits = Number.POSITIVE_INFINITY;
-          for (const edit of resentEdits) {
-            const again = this.#outgoing(edit);
-            outgoing.push(again);
-            bytes += jsonBytes(again.submission);
-          }
+          for (const edit of resentEdits) outgoing.push(this.#outgoing(edit));
+          reserved = 0;
         }
-        if (outgoing.length >= limit || (outgoing.length > 0 && bytes >= maxBytes)) break;
+        const count = outgoing.length + reserved;
+        if (count >= limit || (count > 0 && bytes >= maxBytes)) break;
         if (!this.#ready(row, batch)) continue;
         // A legacy wire copy cannot confirm that a restored record matches our local version.
         if (

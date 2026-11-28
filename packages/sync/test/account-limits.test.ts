@@ -721,6 +721,80 @@ describe("a phone over its account's quota", () => {
     expect(order).toEqual(["delete:w2", "put:w1"]);
   });
 
+  it("never sends more than 100 submissions, with many deletions and an edit in flight", async () => {
+    const server = world.server();
+    const net = new FaultyTransport(server.transport("alice"));
+    const phone = await world.phone("a", { account: "alice", server: "s", transport: net.call });
+    phone.store.put("workout", "w1", workout("Push"));
+    for (let i = 0; i < 120; i++) phone.store.put("workout", `d${i}`, workout(`D${i}`));
+    for (let k = 0; k < 3; k++) await phone.sync();
+    expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
+    // An edit in flight whose answer was lost, then the account is full.
+    phone.store.put("workout", "w1", workout(`Push ${"y".repeat(40)}`));
+    net.next("offline", "/sync/push");
+    expect(await phone.sync()).toMatchObject({ state: "offline" });
+    await server.restart({ limits: { maxRecords: 121 } });
+    // A new workout the account has no room for, and 120 deletions that make room.
+    phone.store.put("workout", "w-new", workout("New"));
+    for (let i = 0; i < 120; i++) phone.store.delete("workout", `d${i}`);
+    const sizes: number[] = [];
+    net.rewrite = (path, body) => {
+      if (path === "/sync/push")
+        sizes.push((body as { submissions: unknown[] }).submissions.length);
+      return body;
+    };
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded" });
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(100);
+    // The next syncs finish what is left: nothing stays stuck in flight.
+    let outcome = await phone.sync();
+    for (let k = 0; k < 3 && outcome.state !== "synced"; k++) outcome = await phone.sync();
+    expectSynced(outcome);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(100);
+    expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
+    expect((await server.row("alice", "workout", "w-new"))?.state).toBe("live");
+    expect((await server.row("alice", "workout", "d119"))?.state).toBe("deleted");
+  }, 60_000);
+
+  it("counts an edit in flight against the 100 a full upload may hold", async () => {
+    const server = world.server();
+    const net = new FaultyTransport(server.transport("alice"));
+    const phone = await world.phone("a", { account: "alice", server: "s", transport: net.call });
+    phone.store.put("workout", "w1", workout("Push"));
+    for (let i = 0; i < 120; i++) phone.store.put("workout", `d${i}`, workout(`D${i}`));
+    for (let k = 0; k < 3; k++) await phone.sync();
+    phone.store.put("workout", "w1", workout(`Push ${"y".repeat(40)}`));
+    net.next("offline", "/sync/push");
+    expect(await phone.sync()).toMatchObject({ state: "offline" });
+    for (let i = 0; i < 120; i++) phone.store.delete("workout", `d${i}`);
+    const batch = phone.store
+      .prepareSubmissions("1.0", undefined, undefined, { full: true })
+      .map(({ submission }) => `${submission.op}:${submission.id}`);
+    expect(batch).toHaveLength(100);
+    expect(batch.filter((entry) => entry.startsWith("delete:"))).toHaveLength(99);
+    expect(batch.at(-1)).toBe("put:w1");
+  }, 60_000);
+
+  it("splits more than 100 submissions already in flight into requests the server takes", async () => {
+    const server = world.server();
+    const sizes: number[] = [];
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: async (path, body) => {
+        if (path === "/sync/push")
+          sizes.push((body as { submissions: unknown[] }).submissions.length);
+        return server.transport("alice")(path, body);
+      },
+    });
+    expectSynced(await phone.sync());
+    for (let i = 0; i < 150; i++) phone.store.put("workout", `w${i}`, workout(`W${i}`));
+    // As an older build could leave it: one batch of 150 in flight.
+    expect(phone.store.prepareSubmissions("1.0", 150)).toHaveLength(150);
+    expectSynced(await phone.sync());
+    expect(sizes).toEqual([100, 50]);
+    expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
+  }, 60_000);
+
   it("keeps an imported workout deleted on one phone from coming back with another's import", async () => {
     // An account that holds as much as it may, and has deleted records before.
     const server = world.server({ limits: { maxRecords: 2 } });
