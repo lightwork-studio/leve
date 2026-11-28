@@ -151,7 +151,7 @@ it("creates in the shared picker, logs the selected movement, and keeps its hist
     // dragging it puts the keyboard away.
     const button = root.find((n) => n.type === Text && n.props.children === "Create exercise");
     let scroll = button.parent;
-    while (scroll && scroll.type !== "Scroll") scroll = scroll.parent;
+    while (scroll && String(scroll.type) !== "Scroll") scroll = scroll.parent;
     expect(scroll?.props).toMatchObject({
       keyboardShouldPersistTaps: "handled",
       keyboardDismissMode: "interactive",
