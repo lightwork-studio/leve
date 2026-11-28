@@ -161,8 +161,7 @@ function TabsWeekBar({
   onHeight: (height: number, covered: number) => void;
 }) {
   const mode = BAR_MODES[tab] ?? "train";
-  // Only Train shows records, so only Train reads the history for them.
-  const week = useWeekBar(useToday(), mode === "train");
+  const week = useWeekBar(useToday(), mode);
   const folded = useFolded(folding);
   return (
     <WeekBar

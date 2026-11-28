@@ -7,8 +7,9 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import {
-  dayChange,
+  comparedLifts,
   dayMonograms,
   type WeekBar as Week,
   type WeekBarDay,
@@ -21,20 +22,21 @@ import { haptic } from "./haptics.ts";
 import { easeOut } from "./motion.ts";
 import { RecordMark } from "./record-mark.tsx";
 import { Tap } from "./tap.tsx";
-import { themedStyles, useStyles } from "./themed.ts";
+import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 export type { WeekBarMode };
 
 /** The height of the marks under the dates, the same on every tab so the bar never moves. */
 const MARK_HEIGHT = 14;
+const DAY_GAP = 6;
 /** How long the week takes to fold away or come back. */
 const FOLD_DURATION = 280;
 
 /**
  * The week over the tabs: "This week" and its dates, the tab's action beside them (after `status`,
  * such as sync's tag, when there is one), and a day per column with a date and a small mark under
- * it. The frame stays put between tabs; only the marks change. Tapping a day that has workouts
- * names them in the line on top; tapping it again goes back.
+ * it. The frame stays put between tabs; Progress draws its strength trend in the same mark row.
+ * Tapping a day shows its workouts or strength comparison on top; tapping again goes back.
  *
  * It floats over the tab, which scrolls under it. Once the tab scrolls (`folded`), the days fold
  * away and the line on top keeps a dot per day. Folding only moves and fades things, so the bar's
@@ -63,10 +65,13 @@ export function WeekBar({
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const [picked, setPicked] = useState<{ week: number; start: number } | null>(null);
+  const [picked, setPicked] = useState<{ week: number; start: number; strength: boolean } | null>(
+    null,
+  );
   // Folding lets go of a picked day: with the days hidden there would be no way to let go of it.
   if (folded && picked !== null) setPicked(null);
   const [daysHeight, setDaysHeight] = useState(0);
+  const [daysWidth, setDaysWidth] = useState(0);
   const [height, setHeight] = useState(0);
   useEffect(() => {
     if (height > 0) onHeight?.(height, height - daysHeight);
@@ -87,10 +92,16 @@ export function WeekBar({
   }));
   const dots = useAnimatedStyle(() => ({ opacity: fold.value }));
   // A pick from another week (the day has moved on) is forgotten.
+  const strengthMode = mode === "progress";
+  const canPick = (d: WeekBarDay) => (strengthMode ? d.strength !== null : d.workouts.length > 0);
   const day =
-    picked && picked.week === week.start
-      ? week.days.find((d) => d.start === picked.start && d.workouts.length > 0)
+    picked && picked.week === week.start && picked.strength === strengthMode
+      ? week.days.find((d) => d.start === picked.start && canPick(d))
       : undefined;
+  const strengthDay = strengthMode
+    ? (day ?? week.days.filter((d) => d.strength !== null).at(-1))
+    : undefined;
+  const strength = strengthDay?.strength;
   return (
     <View
       pointerEvents="box-none"
@@ -106,7 +117,7 @@ export function WeekBar({
             {day ? (
               <>
                 <Text style={styles.headStrong}>{`${day.name.slice(0, 3)} ${day.date}`}</Text>
-                {` · ${day.workouts.map((w) => w.title).join(" + ")}`}
+                {` · ${day.strength && strengthMode ? comparedLifts(day.strength) : day.workouts.map((w) => w.title).join(" + ")}`}
               </>
             ) : (
               <>
@@ -140,7 +151,17 @@ export function WeekBar({
         </View>
         <View style={styles.end}>
           {status}
-          {action ?? <View style={styles.noAction} />}
+          {strength && (
+            <Text
+              style={styles.strengthSummary}
+              numberOfLines={1}
+              accessibilityLiveRegion="polite"
+              accessibilityLabel={`Strength ${strengthLabel(strength.percent)} compared with last time, ${comparedLifts(strength)}`}
+            >
+              Strength <Text style={styles.headStrong}>{strengthLabel(strength.percent)}</Text>
+            </Text>
+          )}
+          {action ?? (!strength && <View style={styles.noAction} />)}
         </View>
       </View>
       <Animated.View
@@ -148,7 +169,11 @@ export function WeekBar({
         accessibilityElementsHidden={folded}
         aria-hidden={folded}
         importantForAccessibility={folded ? "no-hide-descendants" : "auto"}
-        onLayout={(event) => setDaysHeight(event.nativeEvent.layout.height)}
+        onLayout={(event) => {
+          const { height, width } = event.nativeEvent.layout;
+          setDaysHeight(height);
+          if (width > 0) setDaysWidth(width);
+        }}
         style={[styles.days, days]}
       >
         {week.days.map((d) => {
@@ -168,11 +193,11 @@ export function WeekBar({
                 {d.date}
               </Text>
               <View style={[styles.mark, d.future && styles.markFuture]}>
-                <Mark day={d} mode={mode} picked={on} />
+                {!strengthMode && <Mark day={d} mode={mode} picked={on} />}
               </View>
             </>
           );
-          if (d.workouts.length === 0) {
+          if (!canPick(d)) {
             return (
               <View key={d.start} accessible accessibilityLabel={label} style={styles.day}>
                 {content}
@@ -190,7 +215,7 @@ export function WeekBar({
               {...(folded ? { tabIndex: -1 as const } : {})}
               onPress={() => {
                 haptic.select();
-                setPicked(on ? null : { week: week.start, start: d.start });
+                setPicked(on ? null : { week: week.start, start: d.start, strength: strengthMode });
               }}
               scaleTo={0.94}
               style={styles.day}
@@ -199,12 +224,90 @@ export function WeekBar({
             </Tap>
           );
         })}
+        {strengthDay && daysWidth > 0 && (
+          <StrengthTrend days={week.days} width={daysWidth} selected={strengthDay.start} />
+        )}
       </Animated.View>
     </View>
   );
 }
 
-function Mark({ day, mode, picked }: { day: WeekBarDay; mode: WeekBarMode; picked: boolean }) {
+function strengthLabel(percent: number): string {
+  const sign = percent > 0 ? "+" : percent < 0 ? "−" : "";
+  return `${sign}${Math.abs(percent)}%`;
+}
+
+/** Plot only comparable workout days, at the centers of the existing date columns. */
+function StrengthTrend({
+  days,
+  width,
+  selected,
+}: {
+  days: readonly WeekBarDay[];
+  width: number;
+  selected: number;
+}) {
+  const styles = useStyles(sheet);
+  const c = useColors();
+  const column = Math.max(0, (width - DAY_GAP * (days.length - 1)) / days.length);
+  const half = MARK_HEIGHT / 2;
+  const limit = Math.max(5, ...days.map((d) => Math.abs(d.strength?.percent ?? 0)));
+  const points = days.flatMap((day, index) =>
+    day.strength
+      ? [
+          {
+            start: day.start,
+            x: column / 2 + index * (column + DAY_GAP),
+            y: half - (day.strength.percent / limit) * (half - 3),
+          },
+        ]
+      : [],
+  );
+  const first = points[0];
+  const last = points.at(-1);
+  return (
+    <View
+      aria-hidden
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      pointerEvents="none"
+      style={styles.strengthChart}
+    >
+      <Svg width={width} height={MARK_HEIGHT}>
+        {first && last && first !== last && (
+          <>
+            <Line x1={first.x} x2={last.x} y1={half} y2={half} stroke={c.s3} />
+            <Polyline
+              points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
+              stroke={c.fg2}
+              strokeWidth={1}
+              fill="none"
+            />
+          </>
+        )}
+        {points.map(({ start, x, y }) => (
+          <Circle
+            key={start}
+            cx={x}
+            cy={y}
+            r={start === selected ? 2.5 : 1.5}
+            fill={start === selected ? c.fg : c.fg2}
+          />
+        ))}
+      </Svg>
+    </View>
+  );
+}
+
+function Mark({
+  day,
+  mode,
+  picked,
+}: {
+  day: WeekBarDay;
+  mode: Exclude<WeekBarMode, "progress">;
+  picked: boolean;
+}) {
   const styles = useStyles(sheet);
   if (mode === "history") {
     // The weeks before, oldest first, then this week a little wider.
@@ -221,16 +324,6 @@ function Mark({ day, mode, picked }: { day: WeekBarDay; mode: WeekBarMode; picke
     );
   }
   if (day.workouts.length === 0) return <View style={styles.stub} />;
-  if (mode === "progress") {
-    const change = dayChange(day);
-    if (change === null) return <Text style={styles.newLabel}>New</Text>;
-    if (change === "up") return <Text style={styles.change}>▲</Text>;
-    return (
-      <Text style={[styles.change, change < 0 && styles.changeDown]}>
-        {change > 0 ? `▲${change}%` : change < 0 ? `▼${-change}%` : "±0%"}
-      </Text>
-    );
-  }
   // Just the letters, with a small brass diamond on a day that set records.
   const records = day.workouts.some((w) => w.records > 0);
   return (
@@ -279,6 +372,8 @@ const sheet = themedStyles((c) => ({
   headLine: { flexDirection: "row", alignItems: "center", flexShrink: 1, minWidth: 0 },
   head: { ...type.label, color: c.fg3, flexShrink: 1 },
   headStrong: { color: c.fg, fontWeight: "600" },
+  strengthSummary: { ...type.labelSmall, color: c.fg2 },
+  strengthChart: { position: "absolute", bottom: 0, left: 0, height: MARK_HEIGHT },
   dots: { flexDirection: "row", gap: 4, marginLeft: 10 },
   dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: c.s3 },
   dotOn: { backgroundColor: c.fg },
@@ -286,7 +381,7 @@ const sheet = themedStyles((c) => ({
   dotFuture: { opacity: 0.4 },
   // Keeps the row as tall as one with an action, so the days don't move between tabs.
   noAction: { width: 36, height: 32 },
-  days: { flexDirection: "row", gap: 6 },
+  days: { flexDirection: "row", gap: DAY_GAP },
   day: { flex: 1, minWidth: 0, alignItems: "center", gap: 2 },
   letter: { ...type.label, fontSize: 9.5, color: c.fg3 },
   letterToday: { color: c.fg },
@@ -326,7 +421,4 @@ const sheet = themedStyles((c) => ({
   habitOn: { backgroundColor: c.fg3 },
   habitNow: { width: 7, marginLeft: 1 },
   habitNowOn: { backgroundColor: c.fg },
-  change: { ...font.monoSemi, fontSize: 9.5, letterSpacing: -0.2, color: c.fg2 },
-  changeDown: { color: c.fg3 },
-  newLabel: { ...type.labelSmall, fontSize: 8, color: c.fg3 },
 }));

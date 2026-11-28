@@ -19,6 +19,12 @@ vi.mock("react-native-reanimated", () => ({
 }));
 vi.mock("../src/ui/motion.ts", () => ({ easeOut: null }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 40 }) }));
+vi.mock("react-native-svg", () => ({
+  default: "Svg",
+  Circle: "Circle",
+  Line: "Line",
+  Polyline: "Polyline",
+}));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("../src/ui/record-mark.tsx", () => ({ RecordMark: "RecordMark" }));
 vi.mock("../src/ui/haptics.ts", () => ({ haptic: { select: vi.fn() } }));
@@ -38,6 +44,7 @@ const day = (i: number, over: Partial<WeekBarDay> = {}): WeekBarDay => {
     today: i === 3,
     future: i > 3,
     workouts: [],
+    strength: null,
     habit: [false, false, false, false],
     ...over,
   };
@@ -47,22 +54,21 @@ const workout = (id: string, title: string, monogram: string, records = 0) => ({
   title,
   monogram,
   records,
-  volumeKg: 6200,
-  lastVolumeKg: 6000,
 });
 const week: Week = {
   start,
   days: [
-    day(0, { workouts: [workout("a", "Upper Body A", "UA", 2)], habit: [true, true, true, true] }),
-    // The first Full Body session, so there is nothing to compare it with.
-    day(1, { workouts: [{ ...workout("d", "Full Body", "FB"), lastVolumeKg: null }] }),
+    day(0, {
+      workouts: [workout("a", "Upper Body A", "UA", 2)],
+      habit: [true, true, true, true],
+      strength: { percent: 4.4, lifts: 3 },
+    }),
+    // The first Full Body session, so there are no comparable lifts.
+    day(1, { workouts: [workout("d", "Full Body", "FB")] }),
     day(2, {
-      // Together lighter than last time: 10,200 kg against 12,000.
-      workouts: [
-        workout("b", "Lower Body", "LB"),
-        { ...workout("c", "Evening Run", "ER"), volumeKg: 4000 },
-      ],
+      workouts: [workout("b", "Lower Body", "LB"), workout("c", "Evening Run", "ER")],
       habit: [false, true, false, true],
+      strength: { percent: -1, lifts: 1 },
     }),
     day(3),
     day(4),
@@ -172,32 +178,33 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
       "Sunday 15, trained 0 of the 4 weeks before",
     ]);
 
-    // Progress: the change on last time, per day.
+    // Progress: only comparable workout days have a dot or can be picked.
     await act(() => tree?.update(h(WeekBar, { week, mode: "progress", action: null })));
-    expect(text(root).slice(1)).toEqual([
-      "M",
-      "9",
-      "▲3%",
-      "T",
-      "10",
-      "New",
-      "W",
-      "11",
-      "▼15%",
-      "T",
-      "12",
-      "F",
-      "13",
-      "S",
-      "14",
-      "S",
-      "15",
-    ]);
+    const chartRow = root.find(
+      (n) => isType(n, "AnimatedView") && "accessibilityElementsHidden" in n.props,
+    );
+    await act(() =>
+      chartRow.props.onLayout({ nativeEvent: { layout: { width: 330, height: 48 } } }),
+    );
+    expect(text(root)[1]).toBe("Strength −1%");
     expect(labels().slice(0, 3)).toEqual([
-      "Monday 9, volume up 3% on last time",
-      "Tuesday 10, no earlier session to compare",
-      "Wednesday 11, volume down 15% on last time",
+      "Monday 9, estimated strength up 4.4% since last time, 3 lifts",
+      "Tuesday 10, no comparable lifts",
+      "Wednesday 11, estimated strength down 1% since last time, 1 lift",
     ]);
+    expect(head()).toBe("This week · 9–15 Nov");
+    const dots = () => root.findAll((n) => isType(n, "Circle"));
+    expect(dots().map((d) => d.props.cx)).toEqual([21, 117]);
+    expect(dots().map((d) => d.props.r)).toEqual([1.5, 2.5]);
+    expect(root.findAll((n) => isType(n, "Tap"))).toHaveLength(2);
+    const monday = root.find(
+      (n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"),
+    );
+    await act(() => monday.props.onPress());
+    expect(head()).toBe("Mon 9 · 3 lifts");
+    expect(text(root)[1]).toBe("Strength +4.4%");
+    expect(dots().map((d) => d.props.r)).toEqual([2.5, 1.5]);
+    await act(() => monday.props.onPress());
     expect(head()).toBe("This week · 9–15 Nov");
   } finally {
     await act(() => tree?.unmount());
