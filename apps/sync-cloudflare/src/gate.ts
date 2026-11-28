@@ -53,12 +53,13 @@ export interface GateEnv {
    */
   ACCOUNT_RATE_LIMIT?: RateLimiter;
   /**
-   * Requests without a readable token, keyed on the client's address and counted before any
-   * signature check. Without the binding, they aren't limited.
+   * Phones' requests (sync, deletion, consent) without a readable token, keyed on the client's
+   * address and counted before any signature check. Without the binding, they aren't limited.
    */
   IP_RATE_LIMIT?: RateLimiter;
   /**
-   * Other requests that reach no account (refused tokens, OAuth discovery, unknown endpoints),
+   * Other requests that reach no account (refused tokens, MCP without a token, OAuth discovery,
+   * unknown endpoints),
    * keyed on the client's address, with a much higher limit: many clients can share an address.
    * Without the binding, they aren't limited.
    */
@@ -113,23 +114,23 @@ function sameSecret(given: string, expected: string): boolean {
  *   the signed-in user, so a user can only ever reach (agree for, or delete) their own account.
  * - `/admin/*` needs the operator's token and names the account in `x-leve-account`.
  *
- * A request for an account counts against that account's rate limit. One without a readable token
- * counts against the client's address (30 a minute), before any signature is checked. Other
- * requests that reach no account (a refused token, OAuth discovery, a wrong path) count against
- * the address too, but under a much higher limit: hosted MCP clients and phones behind carrier
- * NAT share addresses, and their 401 must stay a 401 so they sign in again. Over any limit, the
+ * A request for an account counts against that account's rate limit. A phone's request (sync,
+ * deletion, consent) without a readable token counts against the client's address (30 a minute),
+ * before any signature is checked. Other requests that reach no account (a refused token, MCP
+ * without a token, OAuth discovery, a wrong path) count against the address too, but under a much
+ * higher limit: hosted MCP clients and phones behind carrier NAT share addresses, and their 401
+ * must stay a 401 so they sign in again. Over any limit, the
  * answer is 429 with Retry-After.
  */
 export async function handleRequest(request: Request, env: GateEnv): Promise<Response> {
   const address = request.headers.get("cf-connecting-ip") ?? "unknown";
-  // A request that can't be signed in (no token, or one that isn't a JWT at all) counts against
-  // its address before any signature is checked, so a flood of them costs no verification.
+  // A phone's request that can't be signed in (no token, or one that isn't a JWT at all) counts
+  // against its address before any signature is checked, so a flood of them costs no
+  // verification. MCP isn't counted here: a hosted client's first request has no token by design
+  // (its answer is the sign-in challenge), and many share an address.
   const path = new URL(request.url).pathname;
   const unreadable =
-    (path.startsWith("/sync/") ||
-      path === MCP_PATH ||
-      path === ACCOUNT_DELETE_PATH ||
-      path === CONSENT_PATH) &&
+    (path.startsWith("/sync/") || path === ACCOUNT_DELETE_PATH || path === CONSENT_PATH) &&
     !readableJwt(request.headers.get("authorization"));
   if (unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
   const admitted = await admit(request, env);

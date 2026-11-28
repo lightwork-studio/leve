@@ -798,8 +798,12 @@ describe("rate limits", () => {
       PUBLIC_RATE_LIMIT: publics.limiter,
     });
     const headers = { "cf-connecting-ip": "203.0.113.9" };
-    // Many connectors behind one address: the tokenless allowance is gone.
-    await expectTooMany(await send(null, { headers }));
+    // Many connectors behind one address, which phones' tokenless requests used up. A new
+    // connector's first request has no token; its answer is the sign-in challenge.
+    const probe = await send(null, { headers });
+    expect(probe.status).toBe(401);
+    expect(probe.headers.get("www-authenticate")).toContain(METADATA);
+    expect(addresses.keys).toEqual([]);
     // Discovery and an expired access token still get their answers, so the client signs in again.
     const metadata = await send(null, {
       path: "/.well-known/oauth-protected-resource/mcp",
@@ -812,7 +816,11 @@ describe("rate limits", () => {
     expect(refused.status).toBe(401);
     expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
     expect(refused.headers.get("www-authenticate")).toContain(METADATA);
-    expect(publics.keys).toEqual(["203.0.113.9", "203.0.113.9"]);
+    expect(publics.keys).toEqual(["203.0.113.9", "203.0.113.9", "203.0.113.9"]);
+    // The higher limit still bounds them.
+    const busy = mcpSetup({ PUBLIC_RATE_LIMIT: fakeLimiter(1).limiter });
+    expect((await busy.send(null, { headers })).status).toBe(401);
+    await expectTooMany(await busy.send(null, { headers }));
   });
 
   it("limits recording consent on its own, which sync never uses up", async () => {

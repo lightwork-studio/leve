@@ -88,10 +88,11 @@ What one account or client can cost is bounded, and every limit tells the phone 
   - 5 a minute per account for deleting it and 5 for recording consent (`DELETE_RATE_LIMIT`, keyed
     on `delete:` or `consent:` with the id): each reaches Clerk (deletion also Apple) with the
     Worker's keys. Sync and MCP traffic never use these up.
-  - 30 a minute per client address (`CF-Connecting-IP`) for requests without a readable token,
-    counted before any signature is checked (`IP_RATE_LIMIT`).
+  - 30 a minute per client address (`CF-Connecting-IP`) for phones' requests (sync, deletion,
+    consent) without a readable token, counted before any signature is checked (`IP_RATE_LIMIT`).
   - 600 a minute per client address for other requests that reach no account: refused tokens (an
-    expired one, say), OAuth discovery, unknown endpoints (`PUBLIC_RATE_LIMIT`). Hosted MCP
+    expired one, say), MCP requests without a token (a new client's first request, answered with
+    the sign-in challenge), OAuth discovery, unknown endpoints (`PUBLIC_RATE_LIMIT`). Hosted MCP
     clients and phones behind carrier NAT share addresses, so their 401 must stay a 401 for them
     to sign in again.
 
