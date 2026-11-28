@@ -531,6 +531,8 @@ export function replaceWorkoutExercise(
         exerciseId: exercise.id,
         exerciseName: exercise.name,
         exerciseType: exercise.type,
+        // Counting dumbbells twice was a choice for the exercise replaced.
+        doubleDumbbellVolume: false,
       }),
     },
   ];

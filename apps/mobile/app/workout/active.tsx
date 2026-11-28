@@ -333,7 +333,17 @@ export default function ActiveWorkoutScreen() {
     cancelFocus.current?.();
     cancelFocus.current = moveFocus(heading);
   };
-  const [problem, setProblem] = useState<string | null>(null);
+  /**
+   * What went wrong last, and the exercise it went wrong for: that card shows it, so it is seen
+   * where the lifter is; anything else shows at the top of the list.
+   */
+  const [shownProblem, setShownProblem] = useState<{
+    message: string;
+    entryId: string | null;
+  } | null>(null);
+  const problem = shownProblem?.message ?? null;
+  const setProblem = (message: string | null, entryId: string | null = null) =>
+    setShownProblem(message === null ? null : { message, entryId });
   const [trackRir] = useTrackRir();
   const showTargets = useShowTargets();
   /** The set whose editor the dock is showing (its type, and Remove set). */
@@ -394,15 +404,18 @@ export default function ActiveWorkoutScreen() {
     setFieldProblem({ setId: ask.setId, metric: ask.metric, message: ask.message });
   }, [workoutId]);
 
-  /** Runs a change, showing what went wrong instead of failing silently. */
-  const run = (fn: Parameters<typeof change>[0]): boolean => {
+  /**
+   * Runs a change, showing what went wrong instead of failing silently: on the card of `entryId`
+   * when the change is to that exercise.
+   */
+  const run = (fn: Parameters<typeof change>[0], entryId?: string): boolean => {
     try {
       change(fn, "active-workout");
       setProblem(null);
       return true;
     } catch (error) {
       haptic.warning();
-      setProblem((error as Error).message);
+      setProblem((error as Error).message, entryId);
       return false;
     }
   };
@@ -414,8 +427,10 @@ export default function ActiveWorkoutScreen() {
    */
   const settleRemoval = (leaving = false): boolean => {
     if (removed) setRemoved(null);
-    if (!heldSet(store)) return true;
-    if (!leaving) return run((db) => deleteHeldSet(db));
+    const held = heldSet(store);
+    if (!held) return true;
+    // A refused deletion shows on the card the set came back to.
+    if (!leaving) return run((db) => deleteHeldSet(db), held.opened.values.workoutExerciseId);
     try {
       change((db) => deleteHeldSet(db), "active-workout");
       return true;
@@ -428,9 +443,9 @@ export default function ActiveWorkoutScreen() {
   const settle = useRef(settleRemoval);
   settle.current = settleRemoval;
   /** Runs a change after settling a removal: anything else done ends its Undo. */
-  const attempt = (fn: Parameters<typeof change>[0]): boolean => {
+  const attempt = (fn: Parameters<typeof change>[0], entryId?: string): boolean => {
     settleRemoval();
-    return run(fn);
+    return run(fn, entryId);
   };
   /**
    * Comes first in every tap: a row slid open closes, and that is all the tap does; otherwise a
@@ -1031,7 +1046,9 @@ export default function ActiveWorkoutScreen() {
     if (rirTyping?.setId === set.id) setRirTyping(null);
     if (rirAsk === set.id) setRirAsk(null);
     const message = `${setName(entry, set)} removed`;
-    if (!run((db) => holdSetRemoval(db, tree.workout.id, { set, entry: entry.entry }))) return;
+    const hold: Parameters<typeof change>[0] = (db) =>
+      holdSetRemoval(db, tree.workout.id, { set, entry: entry.entry });
+    if (!run(hold, entry.entry.id)) return;
     haptic.select();
     setRemoved({ setId: set.id, entryId: entry.entry.id, message });
   };
@@ -1619,7 +1636,7 @@ export default function ActiveWorkoutScreen() {
                   />
                 </View>
                 {notesOpen && journal && <WorkoutNotesPanel journal={journal} live />}
-                {problem && (
+                {problem && !tree.entries.some((e) => e.entry.id === shownProblem?.entryId) && (
                   <Enter leaves>
                     <Text accessibilityRole="alert" style={styles.problem}>
                       {problem}
@@ -1641,6 +1658,7 @@ export default function ActiveWorkoutScreen() {
                         notes={notes?.exerciseNotes.byExercise.get(entry.entry.content.exerciseId)}
                         noteComments={notes?.exerciseNotes.comments}
                         scroll={scroll}
+                        problem={shownProblem?.entryId === entry.entry.id ? problem : null}
                         headingRef={(node) => {
                           if (node) headings.current.set(entry.entry.id, node);
                           else headings.current.delete(entry.entry.id);
@@ -1747,8 +1765,10 @@ export default function ActiveWorkoutScreen() {
                           });
                         }}
                         onMove={(direction) =>
-                          attempt((db) =>
-                            moveWorkoutExercise(db, tree.workout.id, entry.entry.id, direction),
+                          attempt(
+                            (db) =>
+                              moveWorkoutExercise(db, tree.workout.id, entry.entry.id, direction),
+                            entry.entry.id,
                           )
                         }
                         onReplace={() => {
@@ -1763,11 +1783,13 @@ export default function ActiveWorkoutScreen() {
                           });
                         }}
                         onRemove={(reviewed) =>
-                          attempt((db) =>
-                            removeWorkoutExercise(db, tree.workout.id, entry.entry.id, reviewed),
+                          attempt(
+                            (db) =>
+                              removeWorkoutExercise(db, tree.workout.id, entry.entry.id, reviewed),
+                            entry.entry.id,
                           )
                         }
-                        onAddSet={() => attempt((db) => addSet(db, entry.entry.id))}
+                        onAddSet={() => attempt((db) => addSet(db, entry.entry.id), entry.entry.id)}
                         onTimer={(set) => {
                           setFieldProblem(null);
                           focusExercise(entry.entry.id);
@@ -1832,14 +1854,25 @@ export default function ActiveWorkoutScreen() {
                   <ExercisePicker
                     title="Replace exercise"
                     pickVerb="Replace with"
-                    included={tree.entries.map((e) => e.entry.content.exerciseId)}
+                    // Choosing the exercise being replaced changes nothing, so it isn't marked added.
+                    included={tree.entries
+                      .filter((e) => e.entry.id !== replacing.entryId)
+                      .map((e) => e.entry.content.exerciseId)}
                     onClose={() => setPicker(null)}
                     onPick={(exercise) => {
                       const { entryId, exerciseId } = replacing;
                       const before = tree.entries.find((e) => e.entry.id === entryId);
                       setPicker(null);
-                      const replaced = attempt((db) =>
-                        replaceWorkoutExercise(db, tree.workout.id, entryId, exerciseId, exercise),
+                      const replaced = attempt(
+                        (db) =>
+                          replaceWorkoutExercise(
+                            db,
+                            tree.workout.id,
+                            entryId,
+                            exerciseId,
+                            exercise,
+                          ),
+                        entryId,
                       );
                       if (!replaced || !before) return;
                       if (before.entry.content.exerciseType !== exercise.type) {
@@ -2065,6 +2098,7 @@ function EntryCard({
   noteComments,
   headingRef,
   scroll,
+  problem,
   rowRef,
   controlRef,
   index,
@@ -2121,6 +2155,8 @@ function EntryCard({
   headingRef: RefCallback<ComponentRef<typeof View>>;
   /** The workout's list, which a moved card is scrolled into view in. */
   scroll: RefObject<ComponentRef<typeof ScrollView> | null>;
+  /** What went wrong with a change to this exercise (moving, replacing, removing...). */
+  problem: string | null;
   rowRef: (setId: string, node: ComponentRef<typeof View> | null) => void;
   controlRef: (setId: string, node: ComponentRef<typeof View> | null) => void;
   index: number;
@@ -2332,6 +2368,7 @@ function EntryCard({
                 icon: (ink) => <SwapIcon color={ink} size={18} />,
                 // A logged set belongs to the exercise it was done as.
                 disabled: done > 0,
+                ...(done > 0 && { hint: "Undo logged sets to replace" }),
                 onPress: onReplace,
               },
               {
@@ -2355,7 +2392,14 @@ function EntryCard({
             onClose={removal.cancel}
           />
         )}
+        {problem && (
+          <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
+            {problem}
+          </Text>
+        )}
         <ExerciseCardNotes
+          // A draft belongs to its exercise: replacing the exercise leaves it behind.
+          key={entry.entry.content.exerciseId}
           exerciseId={entry.entry.content.exerciseId}
           exerciseName={name}
           workoutId={entry.entry.content.workoutId}
@@ -2895,6 +2939,7 @@ const sheet = themedStyles((c) => ({
     borderRadius: radius.input,
     padding: space.md,
   },
+  cardProblem: { marginHorizontal: 8, marginTop: space.sm },
   partner: {
     minHeight: 44,
     flexDirection: "row",

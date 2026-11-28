@@ -38,6 +38,8 @@ export interface MenuItem {
   /** Red text, and listed last: it should lead to an action sheet, never act on its own. */
   destructive?: boolean;
   disabled?: boolean;
+  /** Said by screen readers after the label, such as why it is disabled. */
+  hint?: string;
   /** Set off from the rows above by a band, as a group of its own. */
   apart?: boolean;
 }
@@ -175,6 +177,7 @@ export function PopoverMenu({
                     }}
                     {...(choosing ? { "aria-checked": !!item.checked } : {})}
                     accessibilityLabel={[item.label, item.value].filter(Boolean).join(", ")}
+                    {...(item.hint ? { accessibilityHint: item.hint } : {})}
                     disabled={item.disabled}
                     onPress={() => {
                       haptic.select();

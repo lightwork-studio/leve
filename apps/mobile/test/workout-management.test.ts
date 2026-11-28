@@ -62,7 +62,7 @@ import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
 import { buildWorkoutPlayer, useWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
 import { SetEditor } from "../src/ui/set-editor.tsx";
-import { useSetStopwatch } from "../src/ui/use-set-stopwatch.ts";
+import { readSetStopwatch, useSetStopwatch } from "../src/ui/use-set-stopwatch.ts";
 import { workoutInputs } from "../src/ui/use-workout-inputs.ts";
 import { useWorkoutSelection } from "../src/ui/use-workout-selection.ts";
 import { WorkoutDetailsEditor } from "../src/ui/workout-details-editor.tsx";
@@ -1145,11 +1145,16 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
     throw Error("Move refused");
   });
   await press("Move up");
-  // The menu closes; the screen says what went wrong.
+  // The menu closes; the card says what went wrong, where the lifter is, and only there.
   expect(menu()).toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent ?? host.textContent).toContain(
-    "Move refused",
+  expect(host.textContent?.split("Move refused")).toHaveLength(2);
+  const message = Array.from(host.querySelectorAll("div")).find(
+    (node) => node.textContent === "Move refused",
   );
+  let card = message?.parentElement ?? null;
+  while (card && !card.querySelector('[aria-label="Manage Plank"]')) card = card.parentElement;
+  expect(card?.querySelector('[aria-label="Manage Plank"]')).not.toBeNull();
+  expect(card?.querySelector('[aria-label="Manage Bench Press"]')).toBeNull();
   expect(order()).toEqual([bench, plank]);
   await press("Manage Plank");
   await press("Move up");
@@ -1229,6 +1234,19 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
   expect(fieldText("time for set 1")).toBe("m:ss");
   // Only the squat still asks for a weight.
   expect(host.querySelectorAll('button[aria-label="kg for set 1"]')).toHaveLength(1);
+  // A running stopwatch, and the weight typed for the overhead press, went with their type.
+  const [timed] = store.list("workout_set", { parentId: bench });
+  if (!timed) throw Error("Missing plank set");
+  await press("Start timer");
+  expect(readSetStopwatch(store, workout, timed.id)?.startedAt).toEqual(expect.any(Number));
+  await press("Manage Plank");
+  await press("Replace");
+  // Choosing the exercise being replaced isn't adding it again.
+  expect(host.querySelector('[aria-label^="Replace with Plank again"]')).toBeNull();
+  await press("Replace with Bench Press, Weight and reps");
+  expect(store.get("workout_exercise", bench)?.content?.exerciseName).toBe("Bench Press");
+  expect(readSetStopwatch(store, workout, timed.id)?.startedAt).toBeUndefined();
+  expect(fieldText("kg for set 1")).toBe("–");
 });
 
 it("keeps the moved exercise’s control and unfinished set together through repeated moves", async () => {

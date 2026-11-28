@@ -34,6 +34,7 @@ import {
   updateRunningWorkoutDetails,
   updateSet,
   updateWorkoutDetails,
+  WorkoutActionError,
   workoutRest,
 } from "../src/data/workout-actions.ts";
 import {
@@ -403,6 +404,8 @@ it("replaces an exercise nothing is logged for, keeping its sets and their value
     updateSet(store, first.id, { weightKg: 80, reps: 6 });
     updateSet(store, second.id, { type: "warmup", weightKg: 40 });
     const neighbour = store.get("workout_exercise", curl.id)?.content;
+    // As if counted twice for the bench (another app's choice): not carried to another exercise.
+    store.put("workout_exercise", bench.id, { ...bench.content, doubleDumbbellVolume: true });
 
     // Same type: the sets keep their values, type and order, but not the bench's targets.
     replaceWorkoutExercise(store, id, bench.id, EXERCISES.bench.id, EXERCISES.ohp);
@@ -461,7 +464,7 @@ it("replaces an exercise nothing is logged for, keeping its sets and their value
         EXERCISES.plank.id,
         EXERCISES.bench,
       ),
-    ).toThrow();
+    ).toThrow(WorkoutActionError);
     expect(readWorkoutTree(store, id)?.entries.map((e) => e.entry)).toEqual(
       logged?.entries.map((e) => e.entry),
     );
