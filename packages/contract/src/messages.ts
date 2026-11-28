@@ -71,6 +71,7 @@ export const ERROR_CODES = [
   "cursor_reset",
   "unavailable",
   "quota_exceeded",
+  "account_deleted",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -93,6 +94,7 @@ export const ERROR_STATUS: Record<ErrorCode, number> = {
   cursor_reset: 409,
   unavailable: 503,
   quota_exceeded: 507,
+  account_deleted: 410,
 };
 /** The status of an `unavailable` answer that asks the client to slow down. */
 export const RATE_LIMITED_STATUS = 429;
@@ -374,7 +376,7 @@ export const RELEASE_RULES = {
   invalid: `${invalidReasons} not_deletable: a delete of a singleton kind.`,
   pull: "Changes after cursor in revision order. limit defaults to 100 (at most 500); waitMs (default 0, at most 25000) waits for a first change. Kinds the release doesn't have are skipped. A record the release can't represent is sent as unavailable. Save the page's cursor together with its changes.",
   errors:
-    "invalid_request (HTTP 400): malformed request. unauthorized (401). unsupported_release (400): the server doesn't accept this release; serverReleases lists those it does. update_required (426): no common release; update names the side to update. cursor_reset (409): download everything again after connecting. unavailable (503): try again later; answered with 429 instead when the client or account asks too often, with Retry-After giving the seconds to wait. quota_exceeded (507): the account reached a limit the server sets (limit names it: storage or records). A push stops at the first submission that would grow the account past it: decided says how many submissions before it were decided as usual, with their receipts kept, so resending those gets their answers; none after it was decided. Deletions of records the account has and changes that don't grow it are accepted while it is over a limit, and downloads go on. A deletion of an id the account never had leaves a marker; it is refused (limit records) once the account keeps too many markers or while it is over a limit.",
+    "invalid_request (HTTP 400): malformed request. unauthorized (401). unsupported_release (400): the server doesn't accept this release; serverReleases lists those it does. update_required (426): no common release; update names the side to update. cursor_reset (409): download everything again after connecting. unavailable (503): try again later; answered with 429 instead when the client or account asks too often, with Retry-After giving the seconds to wait. quota_exceeded (507): the account reached a limit the server sets (limit names it: storage or records). A push stops at the first submission that would grow the account past it: decided says how many submissions before it were decided as usual, with their receipts kept, so resending those gets their answers; none after it was decided. Deletions of records the account has and changes that don't grow it are accepted while it is over a limit, and downloads go on. A deletion of an id the account never had leaves a marker; it is refused (limit records) once the account keeps too many markers or while it is over a limit. account_deleted (410): the account was deleted and can't be used again; stop syncing with it, keep local data and sign out.",
 } as const;
 
 /** Shared-ID children are deleted only together with their owner. */

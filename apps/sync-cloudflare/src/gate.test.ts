@@ -4,6 +4,7 @@
 import { errorResponseSchema, validate } from "@leve/contract";
 import { describe, expect, it } from "vitest";
 import {
+  ACCOUNT_DELETE_PATH,
   ACCOUNT_HEADER,
   CLIENT_HEADER,
   type GateEnv,
@@ -173,6 +174,31 @@ describe("signing in to sync", () => {
       expect([name, response.status]).toEqual([name, 401]);
       expect(await response.json()).toMatchObject({ error: { code: "unauthorized" } });
       expect([name, reached]).toEqual([name, []]);
+    }
+  });
+
+  it("deletes only the signed-in user's own account, and only with a session token", async () => {
+    const { send, reached } = setup();
+    const response = await send(ACCOUNT_DELETE_PATH, await sign({}), {
+      [ACCOUNT_HEADER]: "user_bob",
+    });
+    expect(response.status).toBe(200);
+    expect(reached.map((r) => [r.account, r.header, r.auth])).toEqual([
+      ["user_alice", "user_alice", null],
+    ]);
+    const refused: Record<string, string | null> = {
+      "no token": null,
+      "operator token": ADMIN_TOKEN,
+      "access token": await sign({}, { header: { alg: "RS256", typ: "at+jwt" } }),
+      expired: await sign({ iat: now() - 120, nbf: now() - 120, exp: now() - 60 }),
+    };
+    for (const [name, token] of Object.entries(refused)) {
+      const attempt = setup();
+      const answer = await attempt.send(ACCOUNT_DELETE_PATH, token, {
+        [ACCOUNT_HEADER]: "user_bob",
+      });
+      expect([name, answer.status]).toEqual([name, 401]);
+      expect([name, attempt.reached]).toEqual([name, []]);
     }
   });
 
@@ -659,6 +685,24 @@ describe("rate limits", () => {
     expect((await send("/sync/hello", await sign({}), from)).status).toBe(200);
     expect(keyReads).toBeGreaterThan(0);
     expect(accounts.keys).toEqual(["user_alice"]);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
+  });
+
+  it("limits deleting an account like sync: by account, or by address without a token", async () => {
+    const accounts = fakeLimiter(1);
+    const addresses = fakeLimiter(1);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+    });
+    const from = { "cf-connecting-ip": "203.0.113.60" };
+    expect((await send(ACCOUNT_DELETE_PATH, null, from)).status).toBe(401);
+    await expectTooMany(await send(ACCOUNT_DELETE_PATH, "not-a-jwt", from));
+    expect(addresses.keys).toEqual(["203.0.113.60", "203.0.113.60"]);
+    // A signed-in person deletes under their account's allowance, not the address's.
+    expect((await send(ACCOUNT_DELETE_PATH, await sign({}), from)).status).toBe(200);
+    await expectTooMany(await send(ACCOUNT_DELETE_PATH, await sign({}), from));
+    expect(accounts.keys).toEqual(["user_alice", "user_alice"]);
     expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
   });
 

@@ -47,9 +47,18 @@ export interface Reply<T> {
   writtenRevisions?: string;
 }
 
+/** Storage that can delete a whole account, for hosts where people delete their own account. */
+export interface AccountEraser {
+  /**
+   * Deletes everything stored for the account and makes sure it can't be opened or created again.
+   * Repeating it after an interruption finishes the deletion.
+   */
+  deleteAccount(accountId: string): Promise<void>;
+}
+
 export interface SyncServiceOptions {
   /** Opens account databases: files on a server, or the database of an account's Durable Object. */
-  storage: Pick<ServerStorage, "account">;
+  storage: Pick<ServerStorage, "account"> & Partial<AccountEraser>;
   /** Hosts whose storage opens missing accounts must provide a non-creating lookup for MCP. */
   existingAccount?: (accountId: string) => Promise<ServerAccountStore | null>;
   contract?: Contract;
@@ -92,6 +101,8 @@ export class LineageChangedError extends Error {
   override name = "LineageChangedError";
 }
 
+const deletedReply = () => errorReply("account_deleted", "This account was deleted");
+
 const restoredReply = () =>
   errorReply("cursor_reset", "The account was restored or reset; download everything again");
 
@@ -133,7 +144,7 @@ type CheckAccess = () => Promise<void>;
 export class SyncService {
   readonly contract: Contract;
   readonly releases: readonly ReleaseId[];
-  readonly #storage: Pick<ServerStorage, "account">;
+  readonly #storage: SyncServiceOptions["storage"];
   readonly #existingAccount: (accountId: string) => Promise<ServerAccountStore | null>;
   readonly #now: () => Date;
   readonly #receiptDays: number;
@@ -142,10 +153,16 @@ export class SyncService {
   readonly #waiting = new Map<string, Set<() => void>>();
   readonly #limits: AccountLimits | null;
   /**
-   * Each account's usage as of a revision, so a write needn't count the whole account. Any
-   * revision other than the one remembered (a write elsewhere, a restore) means counting again.
+   * Each account's usage as of a revision of one database, so a write needn't count the whole
+   * account. Another database (a restore that replaced it) or any revision other than the one
+   * remembered (a write elsewhere) means counting again. Deleting the account forgets it.
    */
-  readonly #usage = new WeakMap<ServerAccountStore, { revision: number; usage: AccountUsage }>();
+  readonly #usage = new Map<
+    string,
+    { store: ServerAccountStore; revision: number; usage: AccountUsage }
+  >();
+  /** Accounts deleted through this service: nothing reaches them again. */
+  readonly #deleted = new Set<string>();
 
   constructor(options: SyncServiceOptions) {
     this.#storage = options.storage;
@@ -192,6 +209,7 @@ export class SyncService {
         serverReleases: [...this.releases],
       });
     }
+    if (this.#deleted.has(accountId)) return deletedReply();
     const store = await this.#storage.account(accountId);
     if (checkAccess) await checkAccess();
     return {
@@ -230,6 +248,7 @@ export class SyncService {
     if (ids.size !== submissions.length) {
       return errorReply("invalid_request", "submission ids must be unique within a request");
     }
+    if (this.#deleted.has(accountId)) return deletedReply();
     const store = await this.#storage.account(accountId);
     if (lineage !== store.lineage()) {
       if (checkAccess) await checkAccess();
@@ -273,6 +292,7 @@ export class SyncService {
     options: SubmitOptions = {},
   ): Promise<SubmissionResult[]> {
     if (!this.releases.includes(release)) throw new Error(`Unsupported sync release ${release}`);
+    if (this.#deleted.has(accountId)) throw new Error("the account was deleted");
     const store = options.agent
       ? await this.#existingAccount(accountId)
       : await this.#storage.account(accountId);
@@ -304,7 +324,7 @@ export class SyncService {
         let counted: Counted | null = null;
         const quota = this.#limits
           ? (tx: ServerTransaction, effect: WriteEffect) => {
-              counted = this.#checkQuota(store, tx, effect);
+              counted = this.#checkQuota(accountId, store, tx, effect);
             }
           : undefined;
         results.push(
@@ -319,7 +339,7 @@ export class SyncService {
           }),
         );
         // Committed: remember the account's new usage, or that it has to be counted again.
-        this.#remember(store, counted);
+        this.#remember(accountId, store, counted);
       }
     } catch (error) {
       if (error instanceof QuotaExceededError) error.decided = results.length;
@@ -338,12 +358,18 @@ export class SyncService {
    * under it. The usage is kept exact, so the account is counted only when this service hasn't
    * seen its latest write.
    */
-  #checkQuota(store: ServerAccountStore, tx: ServerTransaction, effect: WriteEffect): Counted {
+  #checkQuota(
+    accountId: string,
+    store: ServerAccountStore,
+    tx: ServerTransaction,
+    effect: WriteEffect,
+  ): Counted {
     const limits = this.#limits ?? {};
     const from = tx.headRevision();
-    const cached = this.#usage.get(store);
-    const usage = cached?.revision === from ? cached.usage : tx.liveUsage();
-    this.#usage.set(store, { revision: from, usage });
+    const cached = this.#usage.get(accountId);
+    const usage =
+      cached?.store === store && cached.revision === from ? cached.usage : tx.liveUsage();
+    this.#usage.set(accountId, { store, revision: from, usage });
     if (effect.state === "deleted") {
       // Each removed record stays as a marker.
       const removed = effect.removed();
@@ -395,13 +421,14 @@ export class SyncService {
   }
 
   /** After a committed write: its usage, as of the revisions it took. */
-  #remember(store: ServerAccountStore, counted: Counted | null): void {
+  #remember(accountId: string, store: ServerAccountStore, counted: Counted | null): void {
     if (counted === null) return;
-    if (this.#usage.get(store)?.revision !== counted.from) {
-      this.#usage.delete(store);
+    const cached = this.#usage.get(accountId);
+    if (cached?.store !== store || cached.revision !== counted.from) {
+      this.#usage.delete(accountId);
       return;
     }
-    this.#usage.set(store, { revision: store.headRevision(), usage: counted.usage });
+    this.#usage.set(accountId, { store, revision: store.headRevision(), usage: counted.usage });
   }
 
   #liveDescendants(tx: ServerTransaction, kind: string, id: string): StoredRecord[] {
@@ -631,6 +658,7 @@ export class SyncService {
     const issues = validate(releaseMessages(this.contract, release).pullRequest, body);
     if (issues.length > 0) return errorReply("invalid_request", describeIssues(issues));
     const request = body as { cursor: number; limit?: number; waitMs?: number; lineage: string };
+    if (this.#deleted.has(accountId)) return deletedReply();
     const store = await this.#storage.account(accountId);
     if (checkAccess) await checkAccess();
     if (request.lineage !== store.lineage()) return restoredReply();
@@ -643,6 +671,8 @@ export class SyncService {
     const waitMs = Math.min(request.waitMs ?? 0, MAX_WAIT_MS);
     if (waitMs > 0 && store.headRevision() === request.cursor) {
       await this.#waitForChange(accountId, waitMs);
+      // Deleted while this request waited: its database is gone.
+      if (this.#deleted.has(accountId)) return deletedReply();
       if (checkAccess) await checkAccess();
       if (request.lineage !== store.lineage()) return restoredReply();
     }
@@ -810,6 +840,26 @@ export class SyncService {
     }
     children("exercise_note_comment", "exercise_note");
     return rows;
+  }
+
+  /**
+   * Deletes the account the signed-in person asked to delete, with everything stored for it.
+   * Waiting downloads end, and later requests for it are answered `account_deleted`. Safe to
+   * repeat: a deletion that was interrupted finishes.
+   */
+  async deleteAccount(accountId: string): Promise<Reply<{ deleted: true }>> {
+    if (!this.#storage.deleteAccount) {
+      return errorReply("invalid_request", "this server doesn't delete accounts");
+    }
+    try {
+      await this.#storage.deleteAccount(accountId);
+      // Only once it is: a failure leaves what storage kept, and the account isn't called deleted.
+      this.#deleted.add(accountId);
+      this.#usage.delete(accountId);
+    } finally {
+      this.#notify(accountId);
+    }
+    return { status: 200, body: { deleted: true } };
   }
 
   #waitForChange(accountId: string, ms: number): Promise<void> {

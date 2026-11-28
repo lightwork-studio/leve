@@ -379,6 +379,33 @@ describe("counting an account", () => {
   });
 });
 
+describe("deleting a full account", () => {
+  it("works, and the account then answers account_deleted rather than its quota", async () => {
+    const server = world.server({
+      limits: { maxRecords: 1 },
+      wrapStorage: (storage) =>
+        ({
+          account: (id: string) => storage.account(id),
+          deleteAccount: async () => {},
+        }) as unknown as typeof storage,
+    });
+    expect(await push(server, [create("c1", "w1", "Push")])).toMatchObject({ status: 200 });
+    expect(await push(server, [create("c2", "w2", "Pull")])).toMatchObject(quotaError("records"));
+    expect(await server.service.deleteAccount("alice")).toEqual({
+      status: 200,
+      body: { deleted: true },
+    });
+    const hello = await server.service.hello("alice", { releases: [RELEASE], app: "test" });
+    expect(hello).toMatchObject({ status: 410, body: { error: { code: "account_deleted" } } });
+    const pushed = await server.service.push("alice", {
+      release: RELEASE,
+      lineage: "any-lineage",
+      submissions: [create("c2", "w2", "Pull")],
+    });
+    expect(pushed).toMatchObject({ status: 410, body: { error: { code: "account_deleted" } } });
+  });
+});
+
 describe("deletion markers", () => {
   it("are bounded for ids the account never had, while deleting what it has always works", async () => {
     const server = await serverHolding([create("c1", "w1", "Push")], () => ({
