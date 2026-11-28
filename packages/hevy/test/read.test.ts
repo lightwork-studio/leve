@@ -1,18 +1,8 @@
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
-import {
-  type AuthOutcome,
-  createSyncHttpHandler,
-  fetchHevyRoutine,
-  HEVY_ROUTINE_PATH,
-  hevyRoutineReply,
-  normalizeHevyRoutine,
-  SyncService,
-} from "../src/server/index.ts";
+import { describe, expect, it } from "vitest";
+import { fetchHevyRoutine, normalizeHevyRoutine } from "../src/read.ts";
 import { hevyAnswer, SHORT_ID } from "./support/hevy.ts";
 
-/* Reading a routine shared from Hevy for a phone to import. Hevy is replaced by a fake fetch. */
+/* Reading a routine shared from Hevy for the app to import. Hevy is replaced by a fake fetch. */
 
 const KEY = "test-web-key";
 
@@ -28,10 +18,6 @@ function fakeHevy(answer: () => Response | Promise<Response>) {
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-
-const device: AuthOutcome = {
-  principal: { account: "acct_1", client: { kind: "device", id: "phone" } },
-};
 
 describe("Leve's copy of a shared Hevy routine", () => {
   it("keeps the routine and drops Hevy's account details, ids, translations and media", () => {
@@ -269,143 +255,5 @@ describe("reading a shared routine from Hevy", () => {
     expect(
       await fetchHevyRoutine(SHORT_ID, { apiKey: KEY, fetch: fakeHevy(() => json(many)).fetch }),
     ).toMatchObject({ ok: false, code: "unsupported" });
-  });
-});
-
-describe("the import endpoint's answer", () => {
-  const hevy = () => fakeHevy(() => json(hevyAnswer()));
-
-  it("answers a signed-in phone with the routine", async () => {
-    const fake = hevy();
-    const reply = await hevyRoutineReply(
-      device,
-      { shortId: SHORT_ID },
-      {
-        apiKey: KEY,
-        fetch: fake.fetch,
-      },
-    );
-    expect(reply.status).toBe(200);
-    expect(reply.body).toMatchObject({ routine: { shortId: SHORT_ID, version: 1 } });
-  });
-
-  it("refuses anyone but the lifter's own devices, before asking Hevy", async () => {
-    const fake = hevy();
-    const agent: AuthOutcome = {
-      principal: {
-        account: "acct_1",
-        client: { kind: "agent", id: "client" },
-        scopes: ["leve:write"],
-      },
-    };
-    for (const outcome of [agent, { refused: true } as const]) {
-      const reply = await hevyRoutineReply(
-        outcome,
-        { shortId: SHORT_ID },
-        {
-          apiKey: KEY,
-          fetch: fake.fetch,
-        },
-      );
-      expect(reply.status).toBe(401);
-    }
-    const unavailable = await hevyRoutineReply(
-      { unavailable: true },
-      { shortId: SHORT_ID },
-      {
-        apiKey: KEY,
-        fetch: fake.fetch,
-      },
-    );
-    expect(unavailable.status).toBe(503);
-    expect(fake.calls).toEqual([]);
-  });
-
-  it("is off without a key, and refuses a body without a short id", async () => {
-    const fake = hevy();
-    const off = await hevyRoutineReply(
-      device,
-      { shortId: SHORT_ID },
-      {
-        apiKey: undefined,
-        fetch: fake.fetch,
-      },
-    );
-    expect(off).toMatchObject({ status: 503, body: { error: { code: "unavailable" } } });
-    for (const body of [null, {}, { shortId: 7 }, { shortId: "no/slashes" }]) {
-      const reply = await hevyRoutineReply(device, body, { apiKey: KEY, fetch: fake.fetch });
-      expect(reply.status).toBe(400);
-    }
-    expect(fake.calls).toEqual([]);
-  });
-});
-
-describe("the import endpoint on a self-hosted server", () => {
-  const servers: Server[] = [];
-  afterEach(async () => {
-    await Promise.all(
-      servers
-        .splice(0)
-        .map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
-    );
-  });
-
-  async function start(hevyWebKey: string | undefined, outcome: AuthOutcome = device) {
-    const fake = fakeHevy(() => json(hevyAnswer()));
-    const http = createServer(
-      createSyncHttpHandler({
-        // The import never reaches an account.
-        service: new SyncService({
-          storage: {
-            account: () => {
-              throw new Error("no account is opened");
-            },
-          },
-        }),
-        authenticate: () => outcome,
-        hevyWebKey,
-        hevyFetch: fake.fetch,
-      }),
-    );
-    servers.push(http);
-    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-    const { port } = http.address() as AddressInfo;
-    const post = (body: string, type = "application/json") =>
-      fetch(`http://127.0.0.1:${port}${HEVY_ROUTINE_PATH}`, {
-        method: "POST",
-        headers: { "content-type": type, authorization: "Bearer x" },
-        body,
-      });
-    return { post, fake };
-  }
-
-  it("reads the routine for a signed-in phone", async () => {
-    const { post } = await start(KEY);
-    const response = await post(JSON.stringify({ shortId: SHORT_ID }));
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({ routine: { title: "Upper A – Synthetic" } });
-  });
-
-  it("is off without a key, refuses agents and wants JSON", async () => {
-    const off = await start(undefined);
-    expect((await off.post(JSON.stringify({ shortId: SHORT_ID }))).status).toBe(503);
-
-    const agent = await start(KEY, {
-      principal: { account: "acct_1", client: { kind: "agent", id: "c" }, scopes: ["leve:read"] },
-    });
-    expect((await agent.post(JSON.stringify({ shortId: SHORT_ID }))).status).toBe(401);
-    expect(agent.fake.calls).toEqual([]);
-
-    const form = await start(KEY);
-    expect((await form.post(`shortId=${SHORT_ID}`, "text/plain")).status).toBe(400);
-    expect(form.fake.calls).toEqual([]);
-  });
-
-  it("refuses a request body over 4 KB, as the Worker does", async () => {
-    const { post, fake } = await start(KEY);
-    const padded = JSON.stringify({ shortId: SHORT_ID, padding: "x".repeat(5000) });
-    const response = await post(padded);
-    expect(response.status).toBe(400);
-    expect(fake.calls).toEqual([]);
   });
 });

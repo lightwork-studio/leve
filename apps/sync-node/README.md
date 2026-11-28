@@ -46,12 +46,6 @@ pnpm --filter @leve/sync-node admin accounts add Alice
 | `LEVE_PAIRING=off`  | Stop pairing new phones; paired phones keep syncing                      |
 | `HOST`, `PORT`      | The public listener (default `127.0.0.1:8787`); put HTTPS in front of it |
 | `LEVE_SQLITE_WAL=1` | Write-ahead logging for account databases: one disk sync per commit      |
-| `LEVE_HEVY_WEB_KEY` | Hevy's web key, so paired phones can import routines shared from Hevy    |
-
-Phones import a routine shared from Hevy through `POST /import/hevy-routine`: the server reads it
-from Hevy with `LEVE_HEVY_WEB_KEY` (the `x-api-key` hevy.com's own pages send) and stores nothing.
-Without the key it answers that this server doesn't import from Hevy; unset it to turn importing
-off.
 
 One server uses a data directory at a time: a second refuses to start while the first runs.
 

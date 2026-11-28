@@ -7,15 +7,8 @@ import {
   type SetMetric,
   usesMetric,
 } from "@leve/core";
+import { HEVY_ROUTINE_PATH, HEVY_SHORT_ID, type HevyRoutine } from "@leve/hevy";
 import type { DeviceStore } from "@leve/storage";
-import {
-  HEVY_ROUTINE_PATH,
-  HEVY_SHORT_ID,
-  type HevyRoutine,
-  httpTransport,
-  type Transport,
-  TransportError,
-} from "@leve/sync";
 import { routineEffortScale } from "../model/effort.ts";
 import {
   fitsType,
@@ -30,23 +23,28 @@ import { nextRoutinePosition } from "./routine-actions.ts";
 
 /*
  * Imports a routine someone shared from Hevy as a link (`https://hevy.com/routine/<short id>`).
- * The phone asks its sync server, which reads the routine from Hevy; without a server (local
- * mode, or a browser) there is no way to read it. The routine's id comes from the link, so
- * importing the same link again, here or on another phone, finds it instead of adding a copy.
+ * The app asks Leve's import Worker (apps/hevy-import), which reads the routine from Hevy. It
+ * needs no account or sync server, so it works in local mode too. The routine's id comes from the
+ * link, so importing the same link again, here or on another phone, finds it instead of adding a
+ * copy.
  */
 
 export class HevyRoutineImportError extends Error {
   override name = "HevyRoutineImportError";
 }
 
-/** Asking a server that can't import from Hevy: an older one, or one of your own without it. */
-const NO_IMPORT_HERE =
-  "This sync server can't import Hevy routines. If it's your own server, update it.";
+/**
+ * The import Worker this build uses, from `EXPO_PUBLIC_HEVY_IMPORT_URL`. Without it the build
+ * can't import Hevy links. Trailing slashes are dropped.
+ */
+export const hevyImportUrl = (process.env.EXPO_PUBLIC_HEVY_IMPORT_URL ?? "")
+  .trim()
+  .replace(/\/+$/, "");
 
-const SIGN_IN_AGAIN = "Sign in again to import from Hevy.";
-
-/** Hevy can be slow; the server gives up on it after 10 s. */
+/** Hevy can be slow; the Worker gives up on it after 10 s. */
 const IMPORT_TIMEOUT_MS = 20_000;
+
+const UNREACHABLE = "Leve couldn't reach its Hevy import. Check your connection and try again.";
 
 /** The short id of the first Hevy routine link in pasted or shared text, or null. */
 export function hevyRoutineShortId(text: string): string | null {
@@ -58,63 +56,52 @@ export function hevyRoutineShortId(text: string): string | null {
   return id && HEVY_SHORT_ID.test(id) ? id : null;
 }
 
-/** The server this phone is signed in to, for the import's request. */
-export interface ImportServer {
-  server: string;
-  token(): Promise<string | null>;
-}
-
-/** Asks the server for the shared routine, in Leve's terms. */
+/** Asks the import Worker for the shared routine, in Leve's terms. */
 export async function fetchSharedHevyRoutine(
   shortId: string,
-  connection: ImportServer,
-  connect: (server: string, headers: () => Promise<Record<string, string>>) => Transport = (
-    server,
-    headers,
-  ) => httpTransport(server, headers, IMPORT_TIMEOUT_MS),
+  importUrl: string = hevyImportUrl,
+  fetchFn: typeof fetch = fetch,
 ): Promise<HevyRoutine> {
-  const unreachable = () =>
-    new HevyRoutineImportError(
-      "Leve couldn't reach its sync server. Check your connection and try again.",
-    );
-  let token: string | null;
-  try {
-    token = await connection.token();
-  } catch {
-    // Most often no connection to the sign-in service.
-    throw unreachable();
-  }
-  if (!token) throw new HevyRoutineImportError(SIGN_IN_AGAIN);
-  const transport = connect(connection.server, async () => ({ authorization: `Bearer ${token}` }));
+  if (!importUrl) throw new HevyRoutineImportError("This build of Leve can't import Hevy links.");
+  // A plain controller and timer: AbortSignal.timeout isn't available on every platform.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), IMPORT_TIMEOUT_MS);
   let status: number;
-  let body: unknown;
+  let answer: Record<string, unknown> = {};
   try {
-    ({ status, body } = await transport(HEVY_ROUTINE_PATH, { shortId }));
-  } catch (error) {
-    if (error instanceof TransportError) throw unreachable();
-    throw error;
+    const response = await fetchFn(
+      `${importUrl}${HEVY_ROUTINE_PATH}${encodeURIComponent(shortId)}`,
+      { headers: { accept: "application/json" }, redirect: "error", signal: controller.signal },
+    );
+    status = response.status;
+    try {
+      const body: unknown = await response.json();
+      if (body && typeof body === "object") answer = body as Record<string, unknown>;
+    } catch {
+      // Not JSON: decided by the status below.
+    }
+  } catch {
+    throw new HevyRoutineImportError(UNREACHABLE);
+  } finally {
+    clearTimeout(timer);
   }
-  const answer = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
   if (status === 200) return readRoutine(answer.routine, shortId);
   const error = (answer.error ?? {}) as { code?: unknown; message?: unknown };
-  const message = typeof error.message === "string" ? error.message : "";
-  if (error.code === "invalid_request" && message === "unknown endpoint") {
-    throw new HevyRoutineImportError(NO_IMPORT_HERE);
-  }
+  const message = typeof error.message === "string" ? error.message.slice(0, 200) : "";
   switch (error.code) {
-    case "unauthorized":
-      throw new HevyRoutineImportError(SIGN_IN_AGAIN);
     case "not_found":
       throw new HevyRoutineImportError(
         "Hevy doesn't know this routine. Check the link, or ask for a new one.",
       );
     case "invalid_request":
       throw new HevyRoutineImportError("That isn't a Hevy routine link.");
+    case "too_many_requests":
+      throw new HevyRoutineImportError("That's a lot of imports at once. Wait a minute.");
     case "unsupported":
       throw new HevyRoutineImportError(message || "Leve can't import this Hevy routine.");
     default:
       throw new HevyRoutineImportError(
-        message || "Leve can't read routines from Hevy right now. Try again later.",
+        "Leve can't read routines from Hevy right now. Try again later.",
       );
   }
 }

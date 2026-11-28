@@ -11,8 +11,6 @@
   "workers_dev": true,
   "preview_urls": false,
   "observability": { "enabled": true },
-  // Every 6 hours: check that importing routines from Hevy still works (src/canary.ts).
-  "triggers": { "crons": ["17 */6 * * *"] },
   "durable_objects": {
     "bindings": [
       { "name": "ACCOUNTS", "class_name": "AccountObject" },

@@ -19,10 +19,6 @@ export interface SyncServerOptions {
    * the Cloudflare load script.
    */
   benchmark?: boolean;
-  /** Hevy's web key, for importing routines shared from Hevy. Without it that's off. */
-  hevyWebKey?: string | null;
-  /** Test seam for the request to Hevy. */
-  hevyFetch?: typeof fetch;
   onError?: (error: unknown) => void;
 }
 
@@ -63,9 +59,6 @@ export function createSyncServer(options: SyncServerOptions): Server {
     service: new SyncService({ storage }),
     authenticate,
     onError,
-    hevyWebKey: options.hevyWebKey ?? undefined,
-    onHevyError: (reason) => console.error(`hevy import: ${reason}`),
-    ...(options.hevyFetch ? { hevyFetch: options.hevyFetch } : {}),
   });
 
   const pair = async (request: IncomingMessage, response: ServerResponse) => {

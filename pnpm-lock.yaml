@@ -26,6 +26,16 @@ importers:
         specifier: ^5.1.0
         version: 5.1.0(@types/node@22.20.5)(happy-dom@21.0.4)(vite@8.3.6(@types/node@22.20.5)(terser@5.51.2))
 
+  apps/hevy-import:
+    dependencies:
+      '@leve/hevy':
+        specifier: workspace:*
+        version: link:../../packages/hevy
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 5.20261104.1
+        version: 5.20261104.1
+
   apps/mobile:
     dependencies:
       '@clerk/expo':
@@ -43,6 +53,9 @@ importers:
       '@leve/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@leve/hevy':
+        specifier: workspace:*
+        version: link:../../packages/hevy
       '@leve/storage':
         specifier: workspace:*
         version: link:../../packages/storage
@@ -206,6 +219,12 @@ importers:
         version: link:../core
 
   packages/core: {}
+
+  packages/hevy:
+    dependencies:
+      '@leve/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/storage:
     dependencies:

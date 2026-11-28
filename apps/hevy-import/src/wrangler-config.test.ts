@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: Leve contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+type Config = Record<string, unknown> & { env?: Record<string, Record<string, unknown>> };
+
+/** Reads wrangler.jsonc, which uses whole-line `//` comments only. */
+function readConfig(): Config {
+  const text = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+  const json = text
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("//"))
+    .join("\n");
+  return JSON.parse(json) as Config;
+}
+
+describe("the import Worker's configuration", () => {
+  const config = readConfig();
+  const production = config.env?.production ?? {};
+
+  it("limits each address to ten imports a minute, in both Workers", () => {
+    const expected = [
+      { name: "IMPORT_LIMIT", namespace_id: "1001", simple: { limit: 10, period: 60 } },
+    ];
+    expect(config.ratelimits).toEqual(expected);
+    // Wrangler doesn't pass bindings down to an environment: production needs its own copy.
+    expect(production.ratelimits).toEqual(expected);
+  });
+
+  it("runs the Hevy check every 6 hours in both Workers", () => {
+    // Triggers are passed down, so production inherits them unless it sets its own.
+    expect(config.triggers).toEqual({ crons: ["17 */6 * * *"] });
+    expect(production.triggers).toBeUndefined();
+  });
+
+  it("names the development and production Workers apart from sync", () => {
+    expect(config.name).toBe("leve-hevy-import");
+    expect(production.name).toBe("leve-hevy-import-prod");
+    expect(Object.keys(production).sort()).toEqual(["name", "ratelimits"]);
+  });
+});

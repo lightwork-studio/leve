@@ -1,15 +1,12 @@
-// SPDX-FileCopyrightText: Leve contributors
-// SPDX-License-Identifier: AGPL-3.0-only
-
 import type { ExerciseType, SetType } from "@leve/core";
 
 /*
- * What a server answers when a phone imports a routine shared from Hevy (see
- * server/hevy-routine.ts). The phone and the server both use these.
+ * A routine someone shared from Hevy, as the import Worker (apps/hevy-import) passes it on to the
+ * app. Both use these.
  */
 
-/** Where the phone asks for a shared Hevy routine. */
-export const HEVY_ROUTINE_PATH = "/import/hevy-routine";
+/** The Worker answers `GET <this><short id>`. */
+export const HEVY_ROUTINE_PATH = "/routine/";
 /** The short id of a `hevy.com/routine/<id>` link. */
 export const HEVY_SHORT_ID = /^[A-Za-z0-9_-]{6,32}$/;
 
@@ -45,7 +42,12 @@ export interface HevyRoutineSet {
 
 /**
  * Why a routine couldn't be read: a bad id (`invalid_request`), a link Hevy doesn't know
- * (`not_found`), a routine Leve can't represent (`unsupported`), or Hevy or the server's key not
- * working (`unavailable`).
+ * (`not_found`), a routine Leve can't represent (`unsupported`), or Hevy, the Worker's key or its rate
+ * limit not letting it through (`unavailable`, `too_many_requests`).
  */
-export type HevyRoutineErrorCode = "invalid_request" | "not_found" | "unsupported" | "unavailable";
+export type HevyRoutineErrorCode =
+  | "invalid_request"
+  | "not_found"
+  | "unsupported"
+  | "unavailable"
+  | "too_many_requests";

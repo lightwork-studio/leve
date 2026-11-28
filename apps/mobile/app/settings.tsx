@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { buildInfo } from "../src/build-info.ts";
 import { useAppData } from "../src/data/app-data.tsx";
@@ -17,6 +17,7 @@ import {
 } from "../src/data/hevy-import.ts";
 import {
   fetchSharedHevyRoutine,
+  hevyImportUrl,
   hevyRoutineImportSummary,
   hevyRoutineShortId,
   importHevyRoutine,
@@ -50,7 +51,6 @@ import { restAlertNative } from "../src/rest-alert/native";
 import { DENIED_MESSAGE, useNotificationsBlocked } from "../src/rest-alert/rest-alert-host";
 import { turnOnRestAlert } from "../src/rest-alert/rest-alerts.ts";
 import { pairingLinkFrom } from "../src/sync/own-server.ts";
-import { useServerConnection } from "../src/sync/server-connection.ts";
 import { ownServerAvailable, syncEnabled } from "../src/sync/sync-config.ts";
 // Without an extension, so browsers get the version without sync or sign-in.
 import { SyncServerSection } from "../src/sync/sync-server-section";
@@ -124,6 +124,12 @@ const APPEARANCE_CHOICES: readonly Choice<AppearanceSetting>[] = [
   { value: "dark", label: "Dark" },
 ];
 
+/**
+ * Builds with an import Worker can read Hevy links. Not in browsers: the Worker answers apps only
+ * (it sends no CORS headers), so a web page can't borrow it as a Hevy proxy.
+ */
+const canImportHevyLinks = !!hevyImportUrl && Platform.OS !== "web";
+
 export default function SettingsScreen() {
   // Builds that sync never load made-up workouts: they would go up to the signed-in account.
   // Nor builds that could pair a server of the person's own.
@@ -156,7 +162,6 @@ export default function SettingsScreen() {
   const [linkProblem, setLinkProblem] = useState("");
   const [linkAttempt, setLinkAttempt] = useState(0);
   const [importingRoutine, setImportingRoutine] = useState(false);
-  const connection = useServerConnection();
   const [trackRir, setTrackRir] = useTrackRir();
   const showTargets = useShowTargets();
   const restAlert = useRestAlertSetting();
@@ -235,18 +240,10 @@ export default function SettingsScreen() {
     }
   };
 
-  /** Opens the dialog for a Hevy routine link, or says why it can't be used here. */
+  /** Opens the dialog for a Hevy routine link. */
   const openRoutineLink = () => {
     if (importRunning.current) {
       haptic.tap();
-      return;
-    }
-    if (!connection) {
-      haptic.warning();
-      tell(
-        "Needs Leve sync",
-        "Leve reads Hevy routine links through its sync server. Sign in under Sync to import one.",
-      );
       return;
     }
     haptic.select();
@@ -255,7 +252,7 @@ export default function SettingsScreen() {
   };
 
   /**
-   * Adds the routine behind the pasted link, read through the sync server. Nothing is written
+   * Adds the routine behind the pasted link, read through Leve's Hevy import. Nothing is written
    * unless the whole routine reads.
    */
   const importRoutineLink = async () => {
@@ -267,18 +264,13 @@ export default function SettingsScreen() {
       setLinkAttempt((n) => n + 1);
       return;
     }
-    if (!connection) {
-      setRoutineLink(null);
-      openRoutineLink();
-      return;
-    }
     importRunning.current = true;
     haptic.select();
     setRoutineLink(null);
     setNotice(null);
     setImportingRoutine(true);
     try {
-      const routine = await fetchSharedHevyRoutine(shortId, connection);
+      const routine = await fetchSharedHevyRoutine(shortId);
       const prepared = await prepareHevyRoutine(store, shortId, routine);
       // The write is synchronous: let the busy row paint first.
       const result = await new Promise<ReturnType<typeof importHevyRoutine>>((resolve, reject) => {
@@ -569,16 +561,14 @@ export default function SettingsScreen() {
                 divider
                 onPress={() => void importFromHevy()}
               />
-              <ActionRow
-                label={importingRoutine ? "Importing routine…" : "Import Hevy routine link"}
-                hint={
-                  connection
-                    ? "Adds a routine someone shared from Hevy"
-                    : "Needs Leve sync: the server reads the link"
-                }
-                divider
-                onPress={openRoutineLink}
-              />
+              {canImportHevyLinks && (
+                <ActionRow
+                  label={importingRoutine ? "Importing routine…" : "Import Hevy routine link"}
+                  hint="Adds a routine someone shared from Hevy"
+                  divider
+                  onPress={openRoutineLink}
+                />
+              )}
               <ActionRow
                 label={
                   seedsSample

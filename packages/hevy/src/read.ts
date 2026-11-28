@@ -8,17 +8,13 @@ import {
   type HevyRoutineErrorCode,
   type HevyRoutineExercise,
   type HevyRoutineSet,
-} from "../hevy-routine.ts";
-import type { AuthOutcome } from "./auth.ts";
-
-export * from "../hevy-routine.ts";
+} from "./routine.ts";
 
 /*
- * Reads a routine someone shared from Hevy (a `hevy.com/routine/<short id>` link) for the phone
- * to import. Hevy's website loads shared routines from this endpoint with its own web key; the
- * server holds that key so it never ships in the app. The server keeps nothing: it passes on a
- * Leve-owned copy of the routine without Hevy's account details, and Hevy only learns the short
- * id.
+ * Reads a routine someone shared from Hevy (a `hevy.com/routine/<short id>` link). Hevy's website
+ * loads shared routines from this endpoint with its own web key; the import Worker holds that key
+ * so it never ships in the app. Nothing is kept: the result is a Leve-owned copy of the routine
+ * without Hevy's account details, and Hevy only learns the short id.
  */
 
 const HEVY_API = "https://api.hevyapp.com/routine_with_short_id/";
@@ -273,54 +269,4 @@ export async function fetchHevyRoutine(
   } finally {
     clearTimeout(timer);
   }
-}
-
-const STATUS: Record<HevyRoutineErrorCode | "unauthorized", number> = {
-  invalid_request: 400,
-  unauthorized: 401,
-  not_found: 404,
-  unsupported: 422,
-  unavailable: 503,
-};
-
-export interface HevyRoutineReply {
-  status: number;
-  body:
-    | { routine: HevyRoutine }
-    | { error: { code: HevyRoutineErrorCode | "unauthorized"; message: string } };
-}
-
-const failure = (code: HevyRoutineErrorCode | "unauthorized", message: string) => ({
-  status: STATUS[code],
-  body: { error: { code, message } },
-});
-
-/**
- * The answer to `POST /import/hevy-routine` with `{ "shortId": "…" }`, for a host that has
- * already read the request's sign-in and JSON body. Only the lifter's own devices may ask, as for
- * sync; without a key the server doesn't import from Hevy (503).
- */
-export async function hevyRoutineReply(
-  outcome: AuthOutcome,
-  body: unknown,
-  options: Omit<HevyRoutineOptions, "apiKey"> & { apiKey: string | undefined },
-): Promise<HevyRoutineReply> {
-  if ("unavailable" in outcome) {
-    return failure("unavailable", "Sign-in can't be checked right now. Try again later.");
-  }
-  if (!("principal" in outcome) || outcome.principal.client.kind !== "device") {
-    return failure("unauthorized", "sign in again");
-  }
-  const shortId = isObject(body) ? body.shortId : undefined;
-  if (typeof shortId !== "string" || !HEVY_SHORT_ID.test(shortId)) {
-    return failure("invalid_request", "That isn't a Hevy routine link.");
-  }
-  if (!options.apiKey) {
-    options.onError?.("importing from Hevy is off: set HEVY_WEB_KEY");
-    return failure("unavailable", "This server doesn't import routines from Hevy.");
-  }
-  const result = await fetchHevyRoutine(shortId, { ...options, apiKey: options.apiKey });
-  return result.ok
-    ? { status: 200, body: { routine: result.routine } }
-    : failure(result.code, result.message);
 }

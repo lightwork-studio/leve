@@ -111,11 +111,13 @@
         </p>
         <h3>Importing a Hevy routine link</h3>
         <p>
-          While you are signed in, you can import a routine someone shared from Hevy by pasting its link. Leve sends
-          the routine’s id from the link to the sync server, which asks Hevy for that routine and passes it back to
-          your iPhone without the sharer’s Hevy account details. Hevy receives only the routine id, from the sync
-          server rather than your iPhone, so it doesn’t learn your IP address or your account. The server doesn’t
-          keep the routine. The imported routine is saved on your iPhone and syncs like any other.
+          You can import a routine someone shared from Hevy by pasting its link, with or without an account. Leve sends
+          the routine’s id from the link to Leve’s import service on Cloudflare, which asks Hevy for that routine and
+          passes it back to your iPhone without the sharer’s Hevy account details or notes. Hevy receives only the
+          routine id, from the import service rather than your iPhone, so it doesn’t learn your IP address or who you
+          are. The import service doesn’t keep the routine. It uses your IP address only to limit how many routines
+          can be imported per minute, and logs requests like the sync server, with Cloudflare deleting the logs after
+          7 days. The imported routine is saved on your iPhone, and syncs like any other if you sync.
         </p>
         <h3>Health data and your consent</h3>
         <p>

@@ -12,6 +12,4 @@ interface Env {
   MCP_RESOURCE_URL?: string;
   MCP_WRITES_ENABLED?: string;
   MCP_CLIENT_NAMES?: string;
-  HEVY_WEB_KEY?: string;
-  HEVY_CANARY_ROUTINE?: string;
 }

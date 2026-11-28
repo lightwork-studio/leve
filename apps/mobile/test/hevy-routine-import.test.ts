@@ -1,8 +1,7 @@
 import { leveContract } from "@leve/contract";
+import type { HevyRoutine } from "@leve/hevy";
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
-import type { HevyRoutine, Transport } from "@leve/sync";
-import { TransportError } from "@leve/sync";
 import initSqlJs from "sql.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { importHevyWorkouts, prepareHevyImport } from "../src/data/hevy-import.ts";
@@ -301,63 +300,58 @@ describe("adding the routine", () => {
   });
 });
 
-describe("asking the server for the routine", () => {
-  /** A transport that answers like a server, recording what it was asked. */
-  function server(answer: () => { status: number; body: unknown }) {
-    const asked: { path: string; body: unknown; headers: Record<string, string> }[] = [];
-    const connect =
-      (_server: string, headers: () => Promise<Record<string, string>>): Transport =>
-      async (path, body) => {
-        asked.push({ path, body, headers: await headers() });
-        return answer();
-      };
-    return { connect, asked };
+describe("asking the import Worker for the routine", () => {
+  const WORKER = "https://import.test";
+  /** A fetch that answers like the Worker, recording what it was asked. */
+  function worker(answer: () => { status: number; body: unknown } | Response) {
+    const asked: { url: string; init: RequestInit }[] = [];
+    const fetch = (async (url: string | URL, init: RequestInit = {}) => {
+      asked.push({ url: String(url), init });
+      const reply = answer();
+      return reply instanceof Response
+        ? reply
+        : Response.json(reply.body, { status: reply.status });
+    }) as typeof globalThis.fetch;
+    return { fetch, asked };
   }
-  const signedIn = { server: "https://sync.test", token: async () => "session-token" };
   const error = (status: number, code: string, message = "") => ({
     status,
     body: { error: { code, message } },
   });
 
-  it("sends the short id with the session token and returns the routine", async () => {
-    const { connect, asked } = server(() => ({ status: 200, body: { routine: routine() } }));
-    const result = await fetchSharedHevyRoutine(SHORT_ID, signedIn, connect);
+  it("asks for the short id, without any sign-in, and returns the routine", async () => {
+    const { fetch, asked } = worker(() => ({ status: 200, body: { routine: routine() } }));
+    const result = await fetchSharedHevyRoutine(SHORT_ID, WORKER, fetch);
     expect(result.title).toBe("Push A");
-    expect(asked).toEqual([
-      {
-        path: "/import/hevy-routine",
-        body: { shortId: SHORT_ID },
-        headers: { authorization: "Bearer session-token" },
-      },
-    ]);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.url).toBe(`${WORKER}/routine/${SHORT_ID}`);
+    expect(asked[0]?.init.redirect).toBe("error");
+    expect(new Headers(asked[0]?.init.headers).has("authorization")).toBe(false);
   });
 
   it("explains each way it can fail in plain words", async () => {
-    const cases: [{ status: number; body: unknown }, RegExp][] = [
-      [error(400, "invalid_request", "unknown endpoint"), /server can't import Hevy routines/],
+    const cases: [{ status: number; body: unknown } | Response, RegExp][] = [
       [error(404, "not_found", "x"), /Check the link/],
-      [error(401, "unauthorized", "sign in again"), /Sign in again/],
+      [error(400, "invalid_request", "x"), /isn't a Hevy routine link/],
+      [error(429, "too_many_requests", "x"), /Wait a minute/],
       [
         error(422, "unsupported", "This Hevy routine has no exercises."),
         /This Hevy routine has no exercises/,
       ],
-      [
-        error(503, "unavailable", "This server doesn't import routines from Hevy."),
-        /This server doesn't import routines from Hevy/,
-      ],
-      [{ status: 502, body: {} }, /can't read routines from Hevy right now/],
+      [error(503, "unavailable", "anything"), /can't read routines from Hevy right now/],
+      [new Response("<html>bad gateway</html>", { status: 502 }), /right now/],
       [{ status: 200, body: { routine: { ...routine(), version: 2 } } }, /Update Leve/],
     ];
     for (const [answer, message] of cases) {
-      const { connect } = server(() => answer);
-      await expect(fetchSharedHevyRoutine(SHORT_ID, signedIn, connect)).rejects.toThrow(message);
+      const { fetch } = worker(() => answer);
+      await expect(fetchSharedHevyRoutine(SHORT_ID, WORKER, fetch)).rejects.toThrow(message);
     }
   });
 
   it("refuses a routine other than the one asked for, and builds the id from the link", async () => {
     const other = { ...routine(), shortId: "Zz9yX8wV7u6" };
-    const { connect } = server(() => ({ status: 200, body: { routine: other } }));
-    await expect(fetchSharedHevyRoutine(SHORT_ID, signedIn, connect)).rejects.toThrow(
+    const { fetch } = worker(() => ({ status: 200, body: { routine: other } }));
+    await expect(fetchSharedHevyRoutine(SHORT_ID, WORKER, fetch)).rejects.toThrow(
       /different routine/,
     );
     const prepared = await prepareHevyRoutine(store, SHORT_ID, other);
@@ -382,28 +376,24 @@ describe("asking the server for the routine", () => {
       { ...good, exercises: [{ ...first, sets: [{ ...set(), reps: "8" }] }] },
     ];
     for (const routineAnswer of broken) {
-      const { connect } = server(() => ({ status: 200, body: { routine: routineAnswer } }));
-      const result = fetchSharedHevyRoutine(SHORT_ID, signedIn, connect);
+      const { fetch } = worker(() => ({ status: 200, body: { routine: routineAnswer } }));
+      const result = fetchSharedHevyRoutine(SHORT_ID, WORKER, fetch);
       await expect(result).rejects.toThrow(HevyRoutineImportError);
       await expect(result).rejects.toThrow(/couldn't read the routine/);
     }
   });
 
-  it("asks to sign in again, without a request, when there is no session token", async () => {
-    const { connect, asked } = server(() => ({ status: 200, body: { routine: routine() } }));
-    const signedOut = { server: "https://sync.test", token: async () => null };
-    await expect(fetchSharedHevyRoutine(SHORT_ID, signedOut, connect)).rejects.toThrow(
-      /Sign in again/,
+  it("says when the Worker can't be reached, and when the build has none", async () => {
+    const offline = (async () => {
+      throw new TypeError("Network request failed");
+    }) as typeof globalThis.fetch;
+    await expect(fetchSharedHevyRoutine(SHORT_ID, WORKER, offline)).rejects.toThrow(
+      /couldn't reach its Hevy import/,
+    );
+    const { fetch, asked } = worker(() => ({ status: 200, body: { routine: routine() } }));
+    await expect(fetchSharedHevyRoutine(SHORT_ID, "", fetch)).rejects.toThrow(
+      /can't import Hevy links/,
     );
     expect(asked).toEqual([]);
-  });
-
-  it("says when the server can't be reached", async () => {
-    const offline = (): Transport => async () => {
-      throw new TransportError("network down");
-    };
-    await expect(fetchSharedHevyRoutine(SHORT_ID, signedIn, offline)).rejects.toThrow(
-      /couldn't reach its sync server/,
-    );
   });
 });

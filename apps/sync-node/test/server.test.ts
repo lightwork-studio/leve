@@ -35,8 +35,6 @@ async function start(
     pairingOff?: boolean;
     /** Replaces the device-token sign-in, for broken variants. */
     authenticate?: (accounts: Accounts) => Authenticate;
-    hevyWebKey?: string;
-    hevyFetch?: typeof fetch;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "leve-sync-node-"));
@@ -61,8 +59,6 @@ async function start(
         options.authenticate?.(accounts) ?? bearerAuthentication(deviceAuthenticator(accounts)),
       accounts,
       ...(options.pairingOff ? { pairingOff: true } : {}),
-      ...(options.hevyWebKey ? { hevyWebKey: options.hevyWebKey } : {}),
-      ...(options.hevyFetch ? { hevyFetch: options.hevyFetch } : {}),
       onError: (error) => errors.push(error),
     });
   }
@@ -286,67 +282,6 @@ describe("a self-hosted server with accounts", () => {
     expect(policy).toContain("default-src 'none'");
     expect(policy).toMatch(/script-src 'sha256-[A-Za-z0-9+/=]+'/);
     expect(page.headers.get("referrer-policy")).toBe("no-referrer");
-  });
-});
-
-describe("importing a routine shared from Hevy on a self-hosted server", () => {
-  const routine = {
-    routine: {
-      title: "Synthetic Legs",
-      username: "sharer_name",
-      exercises: [
-        {
-          title: "Leg Press (Machine)",
-          exercise_type: "weight_reps",
-          sets: [{ index: 0, indicator: "normal", weight_kg: 120, reps: 10 }],
-        },
-      ],
-    },
-  };
-  const hevy = () => {
-    const keys: (string | undefined)[] = [];
-    const fetch = (async (_url: string | URL, init: RequestInit = {}) => {
-      keys.push((init.headers as Record<string, string> | undefined)?.["x-api-key"]);
-      return new Response(JSON.stringify(routine));
-    }) as typeof globalThis.fetch;
-    return { fetch, keys };
-  };
-
-  it("reads it with the server's key for a paired phone, and refuses others", async () => {
-    const fake = hevy();
-    const { post, phone } = await start({ hevyWebKey: "web-key", hevyFetch: fake.fetch });
-    const { token } = await phone("Alice");
-    const reply = await post(
-      "/import/hevy-routine",
-      { shortId: "Ab3dE5fG7h9" },
-      { authorization: `Bearer ${token}` },
-    );
-    expect(reply.status).toBe(200);
-    const body = (await reply.json()) as { routine: { title: string } };
-    expect(body.routine.title).toBe("Synthetic Legs");
-    expect(JSON.stringify(body)).not.toContain("sharer_name");
-    expect(fake.keys).toEqual(["web-key"]);
-
-    const stranger = await post(
-      "/import/hevy-routine",
-      { shortId: "Ab3dE5fG7h9" },
-      { authorization: "Bearer not-a-phone" },
-    );
-    expect(stranger.status).toBe(401);
-    expect(fake.keys).toHaveLength(1);
-  });
-
-  it("says it doesn't import from Hevy without a key", async () => {
-    const fake = hevy();
-    const { post, phone } = await start({ hevyFetch: fake.fetch });
-    const { token } = await phone("Alice");
-    const reply = await post(
-      "/import/hevy-routine",
-      { shortId: "Ab3dE5fG7h9" },
-      { authorization: `Bearer ${token}` },
-    );
-    expect(reply.status).toBe(503);
-    expect(fake.keys).toEqual([]);
   });
 });
 

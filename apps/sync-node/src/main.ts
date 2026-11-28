@@ -29,7 +29,6 @@ import { createSyncServer } from "./server.ts";
  *   LEVE_PAIRING=off   stops pairing new phones; paired ones keep syncing (on by default)
  *   HOST, PORT         the public listener (default 127.0.0.1:8787; put HTTPS in front)
  *   LEVE_SQLITE_WAL=1  write-ahead logging for account databases
- *   LEVE_HEVY_WEB_KEY  Hevy's web key, so phones can import routines shared from Hevy (off without)
  *   LEVE_AUTH=benchmark with LEVE_TOKEN_FILE: BENCHMARK ONLY, one shared token for every account
  */
 
@@ -83,7 +82,6 @@ async function serve(config: Config): Promise<void> {
       authenticate: bearerAuthentication(deviceAuthenticator(accounts), onError),
       accounts,
       pairingOff: config.pairingOff,
-      hevyWebKey: config.hevyWebKey,
       onError,
     });
     servers.push(

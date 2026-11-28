@@ -33,13 +33,6 @@ describe("the server's settings", () => {
     ).toBe("/t");
   });
 
-  it("reads Hevy's web key, trimmed, and leaves importing off without one", () => {
-    const cwd = temp();
-    expect(readConfig({}, cwd).hevyWebKey).toBeNull();
-    expect(readConfig({ LEVE_HEVY_WEB_KEY: " \n" }, cwd).hevyWebKey).toBeNull();
-    expect(readConfig({ LEVE_HEVY_WEB_KEY: " web-key\n" }, cwd).hevyWebKey).toBe("web-key");
-  });
-
   it("refuses benchmark mode on a directory that holds accounts", () => {
     const cwd = temp();
     mkdirSync(join(cwd, "data"));

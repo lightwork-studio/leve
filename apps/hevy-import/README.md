@@ -1,0 +1,51 @@
+# Hevy import on Cloudflare
+
+A small Worker that reads routines people share from Hevy (`https://hevy.com/routine/<short id>`)
+for the app to import. `GET /routine/<short id>` answers Leve's copy of the routine (see
+`packages/hevy`): title, exercises, target sets, supersets and rest, without the sharer's Hevy
+account details, notes or media. It stores nothing.
+
+Anyone may ask, signed in or not, whichever sync server they use or none: a shared routine is
+already public on hevy.com. What it guards is Hevy's key and Hevy itself:
+
+- It only ever asks Hevy's one endpoint, for a checked short id, refusing redirects, with a 10 s
+  timeout and a 512 KB cap on Hevy's answer.
+- Each address may import 10 routines a minute (the `IMPORT_LIMIT` rate limit in
+  `wrangler.jsonc`), counted before anything else, so a flood of bad ids is limited too. Without the
+  binding it refuses every import.
+- It sends no CORS headers, so web pages can't borrow it as a Hevy proxy. The app on iOS calls it
+  directly.
+
+## Workers and deploys
+
+Like the sync Worker, there are two:
+
+- **Development** (`leve-hevy-import`), used by Leve Dev and TestFlight preview builds. The Release
+  workflow deploys it from every `main` commit whose `check` passed, with the `sync-development`
+  environment's Cloudflare credentials.
+- **Production** (`leve-hevy-import-prod`), used by App Store builds. The App Store workflow deploys
+  it from the release tag's revision with the `sync-production` environment's credentials.
+
+The app learns its Worker from `EXPO_PUBLIC_HEVY_IMPORT_URL` (see the
+[mobile README](../mobile/README.md#importing-hevy-routine-links)).
+
+## Secrets
+
+```sh
+npx wrangler@4.158.0 secret put HEVY_WEB_KEY          # the x-api-key hevy.com's own pages send
+npx wrangler@4.158.0 secret put HEVY_CANARY_ROUTINE   # short id of a shared routine you keep, for the check below
+```
+
+Add `--env=production` to act on the production Worker. Each Worker keeps its own secrets. Keep the
+canary routine's id out of the repository: its Hevy page shows its owner's account.
+
+Without `HEVY_WEB_KEY` imports answer 503 and the app says it can't read from Hevy right now.
+**Turning it off:** `npx wrangler@4.158.0 secret delete HEVY_WEB_KEY`. Sync is never involved. If
+Hevy changes its key, imports fail with `hevy import: Hevy refused the key` in the logs: put the new
+one in `HEVY_WEB_KEY`.
+
+## The scheduled check
+
+Every 6 hours a cron trigger reads `HEVY_CANARY_ROUTINE` the way an import does and logs
+`hevy canary ok (<n> exercises)` or `hevy canary failed: …`. Nothing alerts on it yet: look for the
+failure in the Worker's logs. Without both secrets it logs that it skipped.

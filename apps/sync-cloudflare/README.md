@@ -65,27 +65,6 @@ Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
 
 [clerk-mcp]: https://clerk.com/docs/guides/ai/mcp/build-mcp-server
 
-## Importing routines from Hevy
-
-Phones import routines shared from Hevy through `POST /import/hevy-routine`. It needs the same Clerk
-session token as sync, and the Worker answers it itself: it reads the routine from Hevy with
-Hevy's web key and returns Leve's copy, without the sharer's account details. It stores nothing.
-
-```sh
-npx wrangler@4.158.0 secret put HEVY_WEB_KEY          # the x-api-key hevy.com's own pages send
-npx wrangler@4.158.0 secret put HEVY_CANARY_ROUTINE   # short id of a shared routine you keep, for the check below
-```
-
-Without `HEVY_WEB_KEY` the endpoint answers 503 and the app says this server doesn't import from
-Hevy. **Turning it off:** `npx wrangler@4.158.0 secret delete HEVY_WEB_KEY`. If Hevy changes its
-key, imports fail with `hevy import: Hevy refused the key` in the logs: put the new one in
-`HEVY_WEB_KEY`.
-
-Every 6 hours a cron trigger reads `HEVY_CANARY_ROUTINE` the way an import does and logs
-`hevy canary ok (<n> exercises)` or `hevy canary failed: …`. Nothing alerts on it yet: look for
-the failure in the Worker's logs. Without both secrets it logs that it skipped. Add
-`--env=production` to act on the production Worker.
-
 ## Workers
 
 | Worker           | Clerk instance | Used by                          | Deployed by CI                                          |

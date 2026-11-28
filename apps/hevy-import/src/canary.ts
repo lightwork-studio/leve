@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Leve contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { fetchHevyRoutine } from "@leve/sync/server";
+import { fetchHevyRoutine } from "@leve/hevy/read";
 
 /** What the scheduled check needs from the Worker's environment. */
 export interface CanaryEnv {
@@ -12,7 +12,7 @@ export interface CanaryEnv {
 export type CanaryOutcome = "ok" | "failed" | "skipped";
 
 /**
- * Reads a known shared routine from Hevy the way a phone's import does, so a replaced key or a
+ * Reads a known shared routine from Hevy the way an import does, so a replaced key or a
  * changed answer shows up in the Worker's logs before people report it. It writes nothing.
  */
 export async function runHevyCanary(
