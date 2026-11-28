@@ -144,9 +144,9 @@ version. Each deploy job skips with a warning while its GitHub environment (`syn
 Once `sync-production` holds credentials, the App Store publish waits for the production deploy,
 so a release never reaches users before its server. Without them the deploy is skipped and the app
 still publishes. Only a store build deploys it, and only when every other `vX.Y.Z` release on
-`main` is already part of the tagged commit. Otherwise the run fails and the app isn't published, so CI
-never moves production back to an older release. OTA fixes don't change the server; a server fix
-ships with a new release tag.
+`main` is already part of the tagged commit. Otherwise the run fails and the app isn't published,
+so CI never moves production back to an older release. OTA fixes don't change the server; a server
+fix ships with a new release tag.
 
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest

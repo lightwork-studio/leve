@@ -166,10 +166,10 @@ such a failure run the workflow manually with "build" set (or resubmit the build
 
 ## App Store
 
-When App Store publishing is enabled, pushing a version tag such as `v1.0.0` starts a release
-request. The **App Store** workflow on `main` verifies that the tag points to the final commit
-of a merged pull request on `main` before starting a build. Protect release tags against moves
-and deletions before enabling publishing.
+Pushing a version tag such as `v1.0.0` starts a release request. The **App Store** workflow on
+`main` verifies that the tag points to the final commit of a merged pull request on `main` before
+starting a build. Release tags must stay protected against moves and deletions (the
+`Protect release tags` ruleset).
 
 Keep Apple and Expo production credentials in the `app-store` GitHub environment. Restrict
 that environment to the `main` branch, require a separate reviewer, and disable administrator
