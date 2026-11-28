@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import { PanResponder } from "react-native";
 import { useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
 import { spring } from "../motion.ts";
@@ -36,5 +36,9 @@ export function useSheetDrag(onClose: () => unknown) {
     [offset],
   );
   const style = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
-  return { handlers: responder.panHandlers, style };
+  /** Puts the sheet back in place, for a drag that changed what it shows rather than closing it. */
+  const reset = useCallback(() => {
+    offset.value = withSpring(0, spring);
+  }, [offset]);
+  return { handlers: responder.panHandlers, style, reset };
 }

@@ -52,7 +52,7 @@ vi.mock("../src/ui/haptics.ts", () => ({
   haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
 }));
 vi.mock("../src/ui/live/sheet-drag.ts", () => ({
-  useSheetDrag: () => ({ handlers: {}, style: {} }),
+  useSheetDrag: () => ({ handlers: {}, style: {}, reset: () => {} }),
 }));
 vi.mock("react-native-reanimated", () => ({ default: { View: "Animated", Text: "Text" } }));
 // A refused save shakes its field; here it only needs to hold the field.
