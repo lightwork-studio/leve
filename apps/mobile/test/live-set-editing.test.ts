@@ -28,6 +28,7 @@ import {
   updateSet,
 } from "../src/data/workout-actions.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
+import { radius } from "../src/theme.ts";
 import {
   RestSlab,
   SetStrip,
@@ -1513,9 +1514,10 @@ describe("the logging strip", () => {
     expect(style.borderLeftWidth).toBe(style.borderWidth);
     expect(style.borderLeftColor).toBe(style.borderColor);
     expect(style.borderLeftColor).not.toBeUndefined();
-    const curved = name === "weight";
-    expect(typeof style.borderTopLeftRadius === "number").toBe(curved);
-    expect(typeof style.borderBottomLeftRadius === "number").toBe(curved);
+    // The first field's outline shares the strip's corner, 1 pt inside the strip's own border.
+    const corner = name === "weight" ? radius.card - 1 : undefined;
+    expect(style.borderTopLeftRadius).toBe(corner);
+    expect(style.borderBottomLeftRadius).toBe(corner);
     await act(() => strip?.unmount());
   });
 
