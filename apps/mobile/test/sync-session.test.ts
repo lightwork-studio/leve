@@ -9,6 +9,7 @@ import { type Transport, TransportError } from "@leve/sync";
 import { SyncService, serviceTransport } from "@leve/sync/server";
 import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { entry, set, workout } from "../../../packages/sync/test/support/content.ts";
 import {
   SyncSession,
   type SyncStatus,
@@ -41,6 +42,8 @@ let pullTimes: number[];
 let refuseWaitAfter: number | null;
 /** What each upload sent: "op:id" per submission. */
 let uploads: string[][];
+/** When set, uploads get no answer (as if the connection dropped); other requests go through. */
+let dropPushes: boolean;
 /** When set, the server holds no consent from the account owner and answers consent_required. */
 let noConsent: boolean;
 let requests: string[];
@@ -70,6 +73,7 @@ beforeEach(() => {
   pullTimes = [];
   refuseWaitAfter = null;
   uploads = [];
+  dropPushes = false;
   noConsent = false;
   requests = [];
   onHello = null;
@@ -116,6 +120,7 @@ const connect =
       };
     }
     if (path === "/sync/push") {
+      if (dropPushes) throw new TransportError("no answer");
       const sent = (body as { submissions: { op: string; id: string }[] }).submissions;
       uploads.push(sent.map((submission) => `${submission.op}:${submission.id}`));
     }
@@ -215,13 +220,20 @@ function start(
   return { session, events };
 }
 
-async function until(condition: () => boolean, ms = 3_000): Promise<void> {
+async function until(condition: () => boolean | Promise<boolean>, ms = 3_000): Promise<void> {
   const end = Date.now() + ms;
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > end) throw new Error("timed out waiting");
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+/** The state of a record on the server ("live", "deleted"), or undefined when it has none. */
+const serverState = async (kind: string, id: string) =>
+  (await storage.account("alice")).db.get("SELECT state FROM records WHERE kind = ? AND id = ?", [
+    kind,
+    id,
+  ])?.state;
 
 const serverFolders = async (account: string) =>
   (await storage.account(account)).db
@@ -712,6 +724,96 @@ it("sends only what can make room after an edit while the account is full", asyn
   expect(uploads.flat()).toEqual([`put:${kept}`]);
   expect(store.get("routine_folder", refused)?.status).toBe("pending");
   expect(session.status.quotaExceeded).toBe("records");
+});
+
+it("sends a deletion that makes room in the edit's own sync, past a refused edit below it", async () => {
+  const store = await phone();
+  store.put("workout", "w1", workout("Old"));
+  store.put("workout_exercise", "e1", entry("w1", "Squat"));
+  store.put("workout_set", "s1", set("e1"));
+  store.put("workout", "w2", workout("Other"));
+  const { session } = start(store, "alice");
+  await until(() => session.status.lastSynced !== null);
+  const usage = (await storage.account("alice")).transaction((tx) => tx.liveUsage());
+  service = new SyncService({ storage, limits: { maxContentBytes: usage.bytes } });
+  // The account fills up: a new folder is refused, and the app knows it is full.
+  folder(store, "f-new", "New");
+  session.nudge();
+  await until(() => session.status.quotaExceeded === "storage");
+  // A growing edit to the set goes out, but no answer comes back: it stays in flight.
+  dropPushes = true;
+  store.put("workout_set", "s1", set("e1", { reps: 1234 }));
+  session.nudge();
+  await until(() => store.get("workout_set", "s1")?.inFlight === true);
+  // The person deletes the workout to make room, and the connection comes back.
+  store.delete("workout", "w1");
+  dropPushes = false;
+  session.nudge();
+  // The sync that edit starts takes the set's refusal and still sends the deletion.
+  await until(async () => (await serverState("workout", "w1")) === "deleted", 3_000);
+  expect(session.status.quotaExceeded).not.toBeUndefined();
+});
+
+it("tries everything again after a deletion, not after an upload that makes no room", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 2 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  folder(store, "f-3", "Legs");
+  const { session } = start(store, "alice", { timing: { nudge: 10 } });
+  await until(() => session.status.quotaExceeded === "records");
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const refused = ["f-1", "f-2", "f-3"].find(
+    (id) => store.get("routine_folder", id)?.status === "pending",
+  ) as string;
+  const kept = ["f-1", "f-2", "f-3"].filter((id) => id !== refused);
+  // A longer name makes no room: the refused folder isn't sent again after it.
+  uploads = [];
+  folder(store, kept[0] as string, "A longer name for this folder");
+  session.nudge();
+  await until(() => store.get("routine_folder", kept[0] as string)?.status === "synced");
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(uploads.flat()).not.toContain(`put:${refused}`);
+  // A deletion makes room: everything is tried again straight away, and the refused folder fits.
+  store.delete("routine_folder", kept[1] as string);
+  session.nudge();
+  await until(() => store.get("routine_folder", refused)?.status === "synced", 3_000);
+  expect(session.status.quotaExceeded).toBeNull();
+});
+
+it("tries everything again on time while edits keep coming", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session } = start(store, "alice", { timing: { quota: 600, nudge: 10 } });
+  await until(() => session.status.quotaExceeded === "records");
+  const refused = store.get("routine_folder", "f-1")?.status === "pending" ? "f-1" : "f-2";
+  const kept = refused === "f-1" ? "f-2" : "f-1";
+  uploads = [];
+  const started = Date.now();
+  // Edits every 100 ms: each sends only what can make room, but the full retry still comes.
+  for (let i = 0; Date.now() - started < 1_500; i++) {
+    folder(store, kept, `Name ${i}`);
+    session.nudge();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(uploads.flat()).toContain(`put:${refused}`);
+});
+
+it("stops saying the account is full once nothing is left to upload", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session } = start(store, "alice");
+  await until(() => session.status.quotaExceeded === "records");
+  const refused = store.get("routine_folder", "f-1")?.status === "pending" ? "f-1" : "f-2";
+  // The person deletes what the account had no room for; it never reached the server.
+  store.delete("routine_folder", refused);
+  session.nudge();
+  await until(() => session.status.quotaExceeded === null, 3_000);
+  expect(unsyncedChanges(store)).toBe(0);
 });
 
 it("tries a full account again now and then, and goes on once it has room", async () => {

@@ -33,7 +33,14 @@ export type SyncOutcome =
    * The account reached a limit the server sets (`limit`). Downloads went on and deletions went
    * up; every other change stays queued, unchanged, until the account has room again.
    */
-  | { state: "quota_exceeded"; limit: QuotaLimit; pushed: number; pulled: number }
+  | {
+      state: "quota_exceeded";
+      limit: QuotaLimit;
+      pushed: number;
+      pulled: number;
+      /** How many accepted uploads made room: deletions, and edits smaller than the server's copy. */
+      freed: number;
+    }
   /** The server no longer accepts this sign-in: sign in again. Everything stays queued. */
   | { state: "signed_out" }
   /**
@@ -116,6 +123,10 @@ export class SyncClient {
   #quota: QuotaLimit | null = null;
   /** A limit the account is known to have reached, so the next sync starts as if answered so. */
   #assumedQuota: QuotaLimit | null = null;
+  /** Records the server refused for a limit during this sync, as `kind/id`. */
+  readonly #refused = new Set<string>();
+  /** Accepted uploads this sync that made room in a full account. */
+  #freed = 0;
   /** Every network exchange runs in this lane, one at a time. */
   #lane: Promise<unknown> = Promise.resolve();
 
@@ -200,6 +211,8 @@ export class SyncClient {
 
   async #sync(attempt: number): Promise<SyncOutcome> {
     this.#quota = this.#assumedQuota;
+    this.#refused.clear();
+    this.#freed = 0;
     try {
       const release = await this.#connect();
       let pulled = 0;
@@ -216,7 +229,9 @@ export class SyncClient {
         this.store.completeRestore();
         pushed += await this.#push(release);
       }
-      if (this.#quota) return { state: "quota_exceeded", limit: this.#quota, pushed, pulled };
+      if (this.#quota) {
+        return { state: "quota_exceeded", limit: this.#quota, pushed, pulled, freed: this.#freed };
+      }
       return { state: "synced", pushed, pulled };
     } catch (error) {
       if (error instanceof Restart) {
@@ -361,16 +376,23 @@ export class SyncClient {
       const requests = [...groups].flatMap(([groupRelease, all]) =>
         splitBySize(all).map((submissions) => [groupRelease, submissions] as const),
       );
+      let refusedNew = false;
       for (const [groupRelease, submissions] of requests) {
         const quotaBefore = this.#quota;
         const sent = await this.#sendPush(release, groupRelease, submissions);
         pushed += sent.pushed;
         if (sent.progressed) progressed = true;
+        if (sent.refused === "new") refusedNew = true;
         // Refused: the rest of this round grows the account at least as much. What can still go
         // goes in the next round, or the next sync.
         if (this.#quota !== quotaBefore || (full && sent.refused)) break;
       }
-      if (full) return pushed;
+      // A refusal took uploads out of flight, which may have held a deletion back (one waits for
+      // everything below it): another round sends it. The same record refused twice ends it.
+      if (full) {
+        if (refusedNew) continue;
+        return pushed;
+      }
       if (this.#quota) continue;
       if (!progressed) return pushed;
     }
@@ -388,7 +410,7 @@ export class SyncClient {
     groupRelease: ReleaseId,
     submissions: OutgoingSubmission["submission"][],
     resending = false,
-  ): Promise<{ pushed: number; progressed: boolean; refused?: true }> {
+  ): Promise<{ pushed: number; progressed: boolean; refused?: "new" | "again" }> {
     let pushed = 0;
     let progressed = false;
     const response = await this.#call("/sync/push", {
@@ -412,10 +434,13 @@ export class SyncClient {
         this.#quota = error.limit ?? "storage";
         // Without a count, nothing is known to be undecided: everything stays in flight.
         if (error.decided === undefined || error.decided >= submissions.length) {
-          return { pushed, progressed, refused: true };
+          return { pushed, progressed, refused: "again" };
         }
         const decided = error.decided;
         const refused = submissions[decided] as OutgoingSubmission["submission"];
+        const key = `${refused.kind}/${refused.id}`;
+        const seen = this.#refused.has(key);
+        this.#refused.add(key);
         // Everything the server didn't decide comes out of flight.
         this.store.releaseSubmissions(
           submissions.slice(decided).map((submission) => submission.submissionId),
@@ -431,7 +456,7 @@ export class SyncClient {
           );
           pushed += sent.pushed;
         }
-        return { pushed, progressed, refused: true };
+        return { pushed, progressed, refused: seen ? "again" : "new" };
       }
       throw new Stop({ state: "error", error: `${error.code}: ${error.message}` });
     }
@@ -459,7 +484,10 @@ export class SyncClient {
         throw new Stop({ state: "error", error: "unreadable record in push answer" });
       }
       if (result.status !== "retry_later") progressed = true;
-      if (result.status === "accepted") pushed += 1;
+      if (result.status === "accepted") {
+        pushed += 1;
+        if (this.#quota !== null && this.#madeRoom(submission)) this.#freed += 1;
+      }
     }
     const flags = response.writtenRevisions;
     const written = new Set<string>();
@@ -470,6 +498,17 @@ export class SyncClient {
     }
     this.store.applyPushResults(body.results, written);
     return { pushed, progressed };
+  }
+
+  /** Whether an accepted upload freed room: a deletion, or an edit smaller than the server's copy. */
+  #madeRoom(submission: OutgoingSubmission["submission"]): boolean {
+    if (submission.op === "delete") return true;
+    const server = this.store.get(submission.kind, submission.id)?.server;
+    return (
+      server?.state === "live" &&
+      server.content !== null &&
+      jsonBytes(submission.content) < jsonBytes(server.content)
+    );
   }
 
   #readable(change: Change, release: ReleaseId): boolean {

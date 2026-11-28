@@ -4,7 +4,7 @@
 import { type JsonObject, jsonBytes, RATE_LIMITED_STATUS, type Submission } from "@leve/contract";
 import { ServerTransaction } from "@leve/storage/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { retryAfterMs, type Transport } from "../src/index.ts";
+import { retryAfterMs, type Transport, TransportError } from "../src/index.ts";
 import { type AccountLimits, SyncService } from "../src/server/index.ts";
 import { entry, STARTED, set, workout } from "./support/content.ts";
 import {
@@ -805,6 +805,63 @@ describe("a phone over its account's quota", { timeout: 60_000 }, () => {
     expect(sizes).toEqual([100, 50]);
     expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
   }, 60_000);
+
+  it("sends a deletion held back by a refused edit below it in the same sync, the account known full", async () => {
+    const server = world.server();
+    const net = new FaultyTransport(server.transport("alice"));
+    const phone = await world.phone("a", { account: "alice", server: "s", transport: net.call });
+    phone.store.put("workout", "w1", workout("Old"));
+    phone.store.put("workout_exercise", "e1", entry("w1", "Squat"));
+    phone.store.put("workout_set", "s1", set("e1"));
+    phone.store.put("workout", "w2", workout("Other"));
+    expectSynced(await phone.sync());
+    const held = await usage(server);
+    await server.restart({ limits: { maxContentBytes: held.bytes } });
+    // An edit that grows the set goes out, but no answer comes: it stays in flight.
+    phone.store.put("workout_set", "s1", set("e1", { reps: 1234 }));
+    net.next("offline", "/sync/push");
+    expect(await phone.sync()).toMatchObject({ state: "offline" });
+    // The person deletes the workout to make room; the app knows the account is full.
+    phone.store.delete("workout", "w1");
+    phone.client.assumeFull("storage");
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", freed: 1 });
+    expect((await server.row("alice", "workout", "w1"))?.state).toBe("deleted");
+    expect((await server.row("alice", "workout_set", "s1"))?.state).toBe("deleted");
+  });
+
+  it("sends a deletion held back by a new record in flight below it, the account known full", async () => {
+    const server = world.server();
+    let loseAnswer = false;
+    const phone = await world.phone("a", {
+      account: "alice",
+      server: "s",
+      transport: async (path, body) => {
+        const answer = await server.transport("alice")(path, body);
+        if (loseAnswer && path === "/sync/push") {
+          loseAnswer = false;
+          throw new TransportError("the answer was lost");
+        }
+        return answer;
+      },
+    });
+    phone.store.put("workout", "w1", workout("Old"));
+    phone.store.put("workout_exercise", "e1", entry("w1", "Squat"));
+    expectSynced(await phone.sync());
+    await server.restart({ limits: { maxRecords: 2 } });
+    // A new set the server refuses, but the answer is lost: the set stays in flight.
+    phone.store.put("workout_set", "s1", set("e1"));
+    loseAnswer = true;
+    expect(await phone.sync()).toMatchObject({ state: "offline" });
+    phone.store.delete("workout", "w1");
+    phone.client.assumeFull("records");
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", freed: 1 });
+    expect((await server.row("alice", "workout", "w1"))?.state).toBe("deleted");
+    expect(await server.row("alice", "workout_set", "s1")).toBeUndefined();
+    // Once the person's work is settled, sync goes on as usual.
+    phone.client.assumeFull(null);
+    expectSynced(await phone.sync());
+    expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
+  });
 
   it("keeps an imported workout deleted on one phone from coming back with another's import", async () => {
     // An account that holds as much as it may, and has deleted records before.

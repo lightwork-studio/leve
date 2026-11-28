@@ -177,6 +177,8 @@ export class SyncSession {
    * edit while the account is full sends only deletions and edits.
    */
   #tryEverything = true;
+  /** The last sync tried everything (the account wasn't assumed full). */
+  #triedEverything = true;
   #status: SyncStatus;
 
   constructor(options: SyncSessionOptions) {
@@ -233,7 +235,12 @@ export class SyncSession {
 
   /** Local data changed: sync soon, unless there is nothing to send. */
   nudge(): void {
-    if (this.#stopped || !this.#options.store.hasUnsyncedWork()) return;
+    if (this.#stopped) return;
+    if (!this.#options.store.hasUnsyncedWork()) {
+      // The person deleted what a full account had no room for: nothing waits for room now.
+      if (this.#status.quotaExceeded) this.#setStatus({ quotaExceeded: null });
+      return;
+    }
     if (this.#nudge) clearTimeout(this.#nudge);
     this.#nudge = setTimeout(() => {
       this.#nudge = null;
@@ -499,7 +506,9 @@ export class SyncSession {
     }
     if (this.#stopped) return null;
     const restoring = store.syncState().restoring;
-    this.#client.assumeFull(this.#tryEverything ? null : (this.#status.quotaExceeded ?? null));
+    const assumed = this.#tryEverything ? null : (this.#status.quotaExceeded ?? null);
+    this.#client.assumeFull(assumed);
+    this.#triedEverything = assumed === null;
     this.#tryEverything = false;
     const outcome = await this.#client.sync();
     if (this.#stopped) return null;
@@ -540,20 +549,33 @@ export class SyncSession {
         });
         return null;
       case "quota_exceeded":
-        // Not a failure to back off from: each edit (a deletion above all) tries again soon,
-        // and waiting for changes goes on meanwhile. Uploads that got through (deletions, say)
-        // may have made room: try the rest again right away.
         this.#failures = 0;
         this.#join = false;
+        // Nothing is left to upload (the person deleted what the account had no room for, say):
+        // the account being full no longer holds anything back.
+        if (!this.#options.store.hasUnsyncedWork()) {
+          this.#setStatus({
+            lastSynced: this.#now(),
+            failingSince: null,
+            serverOutdated: false,
+            quotaExceeded: null,
+            ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
+          });
+          return null;
+        }
+        // Not a failure to back off from: each edit (a deletion above all) sends what can make
+        // room, and waiting for changes goes on meanwhile. Uploads that made room (deletions,
+        // smaller edits) may let the rest in: try everything again right away. Only a sync that
+        // tried everything moves the next full retry on, so edits can't keep postponing it.
         this.#options.log?.(`sync paused: the account reached its ${outcome.limit} limit`);
-        this.#quotaRetryAt = this.#now() + this.#timing.quota;
+        if (this.#triedEverything) this.#quotaRetryAt = this.#now() + this.#timing.quota;
         this.#setStatus({
           quotaExceeded: outcome.limit,
           serverOutdated: false,
           ...(this.#status.failingSince === null ? { failingSince: this.#now() } : {}),
           ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
         });
-        if (outcome.pushed === 0) return null;
+        if (outcome.freed === 0) return null;
         this.#tryEverything = true;
         return this.#timing.nudge;
       case "offline": {

@@ -1433,6 +1433,16 @@ export class DeviceStore {
     });
   }
 
+  /** Whether a record sits below one deleted here whose deletion hasn't been accepted yet. */
+  #belowDeletion(kind: string, id: string): boolean {
+    let row = this.#row(kind, id);
+    for (let depth = 0; row?.parentKind && row.parentId && depth < 8; depth++) {
+      row = this.#row(row.parentKind, row.parentId);
+      if (row?.localState === "deleted" && row.status === "pending") return true;
+    }
+    return false;
+  }
+
   #depth(kind: string): number {
     let depth = 0;
     let parent = this.contract.kind(kind).parent;
@@ -1469,16 +1479,26 @@ export class DeviceStore {
         .map(toSubmissionRow);
       // Every record in flight counts as such, whether or not it goes now.
       const inFlight = new Set(queued.map((row) => `${row.kind}/${row.id}`));
+      // While the account is full, uploads in flight below a deletion made here go first, new
+      // records too: a deletion waits for them, so their answers (or the server's refusal, which
+      // takes them out of flight) must come before it can go.
+      const blocking = full
+        ? queued.filter((row) => row.op === "put" && this.#belowDeletion(row.kind, row.id))
+        : [];
       const resent = queued.filter(
-        (row) => !full || row.op === "delete" || row.baseRevision !== null,
+        (row) =>
+          !full || row.op === "delete" || row.baseRevision !== null || blocking.includes(row),
       );
-      // While the account is full, deletions in flight and new ones go before edits in flight, so
-      // an edit the server keeps refusing can't hold them back. Every submission in flight that
-      // goes at all is resent unchanged.
-      const resentEdits = full ? resent.filter((row) => row.op === "put") : [];
-      const outgoing: OutgoingSubmission[] = resent
-        .filter((row) => !resentEdits.includes(row))
-        .map((row) => this.#outgoing(row));
+      // Then deletions in flight and new ones, before other edits in flight, so an edit the
+      // server keeps refusing can't hold them back. Every submission in flight that goes at all is
+      // resent unchanged.
+      const resentEdits = full
+        ? resent.filter((row) => row.op === "put" && !blocking.includes(row))
+        : [];
+      const outgoing: OutgoingSubmission[] = [
+        ...blocking,
+        ...resent.filter((row) => !resentEdits.includes(row) && !blocking.includes(row)),
+      ].map((row) => this.#outgoing(row));
       const pending = this.db
         .all("SELECT * FROM records WHERE status = 'pending'")
         .map(toRecordRow)
