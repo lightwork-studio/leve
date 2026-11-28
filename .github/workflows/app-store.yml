@@ -24,7 +24,7 @@ concurrency:
 jobs:
   verify:
     if: >-
-      vars.LEVE_APP_STORE_ENABLED == 'true' && vars.LEVE_RELEASE_REPOSITORY == github.repository &&
+      vars.LEVE_RELEASE_REPOSITORY == github.repository &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.event == 'push' &&

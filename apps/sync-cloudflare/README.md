@@ -141,11 +141,10 @@ A CI deploy publishes code only. Secrets are set by hand (below) and carried int
 version. Each deploy job skips with a warning while its GitHub environment (`sync-development`,
 `sync-production`) has no `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
-The production deploy runs only when App Store releases are enabled (`LEVE_APP_STORE_ENABLED`),
-and once `sync-production` holds credentials, the App Store publish waits for it, so a release
-never reaches users before its server. Without them the deploy is skipped and the app still
-publishes. Only a store build deploys it, and only when every other `vX.Y.Z` release on `main` is
-already part of the tagged commit. Otherwise the run fails and the app isn't published, so CI
+Once `sync-production` holds credentials, the App Store publish waits for the production deploy,
+so a release never reaches users before its server. Without them the deploy is skipped and the app
+still publishes. Only a store build deploys it, and only when every other `vX.Y.Z` release on
+`main` is already part of the tagged commit. Otherwise the run fails and the app isn't published, so CI
 never moves production back to an older release. OTA fixes don't change the server; a server fix
 ships with a new release tag.
 
