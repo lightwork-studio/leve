@@ -597,9 +597,11 @@ it("tries a full account again now and then, and goes on once it has room", asyn
   const store = await phone();
   folder(store, "f-1", "Push");
   folder(store, "f-2", "Pull");
-  const { session } = start(store, "alice", { timing: { quota: 300 } });
+  const { session } = start(store, "alice", { timing: { quota: 800 } });
   await until(() => session.status.quotaExceeded === "records");
   const pushes = () => requests.filter((request) => request === "alice /sync/push").length;
+  // Let the quick retry after the upload that got through settle first.
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const before = pushes();
   // The operator raises the limit; nothing on the phone changes.
   service = new SyncService({ storage, limits: { maxRecords: 10 } });

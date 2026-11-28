@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { retryAfterMs, type Transport } from "../src/index.ts";
 import { type AccountLimits, SyncService } from "../src/server/index.ts";
 import { entry, STARTED, set, workout } from "./support/content.ts";
-import { expectSynced, type ServerHarness, World } from "./support/harness.ts";
+import { expectSynced, FaultyTransport, type ServerHarness, World } from "./support/harness.ts";
 
 /*
  * Account quotas (storage and records) on the write service, what the sync client does when one is
@@ -542,11 +542,8 @@ describe("a phone over its account's quota", () => {
 
   it("doesn't count a refused routine edit as an attempt, keeping its starting copy", async () => {
     const server = world.server();
-    const phone = await world.phone("a", {
-      account: "alice",
-      server: "s",
-      transport: server.transport("alice"),
-    });
+    const net = new FaultyTransport(server.transport("alice"));
+    const phone = await world.phone("a", { account: "alice", server: "s", transport: net.call });
     phone.store.put("routine", "r1", routine("Upper"));
     expectSynced(await phone.sync());
     const held = await usage(server);
@@ -556,6 +553,10 @@ describe("a phone over its account's quota", () => {
     const base = () =>
       phone.store.db.get("SELECT routine_base_content AS base FROM records WHERE id = 'r1'")?.base;
     expect(base()).not.toBeNull();
+    // A first try that never reached the server, then the server refuses the same submission:
+    // two dispatches, but the refusal proves neither was stored.
+    net.next("offline", "/sync/push");
+    expect(await phone.sync()).toMatchObject({ state: "offline" });
     for (let i = 0; i < 3; i++) {
       expect(await phone.sync()).toMatchObject({ state: "quota_exceeded" });
     }
