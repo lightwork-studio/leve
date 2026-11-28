@@ -15,7 +15,7 @@ const KEY = "healthDataConsent";
 export const CONSENT_VERSION = 1;
 
 /** The privacy policy the question links to. */
-export const PRIVACY_POLICY_URL = "https://leve-dfa.pages.dev/privacy";
+export const PRIVACY_POLICY_URL = "https://leve.timweb.app/privacy";
 
 /** The part of Clerk's user that holds the answer. */
 export interface ConsentHolder {

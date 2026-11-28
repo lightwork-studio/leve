@@ -622,7 +622,7 @@ describe("consent to keep workouts on the build's own server", () => {
     );
     if (!policy) throw Error("Missing the privacy policy link");
     await act(async () => policy.click());
-    expect(opened).toEqual(["https://leve-dfa.pages.dev/privacy"]);
+    expect(opened).toEqual(["https://leve.timweb.app/privacy"]);
 
     await tap("Agree and sync");
     expect(clerk.calls).toContain("update user");
