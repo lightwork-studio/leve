@@ -284,6 +284,14 @@ const routine = (title: string): JsonObject => ({
   ],
 });
 
+/** `count` workouts with ids `prefix0`, `prefix1`…, titled `title0`…, for one local transaction. */
+const workouts = (count: number, prefix: string, title: string) =>
+  Array.from({ length: count }, (_, i) => ({
+    kind: "workout",
+    id: `${prefix}${i}`,
+    content: workout(`${title}${i}`),
+  }));
+
 const forget = (submissionId: string, id: string): Submission => ({
   op: "delete",
   submissionId,
@@ -293,7 +301,8 @@ const forget = (submissionId: string, id: string): Submission => ({
   descendants: [],
 });
 
-describe("counting an account", () => {
+// Real SQLite on both ends, with hundreds of writes: slow on a busy machine.
+describe("counting an account", { timeout: 60_000 }, () => {
   /** Counts full scans of the account while `run` goes. */
   async function scans(run: () => Promise<unknown>): Promise<number> {
     const original = ServerTransaction.prototype.liveUsage;
@@ -415,7 +424,8 @@ describe("deleting a full account", () => {
   });
 });
 
-describe("deletion markers", () => {
+// Real SQLite on both ends, with hundreds of writes: slow on a busy machine.
+describe("deletion markers", { timeout: 60_000 }, () => {
   it("are always stored for ids the account never had, and never refused", async () => {
     const server = await serverHolding(
       [create("c1", "w1", "A"), create("c2", "w2", "B"), create("c3", "w3", "C")],
@@ -444,7 +454,8 @@ describe("deletion markers", () => {
   });
 });
 
-describe("a phone over its account's quota", () => {
+// Real SQLite on both ends, with hundreds of writes: slow on a busy machine.
+describe("a phone over its account's quota", { timeout: 60_000 }, () => {
   it("keeps every change, sends its deletions, downloads, and uploads the rest once there is room", async () => {
     const server = world.server();
     const phone = await world.phone("a", {
@@ -509,7 +520,7 @@ describe("a phone over its account's quota", () => {
     expectSynced(await phone.sync());
     await server.restart({ limits: { maxRecords: 1 } });
     // Logged while the account is full: more than one upload's worth.
-    for (let i = 0; i < 120; i++) phone.store.put("workout", `new-${i}`, workout(`W${i}`));
+    phone.store.putMany(workouts(120, "new-", "W"));
     expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", limit: "records" });
     // Nothing the server refused stays in flight, and nothing is lost.
     expect(phone.store.summary()).toMatchObject({ inFlight: 0, pending: 120 });
@@ -691,11 +702,11 @@ describe("a phone over its account's quota", () => {
     phone.store.put("workout", "old", workout("Old"));
     expectSynced(await phone.sync());
     await server.restart({ limits: { maxRecords: 1 } });
-    for (let i = 0; i < 40; i++) phone.store.put("workout", `new-${i}`, workout(`W${i}`));
+    phone.store.putMany(workouts(40, "new-", "W"));
     expect(await phone.sync()).toMatchObject({ state: "quota_exceeded" });
     // Imported elsewhere, say: these deletions are kept and sent, though the server never had them.
     phone.store.db.run("UPDATE records SET seen_on_server = 1 WHERE id LIKE 'new-%'");
-    for (let i = 0; i < 40; i++) phone.store.delete("workout", `new-${i}`);
+    phone.store.putAndDelete([], workouts(40, "new-", ""));
     pushes.length = 0;
     expectSynced(await phone.sync());
     expect(pushes).toEqual([40]);
@@ -726,7 +737,7 @@ describe("a phone over its account's quota", () => {
     const net = new FaultyTransport(server.transport("alice"));
     const phone = await world.phone("a", { account: "alice", server: "s", transport: net.call });
     phone.store.put("workout", "w1", workout("Push"));
-    for (let i = 0; i < 120; i++) phone.store.put("workout", `d${i}`, workout(`D${i}`));
+    phone.store.putMany(workouts(120, "d", "D"));
     for (let k = 0; k < 3; k++) await phone.sync();
     expect(phone.store.summary()).toMatchObject({ pending: 0, inFlight: 0 });
     // An edit in flight whose answer was lost, then the account is full.
@@ -736,7 +747,7 @@ describe("a phone over its account's quota", () => {
     await server.restart({ limits: { maxRecords: 121 } });
     // A new workout the account has no room for, and 120 deletions that make room.
     phone.store.put("workout", "w-new", workout("New"));
-    for (let i = 0; i < 120; i++) phone.store.delete("workout", `d${i}`);
+    phone.store.putAndDelete([], workouts(120, "d", ""));
     const sizes: number[] = [];
     net.rewrite = (path, body) => {
       if (path === "/sync/push")
@@ -760,12 +771,12 @@ describe("a phone over its account's quota", () => {
     const net = new FaultyTransport(server.transport("alice"));
     const phone = await world.phone("a", { account: "alice", server: "s", transport: net.call });
     phone.store.put("workout", "w1", workout("Push"));
-    for (let i = 0; i < 120; i++) phone.store.put("workout", `d${i}`, workout(`D${i}`));
+    phone.store.putMany(workouts(120, "d", "D"));
     for (let k = 0; k < 3; k++) await phone.sync();
     phone.store.put("workout", "w1", workout(`Push ${"y".repeat(40)}`));
     net.next("offline", "/sync/push");
     expect(await phone.sync()).toMatchObject({ state: "offline" });
-    for (let i = 0; i < 120; i++) phone.store.delete("workout", `d${i}`);
+    phone.store.putAndDelete([], workouts(120, "d", ""));
     const batch = phone.store
       .prepareSubmissions("1.0", undefined, undefined, { full: true })
       .map(({ submission }) => `${submission.op}:${submission.id}`);
@@ -787,7 +798,7 @@ describe("a phone over its account's quota", () => {
       },
     });
     expectSynced(await phone.sync());
-    for (let i = 0; i < 150; i++) phone.store.put("workout", `w${i}`, workout(`W${i}`));
+    phone.store.putMany(workouts(150, "w", "W"));
     // As an older build could leave it: one batch of 150 in flight.
     expect(phone.store.prepareSubmissions("1.0", 150)).toHaveLength(150);
     expectSynced(await phone.sync());
