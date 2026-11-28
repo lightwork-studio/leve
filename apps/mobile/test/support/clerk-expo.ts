@@ -12,19 +12,24 @@ export const clerk = {
   /** Signed in, but Clerk can't hand out a token (it can't be reached). */
   noToken: false,
   email: undefined as string | undefined,
-  /** The signed-in user's metadata; by default they agreed to sync (see health-data-consent). */
+  /**
+   * The signed-in user's own metadata, where earlier builds kept their consent; by default they
+   * agreed to sync that way (see health-data-consent).
+   */
   metadata: { healthDataConsent: { version: 1, givenAt: "2026-11-01T00:00:00.000Z" } } as Record<
     string,
     unknown
   >,
-  /** Clerk can't be reached to update the user. */
-  updateFails: false,
-  /** What Clerk holds when it differs from the phone's copy (another phone answered meanwhile). */
-  server: null as Record<string, unknown> | null,
+  /** The user's public metadata, which only the sync server writes (its copy of the consent). */
+  publicMetadata: {} as Record<string, unknown>,
+  /** What Clerk holds when it differs from the phone's copy (the server wrote it meanwhile). */
+  server: null as { publicMetadata: Record<string, unknown> } | null,
   /** Clerk hasn't loaded the user yet. */
   userLoading: false,
   /** What tapping Sign in with Apple does; by default it signs in as someone. */
   appleFlow: (async () => ({ createdSessionId: "sess_1" })) as Flow,
+  /** Let a test hold the destination save after Clerk publishes the new active session. */
+  afterActivate: null as (() => Promise<void>) | null,
   calls: [] as string[],
   /** What the bare Apple sheet (expo-apple-authentication's signInAsync) answers. */
   appleSheet: (async () => ({
@@ -42,10 +47,11 @@ export const clerk = {
     clerk.noToken = false;
     clerk.email = undefined;
     clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-01T00:00:00.000Z" } };
-    clerk.updateFails = false;
+    clerk.publicMetadata = {};
     clerk.server = null;
     clerk.userLoading = false;
     clerk.appleFlow = async () => ({ createdSessionId: "sess_1" });
+    clerk.afterActivate = null;
     clerk.appleSheet = async () => ({
       authorizationCode: "apple-code",
       identityToken: `e30.${btoa(JSON.stringify({ aud: "app.leve.dev" }))}.sig`,
@@ -86,28 +92,29 @@ export function useAuth() {
 
 export function useUser() {
   if (!clerk.signedIn || clerk.userLoading) return { user: clerk.signedIn ? undefined : null };
-  return { user: clerkUser(clerk.metadata) };
+  return { user: clerkUser() };
 }
 
-/** A copy of the user holding `metadata`; Clerk itself holds `clerk.server` when that is set. */
-function clerkUser(metadata: Record<string, unknown>): {
+/**
+ * The phone's copy of the user. Clerk itself holds `clerk.server` when that is set, which reloading
+ * fetches.
+ */
+function clerkUser(): {
   unsafeMetadata: Record<string, unknown>;
+  publicMetadata: Record<string, unknown>;
   reload(): Promise<ReturnType<typeof clerkUser>>;
-  update(params: { unsafeMetadata: Record<string, unknown> }): Promise<void>;
 } {
   return {
     ...(clerk.email ? { primaryEmailAddress: { emailAddress: clerk.email } } : {}),
-    unsafeMetadata: metadata,
+    unsafeMetadata: clerk.metadata,
+    publicMetadata: clerk.publicMetadata,
     reload: async () => {
       clerk.calls.push("reload user");
-      if (clerk.updateFails) throw new TypeError("Network request failed");
-      return clerkUser(clerk.server ?? clerk.metadata);
-    },
-    update: async ({ unsafeMetadata }) => {
-      clerk.calls.push("update user");
-      if (clerk.updateFails) throw new TypeError("Network request failed");
-      clerk.metadata = unsafeMetadata;
-      clerk.server = null;
+      if (clerk.server) {
+        clerk.publicMetadata = clerk.server.publicMetadata;
+        clerk.server = null;
+      }
+      return clerkUser();
     },
   };
 }
@@ -123,6 +130,7 @@ export function useSignInWithApple() {
         setActive: async ({ session }: { session: string }) => {
           clerk.calls.push(`setActive ${session}`);
           clerk.signedIn = true;
+          await clerk.afterActivate?.();
         },
       };
     },

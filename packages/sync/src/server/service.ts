@@ -89,6 +89,7 @@ const STATUS: Record<ErrorCode, number> = {
   cursor_reset: 409,
   unavailable: 503,
   account_deleted: 410,
+  consent_required: 403,
 };
 
 export function errorReply(

@@ -37,6 +37,15 @@ describe("the import Worker's configuration", () => {
   it("names the development and production Workers apart from sync", () => {
     expect(config.name).toBe("leve-hevy-import");
     expect(production.name).toBe("leve-hevy-import-prod");
-    expect(Object.keys(production).sort()).toEqual(["name", "ratelimits"]);
+    expect(Object.keys(production).sort()).toEqual(["name", "ratelimits", "routes", "workers_dev"]);
+  });
+
+  it("serves production, and only production, at its custom domain", () => {
+    expect(production.routes).toEqual([{ pattern: "hevy.leve.timweb.app", custom_domain: true }]);
+    expect(production.workers_dev).toBe(false);
+    // A route at the top level would belong to the development Worker (and be inherited).
+    expect(config.routes).toBeUndefined();
+    expect(config.route).toBeUndefined();
+    expect(config.workers_dev).toBe(true);
   });
 });

@@ -74,12 +74,23 @@ export function nextRoutinePosition(store: DeviceStore, folderId: string | null)
   return last === null ? 1 : Math.min(last + 1, MAX_POSITION);
 }
 
-export function openPlan(exercises: StoredPlan): PlannedExercise[] {
+/**
+ * A stored plan as the editor holds it. `names` gives an exercise's current name where it differs
+ * from the one stored; the stored entry itself is saved back as it was.
+ */
+export function openPlan(
+  exercises: StoredPlan,
+  names: ReadonlyMap<string, string> = new Map(),
+): PlannedExercise[] {
   return exercises.map((original, index) => ({
     id: `opened-${index}`,
     original,
     supersetId: original.supersetId,
-    exercise: { id: original.exerciseId, name: original.exerciseName, type: original.exerciseType },
+    exercise: {
+      id: original.exerciseId,
+      name: names.get(original.exerciseId) ?? original.exerciseName,
+      type: original.exerciseType,
+    },
     sets: original.sets.map((set, i) => ({ id: `opened-${i}`, original: set, values: {} })),
   }));
 }

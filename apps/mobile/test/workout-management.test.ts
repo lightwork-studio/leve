@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 /// <reference lib="dom" />
 import { join } from "node:path";
+import { LIMITS } from "@leve/core";
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { act, createElement as h, type ReactNode, useLayoutEffect } from "react";
@@ -17,7 +18,7 @@ import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import FinishScreen from "../app/workout/finish.tsx";
 import { workoutFrame } from "../src/activity/frame.ts";
 import { type WorkoutContent, workoutSession } from "../src/activity/session.ts";
-import { pickerLibrary } from "../src/data/custom-exercises.ts";
+import { createCustomExercise, pickerLibrary } from "../src/data/custom-exercises.ts";
 import {
   readDevicePreference,
   writeDevicePreference,
@@ -3757,6 +3758,22 @@ it("shows an exercise's image at the top of its screen, before its notes", async
   expect(host.textContent).toContain("This exercise");
 });
 
+it("names an exercise of the user's own on its page before it is ever logged", async () => {
+  const own = createCustomExercise(store, {
+    name: "Landmine row",
+    type: "weight_reps",
+    equipment: "plate",
+    primaryMuscle: "lats",
+    secondaryMuscles: [],
+    usesBodyweight: false,
+  });
+  activeEntryId = undefined;
+  detailId = own.id;
+  await act(() => root.render(h(ExerciseScreen)));
+  // The details line, then the title: the exercise's own name, not the "Exercise" placeholder.
+  expect(host.textContent).toContain("Plate · LatsLandmine rowNo workouts with this exercise.");
+});
+
 it("shows each card's thumbnail beside its name, or its number without one, with the rest time under the name", async () => {
   const workout = beginWorkout(store);
   addExercise(store, workout, EXERCISES.bench, 0);
@@ -6902,5 +6919,135 @@ describe("notes where they apply", () => {
       "Pinned. Keep the elbows tucked",
       "Pinned. Seat on 4",
     ]);
+  });
+});
+
+describe("editing a custom exercise from its page", () => {
+  const nameField = () => host.querySelector<HTMLInputElement>('input[aria-label="Exercise name"]');
+  async function rename(text: string) {
+    const input = nameField();
+    if (!input) throw Error("Missing name field");
+    await act(() => {
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  const editSheet = () => host.querySelector('[role="dialog"][aria-label="Edit exercise"]');
+
+  it("shows no Edit pill or Custom tag for a built-in exercise", async () => {
+    detailId = EXERCISES.bench.id;
+    await act(() => root.render(h(ExerciseScreen)));
+    expect(host.textContent).toContain("Bench Press");
+    expect(host.querySelector('button[aria-label^="Edit "]')).toBeNull();
+    expect(host.textContent).not.toContain("Custom");
+  });
+
+  it("counts only what saving would change as unsaved: not spaces around the name or muscle order", async () => {
+    const exercise = createCustomExercise(store, {
+      name: "Cable row",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "upper_back",
+      secondaryMuscles: ["biceps", "lats"],
+      usesBodyweight: false,
+    });
+    detailId = exercise.id;
+    await act(() => root.render(h(ExerciseScreen)));
+    await press("Edit Cable row");
+    const archiveButton = () =>
+      Array.from(editSheet()?.querySelectorAll("button") ?? []).find(
+        (el) => el.textContent === "Archive exercise",
+      );
+    await rename("Cable row  ");
+    await press("Biceps");
+    await press("Biceps");
+    expect(archiveButton()?.disabled).toBe(false);
+    await press("Lats");
+    expect(archiveButton()?.disabled).toBe(true);
+  });
+
+  it("edits a logged custom exercise in a sheet, with its type fixed, then archives and unarchives it", async () => {
+    const exercise = createCustomExercise(store, {
+      name: "Latzug eng",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: ["biceps"],
+      usesBodyweight: false,
+    });
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, exercise, 0);
+    const set = store.list("workout_set", { parentId: entry })[0];
+    if (!set) throw Error("Missing set");
+    logSet(store, set.id, { weightKg: 60, reps: 10 });
+    finishWorkout(store, workout, { countForRoutine: false });
+    detailId = exercise.id;
+    await act(() => root.render(h(ExerciseScreen)));
+    expect(host.textContent).toContain("Latzug eng");
+    expect(host.textContent).toContain("Custom");
+    expect(host.textContent).toContain("Cable · Lats, Biceps");
+    await press("Edit Latzug eng");
+    expect(editSheet()).not.toBeNull();
+    expect(nameField()?.value).toBe("Latzug eng");
+    // The type shows as it is, with nothing to open: the contract fixes it once created.
+    expect(editSheet()?.textContent).toContain("Fixed after creation");
+    expect(editSheet()?.textContent).toContain("Weight and reps");
+    expect(host.querySelector('button[aria-label^="Exercise type"]')).toBeNull();
+    const saved = () => store.get("custom_exercise", exercise.id)?.content;
+    const before = saved();
+    // A blank or too long name is refused, saying why, and nothing is written.
+    const nameMessage = `Enter an exercise name between 1 and ${LIMITS.titleLength} characters.`;
+    for (const refused of ["   ", "x".repeat(LIMITS.titleLength + 1)]) {
+      await rename(refused);
+      await press("Save");
+      expect(editSheet()?.textContent).toContain(nameMessage);
+      expect(saved()).toEqual(before);
+    }
+    const archiveButton = () =>
+      Array.from(editSheet()?.querySelectorAll("button") ?? []).find(
+        (el) => el.textContent === "Archive exercise",
+      );
+    // Archiving would drop unsaved changes, so it waits for them to be saved or undone.
+    expect(archiveButton()?.disabled).toBe(true);
+    await rename("Latzug eng");
+    expect(archiveButton()?.disabled).toBe(false);
+    await rename("Close-grip pulldown");
+    expect(archiveButton()?.disabled).toBe(true);
+    // Biceps comes chosen from the saved exercise; Upper back is added to it.
+    await press("Upper back");
+    await press("Save");
+    expect(editSheet()).toBeNull();
+    expect(saved()).toEqual({
+      name: "Close-grip pulldown",
+      type: "weight_reps",
+      equipment: "cable",
+      primaryMuscle: "lats",
+      secondaryMuscles: ["biceps", "upper_back"],
+      usesBodyweight: false,
+      archived: false,
+    });
+    expect(host.textContent).toContain("Close-grip pulldown");
+    expect(host.textContent).not.toContain("Latzug eng");
+    // The workout keeps the name it was logged under.
+    expect(readWorkoutTree(store, workout)?.entries[0]?.entry.content.exerciseName).toBe(
+      "Latzug eng",
+    );
+
+    await press("Edit Close-grip pulldown");
+    await press("Archive exercise");
+    expect(saved()?.archived).toBe(false);
+    await confirmAction("Archive exercise");
+    expect(saved()?.archived).toBe(true);
+    expect(editSheet()).toBeNull();
+    expect(host.textContent).toContain("Archived");
+    expect(pickerLibrary(store).some((item) => item.id === exercise.id)).toBe(false);
+    // Its sessions still show.
+    expect(host.textContent).toContain("Sessions · 1");
+    await press("Edit Close-grip pulldown");
+    expect(host.textContent).not.toContain("Archive exercise");
+    await press("Unarchive exercise");
+    expect(saved()?.archived).toBe(false);
+    expect(host.textContent).not.toContain("Archived");
+    expect(pickerLibrary(store).some((item) => item.id === exercise.id)).toBe(true);
   });
 });

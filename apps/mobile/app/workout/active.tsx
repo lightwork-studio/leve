@@ -599,11 +599,14 @@ export default function ActiveWorkoutScreen() {
 
   if (!data) {
     return (
-      <View style={[styles.empty, { paddingTop: insets.top + space.xl }]}>
-        <Text style={styles.emptyText}>No workout is in progress.</Text>
-        <Tap accessibilityRole="button" onPress={goHome} style={styles.primary}>
-          <Text style={styles.primaryLabel}>Back to Train</Text>
-        </Tap>
+      <View style={[styles.emptyGround, { paddingTop: insets.top }]}>
+        <SyncLine />
+        <View style={styles.empty}>
+          <Text style={styles.emptyText}>No workout is in progress.</Text>
+          <Tap accessibilityRole="button" onPress={goHome} style={styles.primary}>
+            <Text style={styles.primaryLabel}>Back to Train</Text>
+          </Tap>
+        </View>
       </View>
     );
   }
@@ -1524,7 +1527,7 @@ export default function ActiveWorkoutScreen() {
       <View style={[styles.ground, { paddingTop: Math.max(insets.top, space.sm) }]}>
         {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
         <View {...outOfReach(picking)}>
-          <SyncLine style={styles.syncNote} />
+          <SyncLine />
         </View>
         <Animated.View style={[styles.screen, drag.style]}>
           <View {...drag.handlers} {...outOfReach(picking)} style={styles.header}>
@@ -2920,7 +2923,6 @@ const GRAB_HEIGHT = 5;
 const sheet = themedStyles((c) => ({
   // Behind the sheet: the screen it rose over, dimmed.
   ground: { flex: 1, backgroundColor: c.scrim },
-  syncNote: { paddingHorizontal: gutter.group },
   screen: {
     flex: 1,
     backgroundColor: c.bg,
@@ -2988,7 +2990,8 @@ const sheet = themedStyles((c) => ({
   scrollContent: { paddingBottom: space.xl },
   body: { paddingHorizontal: 12, paddingTop: 4, gap: 12 },
   topRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 8 },
-  empty: { flex: 1, backgroundColor: c.bg, padding: space.xl, gap: space.lg },
+  emptyGround: { flex: 1, backgroundColor: c.bg },
+  empty: { flex: 1, padding: space.xl, gap: space.lg },
   emptyCard: {
     backgroundColor: c.s1,
     borderRadius: radius.card,

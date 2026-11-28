@@ -1,5 +1,14 @@
-import { type ReactNode, useEffect, useState } from "react";
-import { Text, View } from "react-native";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type AccessibilityActionEvent,
+  FlatList,
+  type HostInstance,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Platform,
+  Text,
+  View,
+} from "react-native";
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -14,9 +23,12 @@ import {
   type WeekBar as Week,
   type WeekBarDay,
   type WeekBarMode,
+  type WeekBarWeeks,
   weekBarDayLabel,
+  weekBarTitle,
 } from "../model/week-bar.ts";
 import { font, space, type } from "../theme.ts";
+import { announce, moveFocus, outOfReach } from "./focus.ts";
 import { weekLabel } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { easeOut } from "./motion.ts";
@@ -32,25 +44,49 @@ const DAY_GAP = 6;
 /** How long the week takes to fold away or come back. */
 const FOLD_DURATION = 280;
 
+/** Reaches the pill's 26 pt height out to a 44 pt target. */
+const PILL_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
+
+/**
+ * Which week the bar shows, as weeks before this one, shared by every tab. A new day (the app
+ * coming back to it, say) brings the bar back to this week.
+ */
+export function useShownWeek(today: number): [number, (back: number) => void] {
+  const [shown, setShown] = useState({ today, back: 0 });
+  const back = shown.today === today ? shown.back : 0;
+  const show = useCallback((to: number) => setShown({ today, back: to }), [today]);
+  return [back, show];
+}
+
 /**
  * The week over the tabs: "This week" and its dates, the tab's action beside them (after `status`,
  * such as sync's tag, when there is one), and a day per column with a date and a small mark under
  * it. The frame stays put between tabs; Progress draws its strength trend in the same mark row.
  * Tapping a day shows its workouts or strength comparison on top; tapping again goes back.
  *
+ * The days page sideways, a week at a time: swiping right goes back to the week before, as far as
+ * the first workout's week, and left comes forward again, never past this week. An earlier week is
+ * named "Week" on top, with a "This week" pill that jumps back; a screen reader pages with the
+ * header's actions. The week shown is `back` weeks before this one, changed through `onBack`.
+ *
  * It floats over the tab, which scrolls under it. Once the tab scrolls (`folded`), the days fold
- * away and the line on top keeps a dot per day. Folding only moves and fades things, so the bar's
- * height, and where each tab's content starts, never changes.
+ * away and the line on top keeps a dot per day of the shown week. Folding only moves and fades
+ * things, so the bar's height, and where each tab's content starts, never changes.
  */
 export function WeekBar({
-  week,
+  weeks,
+  back: wanted = 0,
+  onBack,
   mode,
   action,
   status = null,
   folded = false,
   onHeight,
 }: {
-  week: Week;
+  weeks: WeekBarWeeks;
+  /** The week shown, as weeks before this one. */
+  back?: number;
+  onBack?: (back: number) => void;
   mode: WeekBarMode;
   action: ReactNode | null;
   /** A small tag before the action, in the same line, that doesn't change the bar's height. */
@@ -91,7 +127,38 @@ export function WeekBar({
     transform: [{ translateY: -6 * fold.value }],
   }));
   const dots = useAnimatedStyle(() => ({ opacity: fold.value }));
-  // A pick from another week (the day has moved on) is forgotten.
+  const back = Math.max(0, Math.min(weeks.earliest, Math.floor(wanted)));
+  const week = weeks.week(back);
+  // An earlier week from another year says which; this week never needs to.
+  const named = (at: number) =>
+    weekLabel(weeks.week(at).start, undefined, at === 0 ? undefined : weeks.now);
+  const go = (to: number) => {
+    const next = Math.max(0, Math.min(weeks.earliest, to));
+    if (next !== back) onBack?.(next);
+    return next;
+  };
+  // The pill goes once it has taken the bar back to this week, so focus moves on to the header,
+  // once it names this week.
+  const header = useRef<HostInstance>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || back !== 0) return;
+    refocus.current = false;
+    return moveFocus(header.current);
+  }, [back]);
+  // Swiping isn't there for everyone: the header pages too, as a screen reader's actions.
+  const pageActions = [
+    ...(back < weeks.earliest ? [{ name: "previous", label: "Previous week" }] : []),
+    ...(back > 0 ? [{ name: "next", label: "Next week" }] : []),
+  ];
+  const onPageAction = (event: AccessibilityActionEvent) => {
+    const { actionName } = event.nativeEvent;
+    if (actionName !== "previous" && actionName !== "next") return;
+    const next = go(actionName === "previous" ? back + 1 : back - 1);
+    // The header changes under the screen reader without a word: say where it went.
+    if (next !== back) announce(`${weekBarTitle(next)}, ${named(next)}`);
+  };
+  // A pick from another week (another week shown, or the day has moved on) is forgotten.
   const strengthMode = mode === "progress";
   const canPick = (d: WeekBarDay) => (strengthMode ? d.strength !== null : d.workouts.length > 0);
   const day =
@@ -102,6 +169,8 @@ export function WeekBar({
     ? (day ?? week.days.filter((d) => d.strength !== null).at(-1))
     : undefined;
   const strength = strengthDay?.strength;
+  const pick = (start: number | null) =>
+    setPicked(start === null ? null : { week: week.start, start, strength: strengthMode });
   return (
     <View
       pointerEvents="box-none"
@@ -113,7 +182,14 @@ export function WeekBar({
       </Animated.View>
       <View style={styles.row}>
         <View style={styles.headLine}>
-          <Text accessibilityRole="header" style={styles.head} numberOfLines={1}>
+          <Text
+            ref={header}
+            accessibilityRole="header"
+            accessibilityActions={pageActions}
+            onAccessibilityAction={onPageAction}
+            style={styles.head}
+            numberOfLines={1}
+          >
             {day ? (
               <>
                 <Text style={styles.headStrong}>{`${day.name.slice(0, 3)} ${day.date}`}</Text>
@@ -121,8 +197,8 @@ export function WeekBar({
               </>
             ) : (
               <>
-                <Text style={styles.headStrong}>This week</Text>
-                {` · ${weekLabel(week.start)}`}
+                <Text style={styles.headStrong}>{weekBarTitle(back)}</Text>
+                {` · ${named(back)}`}
               </>
             )}
           </Text>
@@ -150,6 +226,24 @@ export function WeekBar({
           )}
         </View>
         <View style={styles.end}>
+          {back > 0 && (
+            <Tap
+              accessibilityRole="button"
+              accessibilityLabel="Back to this week"
+              onPress={() => {
+                haptic.select();
+                refocus.current = true;
+                go(0);
+              }}
+              scaleTo={0.94}
+              hitSlop={PILL_SLOP}
+              style={styles.pill}
+            >
+              <Text style={styles.pillText} numberOfLines={1}>
+                This week
+              </Text>
+            </Tap>
+          )}
           {status}
           {strength && (
             <Text
@@ -158,7 +252,9 @@ export function WeekBar({
               accessibilityLiveRegion="polite"
               accessibilityLabel={`Strength ${strengthLabel(strength.percent)} compared with last time, ${comparedLifts(strength)}`}
             >
-              Strength <Text style={styles.headStrong}>{strengthLabel(strength.percent)}</Text>
+              {/* On an earlier week the pill takes the word's room; the figure stays. */}
+              {back === 0 && "Strength "}
+              <Text style={styles.headStrong}>{strengthLabel(strength.percent)}</Text>
             </Text>
           )}
           {action ?? (!strength && <View style={styles.noAction} />)}
@@ -176,56 +272,32 @@ export function WeekBar({
         }}
         style={[styles.days, days]}
       >
-        {week.days.map((d) => {
-          const label = weekBarDayLabel(d, mode);
-          const on = day?.start === d.start;
-          const content = (
-            <>
-              <Text style={[styles.letter, d.today && styles.letterToday]}>{d.letter}</Text>
-              <Text
-                style={[
-                  styles.date,
-                  d.workouts.length > 0 && styles.dateTrained,
-                  d.today && styles.dateToday,
-                  d.future && styles.dateFuture,
-                ]}
-              >
-                {d.date}
-              </Text>
-              <View style={[styles.mark, d.future && styles.markFuture]}>
-                {!strengthMode && <Mark day={d} mode={mode} picked={on} />}
-              </View>
-            </>
-          );
-          if (!canPick(d)) {
-            return (
-              <View key={d.start} accessible accessibilityLabel={label} style={styles.day}>
-                {content}
-              </View>
-            );
-          }
-          return (
-            <Tap
-              key={d.start}
-              accessibilityRole="button"
-              accessibilityLabel={label}
-              accessibilityState={{ selected: on }}
-              focusable={!folded}
-              // The web ignores focusable on a pressable; this keeps hidden days out of Tab order.
-              {...(folded ? { tabIndex: -1 as const } : {})}
-              onPress={() => {
-                haptic.select();
-                setPicked(on ? null : { week: week.start, start: d.start, strength: strengthMode });
-              }}
-              scaleTo={0.94}
-              style={styles.day}
-            >
-              {content}
-            </Tap>
-          );
-        })}
-        {strengthDay && daysWidth > 0 && (
-          <StrengthTrend days={week.days} width={daysWidth} selected={strengthDay.start} />
+        {weeks.earliest > 0 && daysWidth > 0 ? (
+          <WeekPager
+            weeks={weeks}
+            back={back}
+            width={daysWidth}
+            onBack={go}
+            render={(shown, at) => (
+              <WeekDays
+                week={shown}
+                mode={mode}
+                picked={at === back ? (day?.start ?? null) : null}
+                folded={folded}
+                width={daysWidth}
+                onPick={pick}
+              />
+            )}
+          />
+        ) : (
+          <WeekDays
+            week={week}
+            mode={mode}
+            picked={day?.start ?? null}
+            folded={folded}
+            width={daysWidth}
+            onPick={pick}
+          />
         )}
       </Animated.View>
     </View>
@@ -235,6 +307,175 @@ export function WeekBar({
 function strengthLabel(percent: number): string {
   const sign = percent > 0 ? "+" : percent < 0 ? "−" : "";
   return `${sign}${Math.abs(percent)}%`;
+}
+
+/**
+ * The weeks side by side, oldest first, opening on the shown one: a page per week that snaps into
+ * place, with this week at the right-hand end so there is nothing to swipe to past it. Only the
+ * pages on and beside the screen are drawn, so a week's marks are worked out once it comes near.
+ */
+function WeekPager({
+  weeks,
+  back,
+  width,
+  onBack,
+  render,
+}: {
+  weeks: WeekBarWeeks;
+  back: number;
+  width: number;
+  onBack: (back: number) => void;
+  render: (week: Week, back: number) => ReactNode;
+}) {
+  const list = useRef<FlatList<number>>(null);
+  const { earliest } = weeks;
+  // The week the list is on: a swipe gets there first, a change from outside (the pill, a screen
+  // reader's action, a new day) moves the list to it.
+  const page = useRef(back);
+  const pages = useMemo(
+    () => Array.from({ length: earliest + 1 }, (_, i) => earliest - i),
+    [earliest],
+  );
+  useEffect(() => {
+    if (page.current === back) return;
+    page.current = back;
+    list.current?.scrollToOffset({ offset: (earliest - back) * width, animated: false });
+  }, [back, earliest, width]);
+  // The week changes once the list comes to rest on a page, not as a drag passes half of one: a
+  // drag that springs back leaves the week as it was.
+  const settle = (x: number, resting: boolean) => {
+    const at = Math.round(x / width);
+    if (!resting && Math.abs(x - at * width) > 1) return;
+    const next = Math.max(0, Math.min(earliest, earliest - at));
+    if (next === page.current) return;
+    page.current = next;
+    onBack(next);
+  };
+  // On a phone the end of a snap settles the week, or the end of a drag let go right on a page,
+  // with no snap to follow. The web sends neither: there, a scroll that reaches a page edge does.
+  const web = Platform.OS === "web";
+  const onRest = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
+    settle(nativeEvent.contentOffset.x, true);
+  const onDragEnd = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const x = nativeEvent.contentOffset.x;
+    const target = nativeEvent.targetContentOffset?.x;
+    // A snap is still to come: its end settles the week.
+    if (target !== undefined && Math.abs(target - x) > 1) return;
+    settle(x, false);
+  };
+  const onMove = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
+    settle(nativeEvent.contentOffset.x, false);
+  const shown = earliest - back;
+  return (
+    <FlatList
+      // Laid out afresh when the width or the weeks change, opening on the shown week.
+      key={`${width}:${earliest}`}
+      ref={list}
+      horizontal
+      pagingEnabled
+      showsHorizontalScrollIndicator={false}
+      data={pages}
+      extraData={render}
+      // On a phone the list opens on the shown week from its first frame, and its first window
+      // starts a page earlier so the week before is drawn too, ready for the first swipe. The web
+      // ignores the offset, and the list scrolls itself to the first index only without one.
+      initialScrollIndex={web ? shown : Math.max(0, shown - 1)}
+      {...(web ? {} : { contentOffset: { x: shown * width, y: 0 } })}
+      initialNumToRender={3}
+      windowSize={3}
+      keyExtractor={(at) => String(at)}
+      getItemLayout={(_, at) => ({ length: width, offset: width * at, index: at })}
+      onMomentumScrollEnd={onRest}
+      onScrollEndDrag={onDragEnd}
+      onScroll={web ? onMove : undefined}
+      scrollEventThrottle={32}
+      renderItem={({ item: at }) => (
+        <View style={{ width }} {...outOfReach(at !== back)}>
+          {render(weeks.week(at), at)}
+        </View>
+      )}
+    />
+  );
+}
+
+/** A week's days in a row, each with its date and the tab's mark under it. */
+function WeekDays({
+  week,
+  mode,
+  picked,
+  folded,
+  width,
+  onPick,
+}: {
+  week: Week;
+  mode: WeekBarMode;
+  /** The picked day's start, when it is in this week. */
+  picked: number | null;
+  folded: boolean;
+  width: number;
+  onPick: (start: number | null) => void;
+}) {
+  const styles = useStyles(sheet);
+  const strengthMode = mode === "progress";
+  const canPick = (d: WeekBarDay) => (strengthMode ? d.strength !== null : d.workouts.length > 0);
+  const strengthDay = strengthMode
+    ? (week.days.find((d) => d.start === picked) ?? week.days.filter((d) => d.strength).at(-1))
+    : undefined;
+  return (
+    <View style={styles.week}>
+      {week.days.map((d) => {
+        const label = weekBarDayLabel(d, mode);
+        const on = picked === d.start;
+        const content = (
+          <>
+            <Text style={[styles.letter, d.today && styles.letterToday]}>{d.letter}</Text>
+            <Text
+              style={[
+                styles.date,
+                d.workouts.length > 0 && styles.dateTrained,
+                d.today && styles.dateToday,
+                d.future && styles.dateFuture,
+              ]}
+            >
+              {d.date}
+            </Text>
+            <View style={[styles.mark, d.future && styles.markFuture]}>
+              {!strengthMode && <Mark day={d} mode={mode} picked={on} />}
+            </View>
+          </>
+        );
+        if (!canPick(d)) {
+          return (
+            <View key={d.start} accessible accessibilityLabel={label} style={styles.day}>
+              {content}
+            </View>
+          );
+        }
+        return (
+          <Tap
+            key={d.start}
+            accessibilityRole="button"
+            accessibilityLabel={label}
+            accessibilityState={{ selected: on }}
+            focusable={!folded}
+            // The web ignores focusable on a pressable; this keeps hidden days out of Tab order.
+            {...(folded ? { tabIndex: -1 as const } : {})}
+            onPress={() => {
+              haptic.select();
+              onPick(on ? null : d.start);
+            }}
+            scaleTo={0.94}
+            style={styles.day}
+          >
+            {content}
+          </Tap>
+        );
+      })}
+      {strengthDay && width > 0 && (
+        <StrengthTrend days={week.days} width={width} selected={strengthDay.start} />
+      )}
+    </View>
+  );
 }
 
 /** Plot only comparable workout days, at the centers of the existing date columns. */
@@ -380,9 +621,22 @@ const sheet = themedStyles((c) => ({
   dotToday: { borderWidth: 1, borderColor: c.fg3 },
   dotFuture: { opacity: 0.4 },
   dotEmpty: { opacity: 0 },
+  // Like sync's tag beside it, so the line keeps its height.
+  pill: {
+    minHeight: 26,
+    flexShrink: 0,
+    justifyContent: "center",
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: c.line2,
+  },
+  pillText: { ...type.labelSmall, color: c.fg },
   // Keeps the row as tall as one with an action, so the days don't move between tabs.
   noAction: { width: 36, height: 32 },
-  days: { flexDirection: "row", gap: DAY_GAP },
+  // The days' frame, which holds this week, or the weeks paging side by side.
+  days: { alignSelf: "stretch" },
+  week: { flexDirection: "row", gap: DAY_GAP },
   day: { flex: 1, minWidth: 0, alignItems: "center", gap: 2 },
   letter: { ...type.label, fontSize: 9.5, color: c.fg3 },
   letterToday: { color: c.fg },

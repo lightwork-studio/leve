@@ -274,7 +274,7 @@ export function ExercisePicker({
       )}
       {page === "create" ? (
         <CustomExerciseForm
-          initialName={query}
+          initial={{ name: query }}
           onSave={(draft) => {
             const saved = change((db) => createCustomExercise(db, draft));
             setQuery(saved.name);

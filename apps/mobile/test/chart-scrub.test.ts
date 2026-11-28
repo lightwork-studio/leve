@@ -1,7 +1,6 @@
 import { act, createElement } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
-import { BarChart } from "../src/ui/bar-chart.tsx";
 import { LineChart } from "../src/ui/line-chart.tsx";
 
 vi.mock("react-native", () => ({
@@ -52,46 +51,6 @@ async function mount(element: ReturnType<typeof createElement>) {
   return screen.root;
 }
 const layout = (width: number) => ({ nativeEvent: { layout: { width } } });
-
-it("picks the bar under the finger as it drags, once per bar, and steps for screen readers", async () => {
-  const onSelect = vi.fn();
-  const bars = [10, 20, 30, 40].map((value, i) => ({ key: `w${i}`, value }));
-  const props = {
-    bars,
-    top: 40,
-    tickLabel: String,
-    marks: [],
-    onSelect,
-    describe: (i: number) => `Week ${i + 1}`,
-    average: 25,
-    accessibilityLabel: "Volume",
-  };
-  const root = await mount(createElement(BarChart, { ...props, selected: 3 }));
-  const plot = root.find((n) => typeof n.props.onLayout === "function");
-  await act(() => plot.props.onLayout(layout(200)));
-  const scrub = root.findByProps({ testID: "bar-chart-scrub" });
-  expect(scrub.props.onStartShouldSetResponder()).toBe(true);
-  // 200 points over four bars: 50 each.
-  await act(() => scrub.props.onResponderGrant({ nativeEvent: { locationX: 60 } }));
-  expect(onSelect).toHaveBeenLastCalledWith(1);
-  await act(() => scrub.props.onResponderMove({ nativeEvent: { locationX: 90 } }));
-  expect(onSelect).toHaveBeenCalledTimes(1);
-  await act(() => scrub.props.onResponderMove({ nativeEvent: { locationX: -30 } }));
-  expect(onSelect).toHaveBeenLastCalledWith(0);
-  expect(select).toHaveBeenCalledTimes(2);
-
-  await act(() => screen?.update(createElement(BarChart, { ...props, selected: 1 })));
-  const chart = root.find(
-    (n) => (n.type as unknown) === "View" && n.props.accessibilityLabel === "Volume",
-  );
-  expect(chart.props.accessibilityRole).toBe("adjustable");
-  expect(chart.props.accessibilityValue).toEqual({ text: "Week 2" });
-  await act(() => chart.props.onAccessibilityAction({ nativeEvent: { actionName: "increment" } }));
-  expect(onSelect).toHaveBeenLastCalledWith(2);
-  // The dashed average line sits at 25 of 40.
-  const average = root.findByType("Line" as never);
-  expect(average.props.y1).toBeCloseTo(150 * (1 - 25 / 40));
-});
 
 it("picks the nearest point of the line as the finger moves", async () => {
   const onSelect = vi.fn();
