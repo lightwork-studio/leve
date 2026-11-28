@@ -162,6 +162,8 @@ export const MAX_WEEKS_BACK = 520;
 
 /** The week bar's weeks: this one and those before it, back to the first workout's week. */
 export interface WeekBarWeeks {
+  /** The time the weeks were worked out for, which decides which one is this week. */
+  now: number;
   /** How many weeks before this one can be shown: 0 until a workout is older than this week. */
   earliest: number;
   /** The week this many weeks before this one (0 for this week), worked out when first asked for. */
@@ -247,6 +249,7 @@ export function weekBarWeeks(
     return { start, days };
   };
   return {
+    now,
     earliest,
     week(back) {
       const at = Math.max(0, Math.min(earliest, Math.floor(back)));

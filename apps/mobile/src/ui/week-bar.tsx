@@ -1,5 +1,13 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type AccessibilityActionEvent, FlatList, Text, View } from "react-native";
+import {
+  type AccessibilityActionEvent,
+  FlatList,
+  type HostInstance,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  Text,
+  View,
+} from "react-native";
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -19,7 +27,7 @@ import {
   weekBarTitle,
 } from "../model/week-bar.ts";
 import { font, space, type } from "../theme.ts";
-import { outOfReach } from "./focus.ts";
+import { announce, moveFocus, outOfReach } from "./focus.ts";
 import { weekLabel } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { easeOut } from "./motion.ts";
@@ -120,18 +128,32 @@ export function WeekBar({
   const dots = useAnimatedStyle(() => ({ opacity: fold.value }));
   const back = Math.max(0, Math.min(weeks.earliest, Math.floor(wanted)));
   const week = weeks.week(back);
+  const named = (at: number) => weekLabel(weeks.week(at).start, undefined, weeks.now);
   const go = (to: number) => {
     const next = Math.max(0, Math.min(weeks.earliest, to));
     if (next !== back) onBack?.(next);
+    return next;
   };
+  // The pill goes once it has taken the bar back to this week, so focus moves on to the header,
+  // once it names this week.
+  const header = useRef<HostInstance>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current || back !== 0) return;
+    refocus.current = false;
+    return moveFocus(header.current);
+  }, [back]);
   // Swiping isn't there for everyone: the header pages too, as a screen reader's actions.
   const pageActions = [
     ...(back < weeks.earliest ? [{ name: "previous", label: "Previous week" }] : []),
     ...(back > 0 ? [{ name: "next", label: "Next week" }] : []),
   ];
   const onPageAction = (event: AccessibilityActionEvent) => {
-    if (event.nativeEvent.actionName === "previous") go(back + 1);
-    else if (event.nativeEvent.actionName === "next") go(back - 1);
+    const { actionName } = event.nativeEvent;
+    if (actionName !== "previous" && actionName !== "next") return;
+    const next = go(actionName === "previous" ? back + 1 : back - 1);
+    // The header changes under the screen reader without a word: say where it went.
+    if (next !== back) announce(`${weekBarTitle(next)}, ${named(next)}`);
   };
   // A pick from another week (another week shown, or the day has moved on) is forgotten.
   const strengthMode = mode === "progress";
@@ -158,6 +180,7 @@ export function WeekBar({
       <View style={styles.row}>
         <View style={styles.headLine}>
           <Text
+            ref={header}
             accessibilityRole="header"
             accessibilityActions={pageActions}
             onAccessibilityAction={onPageAction}
@@ -172,7 +195,7 @@ export function WeekBar({
             ) : (
               <>
                 <Text style={styles.headStrong}>{weekBarTitle(back)}</Text>
-                {` · ${weekLabel(week.start)}`}
+                {` · ${named(back)}`}
               </>
             )}
           </Text>
@@ -206,6 +229,7 @@ export function WeekBar({
               accessibilityLabel="Back to this week"
               onPress={() => {
                 haptic.select();
+                refocus.current = true;
                 go(0);
               }}
               scaleTo={0.94}
@@ -314,6 +338,22 @@ function WeekPager({
     page.current = back;
     list.current?.scrollToOffset({ offset: (earliest - back) * width, animated: false });
   }, [back, earliest, width]);
+  // The week changes once the list comes to rest on a page, not as a drag passes half of one: a
+  // drag that springs back leaves the week as it was.
+  const settle = (x: number, resting: boolean) => {
+    const at = Math.round(x / width);
+    if (!resting && Math.abs(x - at * width) > 1) return;
+    const next = Math.max(0, Math.min(earliest, earliest - at));
+    if (next === page.current) return;
+    page.current = next;
+    onBack(next);
+  };
+  // The end of a snap settles the week. A drag let go right on a page has no snap to wait for, and
+  // the web sends no snap events at all: there, a scroll that reaches a page edge settles it.
+  const onRest = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
+    settle(nativeEvent.contentOffset.x, true);
+  const onMove = ({ nativeEvent }: NativeSyntheticEvent<NativeScrollEvent>) =>
+    settle(nativeEvent.contentOffset.x, false);
   return (
     <FlatList
       // Laid out afresh when the width or the weeks change, opening on the shown week.
@@ -325,17 +365,15 @@ function WeekPager({
       data={pages}
       extraData={render}
       initialScrollIndex={earliest - back}
+      // Placed on the shown week from the first frame, before the list has measured its pages.
+      contentOffset={{ x: (earliest - back) * width, y: 0 }}
       initialNumToRender={1}
       windowSize={3}
       keyExtractor={(at) => String(at)}
       getItemLayout={(_, at) => ({ length: width, offset: width * at, index: at })}
-      onScroll={({ nativeEvent }) => {
-        const to = earliest - Math.round(nativeEvent.contentOffset.x / width);
-        const next = Math.max(0, Math.min(earliest, to));
-        if (next === page.current) return;
-        page.current = next;
-        onBack(next);
-      }}
+      onMomentumScrollEnd={onRest}
+      onScrollEndDrag={onMove}
+      onScroll={onMove}
       scrollEventThrottle={32}
       renderItem={({ item: at }) => (
         <View style={{ width }} {...outOfReach(at !== back)}>
