@@ -94,10 +94,7 @@ export function Dialog({
           styles.overlay,
           bottom
             ? { justifyContent: "flex-end", paddingBottom: insets.bottom + 12 }
-            : {
-                paddingTop: insets.top + 40,
-                ...(scroll ? { paddingBottom: insets.bottom + 12 } : {}),
-              },
+            : { paddingTop: insets.top + 40 },
         ]}
       >
         {onClose ? (
@@ -114,7 +111,11 @@ export function Dialog({
           aria-modal
           aria-label={name}
           accessibilityViewIsModal
-          style={[styles.card, scroll && styles.scrollableCard]}
+          // A margin, since on iOS the keyboard view sets the overlay's bottom padding itself.
+          style={[
+            styles.card,
+            scroll && [styles.scrollableCard, { marginBottom: insets.bottom + 12 }],
+          ]}
         >
           <View style={styles.top}>
             <Text style={styles.eyebrow} numberOfLines={2}>

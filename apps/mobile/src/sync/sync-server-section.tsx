@@ -659,7 +659,9 @@ function LeveAccountGroup({
     (deletion.deleted
       ? DELETED_IDLE_NOTE
       : idle
-        ? "Your sign-in is kept so you can switch back to Leve."
+        ? leveSignInRequired()
+          ? "Switching back to Leve asks you to sign in with Apple again."
+          : "Your sign-in is kept so you can switch back to Leve."
         : undefined);
   return (
     <Group

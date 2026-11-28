@@ -5,8 +5,6 @@ import { useAppData } from "../data/app-data.tsx";
 import { builtInServerConfigured, syncServerUrl } from "../sync/sync-config.ts";
 import {
   accountBeingDeleted,
-  accountDeletionNeedsConfirmation,
-  requireAccountDeletionConfirmation,
   setAccountBeingDeleted,
   setSignedOutOnPurpose,
   setSyncPaused,
@@ -91,7 +89,6 @@ export function useAccountDeletion({
         // Sync stops meanwhile. If no answer comes back, sync finds out later whether it worked.
         // An earlier attempt may still be unsettled: this one failing can't settle it.
         const earlier = accountBeingDeleted();
-        const earlierNeedsConfirmation = accountDeletionNeedsConfirmation();
         // A retry after the data went keeps it gone, whatever this attempt does.
         const before = accountDeletionState(account);
         setAccountDeletionState(account, "deleting");
@@ -105,11 +102,7 @@ export function useAccountDeletion({
           if (outcome === "data") forgetDeletedAccount(account);
           else {
             setAccountDeletionState(account, before === "deleted" ? "deleted" : null);
-            if (outcome === "nothing") {
-              setAccountBeingDeleted(earlier);
-              // Restoring it clears the mark that the server, not a lost sign-in, must settle it.
-              if (earlierNeedsConfirmation) requireAccountDeletionConfirmation();
-            }
+            if (outcome === "nothing") setAccountBeingDeleted(earlier);
           }
           throw error;
         }

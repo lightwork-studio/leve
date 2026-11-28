@@ -17,16 +17,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { beginWorkout } from "../src/data/workout-actions.ts";
 import { noteWorkoutHere } from "../src/data/workout-here.ts";
-import { chooseBuiltInServer, forgetServerChoice } from "../src/sync/own-server-store.ts";
-import { turnSyncOff } from "../src/sync/sync-destination.ts";
+import { forgetServerChoice } from "../src/sync/own-server-store.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import { useSyncNote } from "../src/sync/sync-note.tsx";
-import {
-  accountBeingDeleted,
-  setAccountBeingDeleted,
-  setSignedOutOnPurpose,
-  setSyncPaused,
-} from "../src/sync/sync-preferences.ts";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
@@ -218,65 +211,6 @@ function NoteDetails() {
 }
 
 const screen = () => document.body.textContent ?? "";
-
-it("keeps the original account's pending work out of a new account after an unanswered deletion", async () => {
-  const { store, sync } = await phone("original");
-  store.put("routine", "r1", routine([30]));
-  await sync();
-  store.put("routine", "r1", routine([40]));
-  setAccountBeingDeleted("user_1");
-  await show(store);
-
-  await act(async () => turnSyncOff());
-  expect(clerk.signedIn).toBe(false);
-  expect(accountBeingDeleted()).toBe("user_1");
-
-  clerk.userId = "user_2";
-  clerk.signedIn = true;
-  await act(async () => {
-    chooseBuiltInServer(store.syncState());
-    setSignedOutOnPurpose(false);
-    setSyncPaused(false);
-  });
-  expect(store.syncState().account).toBe("user_1");
-
-  // Drive a real session as the new account against an empty server account.
-  const { SyncSession } = await vi.importActual<typeof import("../src/sync/sync-session.ts")>(
-    "../src/sync/sync-session.ts",
-  );
-  const requests: string[] = [];
-  const next = new SyncSession({
-    store,
-    account: "user_2",
-    server: "https://sync.test",
-    app: "test",
-    token: async () => "new-test-session",
-    connect: () => (path, body) => {
-      requests.push(path);
-      return serviceTransport(service, "user_2")(path, body);
-    },
-    onStatus() {},
-    onStoreChanged() {},
-    startOver() {
-      throw Error("pending work needs an explicit decision");
-    },
-  });
-  try {
-    next.start();
-    expect(next.status.prompt).toEqual({ kind: "switch", reason: "account" });
-    expect(requests).toEqual([]);
-  } finally {
-    next.stop();
-  }
-
-  // The next account's session going away still says nothing about the original deletion.
-  clerk.signedIn = false;
-  forgetDevicePreferences();
-  await show(store);
-  expect(accountBeingDeleted()).toBe("user_1");
-  expect(store.syncState().account).toBe("user_1");
-  expect(store.get("routine", "r1")).toMatchObject({ status: "pending", content: routine([40]) });
-});
 
 it("syncs independent routine exercise changes together without a popup", async () => {
   const a = await phone("a");

@@ -43,9 +43,7 @@ import { useLeveAccountBusy, withLeveAccount } from "./sync-destination.ts";
 import { publishSyncNote, type SyncNote } from "./sync-note.tsx";
 import {
   accountBeingDeleted,
-  accountDeletionNeedsConfirmation,
   readLastSynced,
-  requireAccountDeletionConfirmation,
   setAccountBeingDeleted,
   setSignedOutOnPurpose,
   setSyncPaused,
@@ -399,16 +397,13 @@ function Sync({
   const deletion = useAccountDeletionState(own ? null : userId);
 
   // A deletion this phone asked for but never heard back about (no answer, or the app closed):
-  // The loss of that account's session can settle it. A deliberate sign-out or a different
-  // account says nothing about the deletion. Wait for the server to settle it for that account.
+  // once the account's sign-in is gone, so is the account, and the phone keeps its data. A sign-in
+  // that still works finds out from the server instead (see onStatus below).
   useEffect(() => {
     const asked = own ? null : accountBeingDeleted();
-    if (asked === null || !isLoaded) return;
-    if (isSignedIn) {
-      if (userId && userId !== asked) requireAccountDeletionConfirmation();
-      return;
-    }
-    if (signedOutOnPurpose() || accountDeletionNeedsConfirmation()) return;
+    if (asked === null || !isLoaded || (isSignedIn && userId === asked)) return;
+    // Signed out on purpose says nothing about the deletion: wait for the next sign-in.
+    if (!isSignedIn && signedOutOnPurpose()) return;
     const data = store.syncState();
     if (data.server === server && data.account === asked) {
       latest.current.change((current) => current.forgetAccount());

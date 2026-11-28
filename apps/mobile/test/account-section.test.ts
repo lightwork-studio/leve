@@ -11,8 +11,6 @@ import { AccountProvider } from "../src/account/account-provider.tsx";
 import { AccountSection, signInProblem } from "../src/account/account-section.tsx";
 import {
   accountBeingDeleted,
-  accountDeletionNeedsConfirmation,
-  requireAccountDeletionConfirmation,
   setAccountBeingDeleted,
   signedOutOnPurpose,
   syncPaused,
@@ -486,20 +484,6 @@ it("keeps an earlier unanswered deletion to settle when a retry gets nowhere", a
   await tap("Delete account");
   await confirmDeletion();
   expect(accountBeingDeleted()).toBe("user_1");
-  expect(data.forgotten).toBe(0);
-});
-
-it("keeps another account's unanswered deletion for the server to settle when a retry gets nowhere", async () => {
-  // Asked before this account signed in: losing a sign-in can no longer settle it.
-  setAccountBeingDeleted("user_0");
-  requireAccountDeletionConfirmation();
-  clerk.signedIn = true;
-  clerk.noToken = true;
-  await render();
-  await tap("Delete account");
-  await confirmDeletion();
-  expect(accountBeingDeleted()).toBe("user_0");
-  expect(accountDeletionNeedsConfirmation()).toBe(true);
   expect(data.forgotten).toBe(0);
 });
 
