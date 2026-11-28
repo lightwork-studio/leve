@@ -172,7 +172,7 @@ export function registerWriteTools(
         id,
         includeSchema: z.boolean().default(false),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ kind, id, includeSchema }) => {
       const snapshot = await service.readRecordTree(account, kind, id, release);
