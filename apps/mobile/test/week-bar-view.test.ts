@@ -1,14 +1,45 @@
 import { act, createElement as h } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
-import type { WeekBar as Week, WeekBarDay } from "../src/model/week-bar.ts";
+import type { WeekBar as Week, WeekBarDay, WeekBarWeeks } from "../src/model/week-bar.ts";
 
-vi.mock("react-native", () => ({
-  useColorScheme: () => "dark",
-  View: "View",
-  Text: "Text",
-  StyleSheet: { create: (s: object) => s },
-}));
+// Where the week pager was told to scroll to, outside a swipe.
+const scrolledTo = vi.hoisted((): number[] => []);
+vi.mock("react-native", async () => {
+  const { createElement, Fragment, useImperativeHandle } = await import("react");
+  // Draws every page; a test swipes by calling onScroll as the list would.
+  function FlatList({
+    ref,
+    data,
+    renderItem,
+    keyExtractor,
+    ...props
+  }: {
+    ref: unknown;
+    data: number[];
+    renderItem: (info: { item: number; index: number }) => unknown;
+    keyExtractor: (item: number) => string;
+  }) {
+    useImperativeHandle(ref as never, () => ({
+      scrollToOffset: ({ offset }: { offset: number }) => scrolledTo.push(offset),
+    }));
+    return createElement(
+      "FlatList",
+      { ...props, data },
+      data.map((item, index) =>
+        createElement(Fragment, { key: keyExtractor(item) }, renderItem({ item, index }) as never),
+      ),
+    );
+  }
+  return {
+    useColorScheme: () => "dark",
+    View: "View",
+    Text: "Text",
+    FlatList,
+    Platform: { OS: "ios" },
+    StyleSheet: { create: (s: object) => s },
+  };
+});
 // Styles are worked out at once from the fold's current value, as if every move were instant.
 vi.mock("react-native-reanimated", () => ({
   default: { View: "AnimatedView" },
@@ -29,7 +60,7 @@ vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("../src/ui/record-mark.tsx", () => ({ RecordMark: "RecordMark" }));
 vi.mock("../src/ui/haptics.ts", () => ({ haptic: { select: vi.fn() } }));
 
-const { WeekBar } = await import("../src/ui/week-bar.tsx");
+const { WeekBar, useShownWeek } = await import("../src/ui/week-bar.tsx");
 
 // Monday 9 to Sunday 15 November 2026, on Thursday the 12th.
 const start = new Date(2026, 10, 9).getTime();
@@ -77,6 +108,9 @@ const week: Week = {
   ],
 };
 
+/** Just this week, as the bar gets it before there is a workout from an earlier one. */
+const weeks: WeekBarWeeks = { earliest: 0, week: () => week };
+
 /** Whether a node is the stand-in element of this name (the mocks draw strings). */
 const isType = (node: { type: unknown }, name: string) => node.type === name;
 
@@ -95,7 +129,7 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
   let tree: ReactTestRenderer | undefined;
   try {
     await act(() => {
-      tree = create(h(WeekBar, { week, mode: "train", action: h("settings") }));
+      tree = create(h(WeekBar, { weeks, mode: "train", action: h("settings") }));
     });
     const root = (tree as ReactTestRenderer).root;
     const head = () => text(root)[0];
@@ -146,7 +180,7 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
     expect(root.findAll((n) => isType(n, "Tap"))).toHaveLength(3);
 
     // History: the weeks before and this one, a mark each, under every date.
-    await act(() => tree?.update(h(WeekBar, { week, mode: "history", action: null })));
+    await act(() => tree?.update(h(WeekBar, { weeks, mode: "history", action: null })));
     expect(root.findAllByType("settings" as never)).toHaveLength(0);
     expect(text(root).slice(1)).toEqual([
       "M",
@@ -179,7 +213,7 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
     ]);
 
     // Progress: only comparable workout days have a dot or can be picked.
-    await act(() => tree?.update(h(WeekBar, { week, mode: "progress", action: null })));
+    await act(() => tree?.update(h(WeekBar, { weeks, mode: "progress", action: null })));
     const chartRow = root.find(
       (n) => isType(n, "AnimatedView") && "accessibilityElementsHidden" in n.props,
     );
@@ -208,7 +242,7 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
     expect(head()).toBe("This week · 9–15 Nov");
 
     await act(() =>
-      tree?.update(h(WeekBar, { week, mode: "progress", action: null, folded: true })),
+      tree?.update(h(WeekBar, { weeks, mode: "progress", action: null, folded: true })),
     );
     const foldedDots = root.find(
       (n) => isType(n, "AnimatedView") && n.props["aria-hidden"] && !n.props.onLayout,
@@ -233,7 +267,7 @@ it("puts a status, such as sync's tag, in the line on top, just before the actio
   try {
     await act(() => {
       tree = create(
-        h(WeekBar, { week, mode: "train", action: h("settings"), status: h("sync-tag") }),
+        h(WeekBar, { weeks, mode: "train", action: h("settings"), status: h("sync-tag") }),
       );
     });
     const root = (tree as ReactTestRenderer).root;
@@ -251,7 +285,7 @@ it("folds the days into the line on top, out of reach and out of the way of what
   let tree: ReactTestRenderer | undefined;
   const onHeight = vi.fn();
   const bar = (folded: boolean) =>
-    h(WeekBar, { week, mode: "train", action: null, folded, onHeight });
+    h(WeekBar, { weeks, mode: "train", action: null, folded, onHeight });
   try {
     await act(() => {
       tree = create(bar(false));
@@ -262,7 +296,10 @@ it("folds the days into the line on top, out of reach and out of the way of what
     // The first animated view: the ground, holding the hairline.
     const ground = () =>
       root.find(
-        (n) => isType(n, "AnimatedView") && n.children.length === 1 && n.parent?.props.onLayout,
+        (n) =>
+          isType(n, "AnimatedView") &&
+          !("accessibilityElementsHidden" in n.props) &&
+          n.parent?.props.onLayout,
       );
     // The dots: hidden from assistive tech always, and with no layout of their own to report.
     const dots = () =>
@@ -334,6 +371,207 @@ it("folds the days into the line on top, out of reach and out of the way of what
     expect(dots().children).toHaveLength(7);
     await act(() => tree?.update(bar(false)));
     expect(monday().props.accessibilityState).toEqual({ selected: false });
+  } finally {
+    await act(() => tree?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+const NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+/** A week before this one, Monday `first` on: all behind today. */
+const pastWeek = (first: Date, over: Record<number, Partial<WeekBarDay>> = {}): Week => ({
+  start: first.getTime(),
+  days: NAMES.map((name, i) => {
+    const date = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i);
+    return {
+      start: date.getTime(),
+      date: date.getDate(),
+      letter: name.slice(0, 1),
+      name,
+      today: false,
+      future: false,
+      workouts: [],
+      strength: null,
+      habit: [false, false, false, false],
+      ...over[i],
+    };
+  }),
+});
+const lastWeek = pastWeek(new Date(2026, 10, 2), {
+  0: { workouts: [workout("p", "Push day", "PD", 1)], strength: { percent: 5, lifts: 2 } },
+  4: { workouts: [workout("l", "Legs", "LE")] },
+});
+const twoBack = pastWeek(new Date(2026, 9, 26), { 2: { workouts: [workout("q", "Pull", "PU")] } });
+const paged: WeekBarWeeks = {
+  earliest: 2,
+  week: (back) => [week, lastWeek, twoBack][back] as Week,
+};
+
+/** The bar as the tabs hold it: one shown week for every tab, back to this week on a new day. */
+function Shared({
+  today,
+  mode = "train",
+  folded = false,
+}: {
+  today: number;
+  mode?: "train" | "history" | "progress";
+  folded?: boolean;
+}) {
+  const [back, setBack] = useShownWeek(today);
+  return h(WeekBar, {
+    weeks: paged,
+    back,
+    onBack: setBack,
+    mode,
+    folded,
+    action: h("settings"),
+    status: h("sync-tag"),
+  });
+}
+
+it("pages back to earlier weeks with their own marks, and back to this one, never past it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tree: ReactTestRenderer | undefined;
+  const today = new Date(2026, 10, 12).getTime();
+  try {
+    await act(() => {
+      tree = create(h(Shared, { today }));
+    });
+    const root = (tree as ReactTestRenderer).root;
+    const head = () => text(root)[0];
+    const header = () =>
+      root.find((n) => isType(n, "Text") && n.props.accessibilityRole === "header");
+    const actions = () =>
+      header().props.accessibilityActions.map((a: { name: string; label: string }) => a.label);
+    const act11y = (actionName: string) =>
+      act(() => header().props.onAccessibilityAction({ nativeEvent: { actionName } }));
+    const pill = () =>
+      root.findAll((n) => isType(n, "Tap") && n.props.accessibilityLabel === "Back to this week");
+    const list = () => root.find((n) => isType(n, "FlatList"));
+    const swipe = (x: number) =>
+      act(() => list().props.onScroll({ nativeEvent: { contentOffset: { x } } }));
+    // The page on show: the others are hidden from assistive tech.
+    const page = () =>
+      root.find(
+        (n) =>
+          isType(n, "View") &&
+          n.parent !== null &&
+          isType(n.parent, "FlatList") &&
+          !n.props["aria-hidden"],
+      );
+
+    expect(head()).toBe("This week · 9–15 Nov");
+    expect(pill()).toHaveLength(0);
+    // This week can only go back: there is nothing after it.
+    expect(actions()).toEqual(["Previous week"]);
+
+    // Once the days have a width, the weeks lie side by side, oldest first, opening on this week.
+    const days = root.find(
+      (n) => isType(n, "AnimatedView") && "accessibilityElementsHidden" in n.props,
+    );
+    await act(() => days.props.onLayout({ nativeEvent: { layout: { width: 330, height: 34 } } }));
+    expect(list().props.data).toEqual([2, 1, 0]);
+    expect(list().props.initialScrollIndex).toBe(2);
+    expect(list().props.pagingEnabled).toBe(true);
+
+    // Swiping right shows last week: named on top, with its own marks, and a way back.
+    await swipe(330);
+    expect(head()).toBe("Week · 2–8 Nov");
+    expect(text(page())).toEqual([
+      "M",
+      "2",
+      "PD",
+      "T",
+      "3",
+      "W",
+      "4",
+      "T",
+      "5",
+      "F",
+      "6",
+      "LE",
+      "S",
+      "7",
+      "S",
+      "8",
+    ]);
+    expect(
+      page()
+        .findAll((n) => n.props.accessibilityLabel?.match(/^\w+day \d+/))
+        .map((n) => n.props.accessibilityLabel)
+        .slice(0, 2),
+    ).toEqual(["Monday 2, Push day, 1 record", "Tuesday 3, no workout"]);
+    expect(actions()).toEqual(["Previous week", "Next week"]);
+    // The pill sits before sync's tag and the action, which both stay.
+    expect(pill()).toHaveLength(1);
+    const end = root.findByType("sync-tag" as never).parent;
+    expect((end?.children ?? []).map((c) => (typeof c === "string" ? c : c.type))).toEqual([
+      "Tap",
+      "sync-tag",
+      "settings",
+    ]);
+    expect(text(pill()[0] as never)).toEqual(["This week"]);
+    // Part of a swipe that settles back doesn't change the week.
+    await swipe(400);
+    expect(head()).toBe("Week · 2–8 Nov");
+
+    // Folded, the line on top keeps last week's name and a dot per day of it.
+    await act(() => tree?.update(h(Shared, { today, folded: true })));
+    expect(head()).toBe("Week · 2–8 Nov");
+    const colors = root
+      .find(
+        (n) => isType(n, "AnimatedView") && n.props["aria-hidden"] === true && !n.props.onLayout,
+      )
+      .findAll((n) => isType(n, "View"))
+      .map((n) => Object.assign({}, ...n.props.style.filter(Boolean)).backgroundColor);
+    expect(colors.map((c) => c === colors[0])).toEqual([
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+    ]);
+    await act(() => tree?.update(h(Shared, { today })));
+
+    // A screen reader pages with the header's actions, as far as the first workout's week.
+    scrolledTo.length = 0;
+    await act11y("previous");
+    expect(head()).toBe("Week · 26 Oct – 1 Nov");
+    expect(scrolledTo).toEqual([0]);
+    expect(actions()).toEqual(["Next week"]);
+    await act11y("previous");
+    expect(head()).toBe("Week · 26 Oct – 1 Nov");
+    await act11y("next");
+    expect(head()).toBe("Week · 2–8 Nov");
+    expect(scrolledTo).toEqual([0, 330]);
+
+    // The pill jumps back to this week, and goes.
+    await act(() => pill()[0]?.props.onPress());
+    expect(head()).toBe("This week · 9–15 Nov");
+    expect(scrolledTo).toEqual([0, 330, 660]);
+    expect(pill()).toHaveLength(0);
+    expect(actions()).toEqual(["Previous week"]);
+
+    // Nothing goes past this week: not a swipe beyond the end, nor the next-week action.
+    await swipe(990);
+    await act11y("next");
+    expect(head()).toBe("This week · 9–15 Nov");
+
+    // On Progress an earlier week shows its strength figure; the pill takes the word's room.
+    await swipe(330);
+    await act(() => tree?.update(h(Shared, { today, mode: "progress" })));
+    const summary = root.find((n) => n.props.accessibilityLabel?.startsWith("Strength "));
+    expect(text(summary)).toEqual(["+5%"]);
+    expect(summary.props.accessibilityLabel).toBe("Strength +5% compared with last time, 2 lifts");
+    expect(pill()).toHaveLength(1);
+
+    // The shown week is the bar's, kept across tabs, until a new day brings it back to this week.
+    await act(() => tree?.update(h(Shared, { today, mode: "history" })));
+    expect(head()).toBe("Week · 2–8 Nov");
+    await act(() => tree?.update(h(Shared, { today: today + 86_400_000, mode: "history" })));
+    expect(head()).toBe("This week · 9–15 Nov");
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();
