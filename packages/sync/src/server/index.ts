@@ -4,4 +4,5 @@
 export * from "./auth.ts";
 export * from "./http.ts";
 export * from "./in-memory.ts";
+export * from "./limits.ts";
 export * from "./service.ts";

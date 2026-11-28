@@ -4,7 +4,13 @@
 import { MAX_DESCENDANTS } from "@leve/contract";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it } from "vitest";
-import { type Principal, SCOPES } from "../src/server/index.ts";
+import {
+  type AccountLimits,
+  HOSTED_LIMITS,
+  type Principal,
+  RateWindow,
+  SCOPES,
+} from "../src/server/index.ts";
 import { createMcpEndpoint } from "../src/server/mcp/index.ts";
 import { World } from "./support/harness.ts";
 
@@ -31,10 +37,10 @@ afterEach(async () => {
   for (const world of worlds.splice(0)) await world.dispose();
 });
 
-async function setup() {
+async function setup(options: { limits?: AccountLimits; writeLimit?: RateWindow } = {}) {
   const world = new World();
   worlds.push(world);
-  const server = world.server();
+  const server = world.server(options.limits ? { limits: options.limits } : {});
   async function phone(name: string, account: string) {
     const phone = await world.phone(name, {
       server: url.origin,
@@ -57,6 +63,7 @@ async function setup() {
     version: "test",
     writesEnabled: true,
     resourceMetadataUrl: metadata,
+    ...(options.writeLimit ? { writeLimit: options.writeLimit } : {}),
   });
   const connect = async (principal = agent("alice")) => {
     // The MCP initialization name and the authenticated OAuth identity are intentionally different.
@@ -443,5 +450,83 @@ describe("MCP writes through phone sync", () => {
         .structuredContent,
     ).toMatchObject({ workout: { title: "Push" } });
     expect(await server.row("alice", "workout", "blocked")).toBeUndefined();
+  });
+});
+
+describe("MCP write limits", () => {
+  it("refuses an account's writes past its rate with a tool error naming the limit", async () => {
+    let now = Date.parse(createdAt);
+    const writeLimit = new RateWindow(HOSTED_LIMITS.mcpWritesPerMinute, () => now);
+    const { server, connect } = await setup({ writeLimit });
+    const { call, get } = await connect();
+    const { lineage } = await get();
+    const create = (requestId: string) =>
+      call("create_record", { requestId, lineage, kind: "workout", content: workout(requestId) });
+    for (let i = 1; i <= 30; i++) {
+      expect(await create(`write-${i}`)).toMatchObject({ status: "accepted" });
+    }
+    const refused = await create("write-31");
+    expect(refused).toMatchObject({
+      status: "rate_limited",
+      limit: "mcp_writes",
+      retryAfterSeconds: 60,
+    });
+    expect(String(refused?.message)).toContain("30 MCP writes a minute");
+    // Nothing was written, reads still work, and another account has its own allowance.
+    expect(await server.head("alice")).toBe(31);
+    expect((await get()).record?.content).toMatchObject({ title: "Push" });
+    const bob = await connect(agent("bob"));
+    const bobLineage = (await bob.get("workout", "workout-b")).lineage;
+    expect(
+      await bob.call("create_record", {
+        requestId: "bob-1",
+        lineage: bobLineage,
+        kind: "workout",
+        content: workout("Bob"),
+      }),
+    ).toMatchObject({ status: "accepted" });
+    // Once the minute has passed, the same request goes through.
+    now += 60_001;
+    expect(await create("write-31")).toMatchObject({ status: "accepted", revision: 32 });
+  });
+
+  it("refuses growth past a quota as a tool error, and still deletes to make room", async () => {
+    const { server, connect } = await setup({ limits: { maxRecords: 2 } });
+    const { call, get } = await connect();
+    const { lineage } = await get();
+    const create = (requestId: string, id: string) =>
+      call("create_record", { requestId, lineage, kind: "workout", id, content: workout(id) });
+    expect(await create("one", "workout-new")).toMatchObject({ status: "accepted", revision: 2 });
+    expect(await create("two", "workout-over")).toMatchObject({
+      status: "quota_exceeded",
+      limit: "records",
+      kind: "workout",
+      id: "workout-over",
+    });
+    expect(await server.row("alice", "workout", "workout-over")).toBeUndefined();
+    // Editing doesn't add a record; deleting makes room for the refused one.
+    const current = await get();
+    expect(
+      await call("update_record", {
+        requestId: "rename",
+        lineage,
+        kind: "workout",
+        id: "workout-a",
+        baseRevision: current.record?.revision,
+        fields: { title: "Push, renamed" },
+      }),
+    ).toMatchObject({ status: "accepted" });
+    const added = await get("workout", "workout-new");
+    expect(
+      await call("delete_record", {
+        requestId: "delete",
+        lineage,
+        kind: "workout",
+        id: "workout-new",
+        baseRevision: added.record?.revision,
+        descendants: added.descendants,
+      }),
+    ).toMatchObject({ status: "accepted" });
+    expect(await create("two", "workout-over")).toMatchObject({ status: "accepted" });
   });
 });

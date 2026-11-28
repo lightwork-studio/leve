@@ -4,6 +4,7 @@
 import { MAX_REQUEST_BYTES, type ReleaseId } from "@leve/contract";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { allows, type Principal, SCOPES } from "../auth.ts";
+import type { RateWindow } from "../limits.ts";
 import type { SyncService } from "../service.ts";
 import { AccountView } from "./account-view.ts";
 import { registerReadTools } from "./read-tools.ts";
@@ -20,6 +21,11 @@ export interface McpEndpointOptions {
   writesEnabled?: boolean;
   /** Verified OAuth resource metadata URL for per-tool scope challenges. */
   resourceMetadataUrl?: string;
+  /**
+   * Limits each account's write tool calls. Every call it lets through counts, whatever the
+   * answer.
+   */
+  writeLimit?: RateWindow;
 }
 
 /** Answered by the endpoint itself when a principal without read access gets this far. */
@@ -52,7 +58,11 @@ export function createMcpEndpoint(options: McpEndpointOptions) {
         registerReadTools(server, (kinds, workouts) =>
           AccountView.load(options.service, account, release, kinds, workouts),
         );
-        if (options.writesEnabled) registerWriteTools(server, options.service, principal, release);
+        if (options.writesEnabled) {
+          registerWriteTools(server, options.service, principal, release, {
+            ...(options.writeLimit ? { writeLimit: options.writeLimit } : {}),
+          });
+        }
         return server;
       },
       { maxRequestBodySize: MAX_REQUEST_BYTES },

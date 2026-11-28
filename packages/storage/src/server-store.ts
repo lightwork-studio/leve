@@ -428,6 +428,18 @@ export class ServerTransaction {
       }));
   }
 
+  /**
+   * How many live records the account holds and the bytes of their stored content (UTF-8 JSON).
+   * Reads every live record, so callers keep the answer rather than ask for each write.
+   */
+  liveUsage(): { records: number; bytes: number } {
+    const row = this.#db.get(
+      `SELECT count(*) AS records, coalesce(sum(length(CAST(content AS BLOB))), 0) AS bytes
+       FROM records WHERE state = 'live'`,
+    );
+    return { records: Number(row?.records ?? 0), bytes: Number(row?.bytes ?? 0) };
+  }
+
   #nextRevision(): number {
     this.#db.run("UPDATE account SET revision = revision + 1 WHERE id = 1");
     return this.headRevision();

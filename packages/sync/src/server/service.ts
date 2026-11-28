@@ -6,6 +6,7 @@ import {
   type Change,
   type Contract,
   canonicalJson,
+  ERROR_STATUS,
   type ErrorCode,
   type ErrorResponse,
   type HelloResponse,
@@ -34,6 +35,7 @@ import type {
   StoredRecord,
   WorkoutReadQuery,
 } from "@leve/storage/server";
+import { type AccountLimits, type AccountUsage, QuotaExceededError } from "./limits.ts";
 
 export const RECEIPT_DAYS = 90;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -59,6 +61,11 @@ export interface SyncServiceOptions {
   randomId?: () => string;
   /** Test seam for long polling. */
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
+  /**
+   * Account quotas, checked inside each write's transaction. Without them (the default) an
+   * account may grow without bound.
+   */
+  limits?: AccountLimits;
 }
 
 export type WorkoutReadSelection = { id: string } | WorkoutReadQuery;
@@ -72,21 +79,12 @@ interface SubmitOptions {
   agent?: { name?: string };
 }
 
-const STATUS: Record<ErrorCode, number> = {
-  invalid_request: 400,
-  unauthorized: 401,
-  unsupported_release: 400,
-  update_required: 426,
-  cursor_reset: 409,
-  unavailable: 503,
-};
-
 export function errorReply(
   code: ErrorCode,
   message: string,
   extra: Omit<ErrorResponse["error"], "code" | "message"> = {},
 ): Reply<never> {
-  return { status: STATUS[code], body: { error: { code, message, ...extra } } };
+  return { status: ERROR_STATUS[code], body: { error: { code, message, ...extra } } };
 }
 
 /** The account's lineage changed while a request was being handled. */
@@ -98,6 +96,14 @@ const restoredReply = () =>
   errorReply("cursor_reset", "The account was restored or reset; download everything again");
 
 type DescendantRef = Pick<StoredRecord, "kind" | "id" | "revision">;
+
+/** What a decided submission is about to write, so quotas can be checked before it does. */
+type WriteEffect =
+  | { state: "live"; current: StoredRecord | null; content: JsonObject }
+  | { state: "deleted" };
+
+/** The usage a write leaves once committed, or that the account must be counted again. */
+type Counted = { from: number; usage: AccountUsage } | "unknown";
 
 function sameDescendants(live: readonly DescendantRef[], known: readonly DescendantRef[]): boolean {
   const key = ({ kind, id, revision }: DescendantRef) => `${kind}/${id}@${revision}`;
@@ -131,6 +137,12 @@ export class SyncService {
   readonly #setTimer: NonNullable<SyncServiceOptions["setTimer"]>;
   readonly #randomId: () => string;
   readonly #waiting = new Map<string, Set<() => void>>();
+  readonly #limits: AccountLimits | null;
+  /**
+   * Each account's usage as of a revision, so a write needn't count the whole account. Any
+   * revision other than the one remembered (a write elsewhere, a restore) means counting again.
+   */
+  readonly #usage = new WeakMap<ServerAccountStore, { revision: number; usage: AccountUsage }>();
 
   constructor(options: SyncServiceOptions) {
     this.#storage = options.storage;
@@ -149,6 +161,14 @@ export class SyncService {
     for (const release of this.releases) {
       if (!this.contract.releases.includes(release)) throw new Error(`unknown release ${release}`);
     }
+    const { maxContentBytes, maxRecords } = options.limits ?? {};
+    this.#limits =
+      maxContentBytes !== undefined || maxRecords !== undefined
+        ? {
+            ...(maxContentBytes !== undefined ? { maxContentBytes } : {}),
+            ...(maxRecords !== undefined ? { maxRecords } : {}),
+          }
+        : null;
   }
 
   async hello(
@@ -220,6 +240,14 @@ export class SyncService {
       });
     } catch (error) {
       if (error instanceof LineageChangedError) return restoredReply();
+      // Submissions before the one refused were decided and keep their receipts: resending the
+      // request gets their original answers.
+      if (error instanceof QuotaExceededError) {
+        return errorReply("quota_exceeded", error.message, {
+          limit: error.limit,
+          decided: error.decided,
+        });
+      }
       throw error;
     }
     return {
@@ -268,6 +296,12 @@ export class SyncService {
     const before = store.headRevision();
     try {
       for (const submission of submissions) {
+        let counted: Counted | null = null;
+        const quota = this.#limits
+          ? (tx: ServerTransaction, effect: WriteEffect) => {
+              counted = this.#checkQuota(store, tx, effect);
+            }
+          : undefined;
         results.push(
           store.transaction((tx) => {
             // Checked inside the write: the account may have been restored since the request
@@ -276,15 +310,66 @@ export class SyncService {
               throw new LineageChangedError();
             }
             tx.pruneReceipts(cutoff);
-            return this.#decide(tx, release, submission, now.toISOString(), options);
+            return this.#decide(tx, release, submission, now.toISOString(), options, quota);
           }),
         );
+        // Committed: remember the account's new usage, or that it has to be counted again.
+        this.#remember(store, counted);
       }
+    } catch (error) {
+      if (error instanceof QuotaExceededError) error.decided = results.length;
+      throw error;
     } finally {
       // Wake long polls for whatever was committed, even if a later submission failed.
       if (store.headRevision() !== before) this.#notify(accountId);
     }
     return results;
+  }
+
+  /**
+   * Refuses a write that would take the account past a quota (throwing, so its transaction rolls
+   * back), and returns the usage it leaves once committed. Writes that don't grow the account,
+   * deletions above all, always pass, so an account over a limit can get back under it.
+   */
+  #checkQuota(store: ServerAccountStore, tx: ServerTransaction, effect: WriteEffect): Counted {
+    // A deletion also removes descendants: count again when it next matters.
+    if (effect.state === "deleted") return "unknown";
+    const limits = this.#limits ?? {};
+    const from = tx.headRevision();
+    const cached = this.#usage.get(store);
+    const usage = cached?.revision === from ? cached.usage : tx.liveUsage();
+    this.#usage.set(store, { revision: from, usage });
+    const live = effect.current?.state === "live" ? effect.current : null;
+    const addRecords = live ? 0 : 1;
+    const addBytes = jsonBytes(effect.content) - (live ? jsonBytes(live.content) : 0);
+    if (
+      addRecords > 0 &&
+      limits.maxRecords !== undefined &&
+      usage.records + addRecords > limits.maxRecords
+    ) {
+      throw new QuotaExceededError("records");
+    }
+    if (
+      addBytes > 0 &&
+      limits.maxContentBytes !== undefined &&
+      usage.bytes + addBytes > limits.maxContentBytes
+    ) {
+      throw new QuotaExceededError("storage");
+    }
+    return {
+      from,
+      usage: { records: usage.records + addRecords, bytes: usage.bytes + addBytes },
+    };
+  }
+
+  #remember(store: ServerAccountStore, counted: Counted | null): void {
+    if (counted === null) return;
+    if (counted === "unknown" || this.#usage.get(store)?.revision !== counted.from) {
+      this.#usage.delete(store);
+      return;
+    }
+    // One write takes one revision.
+    this.#usage.set(store, { revision: counted.from + 1, usage: counted.usage });
   }
 
   #liveDescendants(tx: ServerTransaction, kind: string, id: string): StoredRecord[] {
@@ -325,6 +410,7 @@ export class SyncService {
     submission: Submission,
     acceptedAt: string,
     { written, patch, agent }: SubmitOptions,
+    quota?: (tx: ServerTransaction, effect: WriteEffect) => void,
   ): SubmissionResult {
     const { submissionId, kind, id } = submission;
     const digest = createHash("sha256")
@@ -401,8 +487,11 @@ export class SyncService {
       if (parent?.sharedId && current?.state !== "live") {
         const owner = tx.get(parent.kind, id);
         if (!owner) return { status: "retry_later", submissionId, reason: "parent_missing" };
-        if (owner.state === "deleted")
-          return accept(current?.revision ?? tx.writeDeleted(kind, id));
+        if (owner.state === "deleted") {
+          if (current) return accept(current.revision);
+          quota?.(tx, { state: "deleted" });
+          return accept(tx.writeDeleted(kind, id));
+        }
       }
       if (singleton !== undefined || parent?.sharedId) {
         return {
@@ -412,7 +501,10 @@ export class SyncService {
           message: `${kind} can be changed but not deleted`,
         };
       }
-      if (!current) return accept(tx.writeDeleted(kind, id));
+      if (!current) {
+        quota?.(tx, { state: "deleted" });
+        return accept(tx.writeDeleted(kind, id));
+      }
       if (current.state === "deleted") return accept(current.revision);
       if (current.revision !== submission.baseRevision) return conflict("stale", current);
       // Deleting removes the descendants too: the deleter must have seen each of them as it is.
@@ -422,6 +514,7 @@ export class SyncService {
       if (!sameDescendants(descendants, submission.descendants)) {
         return conflict("stale", current);
       }
+      quota?.(tx, { state: "deleted" });
       return accept(tx.writeDeleted(kind, id));
     }
 
@@ -486,6 +579,7 @@ export class SyncService {
       if (!parentRecord) return { status: "retry_later", submissionId, reason: "parent_missing" };
       if (parentRecord.state === "deleted") return conflict("parent_deleted", current);
     }
+    quota?.(tx, { state: "live", current, content });
     return accept(tx.writeLive(kind, id, content), true);
   }
 
