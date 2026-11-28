@@ -158,7 +158,8 @@ requires updating both peers and checking how existing preview data is read.
   list it when deleting the parent). A new detail of a nested item can be represented as an optional
   top-level field for a minor release.
 - Limits that apply to every release: a record's content is at most 200,000 bytes of UTF-8 JSON; a
-  request is at most 1 MiB, and clients split uploads to stay below it; a download page stops at
+  request is at most 1 MiB and holds at most 100 submissions, and clients split uploads to stay
+  within both; a download page stops at
   about 800,000 bytes. Timestamps are written in UTC with milliseconds, so equal values have one
   spelling.
 - When a contract can no longer be fulfilled truthfully, the server stops supporting that release and
@@ -255,9 +256,8 @@ The server answers each submission:
   decided: those before the refused one are decided as usual; the refused one and those after it
   are not decided. Resending the decided ones gets the original answer for those accepted, from
   their receipts; the others are decided again, and can be answered differently if the account
-  changed meanwhile. Deletions (with their
-  markers, also for ids the account never had) and edits that don't grow the account are always
-  accepted.
+  changed meanwhile. Deletions (with their markers, also for ids the account never had) and edits
+  that don't grow the account are never refused for a limit.
   The device resends what was decided, takes the rest out of flight (they stay pending and are sent
   later as new submissions; a refused one was never stored, so it doesn't count as an earlier
   attempt, and a refused new record already deleted on the device is forgotten there), sends its
