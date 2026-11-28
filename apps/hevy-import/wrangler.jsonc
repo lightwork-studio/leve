@@ -19,6 +19,10 @@
   "env": {
     "production": {
       "name": "leve-hevy-import-prod",
+      // App Store builds reach production here (EXPO_PUBLIC_HEVY_IMPORT_URL in eas.json). The
+      // development Worker keeps its workers.dev address: its account doesn't hold timweb.app.
+      "routes": [{ "pattern": "hevy.leve.timweb.app", "custom_domain": true }],
+      "workers_dev": false,
       // Bindings aren't inherited by an environment, so the limit is repeated here
       // (src/wrangler-config.test.ts checks that it matches).
       "ratelimits": [

@@ -17,10 +17,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { beginWorkout } from "../src/data/workout-actions.ts";
 import { noteWorkoutHere } from "../src/data/workout-here.ts";
+import { forgetServerChoice } from "../src/sync/own-server-store.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import { useSyncNote } from "../src/sync/sync-note.tsx";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
+import { keychain } from "./support/expo-secure-store.ts";
 
 /*
  * The conflict popup on a real phone store, made by two phones syncing one account through a real
@@ -122,6 +124,8 @@ beforeEach(() => {
   service = new SyncService({ storage });
   files.clear();
   forgetDevicePreferences();
+  keychain.reset();
+  forgetServerChoice();
   clerk.reset();
   clerk.signedIn = true;
   route.path = "/";
@@ -327,8 +331,9 @@ it("holds the popup back while that workout is logged on this phone, says so, an
   expect(screen()).toContain("Sync has a question for you. It comes up once this workout ends.");
 
   // Finished (on the other phone): the popup comes up as soon as this phone hears of it.
-  const workout = a.store.get("workout", running)!;
-  a.store.put("workout", running, { ...workout.content!, endedAt: new Date().toISOString() });
+  const workout = a.store.get("workout", running)?.content;
+  if (!workout) throw Error("Missing the running workout");
+  a.store.put("workout", running, { ...workout, endedAt: new Date().toISOString() });
   await a.sync();
   await b.sync();
   expect(b.store.activeWorkout()).toBeNull();

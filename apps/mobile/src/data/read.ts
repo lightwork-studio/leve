@@ -23,7 +23,7 @@ import type {
   WorkoutNote,
   WorkoutSet,
 } from "../model/types.ts";
-import { weekBar } from "../model/week-bar.ts";
+import { weekBarWeeks } from "../model/week-bar.ts";
 import { bestSet, loggedExercises } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
 import { customExerciseNames } from "./custom-exercises.ts";
@@ -266,8 +266,9 @@ export function trainData(store: DeviceStore, now: number) {
 }
 
 /**
- * The week bar over the tabs. Records and exercise estimates come from the shared progress index
- * when needed, so this read does not open workout trees.
+ * The week bar over the tabs, this week and those before it, each worked out when shown. Records
+ * and exercise estimates come from the shared progress index when needed, so this read does not
+ * open workout trees.
  */
 export function weekBarData(
   store: DeviceStore,
@@ -278,7 +279,7 @@ export function weekBarData(
   const settings = readSettings(store);
   const workouts = records<Workout>(store, "workout");
   const routines = records<Routine>(store, "routine");
-  return weekBar(
+  return weekBarWeeks(
     { workouts, routines, now, firstWeekday: settings.firstWeekday, exercises },
     (id) => held?.get(id)?.length ?? 0,
   );

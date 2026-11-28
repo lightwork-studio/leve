@@ -214,14 +214,24 @@ export const axisMinutes = (minutes: number) =>
 export const shortMonth = (month: number, locale?: string) =>
   new Date(2026, month, 1).toLocaleDateString(locale, { month: "short" });
 
-/** A week as "9–15 Nov", or "30 Nov – 6 Dec" across months. */
-export function weekLabel(start: number, locale?: string): string {
+/**
+ * A week as "9–15 Nov", or "30 Nov – 6 Dec" across months. Given `now`, a week outside its year
+ * has the year too: "16–22 Nov 2025", or "29 Dec 2025 – 4 Jan 2026" across years.
+ */
+export function weekLabel(start: number, locale?: string, now?: number): string {
   const first = new Date(start);
   const last = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 6);
   const month = (d: Date) => d.toLocaleDateString(locale, { month: "short" });
+  const thisYear = now === undefined ? null : new Date(now).getFullYear();
+  const dated =
+    thisYear !== null && (first.getFullYear() !== thisYear || last.getFullYear() !== thisYear);
+  const year = (d: Date) => (dated ? ` ${d.getFullYear()}` : "");
+  if (first.getFullYear() !== last.getFullYear() && dated) {
+    return `${first.getDate()} ${month(first)}${year(first)} – ${last.getDate()} ${month(last)}${year(last)}`;
+  }
   return first.getMonth() === last.getMonth()
-    ? `${first.getDate()}–${last.getDate()} ${month(last)}`
-    : `${first.getDate()} ${month(first)} – ${last.getDate()} ${month(last)}`;
+    ? `${first.getDate()}–${last.getDate()} ${month(last)}${year(last)}`
+    : `${first.getDate()} ${month(first)} – ${last.getDate()} ${month(last)}${year(last)}`;
 }
 
 /**

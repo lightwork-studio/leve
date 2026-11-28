@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { describe, expect, it } from "vitest";
+import { CONSENT_PATH } from "./consent.ts";
 import {
   ACCOUNT_DELETE_PATH,
   ACCOUNT_HEADER,
@@ -71,8 +72,13 @@ async function sign(
 
 /** An account namespace that records which object each request reached and what it carried. */
 function fakeAccounts() {
-  const reached: { account: string; header: string | null; auth: string | null; body: string }[] =
-    [];
+  const reached: {
+    account: string;
+    header: string | null;
+    auth: string | null;
+    body: string;
+    client?: string;
+  }[] = [];
   const accounts: GateEnv["ACCOUNTS"] = {
     idFromName: (name: string) => ({ name }) as unknown as DurableObjectId,
     get: (id: DurableObjectId) =>
@@ -83,6 +89,9 @@ function fakeAccounts() {
             header: request.headers.get(ACCOUNT_HEADER),
             auth: request.headers.get("authorization"),
             body: await request.text(),
+            ...(request.headers.has(CLIENT_HEADER)
+              ? { client: request.headers.get(CLIENT_HEADER) as string }
+              : {}),
           });
           return new Response("{}", { headers: { "content-type": "application/json" } });
         },
@@ -199,6 +208,33 @@ describe("signing in to sync", () => {
     }
   });
 
+  it("records consent only for the signed-in user, naming the session it came from", async () => {
+    const { send, reached } = setup();
+    const response = await send(CONSENT_PATH, await sign({ sid: "sess_phone" }), {
+      [ACCOUNT_HEADER]: "user_bob",
+      [CLIENT_HEADER]: "sess_forged",
+    });
+    expect(response.status).toBe(200);
+    expect(reached.map((r) => [r.account, r.header, r.auth, r.client])).toEqual([
+      ["user_alice", "user_alice", null, "sess_phone"],
+    ]);
+    // Sync requests carry no client: only the gate names one, and only where it is used.
+    await send("/sync/hello", await sign({}), { [CLIENT_HEADER]: "sess_forged" });
+    expect(reached[1]?.client).toBeUndefined();
+    const refused: Record<string, string | null> = {
+      "no token": null,
+      "operator token": ADMIN_TOKEN,
+      "access token": await sign({}, { header: { alg: "RS256", typ: "at+jwt" } }),
+      expired: await sign({ iat: now() - 120, nbf: now() - 120, exp: now() - 60 }),
+    };
+    for (const [name, token] of Object.entries(refused)) {
+      const attempt = setup();
+      const answer = await attempt.send(CONSENT_PATH, token);
+      expect([name, answer.status]).toEqual([name, 401]);
+      expect([name, attempt.reached]).toEqual([name, []]);
+    }
+  });
+
   it("allows a web origin that is configured", async () => {
     const { send, reached } = setup({ CLERK_AUTHORIZED_PARTIES: "https://a.test, https://b.test" });
     expect((await send("/sync/hello", await sign({ azp: "https://b.test" }))).status).toBe(200);
@@ -305,6 +341,29 @@ describe("the operator's admin endpoints", () => {
       const response = await send("/admin/stats", token ?? "", { [ACCOUNT_HEADER]: "user_bob" });
       expect(response.status).toBe(401);
       expect(reached).toEqual([]);
+    }
+  });
+});
+
+describe("OpenAI's domain verification", () => {
+  const challenge = "/.well-known/openai-apps-challenge";
+
+  it("serves exactly the configured token as plain text, without signing in", async () => {
+    const { send, reached } = setup({ OPENAI_APPS_CHALLENGE: " oai-challenge-0123abcd\n" });
+    const response = await send(challenge, null, {}, "GET");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(await response.text()).toBe("oai-challenge-0123abcd");
+    expect((await send(challenge, null)).status).toBe(405);
+    expect(reached).toEqual([]);
+  });
+
+  it("is not found when no token, or a blank one, is configured", async () => {
+    for (const OPENAI_APPS_CHALLENGE of [undefined, "", "  \n"]) {
+      const { send } = setup({ OPENAI_APPS_CHALLENGE });
+      const response = await send(challenge, null, {}, "GET");
+      expect(response.status, JSON.stringify(OPENAI_APPS_CHALLENGE)).toBe(404);
+      expect(await response.text()).not.toContain("oai");
     }
   });
 });

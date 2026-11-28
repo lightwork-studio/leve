@@ -15,7 +15,7 @@ import {
 import { autoTitle, setLabel, setNumbers, setProgress } from "../../src/model/live.ts";
 import { measurementName, missingMeasurements } from "../../src/model/log-values.ts";
 import { SyncLine } from "../../src/sync/sync-note.tsx";
-import { gutter, radius, space, type } from "../../src/theme.ts";
+import { radius, space, type } from "../../src/theme.ts";
 import { DestructiveButton } from "../../src/ui/action-sheet.tsx";
 import { afterFeedback } from "../../src/ui/after-feedback.ts";
 import { ToggleRow } from "../../src/ui/choice-row.tsx";
@@ -106,9 +106,12 @@ export default function FinishScreen() {
 
   if (!data) {
     return (
-      <View style={[styles.screen, styles.emptyState, { paddingTop: insets.top + space.xl }]}>
-        <Text style={styles.muted}>No workout is in progress.</Text>
-        <CommitButton label="Back to Train" onPress={goHome} />
+      <View style={[styles.screen, { paddingTop: insets.top }]}>
+        <SyncLine />
+        <View style={styles.emptyState}>
+          <Text style={styles.muted}>No workout is in progress.</Text>
+          <CommitButton label="Back to Train" onPress={goHome} />
+        </View>
       </View>
     );
   }
@@ -198,7 +201,7 @@ export default function FinishScreen() {
   return (
     <View style={[styles.screen, { paddingTop: insets.top + space.sm }]}>
       {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
-      <SyncLine style={styles.syncNote} />
+      <SyncLine />
       <View style={styles.sheet}>
         <View style={styles.grabber} />
         <View style={styles.bar}>
@@ -496,7 +499,6 @@ function FinishReadouts({
 
 const sheet = themedStyles((c) => ({
   screen: { flex: 1, backgroundColor: c.bg },
-  syncNote: { paddingHorizontal: gutter.group },
   emptyState: { padding: space.xl, gap: space.lg },
   sheet: {
     flex: 1,

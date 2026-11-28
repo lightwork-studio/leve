@@ -77,12 +77,81 @@ async function setup() {
         descendants: { kind: string; id: string; revision: number }[];
       };
     };
-    return { call, get };
+    return { client, call, get };
   };
   return { server, alice, other, bob, endpoint, connect };
 }
 
 describe("MCP writes through phone sync", () => {
+  it("writes nothing for an account whose owner hasn't agreed to keep data on the server", async () => {
+    const { server, alice, bob } = await setup();
+    const asked: string[] = [];
+    const endpoint = createMcpEndpoint({
+      service: server.service,
+      version: "test",
+      writesEnabled: true,
+      resourceMetadataUrl: metadata,
+      storageConsent: async (account) => {
+        asked.push(account);
+        return account === "alice";
+      },
+    });
+    const connect = async (principal: Principal) => {
+      const client = new Client({ name: "Coach", version: "1" });
+      await client.connect(
+        new StreamableHTTPClientTransport(url, {
+          fetch: (input, init) => endpoint(new Request(input, init), principal),
+        }),
+      );
+      return async (name: string, args: Record<string, unknown>) => {
+        const result = await client.callTool({ name, arguments: args });
+        const content = (result.structuredContent ?? {}) as Record<string, unknown>;
+        return { error: result.isError, ...content } as Record<string, unknown>;
+      };
+    };
+    const create = (lineage: string) => ({
+      requestId: "create",
+      lineage,
+      kind: "workout",
+      content: workout("From the agent"),
+    });
+
+    const asBob = await connect(agent("bob"));
+    // Reading needs only the approved access.
+    const read = (await asBob("get_record", { kind: "workout", id: "workout-b" })) as {
+      lineage: string;
+      record: unknown;
+    };
+    expect(read.record).not.toBeNull();
+    const before = await server.head("bob");
+    expect(await asBob("create_record", create(read.lineage))).toMatchObject({
+      error: true,
+      status: "consent_required",
+    });
+    expect(
+      await asBob("add_note", {
+        requestId: "note",
+        lineage: read.lineage,
+        text: "Nice",
+        createdAt,
+        target: { kind: "workout_note", workoutId: "workout-b" },
+      }),
+    ).toMatchObject({ status: "consent_required" });
+    expect(await server.head("bob")).toBe(before);
+    await bob.sync();
+    expect(bob.store.get("workout", "workout-b")?.content).toEqual(workout("Private pull"));
+
+    const asAlice = await connect(agent("alice"));
+    const lineage = (
+      (await asAlice("get_record", { kind: "workout", id: "workout-a" })) as {
+        lineage: string;
+      }
+    ).lineage;
+    expect(await asAlice("create_record", create(lineage))).toMatchObject({ status: "accepted" });
+    await alice.sync();
+    expect(asked).toEqual(["bob", "bob", "alice"]);
+  });
+
   it("creates a record the phone can download and validates the supplied content", async () => {
     const { alice, server, connect } = await setup();
     const { get, call } = await connect();
@@ -413,6 +482,38 @@ describe("MCP writes through phone sync", () => {
         descendants: overflow.descendants,
       }),
     ).toMatchObject({ status: "conflict", reason: "stale", current: { state: "live" } });
+  });
+
+  it("states every tool's read-only, destructive and open-world hints explicitly", async () => {
+    const { connect } = await setup();
+    const { client } = await connect();
+    const { tools } = await client.listTools();
+    const hints = Object.fromEntries(
+      tools.map(({ name, annotations }) => [
+        name,
+        [annotations?.readOnlyHint, annotations?.destructiveHint, annotations?.openWorldHint],
+      ]),
+    );
+    const read = [true, false, false];
+    expect(hints).toEqual({
+      get_settings: read,
+      list_workouts: read,
+      get_workout: read,
+      list_exercises: read,
+      get_exercise_history: read,
+      get_progress: read,
+      list_routines: read,
+      get_routine: read,
+      list_exercise_notes: read,
+      list_body_measurements: read,
+      get_record: read,
+      create_record: [false, false, false],
+      add_note: [false, false, false],
+      add_comment: [false, false, false],
+      // Both overwrite or remove what the lifter recorded, so hosts should ask first.
+      update_record: [false, true, false],
+      delete_record: [false, true, false],
+    });
   });
 
   it("keeps writes disabled even for a write-scoped client while reads work", async () => {
