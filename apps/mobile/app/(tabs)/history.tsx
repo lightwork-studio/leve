@@ -5,6 +5,7 @@ import {
   memo,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -14,11 +15,15 @@ import {
   FlatList,
   type HostInstance,
   type LayoutRectangle,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
+  ScrollView,
   SectionList,
   StyleSheet,
   Text,
   type TextInput,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
@@ -50,9 +55,11 @@ import {
 import { ChevronIcon, CloseIcon, SearchIcon } from "../../src/ui/icons.tsx";
 import { BarAction } from "../../src/ui/main-action.tsx";
 import { MonthCard } from "../../src/ui/month-odometer.tsx";
+import { dayPopoverPlacement } from "../../src/ui/popover-placement.ts";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
 import {
   BarButton,
+  MainActionHeight,
   tabContentStyle,
   useTabBottomPadding,
   useTabScroll,
@@ -69,6 +76,15 @@ type Section = { month: Month; key: string; data: HistorySearchWorkout[] };
 type Day = NonNullable<MonthOdometer["cells"][number]>;
 /** A place on the screen, in window coordinates. */
 type Box = Pick<LayoutRectangle, "x" | "y" | "width" | "height">;
+/** What the month card's popover needs of the list: where it can show, and room to scroll into. */
+interface Scroller {
+  /** The part of the screen the bars leave uncovered, in window points. */
+  visible: { top: number; bottom: number };
+  /** How much further the list can scroll down. */
+  room: () => number;
+  /** Scrolls the list up by `dy` without closing the popover. */
+  by: (dy: number) => void;
+}
 const NO_RECORDS: WorkoutRecord[] = [];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /**
@@ -92,20 +108,74 @@ export default function HistoryScreen() {
   const search = useRef<ComponentRef<typeof TextInput>>(null);
   // The calendar date whose workouts show in a popover under it, by the time it starts.
   const [day, setDay] = useState<number | null>(null);
-  const closeDay = useCallback(() => setDay(null), []);
   // Where the month card and the popover are while it is open: a touch anywhere else closes it.
   const keep = useRef<Box[]>([]);
+  // The list's offset, size and content height; `anchor` is the offset `keep` was measured at,
+  // and `to` where the list is scrolling to make room for the popover.
+  const scroll = useRef({ y: 0, anchor: 0, to: null as number | null, viewport: 0, content: 0 });
+  const closeDay = useCallback(() => {
+    keep.current = [];
+    setDay(null);
+  }, []);
+  const onDay = useCallback(
+    (next: number | null) => {
+      if (next === null) return closeDay();
+      scroll.current.anchor = scroll.current.y;
+      scroll.current.to = null;
+      setDay(next);
+    },
+    [closeDay],
+  );
   // Leaving History, for another tab or a workout, closes it too.
   const navigation = useNavigation();
   useEffect(() => navigation.addListener("blur", closeDay), [navigation, closeDay]);
   // The field heads the list: scroll back to it, then open it for typing.
   const openSearch = useCallback(() => {
-    setDay(null);
+    closeDay();
     list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: !reduced });
     search.current?.focus();
-  }, [reduced]);
+  }, [reduced, closeDay]);
   const paddingBottom = useTabBottomPadding();
   const { paddingTop, scrollProps } = useTabScroll();
+  const { height: screenHeight } = useWindowDimensions();
+  const bars = useContext(MainActionHeight);
+  const scroller = useMemo(
+    (): Scroller => ({
+      // Under the week bar (taken at its tallest) and over the tabs and main action.
+      visible: { top: paddingTop, bottom: screenHeight - bars },
+      room: () => {
+        const at = scroll.current;
+        return Math.max(0, at.content - at.viewport - at.y);
+      },
+      by: (dy) => {
+        const at = scroll.current;
+        at.to = at.y + dy;
+        list.current?.getScrollResponder()?.scrollTo({ y: at.to, animated: !reduced });
+      },
+    }),
+    [paddingTop, screenHeight, bars, reduced],
+  );
+  // The popover's hit boxes are where it was when it opened: the list moving any other way than
+  // to make room for it (a tap on the status bar, a card arriving above) closes it.
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollProps.onScroll(event);
+    const at = scroll.current;
+    const y = event.nativeEvent.contentOffset.y;
+    at.y = y;
+    if (day === null) return;
+    if (at.to !== null) {
+      if (Math.abs(y - at.to) <= 1) {
+        at.anchor = at.to;
+        at.to = null;
+        return;
+      }
+      if (y >= Math.min(at.anchor, at.to) - 1 && y <= Math.max(at.anchor, at.to) + 1) return;
+    } else if (Math.abs(y - at.anchor) <= 1) return;
+    at.to = null;
+    closeDay();
+  };
+  // What the popover covers is out of a screen reader's reach while it is open.
+  const hidden = day !== null;
   const records = useMemo(() => recordsByWorkout(index), [index]);
   // A virtualised list: only the rows near the screen are rendered, so years of workouts open as
   // quickly as a few weeks.
@@ -137,9 +207,10 @@ export default function HistoryScreen() {
         first={(at ?? 0) === 0}
         // A section's month holds just the workouts it lists (see filterHistoryMonths).
         last={!section || (at ?? 0) === section.month.workouts.length - 1}
+        hidden={hidden}
       />
     ),
-    [unit, records, lit],
+    [unit, records, lit, hidden],
   );
   // The row just lit is brought to the middle of the screen, once: on a phone it usually sits
   // below the month card, out of sight. (A section's items count from 1: its header is 0.)
@@ -163,9 +234,9 @@ export default function HistoryScreen() {
   }, [lit, sections, reduced]);
   const renderSectionHeader = useCallback(
     ({ section }: { section: { month: Month } }) => (
-      <MonthHeader month={section.month} unit={unit} />
+      <MonthHeader month={section.month} unit={unit} hidden={hidden} />
     ),
-    [unit],
+    [unit, hidden],
   );
   return (
     <View
@@ -173,7 +244,9 @@ export default function HistoryScreen() {
       // A touch away from the card and its popover only closes the popover (taps on the card's
       // other dates move it or close it there). Scrolling closes it too.
       onStartShouldSetResponderCapture={({ nativeEvent: { pageX, pageY } }) =>
-        day !== null && !keep.current.some((box) => contains(box, pageX, pageY))
+        day !== null &&
+        keep.current.length > 0 &&
+        !keep.current.some((box) => contains(box, pageX, pageY))
       }
       onResponderGrant={closeDay}
     >
@@ -181,7 +254,15 @@ export default function HistoryScreen() {
         ref={list}
         style={styles.scroll}
         {...scrollProps}
+        onScroll={onScroll}
+        onLayout={({ nativeEvent }) => {
+          scroll.current.viewport = nativeEvent.layout.height;
+        }}
+        onContentSizeChange={(_, height) => {
+          scroll.current.content = height;
+        }}
         onScrollBeginDrag={closeDay}
+        extraData={hidden}
         contentContainerStyle={[tabContentStyle, { paddingTop, paddingBottom }]}
         // Over the rows below, so a popover from the card's last week can reach over them.
         ListHeaderComponentStyle={styles.over}
@@ -225,16 +306,21 @@ export default function HistoryScreen() {
               firstWeekday={settings.firstWeekday}
               records={records}
               day={day}
-              onDay={setDay}
+              onDay={onDay}
               keep={keep}
+              scroller={scroller}
             />
-            <SearchField
-              ref={search}
-              label="Search workouts or exercises"
-              placeholder="Search workouts or exercises"
-              value={query}
-              onChangeText={setQuery}
-            />
+            {/* Under an open popover the field takes no touches (the first one only closes it)
+                and isn't read out. */}
+            <View pointerEvents={hidden ? "none" : "auto"} {...outOfReach(hidden)}>
+              <SearchField
+                ref={search}
+                label="Search workouts or exercises"
+                placeholder="Search workouts or exercises"
+                value={query}
+                onChangeText={setQuery}
+              />
+            </View>
           </View>
         }
         ListEmptyComponent={
@@ -371,6 +457,7 @@ function MonthPager({
   day,
   onDay,
   keep,
+  scroller,
 }: {
   months: Month[];
   today: number;
@@ -382,6 +469,7 @@ function MonthPager({
   onDay: (day: number | null) => void;
   /** Set to where the card and its popover are on the screen while it is open. */
   keep: RefObject<Box[]>;
+  scroller: Scroller;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -390,10 +478,13 @@ function MonthPager({
   const [shown, setShown] = useState<string | null>(null);
   const list = useRef<FlatList<Month>>(null);
   const frame = useRef<HostInstance>(null);
-  // Where the picked date's cell is in the card, once measured.
-  const [spot, setSpot] = useState<{ start: number; x: number; y: number; frame: Box } | null>(
-    null,
-  );
+  // The picked date's cell, for a screen reader to go back to when the popover closes.
+  const cellNode = useRef<HostInstance | null>(null);
+  // Where the picked date's cell is in the card once measured, and the popover's place once it
+  // has been measured too.
+  const [spot, setSpot] = useState<Spot | null>(null);
+  // Closed, nothing measured is kept for the next date.
+  if (day === null && spot !== null) setSpot(null);
   const pages = useMemo(() => monthPages(months, today), [months, today]);
   const recordsIn = useCallback((id: string) => records.get(id)?.length ?? 0, [records]);
   const odometers = useMemo(
@@ -411,28 +502,61 @@ function MonthPager({
   const selectedDay = odometers[current]?.cells.find(
     (cell) => cell?.start === day && cell.sessions.length > 0,
   );
-  // The picked date closes once its last session is gone, so one added later doesn't open it.
-  const gone =
-    day !== null &&
-    !odometers.some((odometer) =>
-      odometer.cells.some((cell) => cell?.start === day && cell.sessions.length > 0),
-    );
+  // The picked date closes once it isn't on the month shown with sessions to list: its last
+  // session gone (so one added later doesn't open it), or a newer month arriving in front of it.
+  const lost = day !== null && !selectedDay;
   useEffect(() => {
-    if (gone) onDay(null);
-  }, [gone, onDay]);
+    if (lost) onDay(null);
+  }, [lost, onDay]);
   const open = selectedDay && spot?.start === selectedDay.start ? spot : null;
-  useEffect(() => {
-    if (!open) keep.current = [];
-  }, [open, keep]);
   const pick = (start: number, cell: HostInstance | null) => {
+    setSpot(null);
     if (day === start) return onDay(null);
+    cellNode.current = cell;
     onDay(start);
     measure(cell, (at) =>
       measure(frame.current, (box) => {
         keep.current = [box];
-        setSpot({ start, x: at.x - box.x + at.width / 2, y: at.y - box.y + at.height, frame: box });
+        setSpot({
+          start,
+          x: at.x - box.x + at.width / 2,
+          top: at.y - box.y,
+          bottom: at.y - box.y + at.height,
+          frame: box,
+          place: null,
+        });
       }),
     );
+  };
+  // Measured, the popover goes where its rows stay clear of the bars, scrolling the list up first
+  // when that makes room.
+  const place = (height: number) => {
+    if (!open || open.place) return;
+    const placement = dayPopoverPlacement({
+      anchor: { top: open.frame.y + open.top, bottom: open.frame.y + open.bottom },
+      height,
+      gap: POPOVER_GAP,
+      visible: scroller.visible,
+      scrollRoom: scroller.room(),
+    });
+    if (placement.scrollBy > 0) scroller.by(placement.scrollBy);
+    const moved = { ...open.frame, y: open.frame.y - placement.scrollBy };
+    const tall = Math.min(height, placement.maxHeight ?? height);
+    const top = placement.up ? open.top - POPOVER_GAP - tall : open.bottom + POPOVER_GAP;
+    keep.current = [
+      moved,
+      {
+        x: moved.x + POPOVER_INSET,
+        y: moved.y + top,
+        width: width - POPOVER_INSET * 2,
+        height: tall,
+      },
+    ];
+    setSpot({
+      ...open,
+      frame: moved,
+      place: { top, up: placement.up, maxHeight: placement.maxHeight },
+    });
   };
   const goTo = (to: number) => {
     if (to < 0 || to > last || !list.current) return;
@@ -522,15 +646,15 @@ function MonthPager({
           today={today}
           unit={unit}
           records={records}
-          top={open.y}
+          place={open.place}
+          below={open.bottom + POPOVER_GAP}
           arrow={open.x}
           width={width}
+          onMeasure={place}
           onClose={() => onDay(null)}
-          onLayout={(layout) => {
-            keep.current = [
-              open.frame,
-              { ...layout, x: open.frame.x + layout.x, y: open.frame.y + layout.y },
-            ];
+          onEscape={() => {
+            onDay(null);
+            moveFocus(cellNode.current);
           }}
         />
       )}
@@ -538,38 +662,60 @@ function MonthPager({
   );
 }
 
-/** How far the popover keeps from the card's sides, and the size of the arrow pointing up. */
+/** Where the picked date's cell is in the card, and where its popover went. */
+interface Spot {
+  start: number;
+  /** The middle of the cell, from the card's left edge. */
+  x: number;
+  /** The cell's top and bottom, from the top of the card. */
+  top: number;
+  bottom: number;
+  /** The card on the screen. */
+  frame: Box;
+  /** The popover's top in the card, once it has been measured and placed. */
+  place: { top: number; up: boolean; maxHeight: number | null } | null;
+}
+
+/** How far the popover keeps from the card's sides and from its date, and its arrow's size. */
 const POPOVER_INSET = 10;
 const ARROW = 12;
+const POPOVER_GAP = ARROW / 2 + 3;
 const POPOVER_RADIUS = 18;
 
 /**
- * A date's sessions in a popover under its cell, its arrow pointing at the date: the date and how
- * many workouts, then a row per workout that opens it. Kept within the card's width; under the
- * last week it reaches over what follows the card. Escape closes it for a screen reader.
+ * A date's sessions in a popover by its cell, its arrow pointing at the date: the date and how many
+ * workouts, then a row per workout that opens it. Kept within the card's width; under the last
+ * weeks it reaches over what follows the card. It is measured hidden first, then placed (see
+ * dayPopoverPlacement) and shown. Escape closes it for a screen reader.
  */
 function DayPopover({
   day,
   today,
   unit,
   records,
-  top,
+  place,
+  below,
   arrow,
   width,
+  onMeasure,
   onClose,
-  onLayout,
+  onEscape,
 }: {
   day: Day;
   today: number;
   unit: WeightUnit;
   records: Records;
-  /** The bottom of the date's cell, from the top of the card. */
-  top: number;
+  /** Where it goes in the card, once measured. */
+  place: Spot["place"];
+  /** Its top under the date, where it is measured. */
+  below: number;
   /** The middle of the date's cell, from the card's left edge. */
   arrow: number;
   width: number;
+  /** Its full height, measured before it is placed. */
+  onMeasure: (height: number) => void;
   onClose: () => void;
-  onLayout: (layout: Box) => void;
+  onEscape: () => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -577,29 +723,61 @@ function DayPopover({
   const count = day.sessions.length;
   const date = dayLabel(new Date(day.start).toISOString(), undefined, today);
   const counted = `${count} ${count === 1 ? "workout" : "workouts"}`;
-  // A screen reader moves into the popover as it opens, starting with what it lists.
-  useEffect(() => moveFocus(heading.current), []);
+  const placed = place !== null;
+  // A screen reader moves into the popover as it shows, starting with what it lists.
+  useEffect(() => {
+    if (placed) return moveFocus(heading.current);
+  }, [placed]);
   const inner = width - POPOVER_INSET * 2;
   const point = Math.min(
     Math.max(arrow - POPOVER_INSET - ARROW / 2, POPOVER_RADIUS),
     inner - POPOVER_RADIUS - ARROW,
   );
-  return (
-    <Enter
-      distance={-6}
-      role="menu"
-      aria-label={`${date}, ${counted}`}
-      onAccessibilityEscape={onClose}
-      accessibilityActions={[{ name: "escape", label: "Close" }]}
-      onAccessibilityAction={({ nativeEvent }) => {
-        if (nativeEvent.actionName === "escape") onClose();
-      }}
-      // Touches on it stay in it, rather than closing it from the card below.
-      onStartShouldSetResponder={() => true}
-      onLayout={({ nativeEvent }) => onLayout(nativeEvent.layout)}
-      style={[styles.popover, { top: top + ARROW / 2 + 3 }]}
-    >
-      <View aria-hidden style={[styles.arrow, { left: point }]} />
+  const rows = day.sessions.map((workout, i) => {
+    const held = records.get(workout.id)?.length ?? 0;
+    const figures = [
+      timeLabel(workout.startedAt),
+      workoutMinutesLabel(workout.durationMinutes),
+      effortText(workout, unit),
+    ].filter(Boolean);
+    return (
+      <Link
+        key={workout.id}
+        href={{ pathname: "/workout/[id]", params: { id: workout.id } }}
+        onPress={onClose}
+        asChild
+      >
+        <Tap
+          accessibilityRole="menuitem"
+          accessibilityLabel={[
+            displayedWorkoutTitle(workout),
+            held ? `${held} ${held === 1 ? "record" : "records"}` : null,
+            ...figures,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+          scaleTo={0.98}
+          style={StyleSheet.flatten([styles.daySession, i > 0 && styles.divider])}
+        >
+          <View style={styles.rowMain}>
+            <View style={styles.titleLine}>
+              <Text style={[styles.rowTitle, styles.shrink]} numberOfLines={1}>
+                {displayedWorkoutTitle(workout)}
+              </Text>
+              {held > 0 && <RecordMark small />}
+            </View>
+            <Text style={styles.rowDetail} numberOfLines={1}>
+              {figures.join(" · ")}
+            </Text>
+          </View>
+          <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
+        </Tap>
+      </Link>
+    );
+  });
+  const content = (
+    <>
+      <View aria-hidden style={[styles.arrow, place?.up && styles.arrowDown, { left: point }]} />
       <View
         ref={heading}
         accessible
@@ -609,58 +787,61 @@ function DayPopover({
         <Text style={styles.label}>{date}</Text>
         <Text style={styles.label}>{counted}</Text>
       </View>
-      {day.sessions.map((workout, i) => {
-        const held = records.get(workout.id)?.length ?? 0;
-        const figures = [
-          timeLabel(workout.startedAt),
-          workoutMinutesLabel(workout.durationMinutes),
-          effortText(workout, unit),
-        ].filter(Boolean);
-        return (
-          <Link
-            key={workout.id}
-            href={{ pathname: "/workout/[id]", params: { id: workout.id } }}
-            onPress={onClose}
-            asChild
-          >
-            <Tap
-              accessibilityRole="menuitem"
-              accessibilityLabel={[
-                displayedWorkoutTitle(workout),
-                held ? `${held} ${held === 1 ? "record" : "records"}` : null,
-                ...figures,
-              ]
-                .filter(Boolean)
-                .join(", ")}
-              scaleTo={0.98}
-              style={StyleSheet.flatten([styles.daySession, i > 0 && styles.divider])}
-            >
-              <View style={styles.rowMain}>
-                <View style={styles.titleLine}>
-                  <Text style={[styles.rowTitle, styles.shrink]} numberOfLines={1}>
-                    {displayedWorkoutTitle(workout)}
-                  </Text>
-                  {held > 0 && <RecordMark small />}
-                </View>
-                <Text style={styles.rowDetail} numberOfLines={1}>
-                  {figures.join(" · ")}
-                </Text>
-              </View>
-              <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
-            </Tap>
-          </Link>
-        );
-      })}
-    </Enter>
+      {place?.maxHeight != null ? (
+        // Too tall for the screen either side of its date: its rows scroll inside it.
+        <ScrollView style={styles.popoverRows} bounces={false}>
+          {rows}
+        </ScrollView>
+      ) : (
+        rows
+      )}
+    </>
+  );
+  const box = [styles.popover, place?.maxHeight != null && { maxHeight: place.maxHeight }];
+  return (
+    <View
+      role="menu"
+      aria-label={`${date}, ${counted}`}
+      onAccessibilityEscape={onEscape}
+      accessibilityActions={[{ name: "escape", label: "Close" }]}
+      onAccessibilityAction={({ nativeEvent }) => {
+        if (nativeEvent.actionName === "escape") onEscape();
+      }}
+      // Touches on it stay in it, rather than closing it from the card below.
+      onStartShouldSetResponder={() => true}
+      onLayout={({ nativeEvent }) => {
+        if (!placed) onMeasure(nativeEvent.layout.height);
+      }}
+      {...outOfReach(!placed)}
+      style={[styles.popoverFrame, { top: place?.top ?? below }, !placed && styles.unplaced]}
+    >
+      {placed ? (
+        // Drops into place from its date, or rises to it when it opens above.
+        <Enter distance={place.up ? 6 : -6} style={box}>
+          {content}
+        </Enter>
+      ) : (
+        <View style={box}>{content}</View>
+      )}
+    </View>
   );
 }
 
-const MonthHeader = memo(function MonthHeader({ month, unit }: { month: Month; unit: WeightUnit }) {
+const MonthHeader = memo(function MonthHeader({
+  month,
+  unit,
+  hidden = false,
+}: {
+  month: Month;
+  unit: WeightUnit;
+  /** Covered by the month card's popover. */
+  hidden?: boolean;
+}) {
   const styles = useStyles(sheet);
   const volume = month.workouts.reduce((sum, w) => sum + w.volumeKg, 0);
   const count = month.workouts.length;
   return (
-    <View style={styles.month}>
+    <View style={styles.month} {...outOfReach(hidden)}>
       <Text accessibilityRole="header" style={styles.label}>
         {monthLabel(month.year, month.month)}
       </Text>
@@ -683,6 +864,7 @@ const SessionRow = memo(function SessionRow({
   flash = false,
   first,
   last,
+  hidden = false,
 }: {
   workout: HistorySearchWorkout;
   unit: WeightUnit;
@@ -690,6 +872,8 @@ const SessionRow = memo(function SessionRow({
   flash?: boolean;
   first: boolean;
   last: boolean;
+  /** Covered by the month card's popover. */
+  hidden?: boolean;
 }) {
   const styles = useStyles(sheet);
   const names = workout.exercises.map((e) => e.name);
@@ -714,6 +898,7 @@ const SessionRow = memo(function SessionRow({
   return (
     <Link href={`/workout/${workout.id}`} asChild>
       <Tap
+        {...outOfReach(hidden)}
         accessibilityRole="link"
         accessibilityLabel={[
           displayedWorkoutTitle(workout),
@@ -791,15 +976,13 @@ const sheet = themedStyles((c) => ({
   disabled: { opacity: 0.3 },
   over: { zIndex: 1 },
   popover: {
-    position: "absolute",
-    left: POPOVER_INSET,
-    right: POPOVER_INSET,
     backgroundColor: c.s2,
     borderWidth: 1,
     borderColor: c.line2,
     borderRadius: POPOVER_RADIUS,
     boxShadow: c.shadow,
   },
+  popoverFrame: { position: "absolute", left: POPOVER_INSET, right: POPOVER_INSET },
   arrow: {
     position: "absolute",
     top: -ARROW / 2 - 1,
@@ -812,6 +995,19 @@ const sheet = themedStyles((c) => ({
     borderTopLeftRadius: 2,
     transform: [{ rotate: "45deg" }],
   },
+  // Under a popover that opens above its date, pointing down at it.
+  arrowDown: {
+    top: undefined,
+    bottom: -ARROW / 2 - 1,
+    borderLeftWidth: 0,
+    borderTopWidth: 0,
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
+    borderTopLeftRadius: 0,
+    borderBottomRightRadius: 2,
+  },
+  popoverRows: { flexShrink: 1 },
+  unplaced: { opacity: 0 },
   popoverHead: {
     flexDirection: "row",
     justifyContent: "space-between",
