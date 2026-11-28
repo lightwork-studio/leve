@@ -8,7 +8,7 @@ import {
   type MuscleGroup,
 } from "@leve/core";
 import { useRef, useState } from "react";
-import { View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { type CustomExerciseDraft, choiceLabel } from "../data/custom-exercises.ts";
 import { space } from "../theme.ts";
 import { Button } from "./buttons.tsx";
@@ -45,7 +45,14 @@ export function CustomExerciseForm({
   const options = <T extends string>(values: readonly T[], nameOf: (value: T) => string) =>
     values.map((value) => ({ value, label: nameOf(value) }));
   return (
-    <View style={styles.form}>
+    // Scrolls inside the sheet, so the button stays reachable with the keyboard up; dragging the
+    // form or tapping outside a field puts the keyboard away.
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.form}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+    >
       <View style={styles.name}>
         <TextField label="Exercise name" value={name} onChangeText={setName} />
       </View>
@@ -83,7 +90,7 @@ export function CustomExerciseForm({
           />
         )}
       </Group>
-      <Group label="Secondary muscles" aside={String(secondary.length)} style={styles.chipsGroup}>
+      <Group label="Secondary muscles" aside={String(secondary.length)}>
         <View style={styles.chips}>
           <ChipRow wrap label="Secondary muscles" style={styles.chipRow}>
             {MUSCLE_GROUPS.filter((m) => m !== primary).map((muscle) => (
@@ -128,15 +135,15 @@ export function CustomExerciseForm({
           }}
         />
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
-const sheet = themedStyles((c) => ({
+const sheet = themedStyles(() => ({
+  scroll: { flex: 1 },
   form: { paddingTop: space.xs, paddingBottom: space.xl },
   name: { paddingHorizontal: space.xl, paddingBottom: space.lg },
-  chipsGroup: { marginHorizontal: 0 },
-  chips: { paddingVertical: 12, backgroundColor: c.s1 },
+  chips: { paddingVertical: 12 },
   chipRow: { paddingHorizontal: 12 },
   foot: { paddingHorizontal: 14, gap: space.sm },
 }));
