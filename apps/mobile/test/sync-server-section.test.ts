@@ -369,8 +369,11 @@ it("keeps a paired server selected when Apple sign-in is cancelled", async () =>
 });
 
 it("does not sign out the Apple session while Settings finishes connecting Leve", async () => {
-  const activation = Promise.withResolvers<void>();
-  clerk.afterActivate = () => activation.promise;
+  let finishActivation: () => void = () => {};
+  const activation = new Promise<void>((resolve) => {
+    finishActivation = resolve;
+  });
+  clerk.afterActivate = () => activation;
   await render();
   await tap("Sync with Leve");
   await tap("Sign in with Apple");
@@ -380,7 +383,7 @@ it("does not sign out the Apple session while Settings finishes connecting Leve"
   expect(syncPaused()).toBe(true);
   expect(clerk.calls).toEqual(["apple", "setActive sess_1"]);
 
-  await act(async () => activation.resolve());
+  await act(async () => finishActivation());
   expect(readServerChoice()).toBe("leve");
   expect(syncPaused()).toBe(false);
   expect(clerk.calls).toEqual(["apple", "setActive sess_1"]);
