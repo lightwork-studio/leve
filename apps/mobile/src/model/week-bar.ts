@@ -1,3 +1,4 @@
+import type { ExerciseHistory } from "@leve/core";
 import { dayKey } from "./time.ts";
 import { startOfWeek } from "./train.ts";
 import type { Routine, WithId, Workout } from "./types.ts";
@@ -76,9 +77,11 @@ export interface WeekBarWorkout {
   title: string;
   monogram: string;
   records: number;
-  volumeKg: number;
-  /** The volume the last session of the same routine had; null without an earlier one. */
-  lastVolumeKg: number | null;
+}
+
+export interface DayStrength {
+  percent: number;
+  lifts: number;
 }
 
 export interface WeekBarDay {
@@ -92,6 +95,7 @@ export interface WeekBarDay {
   /** Later than today. */
   future: boolean;
   workouts: WeekBarWorkout[];
+  strength: DayStrength | null;
   /** Whether this weekday was trained in each of the four weeks before, oldest first. */
   habit: boolean[];
 }
@@ -106,14 +110,56 @@ const NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
 /** How many weeks before this one the habit marks look back over. */
 export const HABIT_WEEKS = 4;
 
-/** A finished workout's volume and records, for the days of this week. */
-export type WeekBarFigures = (workoutId: string) => { volumeKg: number; records: number };
+/**
+ * Each exercise contributes once per day. Compare that day's best estimate with the most recent
+ * usable session before the day. Sessions are newest first, so older history can be left unread
+ * as soon as the first day's comparison has a baseline.
+ */
+function strengthByDay(
+  exercises: readonly ExerciseHistory[],
+  start: number,
+  end: number,
+): Map<string, DayStrength> {
+  const changes = new Map<string, number[]>();
+  for (const { sessions } of exercises) {
+    let day: string | null = null;
+    let best = 0;
+    for (const session of sessions) {
+      if (session.time >= end) continue;
+      if (session.time < start && day === null) break;
+      const estimate = session.best.oneRepMaxKg;
+      if (estimate === null || !Number.isFinite(estimate) || estimate <= 0) continue;
+
+      const key = dayKey(session.time);
+      if (key === day) {
+        best = Math.max(best, estimate);
+        continue;
+      }
+      if (day !== null) {
+        const change = (best / estimate - 1) * 100;
+        const values = changes.get(day) ?? [];
+        values.push(change);
+        changes.set(day, values);
+      }
+      if (session.time < start) break;
+      day = key;
+      best = estimate;
+    }
+  }
+  return new Map(
+    [...changes].map(([day, values]) => {
+      values.sort((a, b) => a - b);
+      const middle = Math.floor(values.length / 2);
+      const upper = values[middle] as number;
+      const median = values.length % 2 === 0 ? ((values[middle - 1] as number) + upper) / 2 : upper;
+      return [day, { percent: Math.round(median * 10) / 10 || 0, lifts: values.length }];
+    }),
+  );
+}
 
 /**
- * This week day by day: each day's finished workouts with their monograms, records and volume
- * against the last session of the same routine, and whether the same weekday was trained in each
- * of the weeks before. `lastVolume` gives the volume of a routine's latest finished session before
- * a moment, or null.
+ * This week day by day: each day's finished workouts, records and strength change, and whether the
+ * same weekday was trained in each of the weeks before.
  */
 export function weekBar(
   input: {
@@ -121,11 +167,11 @@ export function weekBar(
     routines: WithId<Routine>[];
     now: number;
     firstWeekday: number;
+    exercises?: readonly ExerciseHistory[];
   },
-  figures: WeekBarFigures,
-  lastVolume: (routineId: string, before: number, workoutId: string) => number | null,
+  recordsFor: (workoutId: string) => number,
 ): WeekBar {
-  const { workouts, routines, now, firstWeekday } = input;
+  const { workouts, routines, now, firstWeekday, exercises = [] } = input;
   const start = startOfWeek(now, firstWeekday);
   const first = new Date(start);
   // Days come from the calendar date, so a change of clocks never shifts them.
@@ -146,7 +192,9 @@ export function weekBar(
     byDay.set(key, list);
   }
   const today = dayKey(now);
-  const todayStart = new Date(new Date(now).setHours(0, 0, 0, 0)).getTime();
+  const current = new Date(now);
+  const tomorrow = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 1);
+  const strength = strengthByDay(exercises, start, tomorrow.getTime());
   const days = Array.from({ length: 7 }, (_, i): WeekBarDay => {
     const date = dayAt(i);
     const key = dayKey(date.getTime());
@@ -157,20 +205,18 @@ export function weekBar(
       letter: name.slice(0, 1),
       name,
       today: key === today,
-      future: date.getTime() > todayStart && key !== today,
+      future: date >= tomorrow,
       workouts: (byDay.get(key) ?? []).map((w) => {
-        const { routineId, title, startedAt } = w.content;
+        const { routineId, title } = w.content;
         const known = routineId ? monograms.get(routineId) : undefined;
-        const { volumeKg, records } = figures(w.id);
         return {
           id: w.id,
           title: title || "Workout",
           monogram: known ?? monogram(title || "Workout"),
-          records,
-          volumeKg,
-          lastVolumeKg: routineId ? lastVolume(routineId, Date.parse(startedAt), w.id) : null,
+          records: recordsFor(w.id),
         };
       }),
+      strength: strength.get(key) ?? null,
       habit: Array.from({ length: HABIT_WEEKS }, (_, w) =>
         byDay.has(dayKey(dayAt(i - 7 * (HABIT_WEEKS - w)).getTime())),
       ),
@@ -179,24 +225,8 @@ export function weekBar(
   return { start, days };
 }
 
-/**
- * A day's volume against the last sessions of the same routines, as a whole percentage, from the
- * workouts that have an earlier session: null when none has, and "up" when those sessions moved
- * no weight and this day did (no percentage of nothing).
- */
-export function dayChange(day: WeekBarDay): number | "up" | null {
-  let now = 0;
-  let before = 0;
-  let earlier = false;
-  for (const w of day.workouts) {
-    if (w.lastVolumeKg === null) continue;
-    earlier = true;
-    now += w.volumeKg;
-    before += w.lastVolumeKg;
-  }
-  if (!earlier) return null;
-  if (before <= 0) return now > 0 ? "up" : 0;
-  return Math.round((now / before - 1) * 100);
+export function comparedLifts({ lifts }: DayStrength): string {
+  return `${lifts} ${lifts === 1 ? "lift" : "lifts"}`;
 }
 
 /** What the marks under the days show: the workouts on Train, the habit on History, change on Progress. */
@@ -213,16 +243,19 @@ export function weekBarDayLabel(day: WeekBarDay, mode: WeekBarMode): string {
   } else if (day.workouts.length === 0) {
     if (!day.future) parts.push("no workout");
   } else if (mode === "progress") {
-    const change = dayChange(day);
-    parts.push(
-      change === null
-        ? "no earlier session to compare"
-        : change === "up"
-          ? "volume up on last time"
-          : change === 0
-            ? "same volume as last time"
-            : `volume ${change > 0 ? "up" : "down"} ${Math.abs(change)}% on last time`,
-    );
+    if (!day.future) {
+      const change = day.strength;
+      if (change === null) parts.push("no comparable lifts");
+      else {
+        const { percent } = change;
+        parts.push(
+          percent === 0
+            ? "estimated strength unchanged since last time"
+            : `estimated strength ${percent > 0 ? "up" : "down"} ${Math.abs(percent)}% since last time`,
+          comparedLifts(change),
+        );
+      }
+    }
   } else {
     parts.push(day.workouts.map((w) => w.title).join(", "));
     const records = day.workouts.reduce((sum, w) => sum + w.records, 0);

@@ -1,8 +1,8 @@
 import { openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
-import { expect, it } from "vitest";
-import { lastTime, progressData, weekBarData } from "../src/data/read.ts";
+import { expect, it, vi } from "vitest";
+import { progressData, weekBarData } from "../src/data/read.ts";
 import { seedSyntheticData } from "../src/data/seed.ts";
 import { recordsByWorkout } from "../src/model/progress.ts";
 import type { Workout } from "../src/model/types.ts";
@@ -17,7 +17,7 @@ const open = () =>
     appVersion: "test",
   });
 
-it("reads each day's volume against the routine's last session, and its records", {
+it("reads each day's strength and records from the shared progress index", {
   timeout: 60_000,
 }, async () => {
   const store = await open();
@@ -25,21 +25,22 @@ it("reads each day's volume against the routine's last session, and its records"
   seedSyntheticData(store, now);
   const { index } = progressData(store);
   const held = recordsByWorkout(index);
-  const bar = weekBarData(store, now.getTime(), held);
+  const list = vi.spyOn(store, "list");
+  const bar = weekBarData(store, now.getTime(), held, index.exercises);
+  expect(list.mock.calls.map(([kind]) => kind)).toEqual(["workout", "routine"]);
+  list.mockRestore();
   const shown = bar.days.flatMap((day) => day.workouts);
   // The seed trains this week, from routines done before, and sets records along the way.
   expect(shown.length).toBeGreaterThan(1);
-  expect(shown.some((w) => w.lastVolumeKg !== null)).toBe(true);
+  expect(bar.days.some((day) => (day.strength?.lifts ?? 0) > 0)).toBe(true);
   expect(shown.some((w) => w.records > 0)).toBe(true);
   for (const w of shown) {
-    // The last session is the one the saved workout's own comparison uses.
-    expect(w.lastVolumeKg).toBe(lastTime(store, w.id)?.volumeKg ?? null);
     expect(w.records).toBe(held.get(w.id)?.length ?? 0);
   }
   // Without the index read yet, the bar shows no records rather than waiting for it.
-  expect(
-    weekBarData(store, now.getTime(), null).days.flatMap((d) => d.workouts.map((w) => w.records)),
-  ).toEqual(shown.map(() => 0));
+  const cold = weekBarData(store, now.getTime(), null);
+  expect(cold.days.flatMap((d) => d.workouts.map((w) => w.records))).toEqual(shown.map(() => 0));
+  expect(cold.days.every((day) => day.strength === null)).toBe(true);
 
   // Push day keeps PD, so Pull day, trained later, moves on to PU.
   const pull = shown.find((w) => w.title === "Pull day");
