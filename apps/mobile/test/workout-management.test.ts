@@ -1242,11 +1242,50 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
   await press("Manage Plank");
   await press("Replace");
   // Choosing the exercise being replaced isn't adding it again.
+  const find = async (value: string) => {
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Search exercises"]');
+    if (!field) throw Error("Missing exercise search");
+    await act(() => {
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await find("Plank");
+  expect(host.querySelector('[aria-label="Replace with Plank, Time"]')).not.toBeNull();
   expect(host.querySelector('[aria-label^="Replace with Plank again"]')).toBeNull();
+  await find("Bench Press");
   await press("Replace with Bench Press, Weight and reps");
   expect(store.get("workout_exercise", bench)?.content?.exerciseName).toBe("Bench Press");
   expect(readSetStopwatch(store, workout, timed.id)?.startedAt).toBeUndefined();
   expect(fieldText("kg for set 1")).toBe("–");
+});
+
+it("shows a refused set deletion on its card and uses up the tap, and an Add set error by its button", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const second = addSet(store, entry);
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  const sets = () => store.list("workout_set", { parentId: entry });
+  const message = (text: string) =>
+    Array.from(host.querySelectorAll("div")).find((node) => node.textContent === text);
+  await press("Edit set 2");
+  await press("Remove set");
+  // Changed on another device while its Undo shows, so deleting it is refused.
+  updateSet(store, second, { reps: 8 });
+  await press("Add set");
+  const refused = message("This set changed. Reopen the set before removing it.");
+  expect(refused).toBeDefined();
+  // The tap only settled the removal: no set was added, and what it says stays.
+  expect(sets()).toHaveLength(2);
+  expect(store.get("workout_set", second)?.content?.reps).toBe(8);
+  // An Add set error shows by the button, at the foot of the card.
+  vi.spyOn(store, "putMany").mockImplementationOnce(() => {
+    throw Error("Add refused");
+  });
+  await press("Add set");
+  expect(message("This set changed. Reopen the set before removing it.")).toBeUndefined();
+  expect(message("Add refused")?.nextElementSibling?.textContent).toBe("Add set");
+  expect(sets()).toHaveLength(2);
 });
 
 it("keeps the moved exercise’s control and unfinished set together through repeated moves", async () => {

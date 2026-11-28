@@ -334,16 +334,16 @@ export default function ActiveWorkoutScreen() {
     cancelFocus.current = moveFocus(heading);
   };
   /**
-   * What went wrong last, and the exercise it went wrong for: that card shows it, so it is seen
-   * where the lifter is; anything else shows at the top of the list.
+   * What went wrong last, and where: on the card of the exercise it went wrong for (by its foot,
+   * for a set added there), so it is seen where the lifter is; anything else at the top of the list.
    */
   const [shownProblem, setShownProblem] = useState<{
     message: string;
-    entryId: string | null;
+    at: ProblemPlace | null;
   } | null>(null);
   const problem = shownProblem?.message ?? null;
-  const setProblem = (message: string | null, entryId: string | null = null) =>
-    setShownProblem(message === null ? null : { message, entryId });
+  const setProblem = (message: string | null, at: ProblemPlace | null = null) =>
+    setShownProblem(message === null ? null : { message, at });
   const [trackRir] = useTrackRir();
   const showTargets = useShowTargets();
   /** The set whose editor the dock is showing (its type, and Remove set). */
@@ -405,17 +405,17 @@ export default function ActiveWorkoutScreen() {
   }, [workoutId]);
 
   /**
-   * Runs a change, showing what went wrong instead of failing silently: on the card of `entryId`
-   * when the change is to that exercise.
+   * Runs a change, showing what went wrong instead of failing silently: `at` that exercise's card
+   * when the change is to one.
    */
-  const run = (fn: Parameters<typeof change>[0], entryId?: string): boolean => {
+  const run = (fn: Parameters<typeof change>[0], at?: ProblemPlace): boolean => {
     try {
       change(fn, "active-workout");
       setProblem(null);
       return true;
     } catch (error) {
       haptic.warning();
-      setProblem((error as Error).message, entryId);
+      setProblem((error as Error).message, at);
       return false;
     }
   };
@@ -430,7 +430,8 @@ export default function ActiveWorkoutScreen() {
     const held = heldSet(store);
     if (!held) return true;
     // A refused deletion shows on the card the set came back to.
-    if (!leaving) return run((db) => deleteHeldSet(db), held.opened.values.workoutExerciseId);
+    if (!leaving)
+      return run((db) => deleteHeldSet(db), { entryId: held.opened.values.workoutExerciseId });
     try {
       change((db) => deleteHeldSet(db), "active-workout");
       return true;
@@ -443,9 +444,9 @@ export default function ActiveWorkoutScreen() {
   const settle = useRef(settleRemoval);
   settle.current = settleRemoval;
   /** Runs a change after settling a removal: anything else done ends its Undo. */
-  const attempt = (fn: Parameters<typeof change>[0], entryId?: string): boolean => {
+  const attempt = (fn: Parameters<typeof change>[0], at?: ProblemPlace): boolean => {
     settleRemoval();
-    return run(fn, entryId);
+    return run(fn, at);
   };
   /**
    * Comes first in every tap: a row slid open closes, and that is all the tap does; otherwise a
@@ -456,8 +457,8 @@ export default function ActiveWorkoutScreen() {
       setSwiped(null);
       return true;
     }
-    settleRemoval();
-    return false;
+    // A refused deletion uses up the tap too, so what it says stays in view.
+    return !settleRemoval();
   };
   /**
    * The gate for a tap that opens another screen: a removal it ends that is refused also uses up
@@ -1048,7 +1049,7 @@ export default function ActiveWorkoutScreen() {
     const message = `${setName(entry, set)} removed`;
     const hold: Parameters<typeof change>[0] = (db) =>
       holdSetRemoval(db, tree.workout.id, { set, entry: entry.entry });
-    if (!run(hold, entry.entry.id)) return;
+    if (!run(hold, { entryId: entry.entry.id })) return;
     haptic.select();
     setRemoved({ setId: set.id, entryId: entry.entry.id, message });
   };
@@ -1636,7 +1637,7 @@ export default function ActiveWorkoutScreen() {
                   />
                 </View>
                 {notesOpen && journal && <WorkoutNotesPanel journal={journal} live />}
-                {problem && !tree.entries.some((e) => e.entry.id === shownProblem?.entryId) && (
+                {problem && !tree.entries.some((e) => e.entry.id === shownProblem?.at?.entryId) && (
                   <Enter leaves>
                     <Text accessibilityRole="alert" style={styles.problem}>
                       {problem}
@@ -1658,7 +1659,11 @@ export default function ActiveWorkoutScreen() {
                         notes={notes?.exerciseNotes.byExercise.get(entry.entry.content.exerciseId)}
                         noteComments={notes?.exerciseNotes.comments}
                         scroll={scroll}
-                        problem={shownProblem?.entryId === entry.entry.id ? problem : null}
+                        problem={
+                          shownProblem?.at?.entryId === entry.entry.id
+                            ? { message: shownProblem.message, foot: !!shownProblem.at.foot }
+                            : null
+                        }
                         headingRef={(node) => {
                           if (node) headings.current.set(entry.entry.id, node);
                           else headings.current.delete(entry.entry.id);
@@ -1768,7 +1773,7 @@ export default function ActiveWorkoutScreen() {
                           attempt(
                             (db) =>
                               moveWorkoutExercise(db, tree.workout.id, entry.entry.id, direction),
-                            entry.entry.id,
+                            { entryId: entry.entry.id },
                           )
                         }
                         onReplace={() => {
@@ -1786,10 +1791,15 @@ export default function ActiveWorkoutScreen() {
                           attempt(
                             (db) =>
                               removeWorkoutExercise(db, tree.workout.id, entry.entry.id, reviewed),
-                            entry.entry.id,
+                            { entryId: entry.entry.id },
                           )
                         }
-                        onAddSet={() => attempt((db) => addSet(db, entry.entry.id), entry.entry.id)}
+                        onAddSet={() =>
+                          attempt((db) => addSet(db, entry.entry.id), {
+                            entryId: entry.entry.id,
+                            foot: true,
+                          })
+                        }
                         onTimer={(set) => {
                           setFieldProblem(null);
                           focusExercise(entry.entry.id);
@@ -1872,7 +1882,7 @@ export default function ActiveWorkoutScreen() {
                             exerciseId,
                             exercise,
                           ),
-                        entryId,
+                        { entryId },
                       );
                       if (!replaced || !before) return;
                       if (before.entry.content.exerciseType !== exercise.type) {
@@ -2155,8 +2165,8 @@ function EntryCard({
   headingRef: RefCallback<ComponentRef<typeof View>>;
   /** The workout's list, which a moved card is scrolled into view in. */
   scroll: RefObject<ComponentRef<typeof ScrollView> | null>;
-  /** What went wrong with a change to this exercise (moving, replacing, removing...). */
-  problem: string | null;
+  /** What went wrong with a change to this exercise, by its head or (adding a set) its foot. */
+  problem: { message: string; foot: boolean } | null;
   rowRef: (setId: string, node: ComponentRef<typeof View> | null) => void;
   controlRef: (setId: string, node: ComponentRef<typeof View> | null) => void;
   index: number;
@@ -2392,9 +2402,9 @@ function EntryCard({
             onClose={removal.cancel}
           />
         )}
-        {problem && (
+        {problem && !problem.foot && (
           <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
-            {problem}
+            {problem.message}
           </Text>
         )}
         <ExerciseCardNotes
@@ -2518,6 +2528,11 @@ function EntryCard({
         </View>
         {/* The full-width footer moves down as a new row appears. */}
         <Animated.View layout={layout}>
+          {problem?.foot && (
+            <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
+              {problem.message}
+            </Text>
+          )}
           <Tap accessibilityRole="button" onPress={() => interact(onAddSet)} style={styles.addSet}>
             <PlusIcon color={c.fg2} size={15} />
             <Text style={styles.addSetLabel}>Add set</Text>
@@ -2856,6 +2871,9 @@ function SetStopwatch({ startedAt, onPress }: { startedAt?: number; onPress: () 
     </View>
   );
 }
+
+/** Where a problem shows: on an exercise's card, by its head or by its foot (Add set). */
+type ProblemPlace = { entryId: string; foot?: boolean };
 
 const sheet = themedStyles((c) => ({
   // Behind the sheet: the screen it rose over, dimmed.
