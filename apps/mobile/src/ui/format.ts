@@ -59,22 +59,6 @@ export function minutesLabel(minutes: number): string {
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
 
-/**
- * Like minutesLabel, split into numbers and their units so the numbers can be set large:
- * 64 → [["1", "h"], ["4", "min"]].
- */
-export function minutesParts(minutes: number): [string, string][] {
-  if (minutes < 60) return [[String(minutes), "min"]];
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0
-    ? [[String(hours), "h"]]
-    : [
-        [String(hours), "h"],
-        [String(rest), "min"],
-      ];
-}
-
 /** A workout's length: like minutesLabel, but a workout under a minute reads "<1 min", not "0 min". */
 export const workoutMinutesLabel = (minutes: number) =>
   minutes < 1 ? "<1 min" : minutesLabel(minutes);
@@ -206,10 +190,6 @@ export function distanceLabel(
         : 0;
   return `${number(distanceFromMetres(meters, unit), decimals, locale)} ${distanceSuffix(unit)}`;
 }
-
-/** A length of time on an axis, in minutes: "30 min", "2 h". */
-export const axisMinutes = (minutes: number) =>
-  minutes % 60 === 0 && minutes > 0 ? `${minutes / 60} h` : `${Math.round(minutes)} min`;
 
 export const shortMonth = (month: number, locale?: string) =>
   new Date(2026, month, 1).toLocaleDateString(locale, { month: "short" });

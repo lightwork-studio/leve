@@ -1,4 +1,5 @@
 import { signInAsync } from "expo-apple-authentication";
+import { useSyncExternalStore } from "react";
 
 /*
  * Deleting the signed-in Leve account. The build's sync server deletes the account's synced data,
@@ -147,6 +148,12 @@ export function setAccountDeletionState(
 export function subscribeAccountDeletion(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+/** The deletion state of `account`, kept current. */
+export function useAccountDeletionState(account: string | null): "deleting" | "deleted" | null {
+  const read = () => accountDeletionState(account);
+  return useSyncExternalStore(subscribeAccountDeletion, read, read);
 }
 
 /** For tests. */

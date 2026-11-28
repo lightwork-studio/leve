@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   accountDeletionState,
   forgetAccountDeletionStates,
+  setAccountDeletionState,
 } from "../src/account/account-deletion.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import {
@@ -16,7 +17,13 @@ import {
   previousServer,
   readServerChoice,
 } from "../src/sync/own-server-store.ts";
-import { setAccountBeingDeleted, setSyncPaused, syncPaused } from "../src/sync/sync-preferences.ts";
+import { SyncHost } from "../src/sync/sync-host.tsx";
+import {
+  setAccountBeingDeleted,
+  setSyncPaused,
+  signedOutOnPurpose,
+  syncPaused,
+} from "../src/sync/sync-preferences.ts";
 import { SyncServerSection } from "../src/sync/sync-server-section.tsx";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
@@ -30,6 +37,7 @@ const bound = vi.hoisted(() => ({
   server: null as string | null,
   account: null as string | null,
   waiting: 0,
+  workout: false,
   /** Times the phone's data was made its own again, after its account was deleted. */
   forgotten: 0,
 }));
@@ -38,20 +46,31 @@ vi.mock("../src/sync/sync-config.ts", () => ({
   builtInServerConfigured: () => offered.builtIn,
   leveSyncAvailable: () => offered.builtIn,
   ownServerAvailable: () => offered.own,
+  syncEnabled: () => true,
 }));
 vi.mock("react-native", () => vi.importActual("react-native-web"));
 vi.mock("expo-constants", () => ({ default: { deviceName: "Alice's iPhone" } }));
-vi.mock("../src/data/app-data.tsx", () => {
-  const store = {
-    syncState: () => bound,
-    forgetAccount: () => {
-      bound.forgotten += 1;
-      Object.assign(bound, { server: null, account: null });
-    },
-  };
-  return { useAppData: () => ({ store, change: (fn: (s: typeof store) => unknown) => fn(store) }) };
-});
-vi.mock("../src/sync/sync-session.ts", () => ({ unsyncedChanges: () => bound.waiting }));
+vi.mock("expo-router", () => ({ router: {}, usePathname: () => "/settings" }));
+vi.mock("../src/data/app-data.tsx", () => ({
+  useAppData: () => ({ store, change: (fn: (s: typeof store) => unknown) => fn(store) }),
+}));
+const store = {
+  syncState: () => bound,
+  activeWorkout: () => (bound.workout ? { id: "workout-here" } : null),
+  forgetAccount: () => {
+    bound.forgotten += 1;
+    Object.assign(bound, { server: null, account: null });
+  },
+};
+vi.mock("../src/data/conflicts.ts", () => ({ conflicts: () => [] }));
+vi.mock("../src/sync/sync-session.ts", () => ({
+  unsyncedChanges: () => bound.waiting,
+  SyncSession: class {
+    start() {}
+    stop() {}
+    setForeground() {}
+  },
+}));
 vi.mock("../src/ui/haptics.ts", () => ({
   haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
 }));
@@ -102,9 +121,9 @@ beforeEach(() => {
   files.clear();
   forgetDevicePreferences();
   clerk.reset();
-  Object.assign(bound, { server: null, account: null, waiting: 0, forgotten: 0 });
   forgetAccountDeletionStates();
   setAccountBeingDeleted(null);
+  Object.assign(bound, { server: null, account: null, waiting: 0, workout: false, forgotten: 0 });
   offered.own = true;
   offered.builtIn = true;
   requests = [];
@@ -132,7 +151,7 @@ afterEach(async () => {
 });
 
 const render = (link?: { server: string; code: string }) =>
-  act(() => root.render(h(SyncServerSection, link ? { link } : {})));
+  act(() => root.render(h("div", null, h(SyncHost), h(SyncServerSection, link ? { link } : {}))));
 const screen = () => document.body.textContent ?? "";
 async function tap(label: string) {
   const buttons = [...document.querySelectorAll<HTMLElement>("button, [role=button]")];
@@ -261,17 +280,22 @@ it("keeps the previous destination when turning sync off cannot be saved", async
   expect(syncPaused()).toBe(false);
 });
 
-it("keeps Leve signed in but off across a restart until the user chooses it again", async () => {
+it("automatically signs out in local mode and asks for Apple sign-in when switching back", async () => {
   clerk.signedIn = true;
   clerk.email = "alice@example.net";
+  Object.assign(bound, { server: "https://sync.leve.example", account: clerk.userId, waiting: 1 });
   await render();
   await tap("Change destination");
   await tap("On this iPhone");
   await tap("Pause instead");
   expect(readServerChoice()).toBeNull();
   expect(syncPaused()).toBe(true);
+  expect(clerk.calls).toEqual([]);
   await tap("Change destination");
   await tap("On this iPhone");
+  expect(screen()).toContain(
+    "1 change hasn't synced. It stays on this phone and waits for this Leve account.",
+  );
   await tap("Turn sync off");
   forgetServerChoice();
   forgetDevicePreferences();
@@ -279,13 +303,92 @@ it("keeps Leve signed in but off across a restart until the user chooses it agai
   expect(readServerChoice()).toBe("local");
   expect(syncPaused()).toBe(true);
   expect(screen()).toContain("On this iPhone");
-  expect(screen()).toContain("Idle");
+  expect(screen()).not.toContain("Idle");
+  expect(screen()).not.toContain("alice@example.net");
   expect(screen()).not.toContain("Resume sync");
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(signedOutOnPurpose()).toBe(true);
   await tap("Sync with Leve");
-  await tap("Switch to Leve");
+  expect(screen()).toContain("Back up with Apple");
+  await tap("Sign in with Apple");
   expect(readServerChoice()).toBe("leve");
   expect(syncPaused()).toBe(false);
-  expect(clerk.calls).toEqual([]);
+  expect(signedOutOnPurpose()).toBe(false);
+  expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+});
+
+it("keeps local sync off when automatic sign-out fails and lets the person retry", async () => {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  await render();
+  await tap("Change destination");
+  await tap("On this iPhone");
+  await tap("Turn sync off");
+  expect(readServerChoice()).toBe("local");
+  expect(syncPaused()).toBe(true);
+  expect(screen()).toContain("Signing out didn't work");
+  expect(screen()).not.toContain("Idle");
+  expect(clerk.calls).toEqual(["signOut"]);
+
+  clerk.signOutFails = false;
+  await tap("Retry Leve sign-out");
+  await render();
+  expect(readServerChoice()).toBe("local");
+  expect(screen()).toContain("Sync with Leve");
+  expect(screen()).not.toContain("Retry Leve sign-out");
+  expect(clerk.calls).toEqual(["signOut", "signOut"]);
+});
+
+it("requires Apple sign-in after a failed local sign-out even through a paired server", async () => {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  await render();
+  await tap("Change destination");
+  await tap("On this iPhone");
+  await tap("Turn sync off");
+  expect(screen()).toContain("Retry Leve sign-out");
+
+  await tap("Use your own server");
+  await type(`https://sync.home.example/connect#code=${CODE}`);
+  await tap("Review server");
+  await tap("Connect to sync.home.example");
+  expect(ownServer()?.server).toBe("https://sync.home.example");
+  forgetServerChoice();
+  await render();
+
+  await tap("Change destination");
+  await tap("Leve");
+  expect(screen()).toContain("Back up with Apple");
+  await tap("Sign in with Apple");
+  expect(screen()).toContain("Signing out didn't work");
+  expect(ownServer()?.server).toBe("https://sync.home.example");
+  expect(clerk.calls).toEqual(["signOut", "signOut"]);
+
+  clerk.signOutFails = false;
+  await tap("Sign in with Apple");
+  expect(readServerChoice()).toBe("leve");
+  expect(clerk.calls).toEqual(["signOut", "signOut", "signOut", "apple", "setActive sess_1"]);
+});
+
+it("shows consent is needed in Settings while a local workout defers the question", async () => {
+  clerk.signedIn = true;
+  clerk.metadata = {};
+  bound.workout = true;
+  await render();
+  expect(screen()).toContain("Consent needed");
+  expect(screen()).not.toContain("Sync on");
+  expect(screen()).not.toContain("Agree and sync");
+});
+
+it("shows a deleted account as off while Clerk still has the session", async () => {
+  clerk.signedIn = true;
+  await render();
+  expect(screen()).toContain("Sync on");
+  await act(async () => setAccountDeletionState(clerk.userId, "deleted"));
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("Sync on");
+  expect(screen()).not.toContain("Pause sync");
 });
 
 it("keeps the destination visible after a legacy Leve sign-in runs out", async () => {
@@ -326,7 +429,28 @@ it("keeps a paired server selected when Apple sign-in is cancelled", async () =>
   expect(screen()).toContain("Back up with Apple");
 });
 
-it("keeps a first-time Apple sign-in idle when saving the new destination fails", async () => {
+it("does not sign out the Apple session while Settings finishes connecting Leve", async () => {
+  let finishActivation: () => void = () => {};
+  const activation = new Promise<void>((resolve) => {
+    finishActivation = resolve;
+  });
+  clerk.afterActivate = () => activation;
+  await render();
+  await tap("Sync with Leve");
+  await tap("Sign in with Apple");
+  await render();
+  expect(clerk.signedIn).toBe(true);
+  expect(readServerChoice()).toBe("local");
+  expect(syncPaused()).toBe(true);
+  expect(clerk.calls).toEqual(["apple", "setActive sess_1"]);
+
+  await act(async () => finishActivation());
+  expect(readServerChoice()).toBe("leve");
+  expect(syncPaused()).toBe(false);
+  expect(clerk.calls).toEqual(["apple", "setActive sess_1"]);
+});
+
+it("keeps sync off and signs out when saving the new destination fails", async () => {
   clerk.appleFlow = async () => {
     keychain.failWrites = true;
     return { createdSessionId: "sess_1" };
@@ -335,12 +459,13 @@ it("keeps a first-time Apple sign-in idle when saving the new destination fails"
   await tap("Sync with Leve");
   await tap("Sign in with Apple");
   await render();
-  expect(clerk.signedIn).toBe(true);
+  expect(clerk.signedIn).toBe(false);
   expect(readServerChoice()).toBe("local");
   expect(syncPaused()).toBe(true);
   expect(screen()).toContain("This phone couldn't save the change");
-  expect(screen()).toContain("Idle");
+  expect(screen()).not.toContain("Idle");
   expect(screen()).toContain("Sync off");
+  expect(clerk.calls).toEqual(["apple", "setActive sess_1", "signOut"]);
 });
 
 it("asks for a new link when the pairing worked but the phone couldn't keep it", async () => {

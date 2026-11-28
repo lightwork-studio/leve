@@ -13,8 +13,6 @@ import {
   type WorkoutPoint,
 } from "@leve/core";
 import type { WorkoutTree } from "./past-workouts.ts";
-import { calendarDaysBetween } from "./time.ts";
-import { startOfWeek } from "./train.ts";
 import type { WithId, WorkoutSet } from "./types.ts";
 
 // The figures themselves (sessions, bests, records) are in @leve/core, shared with the server's
@@ -38,164 +36,17 @@ export {
   type WorkoutPoint,
 } from "@leve/core";
 
-/** Distinct local training days in adjacent four-week windows ending today. */
-export function trainingFrequency(workouts: WorkoutPoint[], today: number) {
-  const recent = new Set<number>();
-  const previous = new Set<number>();
-  for (const workout of workouts) {
-    const age = calendarDaysBetween(workout.time, today);
-    if (age < 0 || age >= 56) continue;
-    (age < 28 ? recent : previous).add(age);
-  }
-  return { recent: recent.size, previous: previous.size };
-}
-
-// ——— Weekly chart ———
+// ——— Chart ranges ———
 
 export type Range = "3M" | "1Y" | "All";
 export const RANGES: readonly Range[] = ["3M", "1Y", "All"];
 
-/** Weeks shown for a range: twelve for three months, 52 for a year. */
-export const RANGE_WEEKS = { "3M": 12, "1Y": 52 } as const;
-
-export interface Bucket {
-  /** Local start, ms. */
-  start: number;
-  /** Local start of the next bucket, ms. */
-  end: number;
-  workouts: number;
-  minutes: number;
-  volumeKg: number;
-  reps: number;
-  sets: number;
-}
-
-export interface Series {
-  unit: "week" | "month";
-  /** Oldest first; the last is the current week (or month). */
-  buckets: Bucket[];
-}
-
-const addDays = (time: number, days: number) => {
-  const d = new Date(time);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
-};
-const startOfMonth = (time: number) => {
-  const d = new Date(time);
-  return new Date(d.getFullYear(), d.getMonth(), 1).getTime();
-};
 const addMonths = (time: number, months: number) => {
   const d = new Date(time);
   return new Date(d.getFullYear(), d.getMonth() + months, 1).getTime();
 };
 
-/**
- * Totals per week (or per month, for "All" over more than a year) up to the one containing `now`,
- * from one pass over the workouts. Weeks start on `firstWeekday`; empty weeks are zeros. "All"
- * starts at the first workout's week, but never shows fewer weeks than "3M".
- */
-export function chartSeries(
-  workouts: WorkoutPoint[],
-  range: Range,
-  now: number,
-  firstWeekday: number,
-): Series {
-  const thisWeek = startOfWeek(now, firstWeekday);
-  let unit: Series["unit"] = "week";
-  let first: number;
-  if (range === "All") {
-    const earliest = workouts.reduce((min, w) => Math.min(min, w.time), now);
-    const earliestWeek = startOfWeek(earliest, firstWeekday);
-    const shortest = addDays(thisWeek, -7 * (RANGE_WEEKS["3M"] - 1));
-    first = Math.min(earliestWeek, shortest);
-    if (first < addDays(thisWeek, -7 * (RANGE_WEEKS["1Y"] - 1))) {
-      unit = "month";
-      first = startOfMonth(earliest);
-    }
-  } else first = addDays(thisWeek, -7 * (RANGE_WEEKS[range] - 1));
-
-  const buckets: Bucket[] = [];
-  const index = new Map<number, number>();
-  const last = unit === "week" ? thisWeek : startOfMonth(now);
-  for (let start = first; start <= last; ) {
-    const end = unit === "week" ? addDays(start, 7) : addMonths(start, 1);
-    index.set(start, buckets.length);
-    buckets.push({ start, end, workouts: 0, minutes: 0, volumeKg: 0, reps: 0, sets: 0 });
-    start = end;
-  }
-  for (const w of workouts) {
-    if (w.time < first) continue;
-    const key = unit === "week" ? startOfWeek(w.time, firstWeekday) : startOfMonth(w.time);
-    const at = index.get(key);
-    if (at === undefined) continue; // after now (a clock ahead elsewhere)
-    const bucket = buckets[at] as Bucket;
-    bucket.workouts += 1;
-    bucket.minutes += w.minutes;
-    bucket.volumeKg += w.volumeKg;
-    bucket.reps += w.reps;
-    bucket.sets += w.sets;
-  }
-  return { unit, buckets };
-}
-
-/** This week's totals: the week containing `now`. */
-export function weekTotals(workouts: WorkoutPoint[], now: number, firstWeekday: number): Bucket {
-  const start = startOfWeek(now, firstWeekday);
-  const end = addDays(start, 7);
-  const bucket: Bucket = { start, end, workouts: 0, minutes: 0, volumeKg: 0, reps: 0, sets: 0 };
-  for (const w of workouts) {
-    if (w.time < start || w.time >= end) continue;
-    bucket.workouts += 1;
-    bucket.minutes += w.minutes;
-    bucket.volumeKg += w.volumeKg;
-    bucket.reps += w.reps;
-    bucket.sets += w.sets;
-  }
-  return bucket;
-}
-
-/**
- * Where month names go under a chart of buckets: the first bucket of each month (a week counts
- * for the month of its last day, so the week holding the 1st carries the name). Monthly charts
- * name Januaries by their year instead.
- */
-export function monthMarks(series: Series): { index: number; month: number; year: number }[] {
-  const marks: { index: number; month: number; year: number }[] = [];
-  let previous = -1;
-  series.buckets.forEach((bucket, index) => {
-    const at = new Date(series.unit === "week" ? addDays(bucket.start, 6) : bucket.start);
-    const key = at.getFullYear() * 12 + at.getMonth();
-    if (key !== previous) {
-      if (series.unit === "week" || at.getMonth() === 0 || index === 0) {
-        marks.push({ index, month: at.getMonth(), year: at.getFullYear() });
-      }
-      previous = key;
-    }
-  });
-  return marks;
-}
-
 // ——— Axes ———
-
-/** A top for a bar axis whose halfway line is a round value: 1, 2, 4, 5, 6 or 8 × 10ⁿ. */
-export function barAxisTop(max: number, whole = true): number {
-  if (!(max > 0)) return whole ? 2 : 1;
-  const steps = [1, 2, 4, 5, 6, 8, 10];
-  let magnitude = 10 ** Math.floor(Math.log10(max));
-  if (whole && magnitude < 1) magnitude = 1;
-  for (const step of steps) {
-    const top = step * magnitude;
-    if (top >= max && (!whole || top >= 2)) return top;
-  }
-  return 10 * magnitude;
-}
-
-/** A top for an axis of minutes: 20, 30, 40 or 60 minutes, then even numbers of hours. */
-export function durationAxisTop(minutes: number): number {
-  if (!(minutes > 0)) return 60;
-  for (const top of [20, 30, 40, 60]) if (minutes <= top) return top;
-  return Math.ceil(minutes / 120) * 120;
-}
 
 /**
  * What a line chart's values count, which limits where its lines may go: any round number, whole
@@ -320,14 +171,6 @@ export const EMPTY_LEAD = 1 / 3;
 export function emptyLead(firstAt: number | null | undefined): number | null {
   if (firstAt === null || firstAt === undefined) return null;
   return firstAt >= EMPTY_LEAD && firstAt < 1 ? firstAt : null;
-}
-
-/** A bar chart's empty start (see emptyLead): the share of its buckets before the first workout. */
-export function seriesLead(series: Series): { share: number; start: number } | null {
-  const at = series.buckets.findIndex((bucket) => bucket.workouts > 0);
-  if (at < 0) return null;
-  const share = emptyLead(at / series.buckets.length);
-  return share === null ? null : { share, start: (series.buckets[at] as Bucket).start };
 }
 
 /**
