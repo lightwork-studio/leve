@@ -425,6 +425,7 @@ it("holds questions back only for a workout logged on this phone, and says one i
 
   // Ended: the question comes up straight away.
   data.workout = false;
+  route.path = "/";
   await render();
   expect(screen()).toContain("This version of Leve can't sync anymore.");
 });
@@ -708,6 +709,26 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(screen()).toContain(question);
   });
 
+  it("opens the consent question from the Settings header and starts sync after agreement", async () => {
+    route.path = "/settings";
+    await render();
+    expect(screen()).toContain("consent needed");
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(0);
+
+    await tap("Review");
+    expect(screen()).toContain(question);
+    await tap("Delete account in Settings");
+    expect(route.pushed).toEqual([]);
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(0);
+
+    await tap("Review");
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    expect(screen()).not.toContain("consent needed");
+  });
+
   it("asks again for consent to older wording", async () => {
     clerk.metadata = { healthDataConsent: { version: 0, givenAt: "2026-01-01T00:00:00.000Z" } };
     await render();
@@ -729,6 +750,17 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(sessions.created).toHaveLength(0);
     expect(screen()).not.toContain(question);
     expect(screen()).toContain("Sync has a question for you");
+
+    // The workout has finished saving, but its native sheet is still on screen.
+    data.workout = false;
+    route.path = "/workout/finish";
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(0);
+
+    route.path = "/";
+    await render();
+    expect(screen()).toContain(question);
   });
 
   it("doesn't ask for a server the person paired", async () => {
@@ -1343,6 +1375,11 @@ it("shows the same note on screens drawn above the app, such as the live workout
   await render();
   await report({ prompt: { kind: "update" } });
   expect(above.textContent).toBe("Sync · question after this workout");
+  const line = above.querySelector("[role=button]")?.parentElement;
+  if (!line) throw Error("Missing sync line");
+  const styles = getComputedStyle(line);
+  expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
+  expect(styles.borderBottomWidth).toBe("1px");
   data.workout = false;
   await render();
   expect(above.textContent).toBe("");
@@ -1419,6 +1456,10 @@ it("puts the line over the top of screens that don't show the note themselves, a
   expect(offset()).not.toBe("45px");
   await act(async () => setSyncPaused(true));
   expect(screen()).toBe("Sync pausedResumestarts at 47");
+  const line = document.querySelector("[aria-label=Resume]")?.parentElement;
+  if (!line?.parentElement?.parentElement) throw Error("Missing sync line dock");
+  expect(getComputedStyle(line).borderBottomWidth).toBe("1px");
+  expect(getComputedStyle(line.parentElement.parentElement).paddingLeft || "0px").toBe("0px");
   // Down by the line's height; the screen still pads for the status bar, and so do the sheets and
   // dialogs it opens, which read the same insets.
   expect(offset()).toBe("45px");

@@ -151,6 +151,15 @@ it("isn't there without a Clerk instance or off iOS", async () => {
   expect(text()).toBe("");
 });
 
+it("offers account deletion without repeating the destination's controls", async () => {
+  syncing.on = true;
+  clerk.signedIn = true;
+  await act(() => root.render(h(AccountSection, { deleteOnly: true })));
+  expect(text()).toContain("Delete account");
+  expect(text()).not.toContain("Pause sync");
+  expect(text()).not.toContain("Sign out");
+});
+
 it("signs in with Apple, then shows who is signed in and signs out again", async () => {
   await render();
   expect(text()).toContain("Account");

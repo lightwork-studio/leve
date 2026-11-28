@@ -50,8 +50,7 @@ const SYNC_SIGNED_OUT_NOTE =
 const SYNC_SIGNED_IN_NOTE =
   "Your workouts sync with this account. Signing out keeps everything on this phone.";
 /** Signed in, but the person hasn't agreed to keep their workouts on the server (see SyncHost). */
-const SYNC_CONSENT_NOTE =
-  "Nothing syncs until you agree to keep your workouts on Leve's server. Leave Settings to answer, or delete your account below.";
+const SYNC_CONSENT_NOTE = "Nothing syncs until you agree to keep your workouts on Leve's server.";
 const SYNC_PAUSED_NOTE =
   "Sync is paused. New workouts and changes stay on this phone until you resume it.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
@@ -59,17 +58,17 @@ const DELETED_NOTE =
   "Your Leve account is deleted. Your workouts stay on this phone, and nothing syncs until you sign in again.";
 
 /** The account in Settings: Sign in with Apple, or who is signed in and a way to sign out. */
-export function AccountSection() {
+export function AccountSection({ deleteOnly = false }: { deleteOnly?: boolean }) {
   const [, setChoice] = useState(0);
   useEffect(() => subscribeServerChoice(() => setChoice((n) => n + 1)), []);
   // Sign in with Apple is native to iOS; other platforms get their sign-in later.
   if (!clerkPublishableKey || Platform.OS !== "ios") return null;
   // It signs in to the build's own server; a paired server signs the phone in with its pairing.
   if (ownServerAvailable() && ownServer()) return null;
-  return <Account />;
+  return <Account deleteOnly={deleteOnly} />;
 }
 
-function Account() {
+function Account({ deleteOnly }: { deleteOnly: boolean }) {
   const styles = useStyles(sheet);
   const { isLoaded, isSignedIn, userId, getToken, signOut } = useAuth();
   const { user } = useUser();
@@ -186,6 +185,7 @@ function Account() {
     );
 
   if (!isLoaded) {
+    if (deleteOnly) return null;
     // Only for a moment: offline, Clerk starts from what it saved last time.
     return (
       <Group label="Account">
@@ -196,28 +196,22 @@ function Account() {
 
   if (isSignedIn) {
     const email = user?.primaryEmailAddress?.emailAddress;
+    const syncNote = paused
+      ? SYNC_PAUSED_NOTE
+      : !syncing
+        ? SIGNED_IN_NOTE
+        : user && !hasHealthDataConsent(user.unsafeMetadata)
+          ? SYNC_CONSENT_NOTE
+          : SYNC_SIGNED_IN_NOTE;
+    const footnote = problem ?? (deleted ? DELETED_NOTE : deleteOnly ? null : syncNote);
     return (
-      <Group
-        label="Account"
-        footnote={
-          // Deleted, but signing out didn't work (offline): the session is gone on the server.
-          problem ??
-          (deleted
-            ? DELETED_NOTE
-            : paused
-              ? SYNC_PAUSED_NOTE
-              : syncing
-                ? // Unknown while Clerk loads the account: nothing to claim either way.
-                  user && !hasHealthDataConsent(user.unsafeMetadata)
-                  ? SYNC_CONSENT_NOTE
-                  : SYNC_SIGNED_IN_NOTE
-                : SIGNED_IN_NOTE)
-        }
-      >
-        <SettingRow label="Signed in with Apple" {...(email ? { hint: email } : {})}>
-          {null}
-        </SettingRow>
-        {syncing ? (
+      <Group label={deleteOnly ? "Leve account" : "Account"} {...(footnote ? { footnote } : {})}>
+        {!deleteOnly ? (
+          <SettingRow label="Signed in with Apple" {...(email ? { hint: email } : {})}>
+            {null}
+          </SettingRow>
+        ) : null}
+        {!deleteOnly && syncing ? (
           <ActionRow
             label={paused ? "Resume sync" : "Pause sync"}
             divider
@@ -229,21 +223,23 @@ function Account() {
             onPress={() => setSyncPaused(!paused)}
           />
         ) : null}
-        <ActionRow
-          label={busy ? "Signing out…" : "Sign out"}
-          divider
-          accessibilityHint="Your workouts stay on this phone"
-          onPress={() => {
-            const waiting = syncing ? unsyncedChanges(store) : 0;
-            if (waiting > 0) setUnsynced(waiting);
-            else void signOutNow();
-          }}
-        />
+        {!deleteOnly ? (
+          <ActionRow
+            label={busy ? "Signing out…" : "Sign out"}
+            divider
+            accessibilityHint="Your workouts stay on this phone"
+            onPress={() => {
+              const waiting = syncing ? unsyncedChanges(store) : 0;
+              if (waiting > 0) setUnsynced(waiting);
+              else void signOutNow();
+            }}
+          />
+        ) : null}
         {canDelete && !deleted ? (
           <ActionRow
             label="Delete account"
             danger
-            divider
+            divider={!deleteOnly}
             accessibilityHint="Deletes your account and its synced data. Workouts on this phone stay"
             onPress={() => setConfirmingDeletion(true)}
           />
@@ -294,6 +290,7 @@ function Account() {
     );
   }
 
+  if (deleteOnly) return deleted ? <Text style={styles.warning}>{DELETED_NOTE}</Text> : null;
   return (
     <Group
       label="Account"

@@ -282,7 +282,8 @@ function Sync({
     consent.given === true ||
     (userId !== null && consentedHere === userId);
   /** Signed in to the build's own server without having agreed to keep workouts there. */
-  const needsConsent = !consented && consent?.given === false;
+  const needsConsent = isSignedIn && userId !== null && !consented && consent?.given === false;
+  const [settingsConsentFor, setSettingsConsentFor] = useState<string | null>(null);
   const { store, version, change, reset, exportData } = useAppData();
   const [status, setStatus] = useState<SyncStatus>(IDLE);
   /** A conflict being reviewed on its own screen, and whether that screen has opened yet. */
@@ -295,6 +296,7 @@ function Sync({
   const [reconnecting, setReconnecting] = useState<"going" | "there" | null>(null);
   const pathname = usePathname();
   useEffect(() => {
+    if (pathname !== SETTINGS) setSettingsConsentFor(null);
     setReviewing((current) => {
       if (!current) return current;
       if (pathname === current.path)
@@ -315,8 +317,7 @@ function Sync({
   const paused = syncPaused();
   // A workout runs on every phone of the account once it syncs. Only one logged here (or open on
   // its live screen here) holds questions back; another phone's never does.
-  const logging =
-    !!store.activeWorkout() && (workoutHere(store) !== null || LOGGING_PATHS.has(pathname));
+  const logging = LOGGING_PATHS.has(pathname) || workoutHere(store) !== null;
   // The session outlives renders: it reaches these through refs, and restarts only for another
   // account or store, or when sync is paused or resumed.
   const latest = useRef({ getToken, change, reset, userId, logging });
@@ -441,10 +442,9 @@ function Sync({
           onSettings={() => router.push(SETTINGS)}
         />
       );
-    // Asked before anything else: until it's answered, nothing syncs to ask about. Settings, where
-    // the account can be deleted instead, stays uncovered (and says that sync waits).
-    if (isSignedIn && userId && needsConsent && deletion === null) {
-      return pathname === SETTINGS ? null : (
+    // Asked before anything else: until it's answered, nothing syncs to ask about.
+    if (needsConsent && deletion === null) {
+      return (
         <ConsentPrompt
           // This phone synced with the account before Leve asked, so its data is on the server.
           synced={bound.server === server && bound.account === userId}
@@ -453,7 +453,10 @@ function Sync({
             setConsentedHere(userId);
           }}
           onSignOut={signOutHere}
-          onSettings={() => router.push(SETTINGS)}
+          onSettings={() => {
+            setSettingsConsentFor(null);
+            if (pathname !== SETTINGS) router.push(SETTINGS);
+          }}
           onPause={pause}
         />
       );
@@ -610,19 +613,6 @@ function Sync({
         },
       };
     const question = ask();
-    // Settings, left uncovered by the consent question: sync waits for the answer.
-    if (!question && isSignedIn && needsConsent && deletion === null)
-      return {
-        question: null,
-        note: {
-          label: "Not syncing",
-          tone: "quiet",
-          tag: "Not syncing",
-          short: "waits for your answer",
-          message:
-            "Nothing syncs until you agree to keep your workouts on Leve's server. Leave Settings to answer, or delete your account here.",
-        },
-      };
     // Nothing covers a workout being logged here: the question waits until it ends, and says so.
     // So does replacing this phone's data for another account, which waits for the same workout.
     if (logging && (question || status.heldForWorkout))
@@ -636,6 +626,25 @@ function Sync({
           message: question
             ? "Sync has a question for you. It comes up once this workout ends."
             : "Sync is waiting for this workout to end.",
+        },
+      };
+    // Settings stays usable to change destination or delete the account. Offer the same
+    // question directly here so it can be answered without leaving Settings.
+    if (needsConsent && deletion === null && prompt?.kind !== "deleted" && pathname === SETTINGS)
+      return {
+        question: settingsConsentFor === userId ? question : null,
+        note: {
+          label: "Not syncing",
+          tone: "quiet",
+          tag: "Not syncing",
+          short: "consent needed",
+          message: "Nothing syncs until you agree to keep your workouts on Leve's server.",
+          action: {
+            label: "Review",
+            hint: "Opens the sync consent question",
+            opensPrompt: true,
+            onPress: () => setSettingsConsentFor(userId),
+          },
         },
       };
     if (question) return { question, note: null };
