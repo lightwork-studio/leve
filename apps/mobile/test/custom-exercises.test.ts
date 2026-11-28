@@ -59,8 +59,9 @@ vi.mock("../src/ui/shake.tsx", () => ({ Shake: "Shake" }));
 vi.mock("../src/ui/enter.tsx", () => ({
   Enter: ({ children }: { children: ReactElement }) => children,
 }));
+const sheetReset = vi.hoisted(() => vi.fn());
 vi.mock("../src/ui/live/sheet-drag.ts", () => ({
-  useSheetDrag: () => ({ handlers: {}, style: {} }),
+  useSheetDrag: () => ({ handlers: {}, style: {}, reset: sheetReset }),
 }));
 vi.mock("../src/ui/haptics.ts", () => ({
   haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
@@ -140,10 +141,24 @@ it("creates in the shared picker, logs the selected movement, and keeps its hist
     ).toHaveLength(0);
     await press("Filter by machine");
     await enter("Search exercises", "");
+    sheetReset.mockClear();
     await press("Create custom exercise");
     expect(dialogName()).toBe("New exercise");
+    // Dragging the sheet down on this page goes back, and the sheet stays open: it comes back up
+    // rather than staying where the drag let go of it.
+    expect(sheetReset).toHaveBeenCalledTimes(1);
+    // The form scrolls inside the sheet, so its button can't be cut off under the keyboard, and
+    // dragging it puts the keyboard away.
+    const button = root.find((n) => n.type === Text && n.props.children === "Create exercise");
+    let scroll = button.parent;
+    while (scroll && scroll.type !== "Scroll") scroll = scroll.parent;
+    expect(scroll?.props).toMatchObject({
+      keyboardShouldPersistTaps: "handled",
+      keyboardDismissMode: "interactive",
+    });
     await enter("Exercise name", "Cancelled");
     await press("Back");
+    expect(sheetReset).toHaveBeenCalledTimes(2);
     expect(store.list("custom_exercise")).toHaveLength(0);
     await press("Create custom exercise");
     await enter("Exercise name", "    ");
