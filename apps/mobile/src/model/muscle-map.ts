@@ -57,10 +57,16 @@ export function stripNames<T>(rows: readonly T[], expanded = false): { shown: T[
   return { shown: rows.slice(0, STRIP_SHOWN), more: rows.length - STRIP_SHOWN };
 }
 
-function credit(amounts: MuscleAmounts, targets: MuscleTargets | undefined, value: number) {
+function credit(
+  amounts: MuscleAmounts,
+  targets: MuscleTargets | undefined,
+  value: number,
+  secondaries = true,
+) {
   if (value <= 0) return;
   const primary = new Set(targets?.primaryMuscles ?? (["other"] as const));
   for (const group of primary) amounts[group] = (amounts[group] ?? 0) + value;
+  if (!secondaries) return;
   for (const secondary of new Set(targets?.secondaryMuscles)) {
     if (!primary.has(secondary)) amounts[secondary] = (amounts[secondary] ?? 0) + value / 2;
   }
@@ -91,8 +97,8 @@ export type MuscleMeasure = "sets" | "volume";
 
 /**
  * Each muscle's share of a period's training. Every counted set (or its volume) adds in full to
- * each primary muscle of its exercise and half to each secondary one. `total` is the period's own
- * count, each set once, for shares of the whole.
+ * each primary muscle of its exercise and, unless `secondaries` is off, half to each secondary one.
+ * `total` is the period's own count, each set once, for shares of the whole.
  */
 export function periodMuscleActivity(
   exercises: ExerciseHistory[],
@@ -100,6 +106,7 @@ export function periodMuscleActivity(
   end: number,
   lookup: TargetLookup,
   measure: MuscleMeasure = "sets",
+  secondaries = true,
 ) {
   const amounts: MuscleAmounts = {};
   const byGroup = new Map<string, MuscleContribution[]>();
@@ -114,7 +121,7 @@ export function periodMuscleActivity(
     if (!sets) continue;
     total += sets;
     const contributed: MuscleAmounts = {};
-    credit(contributed, lookup(exercise.exerciseId), sets);
+    credit(contributed, lookup(exercise.exerciseId), sets, secondaries);
     for (const group of Object.keys(contributed) as MuscleGroup[]) {
       const value = contributed[group] ?? 0;
       amounts[group] = (amounts[group] ?? 0) + value;

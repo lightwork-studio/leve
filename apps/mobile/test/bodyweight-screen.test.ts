@@ -284,6 +284,17 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
       "Triceps Pushdown",
     ]);
     expect(card.today).toBe(Date.parse("2026-11-12T12:00:00Z"));
+    // Secondary muscles count by default; unticking them on the card changes the rule it states.
+    const muscles = () => root.find((n) => n.type === Group && n.props.label === "Muscles").props;
+    expect(card.secondaries).toBe(true);
+    expect(muscles().aside).toBe("By primary and secondary");
+    expect(muscles().footnote).toMatch(/half toward its secondary ones/);
+    await act(() => root.findByType(MuscleCard).props.onSecondariesChange(false));
+    expect(root.findByType(MuscleCard).props.secondaries).toBe(false);
+    expect(muscles().aside).toBe("By primary only");
+    expect(muscles().footnote).toMatch(/primary muscles only/);
+    await act(() => root.findByType(MuscleCard).props.onSecondariesChange(true));
+    expect(muscles().aside).toBe("By primary and secondary");
     const links = root.findAllByType(Link).map((link) => link.props.href);
     expect(links).toContainEqual({
       pathname: "/exercise/[id]",

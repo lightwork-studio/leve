@@ -331,6 +331,34 @@ describe("a period's muscles", () => {
     ]);
   });
 
+  it("counts only primary muscles when secondary ones are left out, keeping the total", () => {
+    const sets = periodMuscleActivity(exercises, 5, 20, lookup, "sets", false);
+    expect(sets.amounts).toEqual({ chest: 3, lats: 4 });
+    expect(sets.total).toBe(7);
+    expect(sets.byGroup.has("triceps")).toBe(false);
+    const volume = periodMuscleActivity(exercises, 5, 20, lookup, "volume", false);
+    expect(volume.amounts).toEqual({ chest: 600 });
+    // A muscle that is one exercise's secondary and another's primary keeps only the primary sets.
+    const withCurl = (id: string): MuscleTargets | undefined =>
+      id === "pullup"
+        ? { primaryMuscles: ["lats"], secondaryMuscles: ["biceps"] }
+        : id === "curl"
+          ? { primaryMuscles: ["biceps"], secondaryMuscles: [] }
+          : lookup(id);
+    const mixed = [...exercises, history("curl", [session(8, 2, 100)])];
+    expect(periodMuscleActivity(mixed, 5, 20, withCurl, "sets", false).amounts).toEqual({
+      chest: 3,
+      lats: 4,
+      biceps: 2,
+    });
+    expect(periodMuscleActivity(mixed, 5, 20, withCurl, "sets").amounts).toEqual({
+      chest: 3,
+      triceps: 1.5,
+      lats: 4,
+      biceps: 4,
+    });
+  });
+
   it("covers today and the six or twenty-nine days before it, or three months back", () => {
     const now = new Date(2026, 10, 22, 15, 30).getTime();
     const end = new Date(2026, 10, 23).getTime();

@@ -43,13 +43,19 @@ export default function ProgressScreen() {
     () => catalog.filter((exercise) => exercise.custom && !exercise.archived).length,
     [catalog],
   );
+  // Whether secondary muscles get their half credit on the muscle card, for this visit.
+  const [secondaries, setSecondaries] = useState(true);
 
   return (
     <TabScreen hasTextInput>
       <Group
         label="Muscles"
-        aside="By primary and secondary"
-        footnote="Each set counts in full toward its exercise's primary muscles and half toward its secondary ones. Tap a muscle or a row."
+        aside={secondaries ? "By primary and secondary" : "By primary only"}
+        footnote={
+          secondaries
+            ? "Each set counts in full toward its exercise's primary muscles and half toward its secondary ones. Tap a muscle or a row."
+            : "Each set counts in full toward its exercise's primary muscles only. Tap a muscle or a row."
+        }
         style={styles.group}
       >
         <MuscleCard
@@ -58,6 +64,8 @@ export default function ProgressScreen() {
           today={today}
           lookup={muscleTargets}
           unit={unit}
+          secondaries={secondaries}
+          onSecondariesChange={setSecondaries}
         />
       </Group>
 
