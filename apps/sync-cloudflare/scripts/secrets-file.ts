@@ -17,17 +17,19 @@ import { fileURLToPath } from "node:url";
  * doesn't rest on the issuer domain's DNS alone and the two settings can't name different
  * instances.
  *
- * Before any of that, the issuer's OAuth discovery document must advertise Leve's custom scopes.
- * Clerk has no API to create them, so an instance set up without them would let clients sign in
- * but get no token the Worker accepts; the deploy fails instead, and with it the release.
+ * When the deploy turns MCP on (MCP_RESOURCE_URL), the issuer's OAuth discovery document must
+ * advertise `leve:read` first. Clerk has no API to create custom scopes, so an instance set up
+ * without it would let MCP clients sign in but never get a token the Worker accepts; the deploy
+ * fails instead, and with it the release. `leve:write` only gets a warning: writes have their
+ * own switch, and a missing write scope shouldn't hold back phone sync.
  *
  *   node scripts/secrets-file.ts <path>
  *
  * Prints the names it wrote, never the values.
  */
 
-/** The custom scopes the issuer must advertise; the same as `SCOPES` in @leve/sync. */
-export const REQUIRED_SCOPES = ["leve:read", "leve:write"] as const;
+/** Leve's custom scopes, as `SCOPES` in @leve/sync names them. */
+export const LEVE_SCOPES = { read: "leve:read", write: "leve:write" } as const;
 
 /** The values a deploy passes on, when its environment has them. */
 export const SECRET_NAMES = [
@@ -100,26 +102,25 @@ async function readJson(
     throw new Error(`couldn't read ${what}${cause}`);
   }
   if (!response.ok) throw new Error(`${what} answered ${response.status}`);
-  return response.json();
+  try {
+    return await response.json();
+  } catch {
+    throw new Error(`${what} isn't JSON`);
+  }
 }
 
-/** The required scopes an OAuth discovery document doesn't advertise. */
+/** Leve's scopes an OAuth discovery document doesn't advertise. */
 export function missingScopes(discovery: unknown): string[] {
   const advertised = (discovery as { scopes_supported?: unknown } | null)?.scopes_supported;
   const list = Array.isArray(advertised) ? advertised : [];
-  return REQUIRED_SCOPES.filter((scope) => !list.includes(scope));
+  return Object.values(LEVE_SCOPES).filter((scope) => !list.includes(scope));
 }
 
 /**
- * The PEM public key for an issuer: an https Clerk Frontend API origin, exactly as tokens name it
- * (no trailing `/` or path, which would make the Worker refuse every token) that advertises
- * Leve's scopes. With the instance's secret key, Clerk's Backend API must agree on the key.
+ * An https Clerk Frontend API origin, exactly as tokens name it: no trailing `/` or path, which
+ * would make the Worker refuse every token.
  */
-export async function clerkJwtKey(
-  issuer: string,
-  fetcher: typeof fetch = fetch,
-  secretKey?: string,
-): Promise<string> {
+function assertIssuer(issuer: string): void {
   let origin: string;
   try {
     origin = new URL(issuer).origin;
@@ -129,6 +130,20 @@ export async function clerkJwtKey(
   if (origin !== issuer || !issuer.startsWith("https://")) {
     throw new Error("CLERK_ISSUER must be an https origin, with no trailing / or path");
   }
+}
+
+const createScope =
+  "create it in Clerk (OAuth applications → Scopes) with Advertise ticked, then deploy again";
+
+/**
+ * Checks that the issuer advertises Leve's scopes for MCP: throws without `leve:read`, and returns
+ * a warning without `leve:write`.
+ */
+export async function checkMcpScopes(
+  issuer: string,
+  fetcher: typeof fetch = fetch,
+): Promise<string[]> {
+  assertIssuer(issuer);
   const missing = missingScopes(
     await readJson(
       fetcher,
@@ -136,11 +151,27 @@ export async function clerkJwtKey(
       "the issuer's OAuth discovery document",
     ),
   );
-  if (missing.length) {
+  if (missing.includes(LEVE_SCOPES.read)) {
     throw new Error(
-      `the issuer doesn't advertise ${missing.join(", ")}: create it in Clerk (OAuth applications → Scopes, with Advertise ticked) and deploy again`,
+      `MCP is on, but the issuer doesn't advertise ${LEVE_SCOPES.read}: ${createScope}`,
     );
   }
+  return missing.map(
+    (scope) =>
+      `the issuer doesn't advertise ${scope}, so MCP clients can't ask for it: ${createScope}`,
+  );
+}
+
+/**
+ * The PEM public key for an issuer. With the instance's secret key, Clerk's Backend API must agree
+ * on the key.
+ */
+export async function clerkJwtKey(
+  issuer: string,
+  fetcher: typeof fetch = fetch,
+  secretKey?: string,
+): Promise<string> {
+  assertIssuer(issuer);
   const pem = publicKeyPem(
     await readJson(fetcher, `${issuer}/.well-known/jwks.json`, "the issuer's JWKS"),
   );
@@ -161,8 +192,12 @@ export async function writeSecretsFile(
   path: string,
   env: Record<string, string | undefined>,
   fetcher: typeof fetch = fetch,
+  warn: (message: string) => void = (message) => console.log(`::warning::${message}.`),
 ): Promise<string[]> {
   const secrets = secretsFrom(env);
+  if (secrets.CLERK_ISSUER && secrets.MCP_RESOURCE_URL) {
+    for (const warning of await checkMcpScopes(secrets.CLERK_ISSUER, fetcher)) warn(warning);
+  }
   if (secrets.CLERK_ISSUER) {
     secrets.CLERK_JWT_KEY = await clerkJwtKey(
       secrets.CLERK_ISSUER,
