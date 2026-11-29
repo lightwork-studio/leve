@@ -9,6 +9,8 @@ import {
   monogram,
   OPEN_BELOW,
   routineMonograms,
+  strengthLabel,
+  tickHeight,
   weekBar,
   weekBarTitle,
   weekBarWeeks,
@@ -195,12 +197,15 @@ describe("week bar", () => {
       "0000",
       "0000",
     ]);
-    expect(last.days[0]?.strength).toEqual({ percent: 5, lifts: 1 });
-    expect(weeks.week(2).days[0]?.strength).toEqual({ percent: 0, lifts: 1 });
+    expect(last.days[0]?.strength).toMatchObject({ percent: 5, lifts: 1 });
+    expect(last.strength).toEqual({ percent: 5, lifts: 1 });
+    expect(weeks.week(2).days[0]?.strength).toMatchObject({ percent: 0, lifts: 1 });
+    expect(weeks.week(2).strength).toEqual({ percent: 0, lifts: 1 });
     // The first bench press has nothing before it to compare with.
     expect(weeks.week(3).days[0]?.strength).toBeNull();
+    expect(weeks.week(3).strength).toBeNull();
     expect(dayLabel(last.days[0] as never, "progress")).toBe(
-      "Monday 2, estimated strength up 5% since last time, 1 lift",
+      "Monday 2, estimated strength up 5% since last time, 1 of 1 lift up",
     );
     expect(dayLabel(last.days[1] as never, "train")).toBe("Tuesday 3, no workout");
 
@@ -303,5 +308,19 @@ describe("the folded week", () => {
     // A workout without letters (a routine with no name) still shows that it was there.
     expect(dayMonograms(day(""))).toBe("·");
     expect(dayMonograms(day("UA", ""))).toBe("UA+1");
+  });
+});
+
+describe("Progress ticks", () => {
+  it("scale a change up to full height at 3%, keep a small one visible, and flatten none", () => {
+    expect(tickHeight(1.5, 7)).toBe(3.5);
+    expect(tickHeight(-1.5, 7)).toBe(3.5);
+    expect(tickHeight(12, 7)).toBe(7);
+    expect(tickHeight(0.1, 7)).toBe(2.5);
+    expect(tickHeight(0, 7)).toBe(1.5);
+  });
+
+  it("write a change with its sign, and a drop with a real minus", () => {
+    expect([2.4, -1.1, 0].map(strengthLabel)).toEqual(["+2.4%", "−1.1%", "0%"]);
   });
 });

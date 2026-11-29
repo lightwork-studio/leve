@@ -143,19 +143,31 @@ it("compares each day's best estimate per lift with that lift's last usable sess
       now: NOW,
       firstWeekday: MONDAY,
       exercises: index.exercises,
+      // Monday morning's row set a record; Wednesday's bench set none.
+      isRecord: (workoutId, exerciseId) =>
+        workoutId === trees[5]?.workout.id && exerciseId === "row",
     },
     () => 0,
   );
   // Monday: bench +10%, squat -2%, row +4%. Wednesday: bench 90 against Monday evening's 100.
+  const lift = (exerciseId: string, percent: number, record = false) =>
+    expect.objectContaining({ exerciseId, percent, record });
   expect(week.days.map(({ strength }) => strength)).toEqual([
-    { percent: 4, lifts: 3 },
+    {
+      percent: 4,
+      lifts: 3,
+      changes: [lift("bench", 10), lift("row", 4, true), lift("squat", -2)],
+    },
     null,
-    { percent: -10, lifts: 1 },
+    { percent: -10, lifts: 1, changes: [lift("bench", -10)] },
     null,
     null,
     null,
     null,
   ]);
+  // The week: each lift's best in it (bench 110 on Monday, not Wednesday's 90) against its last
+  // usable session before it. The new press has nothing to compare with.
+  expect(week.strength).toEqual({ percent: 4, lifts: 3 });
 });
 
 describe("estimated one-rep max (Epley)", () => {

@@ -123,6 +123,8 @@ it("never reads the whole history in the render that follows an edit", async () 
     built.set(5, warmed);
     await act(() => idle.shift()?.());
     expect(shownStrength).toBe(warmed.index.exercises);
+    // Progress reads the records too, to mark the lifts that set them.
+    expect(shown).toEqual([5]);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();

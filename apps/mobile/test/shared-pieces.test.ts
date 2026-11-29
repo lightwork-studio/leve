@@ -185,7 +185,8 @@ describe("the ⋯ menu", () => {
     const place = menuPlacement({ x: 0, y: 300, width: 44, height: 44 }, screen, 900);
     expect(place.up).toBe(false);
     expect(place.top).toBe(12);
-    expect(place.right).toBe(346);
+    // Anchored at the left edge, it moves right rather than run off the screen.
+    expect(place.right).toBe(88);
   });
 
   it("lists destructive actions last and closes before acting", async () => {

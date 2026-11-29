@@ -273,14 +273,22 @@ export function trainData(store: DeviceStore, now: number) {
 export function weekBarData(
   store: DeviceStore,
   now: number,
-  held: ReadonlyMap<string, readonly unknown[]> | null,
+  held: ReadonlyMap<string, readonly { exerciseId: string }[]> | null,
   exercises?: readonly ExerciseHistory[],
 ) {
   const settings = readSettings(store);
   const workouts = records<Workout>(store, "workout");
   const routines = records<Routine>(store, "routine");
   return weekBarWeeks(
-    { workouts, routines, now, firstWeekday: settings.firstWeekday, exercises },
+    {
+      workouts,
+      routines,
+      now,
+      firstWeekday: settings.firstWeekday,
+      exercises,
+      isRecord: (workoutId, exerciseId) =>
+        held?.get(workoutId)?.some((record) => record.exerciseId === exerciseId) ?? false,
+    },
     (id) => held?.get(id)?.length ?? 0,
   );
 }
