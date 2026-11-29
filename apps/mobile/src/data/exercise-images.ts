@@ -81,13 +81,6 @@ import standingDumbbellPress from "../../media/exercises/standing-dumbbell-press
 import standingDumbbellTricepsExtension from "../../media/exercises/standing-dumbbell-triceps-extension.webp";
 import stiffLeggedBarbellDeadlift from "../../media/exercises/stiff-legged-barbell-deadlift.webp";
 import sumoDeadlift from "../../media/exercises/sumo-deadlift.webp";
-import trapBarDeadlift from "../../media/exercises/trap-bar-deadlift.webp";
-import tricepsPushdown from "../../media/exercises/triceps-pushdown.webp";
-import tricepsPushdownRopeAttachment from "../../media/exercises/triceps-pushdown-rope-attachment.webp";
-import uprightBarbellRow from "../../media/exercises/upright-barbell-row.webp";
-import wallSit from "../../media/exercises/wall-sit.webp";
-import wideGripLatPulldown from "../../media/exercises/wide-grip-lat-pulldown.webp";
-import zottmanCurl from "../../media/exercises/zottman-curl.webp";
 import abRollerThumb from "../../media/exercises/thumbs/ab-roller.webp";
 import arnoldDumbbellPressThumb from "../../media/exercises/thumbs/arnold-dumbbell-press.webp";
 import backSquatThumb from "../../media/exercises/thumbs/back-squat.webp";
@@ -177,6 +170,13 @@ import uprightBarbellRowThumb from "../../media/exercises/thumbs/upright-barbell
 import wallSitThumb from "../../media/exercises/thumbs/wall-sit.webp";
 import wideGripLatPulldownThumb from "../../media/exercises/thumbs/wide-grip-lat-pulldown.webp";
 import zottmanCurlThumb from "../../media/exercises/thumbs/zottman-curl.webp";
+import trapBarDeadlift from "../../media/exercises/trap-bar-deadlift.webp";
+import tricepsPushdown from "../../media/exercises/triceps-pushdown.webp";
+import tricepsPushdownRopeAttachment from "../../media/exercises/triceps-pushdown-rope-attachment.webp";
+import uprightBarbellRow from "../../media/exercises/upright-barbell-row.webp";
+import wallSit from "../../media/exercises/wall-sit.webp";
+import wideGripLatPulldown from "../../media/exercises/wide-grip-lat-pulldown.webp";
+import zottmanCurl from "../../media/exercises/zottman-curl.webp";
 
 /**
  * The exercise images (media/exercises), by built-in exercise id. Metro bundles an image only
