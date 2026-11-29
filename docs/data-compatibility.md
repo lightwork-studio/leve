@@ -159,9 +159,8 @@ requires updating both peers and checking how existing preview data is read.
   top-level field for a minor release.
 - Limits that apply to every release: a record's content is at most 200,000 bytes of UTF-8 JSON; a
   request is at most 1 MiB and holds at most 100 submissions, and clients split uploads to stay
-  within both; a download page stops at
-  about 800,000 bytes. Timestamps are written in UTC with milliseconds, so equal values have one
-  spelling.
+  within both; a download page stops at about 800,000 bytes. Timestamps are written in UTC with
+  milliseconds, so equal values have one spelling.
 - When a contract can no longer be fulfilled truthfully, the server stops supporting that release and
   the client is told to update. We never invent placeholder values to keep an old release alive.
 - Supported releases are listed in code (`SERVER_RELEASES` and `CLIENT_RELEASES`). Dropping one is
@@ -224,12 +223,13 @@ upgrades may lack a starting copy and use whole-routine review.
   record meanwhile, that edit stays pending with the new revision as its base.
 - The server decides each submission on its own, so one rejected record does not block others,
   except that a push stops at a submission refused for an account limit. The device sends parents
-  before children and deletions after them. While the account is full, it then sends its deletions
-  and its edits of records the server has once more, without new records except those already in
-  flight below a deletion made on the device: first the uploads in flight that a deletion waits
-  for (of its record or below it), then deletions, then the edits that grow the account least.
-  Once those uploads are answered, the deletion goes in the same sync, so a deletion or an edit
-  that makes room isn't held back behind an upload the server refuses.
+  before children and deletions after them. While the account is full, the device sends uploads
+  already in flight for a record marked for deletion or one of its descendants first. This may
+  include new records. It then sends deletions and edits of records the server already has, with
+  the edits that grow the account least first. Once the server answers the in-flight uploads a
+  deletion was waiting for, the device sends the deletion in the same sync. If the server refused
+  a new record that the device has since deleted, the device forgets it and has nothing to send
+  for it.
 
 The server answers each submission:
 
@@ -260,13 +260,12 @@ The server answers each submission:
   their receipts; the others are decided again, and can be answered differently if the account
   changed meanwhile. Deletions (with their markers, also for ids the account never had) and edits
   that don't grow the account are never refused for a limit.
-  The device resends what was decided, takes the rest out of flight (they stay pending and are sent
-  later as new submissions; a refused one was never stored, so it doesn't count as an earlier
-  attempt, and a refused new record already deleted on the device is forgotten there), sends its
+  The device resends what was decided and takes the rest out of flight. Undecided work stays
+  pending to be sent later as new submissions, subject to the deletion case above. A refused
+  submission was never stored, so it doesn't count as an earlier attempt. The device sends its
   deletions and edits as above, keeps downloading, keeps trying, and tells the person the account
-  is full (see [Sync never stops silently](#sync-never-stops-silently)). Deleting the
-  whole account (see [Accounts](#accounts-local-mode-backups-and-import)) is never refused for a
-  limit.
+  is full (see [Sync never stops silently](#sync-never-stops-silently)). Storage and record quotas
+  cannot block whole-account deletion (see [Accounts](#accounts-local-mode-backups-and-import)).
 - An update of a record the server doesn't have is `stale` without a current copy.
 - Every request carries the account lineage from connecting; a different one is answered
   `cursor_reset`.

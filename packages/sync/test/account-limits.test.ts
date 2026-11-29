@@ -829,6 +829,38 @@ describe("a phone over its account's quota", { timeout: 60_000 }, () => {
     expect((await server.row("alice", "workout_set", "s1"))?.state).toBe("deleted");
   });
 
+  it("stops retrying an upload blocking a deletion if the quota answer has no count", async () => {
+    const server = world.server();
+    const refusal = quotaError("storage");
+    let refusePushes = false;
+    const net = new FaultyTransport(async (path, body) => {
+      if (path === "/sync/push" && refusePushes) {
+        return {
+          ...refusal,
+          body: { error: { ...refusal.body.error, message: "Account storage limit reached" } },
+        };
+      }
+      return server.transport("alice")(path, body);
+    });
+    const phone = await world.phone("a", { account: "alice", server: "s", transport: net.call });
+    phone.store.put("workout", "w1", workout("Old"));
+    expectSynced(await phone.sync());
+
+    phone.store.put("workout", "w1", workout("A longer title"));
+    net.next("offline", "/sync/push");
+    expect(await phone.sync()).toMatchObject({ state: "offline" });
+    phone.store.delete("workout", "w1");
+    phone.client.assumeFull("storage");
+    refusePushes = true;
+    net.log.length = 0;
+
+    expect(await phone.sync()).toMatchObject({ state: "quota_exceeded", freed: 0 });
+    const uploads = net.log.filter(({ path }) => path === "/sync/push");
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]?.request).toMatchObject({ submissions: [{ op: "put", id: "w1" }] });
+    expect(phone.store.summary()).toMatchObject({ inFlight: 1 });
+  });
+
   it("sends a deletion held back by a new record in flight below it, the account known full", async () => {
     const server = world.server();
     let loseAnswer = false;
@@ -874,7 +906,7 @@ describe("a phone over its account's quota", { timeout: 60_000 }, () => {
     expectSynced(await phone.sync());
     const held = await usage(server);
     await server.restart({ limits: { maxContentBytes: held.bytes } });
-    // An edit of the same size fits even a full account; its answer is lost, so it stays in flight.
+    // A same-size edit fits even a full account, but the connection drops before it reaches the server.
     phone.store.put("workout_set", "s1", set("e1", { reps: 6 }));
     net.next("offline", "/sync/push");
     expect(await phone.sync()).toMatchObject({ state: "offline" });
