@@ -118,7 +118,7 @@ jobs:
           ready="$(bash .github/scripts/release-credentials.sh \
             CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
           if [ "$ready" = false ]; then
-            echo "::warning::Production sync Worker secrets are not configured. Skipping the sync deploy."
+            echo "::warning::Production sync Worker credentials are not configured. Skipping the sync deploy."
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - name: Check that production only moves forward

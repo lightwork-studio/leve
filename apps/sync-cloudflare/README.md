@@ -24,6 +24,9 @@ A missing setting, or a key that can't be read, makes sync answer 503 rather tha
 A valid key from the wrong instance, an issuer with a trailing `/`, or a token version other than 2
 (`v`) refuses every client with 401 instead: if all sign-ins fail, check these first.
 
+Wrangler commands in this README run from `apps/sync-cloudflare`, after `pnpm install` at the
+repository root.
+
 **Turning it off:** `pnpm exec wrangler secret delete CLERK_JWT_KEY` stops all sync (503), and
 `secret delete ADMIN_TOKEN` closes the admin endpoints. `pnpm exec wrangler rollback` returns to
 an earlier version; never deploy a build from before Clerk sign-in, which let the client name its
