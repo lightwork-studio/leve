@@ -13,6 +13,9 @@ import { fileURLToPath } from "node:url";
  *
  * CLERK_JWT_KEY isn't stored anywhere: it is the Clerk instance's public signing key, read from
  * the issuer's JWKS at deploy time, so a key Clerk rotates reaches the Worker with the next deploy.
+ * When CLERK_SECRET_KEY is set too, Clerk's Backend API must return the same key, so trusting it
+ * doesn't rest on the issuer domain's DNS alone and the two settings can't name different
+ * instances.
  *
  *   node scripts/secrets-file.ts <path>
  *
@@ -48,7 +51,13 @@ export function secretsFrom(env: Record<string, string | undefined>): Record<str
 export function publicKeyPem(jwks: unknown): string {
   const keys = (jwks as { keys?: JsonWebKey[] } | null)?.keys;
   const signing = Array.isArray(keys)
-    ? keys.filter((key) => key.kty === "RSA" && (key.use === undefined || key.use === "sig"))
+    ? keys.filter(
+        (key) =>
+          key.kty === "RSA" &&
+          (key.use === undefined || key.use === "sig") &&
+          // The Worker verifies RS256 only.
+          (key.alg === undefined || key.alg === "RS256"),
+      )
     : [];
   if (signing.length !== 1) {
     throw new Error(`expected one RSA signing key in the issuer's JWKS, found ${signing.length}`);
@@ -59,17 +68,61 @@ export function publicKeyPem(jwks: unknown): string {
     .trim();
 }
 
-/** Reads the issuer's JWKS. The issuer is an HTTPS Clerk Frontend API URL. */
-export async function clerkJwtKey(issuer: string, fetcher: typeof fetch = fetch): Promise<string> {
-  const url = new URL("/.well-known/jwks.json", issuer);
-  if (url.protocol !== "https:") throw new Error("CLERK_ISSUER must be an https URL");
-  const response = await fetcher(url, {
-    headers: { accept: "application/json" },
-    redirect: "error",
-    signal: AbortSignal.timeout(20_000),
-  });
-  if (!response.ok) throw new Error(`the issuer's JWKS answered ${response.status}`);
-  return publicKeyPem(await response.json());
+async function readJwks(
+  fetcher: typeof fetch,
+  url: string,
+  what: string,
+  headers: Record<string, string> = {},
+): Promise<unknown> {
+  let response: Response;
+  try {
+    response = await fetcher(url, {
+      headers: { accept: "application/json", ...headers },
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (error) {
+    const cause =
+      error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
+    throw new Error(`couldn't read ${what}${cause}`);
+  }
+  if (!response.ok) throw new Error(`${what} answered ${response.status}`);
+  return response.json();
+}
+
+/**
+ * The PEM public key for an issuer: an https Clerk Frontend API origin, exactly as tokens name it
+ * (no trailing `/` or path, which would make the Worker refuse every token). With the instance's
+ * secret key, Clerk's Backend API must agree on the key.
+ */
+export async function clerkJwtKey(
+  issuer: string,
+  fetcher: typeof fetch = fetch,
+  secretKey?: string,
+): Promise<string> {
+  let origin: string;
+  try {
+    origin = new URL(issuer).origin;
+  } catch {
+    origin = "";
+  }
+  if (origin !== issuer || !issuer.startsWith("https://")) {
+    throw new Error("CLERK_ISSUER must be an https origin, with no trailing / or path");
+  }
+  const pem = publicKeyPem(
+    await readJwks(fetcher, `${issuer}/.well-known/jwks.json`, "the issuer's JWKS"),
+  );
+  if (secretKey) {
+    const backend = publicKeyPem(
+      await readJwks(fetcher, "https://api.clerk.com/v1/jwks", "Clerk's Backend API JWKS", {
+        authorization: `Bearer ${secretKey}`,
+      }),
+    );
+    if (backend !== pem) {
+      throw new Error("the issuer's JWKS and Clerk's Backend API disagree on the signing key");
+    }
+  }
+  return pem;
 }
 
 export async function writeSecretsFile(
@@ -79,7 +132,11 @@ export async function writeSecretsFile(
 ): Promise<string[]> {
   const secrets = secretsFrom(env);
   if (secrets.CLERK_ISSUER) {
-    secrets.CLERK_JWT_KEY = await clerkJwtKey(secrets.CLERK_ISSUER, fetcher);
+    secrets.CLERK_JWT_KEY = await clerkJwtKey(
+      secrets.CLERK_ISSUER,
+      fetcher,
+      secrets.CLERK_SECRET_KEY,
+    );
   }
   // Readable by this user only; JSON so no value is expanded or reinterpreted.
   writeFileSync(path, `${JSON.stringify(secrets)}\n`, { mode: 0o600 });

@@ -28,10 +28,12 @@ A valid key from the wrong instance, an issuer with a trailing `/`, or a token v
 `secret delete ADMIN_TOKEN` closes the admin endpoints. `npx wrangler@4.158.0 rollback` returns to
 an earlier version; never deploy a build from before Clerk sign-in, which let the client name its
 account. Each version keeps the secrets it was deployed with, so rolling back past a
-`secret delete` brings the deleted secret back, and so does the next CI deploy while the Worker's
-GitHub environment still holds the value (see [Workers](#workers)). Clerk can rotate the instance
-key: the next deploy reads the new one from the issuer's JWKS. Add `--env=production` to any of
-these commands to act on the production Worker.
+`secret delete` brings the deleted secret back. So does the next CI deploy (see
+[Workers](#workers)): to keep sync off, also remove the `CLERK_ISSUER` variable from the Worker's
+GitHub environment, which stops deploys from deriving `CLERK_JWT_KEY` again, and to keep the
+admin endpoints closed, remove its `ADMIN_TOKEN` secret. Clerk can rotate the instance key: the
+next deploy reads the new one from the issuer's JWKS. Add `--env=production` to any of these
+commands to act on the production Worker.
 
 ### Enable MCP in development
 
@@ -49,7 +51,7 @@ these commands to act on the production Worker.
 
 The Worker publishes OAuth discovery at `/.well-known/oauth-protected-resource/mcp`. Issued JWTs
 are accepted until expiry. Delete `MCP_RESOURCE_URL` to turn off MCP immediately while phone sync
-continues. Reauthorizing the client may be needed when its audience or scopes change.
+continues, and remove it from the Worker's GitHub environment so the next deploy doesn't restore it. Reauthorizing the client may be needed when its audience or scopes change.
 For weekly progress, pass the lifter's IANA time zone to `get_progress` to match the phone's local
 week boundaries. The tool uses UTC when no time zone is supplied.
 
@@ -219,7 +221,8 @@ ships with a new release tag.
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest
 release's App Store run is re-run; re-running it also queues another store build unless the
-`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` instead.
+`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` and remove `CLERK_ISSUER` from its GitHub
+environment, so the next deploy can't derive the key again.
 
 ### Setting up CI deploys
 
@@ -230,10 +233,11 @@ release's App Store run is re-run; re-running it also queues another store build
 2. **Protect both GitHub environments before adding secrets.** A workflow run creates a missing
    environment without any protection, so check them even if they already exist. Restrict both to
    the `main` branch. Give `sync-production` the same protection as `app-store`: a separate
-   required reviewer and no administrator bypass. Keep Cloudflare secrets out of repository-level
-   secrets, which every environment would inherit.
-3. **Set a Worker's secrets before its environment's credentials.** Deploy and set the secrets by
-   hand once (below); until then the Worker answers 503.
+   required reviewer and no administrator bypass. Keep every one of the Worker's values, and the
+   Cloudflare secrets, out of repository-level secrets and variables: every environment would
+   inherit them, and an environment that lacks one would quietly take the other instance's.
+3. **Put the Worker's values in its environment before its credentials.** The deploy passes them
+   (see above); a Worker without them answers 503.
 
 ## Layout
 

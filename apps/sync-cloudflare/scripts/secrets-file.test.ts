@@ -77,6 +77,59 @@ describe("the sync Worker's deploy secrets", () => {
     ).rejects.toThrow(/answered 503/);
   });
 
+  it("refuses an issuer the Worker would never match, before fetching anything", async () => {
+    const unused = fakeFetch(200, { keys: [jwk] });
+    for (const issuer of [
+      "https://clerk.example.com/",
+      "https://clerk.example.com/tenant",
+      "https://clerk.example.com?x=1",
+      "https://user@clerk.example.com",
+      "clerk.example.com",
+    ]) {
+      await expect(clerkJwtKey(issuer, unused.fetcher)).rejects.toThrow(/https origin/);
+    }
+    expect(unused.calls).toHaveLength(0);
+  });
+
+  it("only takes an RS256 signing key", () => {
+    expect(publicKeyPem({ keys: [{ ...jwk, use: undefined, alg: undefined }] })).toBe(pem);
+    expect(() => publicKeyPem({ keys: [{ ...jwk, use: "enc" }] })).toThrow(/found 0/);
+    expect(() => publicKeyPem({ keys: [{ ...jwk, alg: "PS256" }] })).toThrow(/found 0/);
+  });
+
+  it("checks the issuer's key against Clerk's Backend API when the secret key is set", async () => {
+    const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey;
+    const byUrl = (backend: unknown) => {
+      const calls: { url: string; init?: RequestInit }[] = [];
+      const fetcher = (async (url: URL | string, init?: RequestInit) => {
+        calls.push({ url: String(url), init });
+        const body = String(url).startsWith("https://api.clerk.com/") ? backend : { keys: [jwk] };
+        return new Response(JSON.stringify(body), { status: 200 });
+      }) as typeof fetch;
+      return { calls, fetcher };
+    };
+    const agree = byUrl({ keys: [jwk] });
+    expect(await clerkJwtKey("https://clerk.example.com", agree.fetcher, "sk_test_x")).toBe(pem);
+    expect(agree.calls[1]?.url).toBe("https://api.clerk.com/v1/jwks");
+    expect(new Headers(agree.calls[1]?.init?.headers).get("authorization")).toBe(
+      "Bearer sk_test_x",
+    );
+    expect(agree.calls[1]?.init?.redirect).toBe("error");
+    const disagree = byUrl({ keys: [{ ...other.export({ format: "jwk" }), use: "sig" }] });
+    await expect(
+      clerkJwtKey("https://clerk.example.com", disagree.fetcher, "sk_test_x"),
+    ).rejects.toThrow(/disagree/);
+  });
+
+  it("names the network cause when the JWKS can't be read", async () => {
+    const failing = (async () => {
+      throw new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND") });
+    }) as typeof fetch;
+    await expect(clerkJwtKey("https://clerk.example.com", failing)).rejects.toThrow(
+      /couldn't read the issuer's JWKS: getaddrinfo ENOTFOUND/,
+    );
+  });
+
   it("adds the current JWT key when the issuer is set, in a file only this user can read", async () => {
     const path = tempFile();
     const names = await writeSecretsFile(
