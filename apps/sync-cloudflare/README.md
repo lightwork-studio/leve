@@ -51,7 +51,8 @@ commands to act on the production Worker.
 
 The Worker publishes OAuth discovery at `/.well-known/oauth-protected-resource/mcp`. Issued JWTs
 are accepted until expiry. Delete `MCP_RESOURCE_URL` to turn off MCP immediately while phone sync
-continues, and remove it from the Worker's GitHub environment so the next deploy doesn't restore it. Reauthorizing the client may be needed when its audience or scopes change.
+continues, and remove it from the Worker's GitHub environment so the next deploy doesn't restore
+it. Reauthorizing the client may be needed when its audience or scopes change.
 For weekly progress, pass the lifter's IANA time zone to `get_progress` to match the phone's local
 week boundaries. The tool uses UTC when no time zone is supplied.
 
@@ -207,7 +208,9 @@ hand: `scripts/secrets-file.ts` writes them from the job's GitHub environment fo
 `APPLE_TEAM_ID` and `APPLE_CLIENT_ID` and the secrets `CLERK_SECRET_KEY`, `ADMIN_TOKEN`,
 `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and reads `CLERK_JWT_KEY` from the issuer's JWKS. If that
 read fails, the deploy stops rather than sign everyone out. A value the environment doesn't hold
-is left as the Worker has it. Each deploy job skips with a warning while its GitHub environment (`sync-development`,
+is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
+key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
+Each deploy job skips with a warning while its GitHub environment (`sync-development`,
 `sync-production`) has no `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
 The production deploy runs only when App Store releases are enabled (`LEVE_APP_STORE_ENABLED`),
@@ -221,8 +224,8 @@ ships with a new release tag.
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest
 release's App Store run is re-run; re-running it also queues another store build unless the
-`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` and remove `CLERK_ISSUER` from its GitHub
-environment, so the next deploy can't derive the key again.
+`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` and remove
+`CLERK_ISSUER` from its GitHub environment, so the next deploy can't derive the key again.
 
 ### Setting up CI deploys
 

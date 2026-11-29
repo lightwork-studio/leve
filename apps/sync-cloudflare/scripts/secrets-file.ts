@@ -82,8 +82,14 @@ async function readJwks(
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
+    // Only the network cause or a timeout: Node's own messages can quote a header value, and the
+    // Backend API request carries the secret key in one.
     const cause =
-      error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : "";
+      error instanceof Error && error.name === "TimeoutError"
+        ? ": timed out"
+        : error instanceof Error && error.cause instanceof Error
+          ? `: ${error.cause.message}`
+          : "";
     throw new Error(`couldn't read ${what}${cause}`);
   }
   if (!response.ok) throw new Error(`${what} answered ${response.status}`);

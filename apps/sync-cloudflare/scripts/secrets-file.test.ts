@@ -142,6 +142,41 @@ describe("the sync Worker's deploy secrets", () => {
     if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
   });
 
+  it("cross-checks the key with the Backend API when the deploy has the secret key", async () => {
+    const calls: string[] = [];
+    const fetcher = (async (url: URL | string) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ keys: [jwk] }), { status: 200 });
+    }) as typeof fetch;
+    await writeSecretsFile(
+      tempFile(),
+      { CLERK_ISSUER: "https://clerk.example.com", CLERK_SECRET_KEY: "sk_test_x" },
+      fetcher,
+    );
+    expect(calls).toEqual([
+      "https://clerk.example.com/.well-known/jwks.json",
+      "https://api.clerk.com/v1/jwks",
+    ]);
+  });
+
+  it("never puts the secret key in an error", async () => {
+    const failing = (async (_url: URL | string, init?: RequestInit) => {
+      // Node's own header validation quotes the value; the script must not pass that on.
+      throw new TypeError(
+        `invalid header value ${new Headers(init?.headers).get("authorization")}`,
+      );
+    }) as typeof fetch;
+    const ok = (async (url: URL | string, init?: RequestInit) =>
+      String(url).startsWith("https://api.clerk.com/")
+        ? failing(url, init)
+        : new Response(JSON.stringify({ keys: [jwk] }), { status: 200 })) as typeof fetch;
+    const error = await clerkJwtKey("https://clerk.example.com", ok, "sk_live_secret").catch(
+      (caught: unknown) => caught as Error,
+    );
+    expect(String(error)).toContain("couldn't read Clerk's Backend API JWKS");
+    expect(String(error)).not.toContain("sk_live_secret");
+  });
+
   it("leaves the JWT key to the Worker when the issuer isn't set", async () => {
     const path = tempFile();
     const unused = fakeFetch(500, {});
