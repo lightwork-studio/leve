@@ -24,8 +24,11 @@ A missing setting, or a key that can't be read, makes sync answer 503 rather tha
 A valid key from the wrong instance, an issuer with a trailing `/`, or a token version other than 2
 (`v`) refuses every client with 401 instead: if all sign-ins fail, check these first.
 
-**Turning it off:** `npx wrangler@4.158.0 secret delete CLERK_JWT_KEY` stops all sync (503), and
-`secret delete ADMIN_TOKEN` closes the admin endpoints. `npx wrangler@4.158.0 rollback` returns to
+Wrangler commands in this README run from `apps/sync-cloudflare`, after `pnpm install` at the
+repository root.
+
+**Turning it off:** `pnpm exec wrangler secret delete CLERK_JWT_KEY` stops all sync (503), and
+`secret delete ADMIN_TOKEN` closes the admin endpoints. `pnpm exec wrangler rollback` returns to
 an earlier version; never deploy a build from before Clerk sign-in, which let the client name its
 account. Each version keeps the secrets it was deployed with, so rolling back past a
 `secret delete` brings the deleted secret back. So does the next CI deploy (see
@@ -46,7 +49,7 @@ commands to act on the production Worker.
    Keep Clerk's consent screen enabled and describe the synced data this scope reveals, including
    workout notes and body measurements.
 3. Set the `sync-development` environment's `MCP_RESOURCE_URL` variable to the same HTTPS URL
-   and deploy, or run `npx wrangler@4.158.0 secret put MCP_RESOURCE_URL` on a Worker you deploy by
+   and deploy, or run `pnpm exec wrangler secret put MCP_RESOURCE_URL` on a Worker you deploy by
    hand. Connect a Streamable HTTP MCP client to that URL and sign in with a test account that has
    synced data.
 
@@ -77,7 +80,7 @@ Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
 
 OpenAI's plugin portal asks whoever submits the MCP server to prove they control its domain. Copy
 the token the portal shows, then run
-`npx wrangler@4.158.0 secret put OPENAI_APPS_CHALLENGE --env=production` and paste it. The Worker
+`pnpm exec wrangler secret put OPENAI_APPS_CHALLENGE --env=production` and paste it. The Worker
 serves it as plain text at `/.well-known/openai-apps-challenge`, and answers 404 there while the
 secret is unset.
 
@@ -125,7 +128,7 @@ consent is still recorded and enforced in the marker, but earlier agreements are
 the copy at Clerk isn't made: each phone asks once more, then remembers the answer.
 
 **Turning it off:** there is no switch; consent is the condition for keeping health data here.
-Rolling the Worker back to a version without consent (`npx wrangler@4.158.0 rollback`) stops the
+Rolling the Worker back to a version without consent (`pnpm exec wrangler rollback`) stops the
 checks, and the records in the markers stay unused until it is rolled forward. While rolled back,
 `POST /account/consent` answers 400, so a phone that hasn't recorded consent can't get past the
 question (pausing sync is its way out). Phones whose consent is in Clerk's copy or remembered on the
@@ -166,11 +169,11 @@ It needs these on each Worker. CI deploys pass them from the Worker's GitHub env
 deletion answers 503 and deletes nothing:
 
 ```sh
-npx wrangler@4.158.0 secret put CLERK_SECRET_KEY   # Clerk API keys → Secret keys (sk_…), same instance as CLERK_ISSUER
-npx wrangler@4.158.0 secret put APPLE_TEAM_ID      # Apple developer team id
-npx wrangler@4.158.0 secret put APPLE_KEY_ID       # id of a key with Sign in with Apple enabled
-npx wrangler@4.158.0 secret put APPLE_PRIVATE_KEY  # that key's .p8 file, as is
-npx wrangler@4.158.0 secret put APPLE_CLIENT_ID    # bundle ids, comma-separated: app.leve.dev,app.leve.preview here; app.leve.production with --env=production
+pnpm exec wrangler secret put CLERK_SECRET_KEY   # Clerk API keys → Secret keys (sk_…), same instance as CLERK_ISSUER
+pnpm exec wrangler secret put APPLE_TEAM_ID      # Apple developer team id
+pnpm exec wrangler secret put APPLE_KEY_ID       # id of a key with Sign in with Apple enabled
+pnpm exec wrangler secret put APPLE_PRIVATE_KEY  # that key's .p8 file, as is
+pnpm exec wrangler secret put APPLE_CLIENT_ID    # bundle ids, comma-separated: app.leve.dev,app.leve.preview here; app.leve.production with --env=production
 ```
 
 `CLERK_SECRET_KEY` can manage every user of its Clerk instance. Keep it out of every other Worker
@@ -216,7 +219,8 @@ App Store publish. A missing `leve:write` only warns. A value the environment do
 is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
 key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
 Each deploy job skips with a warning while its GitHub environment (`sync-development`,
-`sync-production`) has no `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+`sync-production`) has neither the `CLOUDFLARE_API_TOKEN` secret nor the `CLOUDFLARE_ACCOUNT_ID`
+variable, and fails if it has only one of them.
 
 The production deploy runs only when App Store releases are enabled (`LEVE_APP_STORE_ENABLED`),
 and once `sync-production` holds credentials, the App Store publish waits for it, so a release
@@ -244,6 +248,8 @@ release's App Store run is re-run; re-running it also queues another store build
    required reviewer and no administrator bypass. Keep every one of the Worker's values, and the
    Cloudflare secrets, out of repository-level secrets and variables: every environment would
    inherit them, and an environment that lacks one would quietly take the other instance's.
+   `CLOUDFLARE_ACCOUNT_ID` is an environment variable, not a secret; `CLOUDFLARE_API_TOKEN` is a
+   secret.
 3. **Put the Worker's values in its environment before its credentials.** The deploy passes them
    (see above); a Worker without them answers 503.
 
@@ -269,9 +275,9 @@ CI normally deploys. To deploy or set up a Worker yourself, from `apps/sync-clou
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=…   # token from the "Edit Cloudflare Workers" template
 pnpm run deploy:dev                                # or deploy:prod
-npx wrangler@4.158.0 secret put CLERK_ISSUER   # Frontend API URL, e.g. https://x.clerk.accounts.dev (no trailing /)
-npx wrangler@4.158.0 secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM
-npx wrangler@4.158.0 secret put ADMIN_TOKEN    # any long random value, for the operator
+pnpm exec wrangler secret put CLERK_ISSUER   # Frontend API URL, e.g. https://x.clerk.accounts.dev (no trailing /)
+pnpm exec wrangler secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM
+pnpm exec wrangler secret put ADMIN_TOKEN    # any long random value, for the operator
 ```
 
 For production, use the production Cloudflare account's credentials, add `--env=production` to
