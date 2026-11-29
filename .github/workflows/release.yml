@@ -137,7 +137,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           ready="$(bash .github/scripts/release-credentials.sh \
             CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
@@ -159,7 +159,7 @@ jobs:
         working-directory: apps/sync-cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           # The Worker's settings and secrets go up with each version (see apps/sync-cloudflare/README.md).
           CLERK_ISSUER: ${{ vars.CLERK_ISSUER }}
           MCP_RESOURCE_URL: ${{ vars.MCP_RESOURCE_URL }}
@@ -203,7 +203,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           ready="$(bash .github/scripts/release-credentials.sh \
             CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
@@ -225,7 +225,7 @@ jobs:
         working-directory: apps/hevy-import
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           # The Worker's own secrets go up with each version (see apps/hevy-import/README.md).
           HEVY_WEB_KEY: ${{ secrets.HEVY_WEB_KEY }}
           HEVY_CANARY_ROUTINE: ${{ secrets.HEVY_CANARY_ROUTINE }}
@@ -260,7 +260,7 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           ready="$(bash .github/scripts/release-credentials.sh \
             CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
@@ -285,12 +285,12 @@ jobs:
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           tip="$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)"
           if [ "$tip" != "$GITHUB_SHA" ]; then
             echo "$GITHUB_SHA is no longer the tip of $GITHUB_REF ($tip). Skipping."
             exit 0
           fi
-          npx --yes wrangler@4.158.0 pages deploy apps/site/dist \
+          pnpm exec wrangler pages deploy apps/site/dist \
             --project-name=leve --branch=main --commit-hash="$GITHUB_SHA"
