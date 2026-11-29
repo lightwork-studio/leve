@@ -79,7 +79,26 @@ export interface WeekBarWorkout {
   records: number;
 }
 
+/** One lift's change on a day: its best estimate against its last usable session before. */
+export interface LiftChange {
+  exerciseId: string;
+  name: string;
+  percent: number;
+  /** Whether the lift set a record in one of the day's workouts. */
+  record: boolean;
+}
+
 export interface DayStrength {
+  /** The median of the lifts' changes. */
+  percent: number;
+  lifts: number;
+  /** Each lift compared, biggest gain first. */
+  changes: LiftChange[];
+}
+
+/** A week's change: each lift's best estimate in the week against its last one before the week. */
+export interface WeekStrength {
+  /** The median of the lifts' changes. */
   percent: number;
   lifts: number;
 }
@@ -104,26 +123,44 @@ export interface WeekBar {
   /** The week's local start. */
   start: number;
   days: WeekBarDay[];
+  /** The week's strength change, when a lift trained in it was also trained before it. */
+  strength: WeekStrength | null;
 }
 
 const NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 /** How many weeks before this one the habit marks look back over. */
 export const HABIT_WEEKS = 4;
 
+/** The median of some changes, to a tenth of a percent (never −0). */
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const upper = sorted[middle] as number;
+  const value = sorted.length % 2 === 0 ? ((sorted[middle - 1] as number) + upper) / 2 : upper;
+  return round(value);
+}
+
+const round = (percent: number) => Math.round(percent * 10) / 10 || 0;
+
 /**
  * Each exercise contributes once per day. Compare that day's best estimate with the most recent
  * usable session before the day. Sessions are newest first, so older history can be left unread
- * as soon as the first day's comparison has a baseline.
+ * as soon as the first day's comparison has a baseline. The week compares each lift's best estimate
+ * in it with the most recent usable session before the week.
  */
-function strengthByDay(
+function strengthOf(
   exercises: readonly ExerciseHistory[],
   start: number,
   end: number,
-): Map<string, DayStrength> {
-  const changes = new Map<string, number[]>();
-  for (const { sessions } of exercises) {
+  isRecord: (workoutId: string, exerciseId: string) => boolean,
+): { days: Map<string, DayStrength>; week: WeekStrength | null } {
+  const changes = new Map<string, LiftChange[]>();
+  const weekChanges: number[] = [];
+  for (const { exerciseId, name, sessions } of exercises) {
     let day: string | null = null;
     let best = 0;
+    let record = false;
+    let weekBest = 0;
     for (const session of sessions) {
       if (session.time >= end) continue;
       if (session.time < start && day === null) break;
@@ -133,28 +170,37 @@ function strengthByDay(
       const key = dayKey(session.time);
       if (key === day) {
         best = Math.max(best, estimate);
+        weekBest = Math.max(weekBest, estimate);
+        record ||= isRecord(session.workoutId, exerciseId);
         continue;
       }
       if (day !== null) {
-        const change = (best / estimate - 1) * 100;
         const values = changes.get(day) ?? [];
-        values.push(change);
+        values.push({ exerciseId, name, percent: round((best / estimate - 1) * 100), record });
         changes.set(day, values);
       }
-      if (session.time < start) break;
+      if (session.time < start) {
+        weekChanges.push((weekBest / estimate - 1) * 100);
+        break;
+      }
       day = key;
       best = estimate;
+      weekBest = Math.max(weekBest, estimate);
+      record = isRecord(session.workoutId, exerciseId);
     }
   }
-  return new Map(
-    [...changes].map(([day, values]) => {
-      values.sort((a, b) => a - b);
-      const middle = Math.floor(values.length / 2);
-      const upper = values[middle] as number;
-      const median = values.length % 2 === 0 ? ((values[middle - 1] as number) + upper) / 2 : upper;
-      return [day, { percent: Math.round(median * 10) / 10 || 0, lifts: values.length }];
+  const days = new Map(
+    [...changes].map(([day, lifts]): [string, DayStrength] => {
+      lifts.sort((a, b) => b.percent - a.percent || a.name.localeCompare(b.name));
+      return [
+        day,
+        { percent: median(lifts.map((l) => l.percent)), lifts: lifts.length, changes: lifts },
+      ];
     }),
   );
+  const week =
+    weekChanges.length > 0 ? { percent: median(weekChanges), lifts: weekChanges.length } : null;
+  return { days, week };
 }
 
 /** The most weeks before this one the bar pages back to, however old the first workout is. */
@@ -182,10 +228,12 @@ export function weekBarWeeks(
     now: number;
     firstWeekday: number;
     exercises?: readonly ExerciseHistory[];
+    /** Whether an exercise set a record in a workout, for the lifts Progress marks. */
+    isRecord?: (workoutId: string, exerciseId: string) => boolean;
   },
   recordsFor: (workoutId: string) => number,
 ): WeekBarWeeks {
-  const { workouts, routines, now, firstWeekday, exercises = [] } = input;
+  const { workouts, routines, now, firstWeekday, exercises = [], isRecord = () => false } = input;
   const thisWeek = new Date(startOfWeek(now, firstWeekday));
   const monograms = routineMonograms(routines, workouts);
   const finished = workouts
@@ -218,7 +266,7 @@ export function weekBarWeeks(
     const first = -7 * back;
     const start = dayAt(first).getTime();
     const end = Math.min(tomorrow.getTime(), dayAt(first + 7).getTime());
-    const strength = strengthByDay(exercises, start, end);
+    const strength = strengthOf(exercises, start, end, isRecord);
     const days = Array.from({ length: 7 }, (_, i): WeekBarDay => {
       const date = dayAt(first + i);
       const key = dayKey(date.getTime());
@@ -240,13 +288,13 @@ export function weekBarWeeks(
             records: recordsFor(w.id),
           };
         }),
-        strength: strength.get(key) ?? null,
+        strength: strength.days.get(key) ?? null,
         habit: Array.from({ length: HABIT_WEEKS }, (_, w) =>
           byDay.has(dayKey(dayAt(first + i - 7 * (HABIT_WEEKS - w)).getTime())),
         ),
       };
     });
-    return { start, days };
+    return { start, days, strength: strength.week };
   };
   return {
     now,
@@ -277,8 +325,32 @@ export function weekBarTitle(back: number): string {
   return back === 0 ? "This week" : "Week";
 }
 
-export function comparedLifts({ lifts }: DayStrength): string {
+export function comparedLifts({ lifts }: { lifts: number }): string {
   return `${lifts} ${lifts === 1 ? "lift" : "lifts"}`;
+}
+
+/** How many of a day's lifts went up, as a screen reader hears the day's ticks. */
+export function liftsUp({ changes }: DayStrength): string {
+  const up = changes.filter((c) => c.percent > 0).length;
+  return `${up} of ${changes.length} ${changes.length === 1 ? "lift" : "lifts"} up`;
+}
+
+/** A change as the bar writes it: +2.4%, −1.1%, 0%. */
+export function strengthLabel(percent: number): string {
+  const sign = percent > 0 ? "+" : percent < 0 ? "−" : "";
+  return `${sign}${Math.abs(percent)}%`;
+}
+
+/** Where a tick reaches its full height: a change this big or more, either way. */
+export const TICK_FULL_PERCENT = 3;
+
+/**
+ * How tall a change's tick is, out of `full` points either way from the middle: in proportion up
+ * to TICK_FULL_PERCENT, never so short a small change disappears, and a flat line for none.
+ */
+export function tickHeight(percent: number, full: number): number {
+  if (percent === 0) return 1.5;
+  return Math.max(2.5, Math.min(full, (Math.abs(percent) / TICK_FULL_PERCENT) * full));
 }
 
 /** What the marks under the days show: the workouts on Train, the habit on History, change on Progress. */
@@ -304,7 +376,7 @@ export function weekBarDayLabel(day: WeekBarDay, mode: WeekBarMode): string {
           percent === 0
             ? "estimated strength unchanged since last time"
             : `estimated strength ${percent > 0 ? "up" : "down"} ${Math.abs(percent)}% since last time`,
-          comparedLifts(change),
+          liftsUp(change),
         );
       }
     }

@@ -52,7 +52,8 @@ const EDGE = 12;
 
 /**
  * Where a menu sits: under its anchor, right edges aligned, or above it when it would run off the
- * bottom of the screen. Kept on screen either way.
+ * bottom of the screen. Kept on screen either way, and moved right when an anchor near the left
+ * edge would push it off.
  */
 export function menuPlacement(
   anchor: Anchor,
@@ -69,7 +70,10 @@ export function menuPlacement(
 } {
   const width = Math.min(MENU_WIDTH, screen.width - EDGE * 2);
   const maxHeight = screen.height - EDGE * 2 - HEAD_HEIGHT;
-  const right = Math.max(EDGE, screen.width - (anchor.x + anchor.width));
+  const right = Math.min(
+    Math.max(EDGE, screen.width - (anchor.x + anchor.width)),
+    screen.width - EDGE - width,
+  );
   const below = anchor.y + anchor.height + 6;
   const fitsBelow = below + menuHeight <= screen.height - EDGE;
   const fitsAbove = anchor.y - 6 - menuHeight >= EDGE;
@@ -167,7 +171,8 @@ export function PopoverMenu({
               const ink = item.destructive ? c.danger : c.fg;
               const band = !!item.apart && i > 0;
               return (
-                <Fragment key={item.label}>
+                // biome-ignore lint/suspicious/noArrayIndexKey: two rows can share a label.
+                <Fragment key={`${i}:${item.label}`}>
                   {band && <View style={styles.band} />}
                   <Tap
                     accessibilityRole={choosing ? "radio" : "menuitem"}

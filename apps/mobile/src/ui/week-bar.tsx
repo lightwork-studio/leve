@@ -16,10 +16,13 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Circle, Line, Polyline } from "react-native-svg";
 import {
   comparedLifts,
+  type DayStrength,
   dayMonograms,
+  liftsUp,
+  strengthLabel,
+  tickHeight,
   type WeekBar as Week,
   type WeekBarDay,
   type WeekBarMode,
@@ -32,6 +35,7 @@ import { announce, moveFocus, outOfReach } from "./focus.ts";
 import { weekLabel } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { easeOut } from "./motion.ts";
+import { type Anchor, PopoverMenu } from "./popover-menu.tsx";
 import { RecordMark } from "./record-mark.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -41,6 +45,8 @@ export type { WeekBarMode };
 /** The height of the marks under the dates, the same on every tab so the bar never moves. */
 const MARK_HEIGHT = 14;
 const DAY_GAP = 6;
+/** A lift's tick at its widest, with the gap after it. */
+const TICK_STEP = 4;
 /** How long the week takes to fold away or come back. */
 const FOLD_DURATION = 280;
 
@@ -61,8 +67,9 @@ export function useShownWeek(today: number): [number, (back: number) => void] {
 /**
  * The week over the tabs: "This week" and its dates, the tab's action beside them (after `status`,
  * such as sync's tag, when there is one), and a day per column with a date and a small mark under
- * it. The frame stays put between tabs; Progress draws its strength trend in the same mark row.
- * Tapping a day shows its workouts or strength comparison on top; tapping again goes back.
+ * it. The frame stays put between tabs; Progress draws a tick per lift compared in the same mark
+ * row. Tapping a day shows its workouts on top, tapping again goes back; on Progress it opens a
+ * popover under the day listing its lifts, each of which opens its exercise.
  *
  * The days page sideways, a week at a time: swiping right goes back to the week before, as far as
  * the first workout's week, and left comes forward again, never past this week. An earlier week is
@@ -70,8 +77,9 @@ export function useShownWeek(today: number): [number, (back: number) => void] {
  * header's actions. The week shown is `back` weeks before this one, changed through `onBack`.
  *
  * It floats over the tab, which scrolls under it. Once the tab scrolls (`folded`), the days fold
- * away and the line on top keeps a dot per day of the shown week. Folding only moves and fades
- * things, so the bar's height, and where each tab's content starts, never changes.
+ * away and the line on top keeps a dot per day of the shown week (on Progress, each compared day's
+ * median tick). Folding only moves and fades things, so the bar's height, and where each tab's
+ * content starts, never changes.
  */
 export function WeekBar({
   weeks,
@@ -82,6 +90,7 @@ export function WeekBar({
   status = null,
   folded = false,
   onHeight,
+  onExercise,
 }: {
   weeks: WeekBarWeeks;
   /** The week shown, as weeks before this one. */
@@ -97,15 +106,18 @@ export function WeekBar({
    * the days have folded away, whenever either changes.
    */
   onHeight?: (height: number, folded: number) => void;
+  /** Opens an exercise, picked from a day's lifts on Progress. */
+  onExercise?: (exerciseId: string) => void;
 }) {
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
-  const [picked, setPicked] = useState<{ week: number; start: number; strength: boolean } | null>(
-    null,
-  );
+  const [picked, setPicked] = useState<{ week: number; start: number } | null>(null);
+  // The day whose lifts show in a popover on Progress, and where its column is on the screen.
+  const [lifts, setLifts] = useState<{ week: number; start: number; anchor: Anchor } | null>(null);
   // Folding lets go of a picked day: with the days hidden there would be no way to let go of it.
   if (folded && picked !== null) setPicked(null);
+  if (folded && lifts !== null) setLifts(null);
   const [daysHeight, setDaysHeight] = useState(0);
   const [daysWidth, setDaysWidth] = useState(0);
   const [height, setHeight] = useState(0);
@@ -158,19 +170,24 @@ export function WeekBar({
     // The header changes under the screen reader without a word: say where it went.
     if (next !== back) announce(`${weekBarTitle(next)}, ${named(next)}`);
   };
-  // A pick from another week (another week shown, or the day has moved on) is forgotten.
+  // A pick from another week (another week shown, or the day has moved on) is forgotten. On
+  // Progress a pick opens the day's lifts instead, and the line on top keeps the week's figure.
   const strengthMode = mode === "progress";
-  const canPick = (d: WeekBarDay) => (strengthMode ? d.strength !== null : d.workouts.length > 0);
   const day =
-    picked && picked.week === week.start && picked.strength === strengthMode
-      ? week.days.find((d) => d.start === picked.start && canPick(d))
+    !strengthMode && picked && picked.week === week.start
+      ? week.days.find((d) => d.start === picked.start && d.workouts.length > 0)
       : undefined;
-  const strengthDay = strengthMode
-    ? (day ?? week.days.filter((d) => d.strength !== null).at(-1))
-    : undefined;
-  const strength = strengthDay?.strength;
-  const pick = (start: number | null) =>
-    setPicked(start === null ? null : { week: week.start, start, strength: strengthMode });
+  const liftsDay =
+    strengthMode && lifts && lifts.week === week.start
+      ? week.days.find((d) => d.start === lifts.start && d.strength !== null)
+      : undefined;
+  const strength = strengthMode ? week.strength : null;
+  const pick = (start: number | null, node: HostInstance | null) => {
+    if (!strengthMode) return setPicked(start === null ? null : { week: week.start, start });
+    if (start === null) return setLifts(null);
+    const shown = week.start;
+    measureInWindow(node, (anchor) => setLifts({ week: shown, start, anchor }));
+  };
   return (
     <View
       pointerEvents="box-none"
@@ -193,7 +210,7 @@ export function WeekBar({
             {day ? (
               <>
                 <Text style={styles.headStrong}>{`${day.name.slice(0, 3)} ${day.date}`}</Text>
-                {` · ${day.strength && strengthMode ? comparedLifts(day.strength) : day.workouts.map((w) => w.title).join(" + ")}`}
+                {` · ${day.workouts.map((w) => w.title).join(" + ")}`}
               </>
             ) : (
               <>
@@ -202,7 +219,8 @@ export function WeekBar({
               </>
             )}
           </Text>
-          {/* The folded week keeps a slot per day. Progress marks only comparable days. */}
+          {/* The folded week keeps a slot per day. Progress keeps each compared day's median
+              tick, and a dim dot for the rest. */}
           {folded && (
             <Animated.View
               aria-hidden
@@ -210,18 +228,26 @@ export function WeekBar({
               pointerEvents="none"
               style={[styles.dots, dots]}
             >
-              {week.days.map((d) => (
-                <View
-                  key={d.start}
-                  style={[
-                    styles.dot,
-                    (strengthMode ? d.strength !== null : d.workouts.length > 0) && styles.dotOn,
-                    d.today && styles.dotToday,
-                    d.future && styles.dotFuture,
-                    strengthMode && d.strength === null && styles.dotEmpty,
-                  ]}
-                />
-              ))}
+              {week.days.map((d) =>
+                strengthMode && d.strength ? (
+                  <Tick
+                    key={d.start}
+                    percent={d.strength.percent}
+                    record={d.strength.changes.some((change) => change.record)}
+                    width={3}
+                  />
+                ) : (
+                  <View
+                    key={d.start}
+                    style={[
+                      styles.dot,
+                      !strengthMode && d.workouts.length > 0 && styles.dotOn,
+                      d.today && styles.dotToday,
+                      d.future && styles.dotFuture,
+                    ]}
+                  />
+                ),
+              )}
             </Animated.View>
           )}
         </View>
@@ -250,7 +276,7 @@ export function WeekBar({
               style={styles.strengthSummary}
               numberOfLines={1}
               accessibilityLiveRegion="polite"
-              accessibilityLabel={`Strength ${strengthLabel(strength.percent)} compared with last time, ${comparedLifts(strength)}`}
+              accessibilityLabel={`Strength ${strengthLabel(strength.percent)} over the week, ${comparedLifts(strength)}`}
             >
               {/* On an earlier week the pill takes the word's room; the figure stays. */}
               {back === 0 && "Strength "}
@@ -282,7 +308,7 @@ export function WeekBar({
               <WeekDays
                 week={shown}
                 mode={mode}
-                picked={at === back ? (day?.start ?? null) : null}
+                picked={at === back ? ((day ?? liftsDay)?.start ?? null) : null}
                 folded={folded}
                 width={daysWidth}
                 onPick={pick}
@@ -293,20 +319,39 @@ export function WeekBar({
           <WeekDays
             week={week}
             mode={mode}
-            picked={day?.start ?? null}
+            picked={(day ?? liftsDay)?.start ?? null}
             folded={folded}
             width={daysWidth}
             onPick={pick}
           />
         )}
       </Animated.View>
+      {liftsDay?.strength && lifts && (
+        <PopoverMenu
+          anchor={lifts.anchor}
+          title={`${liftsDay.name} ${liftsDay.date}`}
+          meta={`${liftsUp(liftsDay.strength)} · ${strengthLabel(liftsDay.strength.percent)}`}
+          items={liftsDay.strength.changes.map((change) => ({
+            label: change.name,
+            value: strengthLabel(change.percent),
+            icon: () => <LiftTicks strength={{ changes: [change] }} />,
+            ...(change.record ? { hint: "Set a record" } : {}),
+            onPress: () => onExercise?.(change.exerciseId),
+          }))}
+          onClose={() => setLifts(null)}
+        />
+      )}
     </View>
   );
 }
 
-function strengthLabel(percent: number): string {
-  const sign = percent > 0 ? "+" : percent < 0 ? "−" : "";
-  return `${sign}${Math.abs(percent)}%`;
+/** Where a node is on the screen; nowhere, when it can't be measured (as in a test). */
+function measureInWindow(node: HostInstance | null, then: (anchor: Anchor) => void) {
+  const view = node as (HostInstance & { measureInWindow?: unknown }) | null;
+  if (!view || typeof view.measureInWindow !== "function") {
+    return then({ x: 0, y: 0, width: 0, height: 0 });
+  }
+  view.measureInWindow((x, y, width, height) => then({ x, y, width, height }));
 }
 
 /**
@@ -413,14 +458,15 @@ function WeekDays({
   picked: number | null;
   folded: boolean;
   width: number;
-  onPick: (start: number | null) => void;
+  /** A day picked, or let go of (null), with its column to anchor the lifts' popover to. */
+  onPick: (start: number | null, node: HostInstance | null) => void;
 }) {
   const styles = useStyles(sheet);
   const strengthMode = mode === "progress";
   const canPick = (d: WeekBarDay) => (strengthMode ? d.strength !== null : d.workouts.length > 0);
-  const strengthDay = strengthMode
-    ? (week.days.find((d) => d.start === picked) ?? week.days.filter((d) => d.strength).at(-1))
-    : undefined;
+  const nodes = useRef(new Map<number, HostInstance | null>());
+  // A lift's tick and gap narrow when more lifts than fit a day's column at full width.
+  const column = width > 0 ? (width - DAY_GAP * (week.days.length - 1)) / week.days.length : 0;
   return (
     <View style={styles.week}>
       {week.days.map((d) => {
@@ -440,7 +486,13 @@ function WeekDays({
               {d.date}
             </Text>
             <View style={[styles.mark, d.future && styles.markFuture]}>
-              {!strengthMode && <Mark day={d} mode={mode} picked={on} />}
+              {!strengthMode ? (
+                <Mark day={d} mode={mode} picked={on} />
+              ) : d.strength ? (
+                <LiftTicks strength={d.strength} picked={on} room={column} />
+              ) : (
+                <View style={styles.stub} />
+              )}
             </View>
           </>
         );
@@ -454,15 +506,19 @@ function WeekDays({
         return (
           <Tap
             key={d.start}
+            ref={(node: HostInstance | null) => {
+              nodes.current.set(d.start, node);
+            }}
             accessibilityRole="button"
             accessibilityLabel={label}
-            accessibilityState={{ selected: on }}
+            // On Progress the day opens its lifts in a popover.
+            accessibilityState={strengthMode ? { selected: on, expanded: on } : { selected: on }}
             focusable={!folded}
             // The web ignores focusable on a pressable; this keeps hidden days out of Tab order.
             {...(folded ? { tabIndex: -1 as const } : {})}
             onPress={() => {
               haptic.select();
-              onPick(on ? null : d.start);
+              onPick(on ? null : d.start, nodes.current.get(d.start) ?? null);
             }}
             scaleTo={0.94}
             style={styles.day}
@@ -471,71 +527,74 @@ function WeekDays({
           </Tap>
         );
       })}
-      {strengthDay && width > 0 && (
-        <StrengthTrend days={week.days} width={width} selected={strengthDay.start} />
-      )}
     </View>
   );
 }
 
-/** Plot only comparable workout days, at the centers of the existing date columns. */
-function StrengthTrend({
-  days,
-  width,
-  selected,
+/**
+ * A tick per lift compared, from a hairline through the middle: up for a gain, down for a drop,
+ * as tall as the change (full height at TICK_FULL_PERCENT), brass for a lift that set a record.
+ * The ticks narrow to fit `room` when there are many.
+ */
+function LiftTicks({
+  strength,
+  picked = false,
+  room = 0,
 }: {
-  days: readonly WeekBarDay[];
-  width: number;
-  selected: number;
+  strength: Pick<DayStrength, "changes">;
+  picked?: boolean;
+  room?: number;
 }) {
   const styles = useStyles(sheet);
-  const c = useColors();
-  const column = Math.max(0, (width - DAY_GAP * (days.length - 1)) / days.length);
-  const half = MARK_HEIGHT / 2;
-  const limit = Math.max(5, ...days.map((d) => Math.abs(d.strength?.percent ?? 0)));
-  const points = days.flatMap((day, index) =>
-    day.strength
-      ? [
-          {
-            start: day.start,
-            x: column / 2 + index * (column + DAY_GAP),
-            y: half - (day.strength.percent / limit) * (half - 3),
-          },
-        ]
-      : [],
-  );
-  const first = points[0];
-  const last = points.at(-1);
+  const count = strength.changes.length;
+  const step = room > 0 ? Math.min(TICK_STEP, (room - 6 + TICK_STEP / 2) / count) : TICK_STEP;
+  const width = Math.max(1, step / 2);
   return (
-    <View
-      aria-hidden
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      pointerEvents="none"
-      style={styles.strengthChart}
-    >
-      <Svg width={width} height={MARK_HEIGHT}>
-        {first && last && first !== last && (
-          <>
-            <Line x1={first.x} x2={last.x} y1={half} y2={half} stroke={c.s3} />
-            <Polyline
-              points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
-              stroke={c.fg2}
-              strokeWidth={1}
-              fill="none"
-            />
-          </>
-        )}
-        {points.map(({ start, x, y }) => (
-          <Circle
-            key={start}
-            cx={x}
-            cy={y}
-            r={start === selected ? 2.5 : 1.5}
-            fill={start === selected ? c.fg : c.fg2}
-          />
-        ))}
-      </Svg>
+    <View style={[styles.ticks, { gap: Math.max(0, step - width) }]}>
+      <View style={styles.tickLine} />
+      {strength.changes.map((change) => (
+        <Tick
+          key={change.exerciseId}
+          percent={change.percent}
+          record={change.record}
+          picked={picked}
+          width={width}
+        />
+      ))}
+    </View>
+  );
+}
+
+/** One change's tick in a box as tall as the mark row, rising or falling from its middle. */
+function Tick({
+  percent,
+  record,
+  picked = false,
+  width,
+}: {
+  percent: number;
+  record: boolean;
+  picked?: boolean;
+  width: number;
+}) {
+  const c = useColors();
+  const half = MARK_HEIGHT / 2;
+  const height = tickHeight(percent, half);
+  const top = percent > 0 ? half - height : percent < 0 ? half : half - height / 2;
+  const color = record ? c.record : percent < 0 ? c.fg3 : picked ? c.fg : c.fg2;
+  return (
+    <View style={{ width, height: MARK_HEIGHT }}>
+      <View
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          top,
+          height,
+          borderRadius: 1,
+          backgroundColor: color,
+        }}
+      />
     </View>
   );
 }
@@ -614,13 +673,11 @@ const sheet = themedStyles((c) => ({
   head: { ...type.label, color: c.fg3, flexShrink: 1 },
   headStrong: { color: c.fg, fontWeight: "600" },
   strengthSummary: { ...type.labelSmall, color: c.fg2 },
-  strengthChart: { position: "absolute", bottom: 0, left: 0, height: MARK_HEIGHT },
-  dots: { flexDirection: "row", gap: 4, marginLeft: 10 },
+  dots: { flexDirection: "row", alignItems: "center", gap: 4, marginLeft: 10 },
   dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: c.s3 },
   dotOn: { backgroundColor: c.fg },
   dotToday: { borderWidth: 1, borderColor: c.fg3 },
   dotFuture: { opacity: 0.4 },
-  dotEmpty: { opacity: 0 },
   // Like sync's tag beside it, so the line keeps its height.
   pill: {
     minHeight: 26,
@@ -652,6 +709,15 @@ const sheet = themedStyles((c) => ({
   },
   markFuture: { opacity: 0.4 },
   stub: { width: 10, height: 1.5, borderRadius: 1, backgroundColor: c.s3 },
+  ticks: { flexDirection: "row", alignItems: "center", height: MARK_HEIGHT },
+  tickLine: {
+    position: "absolute",
+    left: -3,
+    right: -3,
+    top: MARK_HEIGHT / 2 - 0.5,
+    height: 1,
+    backgroundColor: c.s3,
+  },
   monogram: { alignItems: "center", justifyContent: "center" },
   monogramText: {
     ...font.monoSemi,

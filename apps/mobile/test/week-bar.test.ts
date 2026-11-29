@@ -9,6 +9,8 @@ import {
   monogram,
   OPEN_BELOW,
   routineMonograms,
+  strengthLabel,
+  tickHeight,
   weekBar,
   weekBarTitle,
   weekBarWeeks,
@@ -195,12 +197,15 @@ describe("week bar", () => {
       "0000",
       "0000",
     ]);
-    expect(last.days[0]?.strength).toEqual({ percent: 5, lifts: 1 });
-    expect(weeks.week(2).days[0]?.strength).toEqual({ percent: 0, lifts: 1 });
+    expect(last.days[0]?.strength).toMatchObject({ percent: 5, lifts: 1 });
+    expect(last.strength).toEqual({ percent: 5, lifts: 1 });
+    expect(weeks.week(2).days[0]?.strength).toMatchObject({ percent: 0, lifts: 1 });
+    expect(weeks.week(2).strength).toEqual({ percent: 0, lifts: 1 });
     // The first bench press has nothing before it to compare with.
     expect(weeks.week(3).days[0]?.strength).toBeNull();
+    expect(weeks.week(3).strength).toBeNull();
     expect(dayLabel(last.days[0] as never, "progress")).toBe(
-      "Monday 2, estimated strength up 5% since last time, 1 lift",
+      "Monday 2, estimated strength up 5% since last time, 1 of 1 lift up",
     );
     expect(dayLabel(last.days[1] as never, "train")).toBe("Tuesday 3, no workout");
 
@@ -303,5 +308,75 @@ describe("the folded week", () => {
     // A workout without letters (a routine with no name) still shows that it was there.
     expect(dayMonograms(day(""))).toBe("·");
     expect(dayMonograms(day("UA", ""))).toBe("UA+1");
+  });
+});
+
+describe("Progress strength", () => {
+  it("gives the week each lift's best in it, wherever it falls, and marks a later workout's record", () => {
+    const now = local(2026, 11, 13);
+    // Bench: 100 the week before, then 100 on Monday morning, 102 Monday evening (a record) and
+    // 105 on Thursday. Row: 80 before, 78 on Tuesday, with a record by bench in the same workout.
+    const bench = [
+      [local(2026, 11, 12), 105, "thu"],
+      [local(2026, 11, 9, 19), 102, "mon-pm"],
+      [local(2026, 11, 9, 7), 100, "mon-am"],
+      [local(2026, 11, 3), 100, "before"],
+    ];
+    const row = [
+      [local(2026, 11, 10), 78, "tue"],
+      [local(2026, 11, 4), 80, "before-row"],
+    ];
+    const history = (exerciseId: string, list: (string | number)[][]) => ({
+      exerciseId,
+      name: exerciseId,
+      sessions: list.map(([time, kg, workoutId]) => ({
+        time,
+        workoutId,
+        best: { oneRepMaxKg: kg },
+      })),
+    });
+    const exercises = [
+      history("bench", bench),
+      history("row", row),
+    ] as unknown as ExerciseHistory[];
+    const held: Record<string, string[]> = { "mon-pm": ["bench"], tue: ["bench"] };
+    const week = weekBar(
+      {
+        workouts: [],
+        routines: [],
+        now,
+        firstWeekday: 1,
+        exercises,
+        isRecord: (workoutId, exerciseId) => held[workoutId]?.includes(exerciseId) ?? false,
+      },
+      () => 0,
+    );
+    // Bench's best is Thursday's 105, not Monday's: +5%. Row is down 2.5%. The median is +1.3%.
+    expect(week.strength).toEqual({ percent: 1.3, lifts: 2 });
+    // Monday: the evening's record counts for the day, though the morning came first.
+    expect(week.days[0]?.strength?.changes).toEqual([
+      { exerciseId: "bench", name: "bench", percent: 2, record: true },
+    ]);
+    // Tuesday's record was bench's, so row stays plain.
+    expect(week.days[1]?.strength?.changes).toEqual([
+      { exerciseId: "row", name: "row", percent: -2.5, record: false },
+    ]);
+    expect(week.days[3]?.strength?.changes).toEqual([
+      { exerciseId: "bench", name: "bench", percent: 2.9, record: false },
+    ]);
+  });
+});
+
+describe("Progress ticks", () => {
+  it("scale a change up to full height at 3%, keep a small one visible, and flatten none", () => {
+    expect(tickHeight(1.5, 7)).toBe(3.5);
+    expect(tickHeight(-1.5, 7)).toBe(3.5);
+    expect(tickHeight(12, 7)).toBe(7);
+    expect(tickHeight(0.1, 7)).toBe(2.5);
+    expect(tickHeight(0, 7)).toBe(1.5);
+  });
+
+  it("write a change with its sign, and a drop with a real minus", () => {
+    expect([2.4, -1.1, 0].map(strengthLabel)).toEqual(["+2.4%", "−1.1%", "0%"]);
   });
 });

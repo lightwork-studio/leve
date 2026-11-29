@@ -136,8 +136,9 @@ export function useWeekBar(today: number, mode: WeekBarMode) {
   const [returns, returned] = useReducer((n: number) => n + 1, 0);
   useEffect(() => navigation.addListener("focus", returned), [navigation]);
   const cached = mode === "history" ? null : cachedProgress(store, historyVersion);
-  const held = useRef<ReadonlyMap<string, readonly unknown[]> | null>(null);
-  if (cached && mode === "train") held.current = recordsByWorkout(cached.index);
+  const held = useRef<ReadonlyMap<string, readonly { exerciseId: string }[]> | null>(null);
+  // Train marks the days with records; Progress, the lifts that set them.
+  if (cached) held.current = recordsByWorkout(cached.index);
   // biome-ignore lint/correctness/useExhaustiveDependencies: returns marks a return to the tabs.
   useEffect(() => {
     if (mode === "history" || !navigation.isFocused() || cached) return;
