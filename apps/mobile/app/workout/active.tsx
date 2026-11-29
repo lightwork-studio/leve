@@ -97,7 +97,7 @@ import { supersetMemberships } from "../../src/model/supersets.ts";
 import type { NoteComment, WorkoutPlan } from "../../src/model/types.ts";
 import { countsTowardTotals } from "../../src/model/volume.ts";
 import type { ExerciseCardNotes as CardNotes } from "../../src/model/workout-notes.ts";
-import { SyncLine } from "../../src/sync/sync-note.tsx";
+import { SyncLine, SyncLineOverSheet } from "../../src/sync/sync-note.tsx";
 import { font, gutter, numeral, radius, space, touch, type } from "../../src/theme.ts";
 import { ActionSheet, DestructiveButton, useConfirmation } from "../../src/ui/action-sheet.tsx";
 import { CommitButton } from "../../src/ui/commit-button.tsx";
@@ -1522,12 +1522,13 @@ export default function ActiveWorkoutScreen() {
   const editingRest = (
     <EditingRest key={tree.workout.id} workoutId={tree.workout.id} next={restNext} />
   );
+  const top = Math.max(insets.top, space.sm);
   const screen = (
     <StillOnOpen>
-      <View style={[styles.ground, { paddingTop: Math.max(insets.top, space.sm) }]}>
+      <View style={[styles.ground, { paddingTop: top }]}>
         {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
         <View {...outOfReach(picking)}>
-          <SyncLine />
+          <SyncLineOverSheet top={top} />
         </View>
         <Animated.View style={[styles.screen, drag.style]}>
           <View {...drag.handlers} {...outOfReach(picking)} style={styles.header}>

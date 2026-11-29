@@ -129,6 +129,7 @@ vi.mock("expo-router", () => ({
   Link: ({ children, href }: { children: ReactNode; href: unknown }) =>
     h("div", { "data-destination": JSON.stringify(href) }, children),
   useLocalSearchParams: () => ({ id: detailId, activeEntryId, ...detailReturn }),
+  usePathname: () => "/workout/active",
   router: {
     push: pushRoute,
     replace: replaceRoute,

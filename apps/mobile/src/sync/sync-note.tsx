@@ -81,8 +81,16 @@ export function useSyncNote(): SyncNote | null {
   );
 }
 
-/** Where the details offer no way to Settings: already there, or logging a workout. */
+/**
+ * Where nothing on the note leads to Settings: already there, or logging a workout. Settings
+ * opened above the live workout's modal would come up as an iOS page sheet around it.
+ */
 const NO_SETTINGS = new Set(["/settings", "/workout/active", "/workout/finish"]);
+
+/** The note's action, unless all it does is open Settings where Settings is out of reach. */
+function reachableAction(note: SyncNote, pathname: string): SyncNote["action"] {
+  return note.action?.opensSettings && NO_SETTINGS.has(pathname) ? undefined : note.action;
+}
 
 /**
  * The whole note: what it says, when this phone last synced, its action, and the way to Settings.
@@ -92,8 +100,8 @@ function SyncDetails({ note, onClose }: { note: SyncNote; onClose: () => void })
   const styles = useStyles(sheet);
   const pathname = usePathname();
   const last = readLastSynced();
-  const { action } = note;
-  const settings = !NO_SETTINGS.has(pathname) && !action?.opensSettings;
+  const action = reachableAction(note, pathname);
+  const settings = !NO_SETTINGS.has(pathname) && !note.action?.opensSettings;
   return (
     <Dialog
       eyebrow={note.label}
@@ -192,11 +200,12 @@ const TAG_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
 export function SyncLine({ note: given }: { note?: SyncNote | null }) {
   const styles = useStyles(sheet);
   const published = useSyncNote();
+  const pathname = usePathname();
   const note = given === undefined ? published : given;
   const [open, setOpen] = useState(false);
   if (!note && open) setOpen(false);
   if (!note) return null;
-  const { action } = note;
+  const action = reachableAction(note, pathname);
   return (
     <View style={styles.line}>
       <Tap
@@ -229,6 +238,22 @@ export function SyncLine({ note: given }: { note?: SyncNote | null }) {
         </Tap>
       ) : null}
       {open ? <SyncDetails note={note} onClose={() => setOpen(false)} /> : null}
+    </View>
+  );
+}
+
+/**
+ * The line above a sheet drawn over a scrim, such as the live workout's: the line and the status
+ * bar above it as one solid band, so nothing behind the scrim shows around the line. `top` is
+ * what the screen pads for the status bar; the band reaches up over it.
+ */
+export function SyncLineOverSheet({ top }: { top: number }) {
+  const styles = useStyles(sheet);
+  const note = useSyncNote();
+  if (!note) return null;
+  return (
+    <View testID="sync-line-band" style={[styles.band, { marginTop: -top, paddingTop: top }]}>
+      <SyncLine note={note} />
     </View>
   );
 }
@@ -285,6 +310,7 @@ function WithSyncLine({ children }: { children: ReactElement }) {
 
 const sheet = themedStyles((c) => ({
   screen: { flex: 1 },
+  band: { backgroundColor: c.bg },
   dock: {
     position: "absolute",
     top: 0,
