@@ -207,7 +207,10 @@ hand: `scripts/secrets-file.ts` writes them from the job's GitHub environment fo
 `wrangler deploy --secrets-file`. It takes the variables `CLERK_ISSUER`, `MCP_RESOURCE_URL`,
 `APPLE_TEAM_ID` and `APPLE_CLIENT_ID` and the secrets `CLERK_SECRET_KEY`, `ADMIN_TOKEN`,
 `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and reads `CLERK_JWT_KEY` from the issuer's JWKS. If that
-read fails, the deploy stops rather than sign everyone out. A value the environment doesn't hold
+read fails, the deploy stops rather than sign everyone out. It also stops unless the issuer's
+OAuth discovery document advertises `leve:read` and `leve:write`: Clerk has no API to create
+them, and without them clients could sign in but never get a token the Worker accepts. A
+production deploy that stops this way also holds back the App Store publish. A value the environment doesn't hold
 is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
 key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
 Each deploy job skips with a warning while its GitHub environment (`sync-development`,

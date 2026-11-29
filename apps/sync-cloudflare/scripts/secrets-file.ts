@@ -17,10 +17,17 @@ import { fileURLToPath } from "node:url";
  * doesn't rest on the issuer domain's DNS alone and the two settings can't name different
  * instances.
  *
+ * Before any of that, the issuer's OAuth discovery document must advertise Leve's custom scopes.
+ * Clerk has no API to create them, so an instance set up without them would let clients sign in
+ * but get no token the Worker accepts; the deploy fails instead, and with it the release.
+ *
  *   node scripts/secrets-file.ts <path>
  *
  * Prints the names it wrote, never the values.
  */
+
+/** The custom scopes the issuer must advertise; the same as `SCOPES` in @leve/sync. */
+export const REQUIRED_SCOPES = ["leve:read", "leve:write"] as const;
 
 /** The values a deploy passes on, when its environment has them. */
 export const SECRET_NAMES = [
@@ -68,7 +75,7 @@ export function publicKeyPem(jwks: unknown): string {
     .trim();
 }
 
-async function readJwks(
+async function readJson(
   fetcher: typeof fetch,
   url: string,
   what: string,
@@ -96,10 +103,17 @@ async function readJwks(
   return response.json();
 }
 
+/** The required scopes an OAuth discovery document doesn't advertise. */
+export function missingScopes(discovery: unknown): string[] {
+  const advertised = (discovery as { scopes_supported?: unknown } | null)?.scopes_supported;
+  const list = Array.isArray(advertised) ? advertised : [];
+  return REQUIRED_SCOPES.filter((scope) => !list.includes(scope));
+}
+
 /**
  * The PEM public key for an issuer: an https Clerk Frontend API origin, exactly as tokens name it
- * (no trailing `/` or path, which would make the Worker refuse every token). With the instance's
- * secret key, Clerk's Backend API must agree on the key.
+ * (no trailing `/` or path, which would make the Worker refuse every token) that advertises
+ * Leve's scopes. With the instance's secret key, Clerk's Backend API must agree on the key.
  */
 export async function clerkJwtKey(
   issuer: string,
@@ -115,12 +129,24 @@ export async function clerkJwtKey(
   if (origin !== issuer || !issuer.startsWith("https://")) {
     throw new Error("CLERK_ISSUER must be an https origin, with no trailing / or path");
   }
+  const missing = missingScopes(
+    await readJson(
+      fetcher,
+      `${issuer}/.well-known/oauth-authorization-server`,
+      "the issuer's OAuth discovery document",
+    ),
+  );
+  if (missing.length) {
+    throw new Error(
+      `the issuer doesn't advertise ${missing.join(", ")}: create it in Clerk (OAuth applications → Scopes, with Advertise ticked) and deploy again`,
+    );
+  }
   const pem = publicKeyPem(
-    await readJwks(fetcher, `${issuer}/.well-known/jwks.json`, "the issuer's JWKS"),
+    await readJson(fetcher, `${issuer}/.well-known/jwks.json`, "the issuer's JWKS"),
   );
   if (secretKey) {
     const backend = publicKeyPem(
-      await readJwks(fetcher, "https://api.clerk.com/v1/jwks", "Clerk's Backend API JWKS", {
+      await readJson(fetcher, "https://api.clerk.com/v1/jwks", "Clerk's Backend API JWKS", {
         authorization: `Bearer ${secretKey}`,
       }),
     );
