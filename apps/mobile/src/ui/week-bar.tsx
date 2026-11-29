@@ -511,7 +511,8 @@ function WeekDays({
             }}
             accessibilityRole="button"
             accessibilityLabel={label}
-            accessibilityState={{ selected: on }}
+            // On Progress the day opens its lifts in a popover.
+            accessibilityState={strengthMode ? { selected: on, expanded: on } : { selected: on }}
             focusable={!folded}
             // The web ignores focusable on a pressable; this keeps hidden days out of Tab order.
             {...(folded ? { tabIndex: -1 as const } : {})}

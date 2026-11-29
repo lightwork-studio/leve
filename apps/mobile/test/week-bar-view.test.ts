@@ -285,14 +285,14 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
       ["Row", "+4.4%", null],
       ["Bench", "−0.5%", null],
     ]);
-    expect(monday().props.accessibilityState).toEqual({ selected: true });
+    expect(monday().props.accessibilityState).toEqual({ selected: true, expanded: true });
     expect(head()).toBe("This week · 9–15 Nov");
     expect(text(root)[1]).toBe("Strength +2.1%");
     await act(() => menu.props.items[1].onPress());
     expect(onExercise).toHaveBeenCalledWith("row");
     await act(() => menu.props.onClose());
     expect(root.findAll((n) => isType(n, "PopoverMenu"))).toHaveLength(0);
-    expect(monday().props.accessibilityState).toEqual({ selected: false });
+    expect(monday().props.accessibilityState).toEqual({ selected: false, expanded: false });
 
     await act(() =>
       tree?.update(h(WeekBar, { weeks, mode: "progress", action: null, folded: true })),
