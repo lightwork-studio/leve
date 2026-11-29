@@ -63,7 +63,7 @@ import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
 import { buildWorkoutPlayer, useWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
 import { SetEditor } from "../src/ui/set-editor.tsx";
-import { useSetStopwatch } from "../src/ui/use-set-stopwatch.ts";
+import { readSetStopwatch, useSetStopwatch } from "../src/ui/use-set-stopwatch.ts";
 import { workoutInputs } from "../src/ui/use-workout-inputs.ts";
 import { useWorkoutSelection } from "../src/ui/use-workout-selection.ts";
 import { WorkoutDetailsEditor } from "../src/ui/workout-details-editor.tsx";
@@ -81,6 +81,8 @@ let preventRemoval = false;
 let detailId: string;
 let detailReturn: { back?: string; fromExercise?: string; from?: string } = {};
 let activeEntryId: string | undefined;
+/** When on, a press on anything that drags (a sheet's header) acts as a long drag down. */
+const dragging = vi.hoisted(() => ({ onPress: false }));
 const { pushRoute, replaceRoute, backRoute, canGoBack, navigateRoute, blurListeners } = vi.hoisted(
   () => ({
     backRoute: vi.fn(),
@@ -197,6 +199,7 @@ vi.mock("react-native-reanimated", () => ({
   withSpring: (value: number) => value,
 }));
 vi.mock("../src/ui/motion.ts", () => ({
+  easeIn: undefined,
   easeOut: undefined,
   fade: undefined,
   layout: undefined,
@@ -205,6 +208,9 @@ vi.mock("../src/ui/motion.ts", () => ({
   spring: undefined,
 }));
 vi.mock("../src/ui/icons.tsx", () => ({
+  ArrowIcon: () => null,
+  SwapIcon: () => null,
+  TrashIcon: () => null,
   HistoryIcon: () => null,
   ProgressIcon: () => null,
   TrainIcon: () => null,
@@ -251,7 +257,16 @@ vi.mock("react-native", () => {
     useWindowDimensions: () => ({ width: 390, height: 844 }),
     Keyboard: { dismiss: () => (document.activeElement as HTMLElement | null)?.blur() },
     AccessibilityInfo: { sendAccessibilityEvent: vi.fn() },
-    PanResponder: { create: () => ({ panHandlers: {} }) },
+    PanResponder: {
+      create: (config: { onPanResponderRelease?: (event: object, gesture: object) => void }) => ({
+        panHandlers: dragging.onPress
+          ? {
+              onMouseDown: () =>
+                config.onPanResponderRelease?.({}, { dx: 0, dy: 200, vx: 0, vy: 2 }),
+            }
+          : {},
+      }),
+    },
     FlatList: ({
       data,
       renderItem,
@@ -452,10 +467,11 @@ function plankSet(durationSeconds: number | null): WorkoutSet {
   return { ...emptyWorkoutSet(""), durationSeconds };
 }
 
-async function press(label: string) {
-  const button = Array.from(host.querySelectorAll("button")).find(
+/** Presses the button with this text or label; `nth` picks a later one of several (0 is the first). */
+async function press(label: string, nth = 0) {
+  const button = Array.from(host.querySelectorAll("button")).filter(
     (el) => el.textContent === label || el.getAttribute("aria-label") === label,
-  );
+  )[nth];
   if (!button) throw new Error(`Missing button: ${label}`);
   await act(() => button.click());
 }
@@ -1102,7 +1118,7 @@ it.each(["type", "identity"])(
   },
 );
 
-it("keeps exercises independently open and completes the chosen set before moving and removing its exercise", async () => {
+it("moves, replaces and removes an exercise from the small menu off its ⋯ button", async () => {
   const workout = beginWorkout(store);
   const bench = addExercise(store, workout, EXERCISES.bench, 0);
   const plank = addExercise(store, workout, EXERCISES.plank, 0);
@@ -1111,52 +1127,182 @@ it("keeps exercises independently open and completes the chosen set before movin
   const second = addSet(store, plank);
   const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
   const ticks = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="checkbox"]'));
+  const order = () => store.list("workout_exercise", { parentId: workout }).map((e) => e.id);
+  const menu = () => host.querySelector('[role="dialog"][aria-label="Plank options"]');
+  // Each row of the menu, and whether it can be chosen.
+  const rows = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []).map(
+      (row) => [row.textContent, !row.disabled],
+    );
   await render();
+  await typeInto("time for set 2", "0:45");
+  await press("Log set 2");
   expect(ticks().map((node) => node.getAttribute("aria-checked"))).toEqual([
     "false",
     "false",
-    "false",
+    "true",
   ]);
-  await press("Bench Press");
-  expect(ticks()).toHaveLength(2);
-  await typeInto("time for set 2", "0:45");
-  await press("Log set 2");
-  expect(ticks().map((node) => node.getAttribute("aria-checked"))).toEqual(["false", "true"]);
-  expect(store.get("workout_set", second)?.content?.durationSeconds).toBe(45);
   expect(store.get("workout_set", first.id)?.content?.completedAt).toBeNull();
+  // A menu, not a sheet: no picture, rest timer or history, and no Replace once a set is logged.
   await press("Manage Plank");
-  const options = () => host.querySelector('[role="dialog"][aria-label="Plank"]');
-  expect(options()?.textContent).toContain("Move up");
+  expect(host.querySelector('[aria-label="Manage Plank"]')?.getAttribute("aria-expanded")).toBe(
+    "true",
+  );
+  expect(rows()).toEqual([
+    ["Move up", true],
+    ["Move down", false],
+    ["Replace", false],
+    ["Remove", true],
+  ]);
+  expect(menu()?.querySelector("img")).toBeNull();
   vi.spyOn(store, "put").mockImplementationOnce(() => {
     throw Error("Move refused");
   });
   await press("Move up");
-  expect(options()?.textContent).toContain("Move refused");
-  await press("Close exercise options");
-  expect(options()).toBeNull();
+  // The menu closes; the card says what went wrong, where the lifter is, and only there.
+  expect(menu()).toBeNull();
+  expect(host.textContent?.split("Move refused")).toHaveLength(2);
+  const message = Array.from(host.querySelectorAll("div")).find(
+    (node) => node.textContent === "Move refused",
+  );
+  let card = message?.parentElement ?? null;
+  while (card && !card.querySelector('[aria-label="Manage Plank"]')) card = card.parentElement;
+  expect(card?.querySelector('[aria-label="Manage Plank"]')).not.toBeNull();
+  expect(card?.querySelector('[aria-label="Manage Bench Press"]')).toBeNull();
+  expect(order()).toEqual([bench, plank]);
   await press("Manage Plank");
   await press("Move up");
   await render();
-  expect(store.list("workout_exercise", { parentId: workout }).map((e) => e.id)).toEqual([
-    plank,
-    bench,
+  expect(order()).toEqual([plank, bench]);
+  expect(ticks()).toHaveLength(3);
+  // Focus follows the exercise to its new place.
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Manage Plank");
+  await press("Manage Plank");
+  expect(rows()).toEqual([
+    ["Move up", false],
+    ["Move down", true],
+    ["Replace", false],
+    ["Remove", true],
   ]);
-  expect(ticks()).toHaveLength(2);
-  const moveBack = Array.from(host.querySelectorAll("button")).find(
-    (b) => b.textContent === "Move down",
-  );
-  expect(moveBack).toBeInstanceOf(HTMLButtonElement);
-  expect(document.activeElement).toBe(moveBack);
-  expect(moveBack?.getAttribute("aria-label")).toBe("Move Plank down from position 1");
-  await press("Remove exercise");
+  await press("Remove");
+  expect(menu()).toBeNull();
   expect(store.get("workout_set", second)?.content?.durationSeconds).toBe(45);
   await confirmAction("Remove exercise");
   await render();
-  expect(store.list("workout_exercise", { parentId: workout }).map((e) => e.id)).toEqual([bench]);
+  expect(order()).toEqual([bench]);
   expect(store.list("workout_set", { parentId: plank })).toEqual([]);
-  expect(ticks()).toHaveLength(0);
-  await press("Bench Press");
   expect(ticks()).toHaveLength(1);
+
+  // With nothing logged, Replace offers the library and swaps the exercise in place.
+  await typeInto("kg for set 1", "60");
+  await press("Done typing");
+  change((db) => {
+    addSet(db, bench);
+    addExercise(db, workout, EXERCISES.squat, 0);
+  });
+  await render();
+  await press("Manage Bench Press");
+  const benchRows = Array.from(
+    host.querySelectorAll<HTMLButtonElement>(
+      '[role="dialog"][aria-label="Bench Press options"] [role="menuitem"]',
+    ),
+  ).map((row) => [row.textContent, !row.disabled]);
+  expect(benchRows).toEqual([
+    ["Move up", false],
+    ["Move down", true],
+    ["Replace", true],
+    ["Remove", true],
+  ]);
+  await press("Replace");
+  // A page inside the workout sheet, with the way back to the workout.
+  const picker = () => host.querySelector('button[aria-label="Workout"]');
+  expect(picker()).not.toBeNull();
+  expect(host.textContent).toContain("Replace exercise");
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  await press("Replace with Overhead Press, Weight and reps");
+  expect(picker()).toBeNull();
+  const [replaced, squat] = store.list("workout_exercise", { parentId: workout });
+  expect(replaced?.id).toBe(bench);
+  expect(replaced?.content).toMatchObject({
+    exerciseId: EXERCISES.ohp.id,
+    exerciseName: "Overhead Press",
+  });
+  expect(squat?.content?.exerciseId).toBe(EXERCISES.squat.id);
+  // The same type keeps both sets and what was typed.
+  expect(store.list("workout_set", { parentId: bench })).toHaveLength(2);
+  expect(fieldText("kg for set 1")).toBe("60");
+  expect(host.querySelector('[aria-label="Manage Overhead Press"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="Manage Bench Press"]')).toBeNull();
+  // Another type clears it.
+  await press("Manage Overhead Press");
+  await press("Replace");
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search exercises"]');
+  if (!search) throw Error("Missing exercise search");
+  await act(() => {
+    search.value = "Plank";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Replace with Plank, Time");
+  expect(store.get("workout_exercise", bench)?.content?.exerciseType).toBe("duration");
+  expect(store.list("workout_set", { parentId: bench })).toHaveLength(2);
+  expect(
+    store.list("workout_set", { parentId: bench }).map(({ content }) => content?.weightKg),
+  ).toEqual([null, null]);
+  expect(fieldText("time for set 1")).toBe("m:ss");
+  // Only the squat still asks for a weight.
+  expect(host.querySelectorAll('button[aria-label="kg for set 1"]')).toHaveLength(1);
+  // A running stopwatch, and the weight typed for the overhead press, went with their type.
+  const [timed] = store.list("workout_set", { parentId: bench });
+  if (!timed) throw Error("Missing plank set");
+  await press("Start timer");
+  expect(readSetStopwatch(store, workout, timed.id)?.startedAt).toEqual(expect.any(Number));
+  await press("Manage Plank");
+  await press("Replace");
+  // Choosing the exercise being replaced isn't adding it again.
+  const find = async (value: string) => {
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Search exercises"]');
+    if (!field) throw Error("Missing exercise search");
+    await act(() => {
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await find("Plank");
+  expect(host.querySelector('[aria-label="Replace with Plank, Time"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label^="Replace with Plank again"]')).toBeNull();
+  await find("Bench Press");
+  await press("Replace with Bench Press, Weight and reps");
+  expect(store.get("workout_exercise", bench)?.content?.exerciseName).toBe("Bench Press");
+  expect(readSetStopwatch(store, workout, timed.id)?.startedAt).toBeUndefined();
+  expect(fieldText("kg for set 1")).toBe("–");
+});
+
+it("shows a refused set deletion on its card and uses up the tap, and an Add set error by its button", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const second = addSet(store, entry);
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  const sets = () => store.list("workout_set", { parentId: entry });
+  const message = (text: string) =>
+    Array.from(host.querySelectorAll("div")).find((node) => node.textContent === text);
+  await press("Edit set 2");
+  await press("Remove set");
+  // Changed on another device while its Undo shows, so deleting it is refused.
+  updateSet(store, second, { reps: 8 });
+  await press("Add set");
+  const refused = message("This set changed. Reopen the set before removing it.");
+  expect(refused).toBeDefined();
+  // The tap only settled the removal: no set was added, and what it says stays.
+  expect(sets()).toHaveLength(2);
+  expect(store.get("workout_set", second)?.content?.reps).toBe(8);
+  // An Add set error shows by the button, at the foot of the card.
+  vi.spyOn(store, "putMany").mockImplementationOnce(() => {
+    throw Error("Add refused");
+  });
+  await press("Add set");
+  expect(message("This set changed. Reopen the set before removing it.")).toBeUndefined();
+  expect(message("Add refused")?.nextElementSibling?.textContent).toBe("Add set");
+  expect(sets()).toHaveLength(2);
 });
 
 it("keeps the moved exercise’s control and unfinished set together through repeated moves", async () => {
@@ -1169,24 +1315,30 @@ it("keeps the moved exercise’s control and unfinished set together through rep
   await typeInto("kg for set 1", "72.5");
   await press("Done typing");
   await press("Manage Bench Press");
-  await press("Move Bench Press down from position 1");
-  const focusedMove = async (label: string) => {
+  await press("Move down");
+  // Focus stays on the moved card's ⋯ button (the second Bench Press card now), in view.
+  const focusedMore = async () => {
     const button = document.activeElement;
-    if (!(button instanceof HTMLButtonElement)) throw Error("Move control lost focus");
-    expect(button.getAttribute("aria-label")).toBe(label);
+    if (!(button instanceof HTMLButtonElement)) throw Error("Manage control lost focus");
+    expect(button.getAttribute("aria-label")).toBe("Manage Bench Press");
+    expect(
+      Array.from(host.querySelectorAll('button[aria-label="Manage Bench Press"]')).indexOf(button),
+    ).toBe(1);
     await vi.waitFor(() => expect(reveal).toHaveBeenCalledWith(button, "nearest"));
     reveal.mockClear();
     return button;
   };
   const order = () =>
     store.list("workout_exercise", { parentId: workout }).map((entry) => entry.id);
-  const down = await focusedMove("Move Bench Press down from position 2");
+  const down = await focusedMore();
   expect(order()).toEqual([second, first, last]);
   await act(() => down.click());
-  const up = await focusedMove("Move Bench Press up from position 3");
+  await press("Move down");
+  const up = await focusedMore();
   expect(order()).toEqual([second, last, first]);
   await act(() => up.click());
-  await focusedMove("Move Bench Press up from position 2");
+  await press("Move up");
+  await focusedMore();
   expect(order()).toEqual([second, first, last]);
   const weights = Array.from(host.querySelectorAll('button[aria-label="kg for set 1"]')).map(
     (cell) => cell.textContent,
@@ -1673,9 +1825,7 @@ it("changes rest for one exercise from its card and restores the interval on reo
     for (const key of digits) await pressKey(key);
   };
   await render();
-  await press("Manage Plank");
-  await press("Rest timer for Plank, 0:30");
-  expect(host.querySelector('[aria-label="Close exercise options"]')).toBeNull();
+  await press("Rest 0:30 for Plank. Change it");
   expect(host.querySelector('[aria-label="Set rest to 0:30"]')).not.toBeNull();
   // A typed time past the longest rest an exercise can have stops at that hour.
   await typeRest("6100");
@@ -1690,8 +1840,8 @@ it("changes rest for one exercise from its card and restores the interval on reo
   await act(() => root.render(null));
   await render();
   expect(host.querySelector('[aria-label="Rest 1:15 for Plank. Change it"]')).not.toBeNull();
-  await press("Bench Press");
-  await press("Log set 1");
+  // The plank's first set, under the bench's.
+  await press("Log set 1", 1);
   expect(host.textContent).toContain("1:15");
   await press("Rest 1:15 for Plank. Change it");
   await typeRest("0");
@@ -1703,7 +1853,6 @@ it("changes rest for one exercise from its card and restores the interval on reo
   expect(
     store.list("workout_set", { parentId: plank }).every((set) => set.content?.completedAt),
   ).toBe(true);
-  await press("Bench Press");
   await press("Log set 1");
   expect(host.textContent).toContain("1:30");
   await press("Skip");
@@ -2255,15 +2404,12 @@ it("shows planned effort in the dock and can record actual effort with captions 
   await act(() => root.render(h(ActiveWorkoutScreen)));
   expect(field("RPE in dock")?.textContent).toBe("RPE–8.5");
   expect(field("RPE 8.5")).toBeNull();
-  await press("Bench Press");
-  expect(field("reps for set 1")).toBeNull();
   await press("RPE in dock");
   await press("RPE 7.5");
   expect(readWorkoutTree(store, workout)?.entries[0]?.sets[0]?.content.rpe).toBe(7.5);
   expect(field("Log set 1 of Bench Press")).not.toBeNull();
   await press("RPE in dock");
   await press("Clear effort");
-  await press("Bench Press");
   await press("reps for set 2");
   await press("Done typing");
   expect(field("RPE in dock")?.textContent).toBe("RPE–7.5");
@@ -2517,9 +2663,10 @@ it("shows an exercise's pinned notes and saves an additional note on that exerci
   expect(
     host.querySelector('[aria-label="Pin to Bench Press"]')?.getAttribute("aria-checked"),
   ).toBe("false");
-  // A sheet opened and closed over the card leaves the draft as it was.
-  await press("Manage Bench Press");
-  const rest = host.querySelector('button[aria-label^="Rest timer for Bench Press"]');
+  // A dialog opened and closed over the card leaves the draft as it was.
+  const rest = host.querySelector(
+    'button[aria-label^="Rest "][aria-label$=" for Bench Press. Change it"]',
+  );
   if (!(rest instanceof HTMLButtonElement)) throw Error("Missing exercise rest action");
   await act(() => rest.click());
   await press("Cancel");
@@ -3404,7 +3551,7 @@ it.each([null, 0])(
   },
 );
 
-it("selects multiple exercises across searches, cancels cleanly and adds them in selection order", async () => {
+it("selects multiple exercises across searches in a page of the workout sheet, goes back cleanly and adds them in selection order", async () => {
   const id = beginWorkout(store);
   const show = () => act(() => root.render(h(ActiveWorkoutScreen)));
   const select = async (name: string) => {
@@ -3422,12 +3569,31 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   };
+  const searchField = () => host.querySelector('input[aria-label="Search exercises"]');
+  // The workout's list, out of reach while the picker covers it.
+  const coveredList = () => host.querySelector("[inert]");
   await show();
   await press("Add exercise");
+  // A page inside the workout sheet, never a second sheet (a modal) over it.
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  expect(searchField()).not.toBeNull();
+  expect(coveredList()).not.toBeNull();
+  expect(host.querySelector('button[aria-label="Workout"]')).not.toBeNull();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Workout");
   await select("Bench Press");
-  await press("Cancel");
+  await press("Workout");
   expect(readWorkoutTree(store, id)?.entries).toHaveLength(0);
+  expect(searchField()).toBeNull();
+  expect(coveredList()).toBeNull();
+  // Focus comes back to where the picker was opened.
+  expect(document.activeElement?.textContent).toBe("Add exercise");
   await press("Add exercise");
+  // The custom exercise form is a step inside the page: its Back returns to the list.
+  await press("Create custom exercise");
+  expect(host.textContent).toContain("New exercise");
+  expect(searchField()).toBeNull();
+  await press("Back");
+  expect(searchField()).not.toBeNull();
   await select("Overhead Press");
   await select("Bench Press");
   await select("Bench Press");
@@ -3435,6 +3601,12 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
   await search("Plank");
   await select("Plank");
   expect(readWorkoutTree(store, id)?.entries).toHaveLength(0);
+  // The selection can be reviewed on a step of its own, and kept going back.
+  await press("Review selection");
+  expect(host.textContent).toContain("Selected exercises");
+  await press("Back");
+  expect(searchField()).not.toBeNull();
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
   const add = Array.from(host.querySelectorAll("button")).find(
     (button) => button.textContent === "Add 2 exercises",
   );
@@ -3454,6 +3626,36 @@ it("selects multiple exercises across searches, cancels cleanly and adds them in
     ["Plank", 1, null],
   ]);
   expect(host.querySelector('input[aria-label="Search exercises"]')).toBeNull();
+});
+
+it("minimises the workout when the picker page's bar is dragged down, as its header does", async () => {
+  beginWorkout(store);
+  dragging.onPress = true;
+  onTestFinished(() => {
+    dragging.onPress = false;
+  });
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await press("Add exercise");
+  // Pressing anywhere on its bar (here its way back) starts the drag.
+  const bar = host.querySelector('button[aria-label="Workout"]');
+  if (!bar) throw Error("Missing picker bar");
+  await act(() => bar.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+  expect(backRoute).toHaveBeenCalledTimes(1);
+});
+
+it("finishes the set being typed as the picker opens, keeping what was typed", async () => {
+  const id = beginWorkout(store);
+  addExercise(store, id, EXERCISES.bench, 0);
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await typeInto("kg for set 1", "72.5");
+  await press("Add exercise");
+  // Opening it closed the pad, so keys typed now don't reach that set.
+  expect(host.querySelector('button[aria-label="Done typing"]')).toBeNull();
+  await act(() => {
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "9", bubbles: true }));
+  });
+  await press("Workout");
+  expect(fieldText("kg for set 1")).toBe("72.5");
 });
 
 it("drops pending exercise choices when a different active workout replaces the one being edited", async () => {
@@ -3515,8 +3717,8 @@ it("opens the selected exercise’s earlier sets from training without logging i
   await act(() => root.render(stack(false)));
   await typeInto("time for set 1", "0:35");
   await press("Done typing");
-  await press("Manage Plank");
-  await press("View history for Plank");
+  // The exercise's name opens its page.
+  await press("Plank");
   expect(pushRoute).toHaveBeenCalledWith({
     pathname: "/exercise/[id]",
     params: { id: EXERCISES.plank.id, activeEntryId: plank },
@@ -3531,30 +3733,7 @@ it("opens the selected exercise’s earlier sets from training without logging i
   expect(readWorkoutTree(store, active)).toEqual(before);
 });
 
-it("shows an exercise's image at the top of its sheet and its screen, and leaves the rest as they were", async () => {
-  const workout = beginWorkout(store);
-  addExercise(store, workout, EXERCISES.bench, 0);
-  addExercise(store, workout, EXERCISES.plank, 0);
-  const image = (label: string) =>
-    host.querySelector(`[aria-label="${label}"] img`)?.getAttribute("src") ?? null;
-  const benchImage = "Bench Press, with the muscles it works highlighted";
-  await act(() => root.render(h(ActiveWorkoutScreen)));
-  await press("Manage Bench Press");
-  expect(image(benchImage)).toMatch(/\/barbell-bench-press\.webp$/);
-  // The image leads the sheet, before its first action.
-  const sheet = host.querySelector('[role="dialog"][aria-label="Bench Press"]');
-  const firstAction = sheet?.querySelector('[aria-label^="View history"]');
-  const plate = sheet?.querySelector(`[aria-label="${benchImage}"]`);
-  expect(plate && firstAction && plate.compareDocumentPosition(firstAction)).toBe(
-    Node.DOCUMENT_POSITION_FOLLOWING,
-  );
-  await act(() => root.render(h("div")));
-  await act(() => root.render(h(ActiveWorkoutScreen)));
-  await press("Manage Plank");
-  expect(host.querySelector('[role="dialog"][aria-label="Plank"]')).not.toBeNull();
-  expect(host.querySelectorAll('[role="dialog"] img')).toHaveLength(0);
-  await act(() => root.render(h("div")));
-
+it("shows an exercise's image at the top of its screen, before its notes", async () => {
   // On the exercise's screen, the card with the image comes before the pinned notes, with no
   // Muscles heading; an exercise without one keeps its figure under the notes.
   const order = () => {
@@ -3601,8 +3780,8 @@ it("shows each card's thumbnail beside its name, or its number without one, with
   addExercise(store, workout, EXERCISES.plank, 0);
   await act(() => root.render(h(ActiveWorkoutScreen)));
   const heading = (name: string) =>
-    host.querySelector<HTMLElement>(`button[aria-expanded][aria-label="${name}"]`);
-  // The card's head: the picture, then the title area that the expanding button fills.
+    host.querySelector<HTMLElement>(`button[role="link"][aria-label="${name}"]`);
+  // The card's head: the picture, then the title area that the link to the exercise fills.
   const title = (name: string) => heading(name)?.parentElement ?? null;
   const thumb = (name: string) => title(name)?.parentElement?.firstElementChild ?? null;
   expect(thumb("Bench Press")?.querySelector("img")?.getAttribute("src")).toMatch(
@@ -3631,7 +3810,7 @@ it("shades a finished card's thumbnail under a check, and drops the number of on
   }
   await act(() => root.render(h(ActiveWorkoutScreen)));
   const thumb = (name: string) =>
-    host.querySelector(`button[aria-expanded][aria-label="${name}"]`)?.parentElement?.parentElement
+    host.querySelector(`button[role="link"][aria-label="${name}"]`)?.parentElement?.parentElement
       ?.firstElementChild ?? null;
   // The picture stays, with the shade over it; the number gives way to the same shade.
   expect(thumb("Bench Press")?.querySelector("img")).not.toBeNull();
@@ -3932,7 +4111,7 @@ it("shows each superset on the live and completed cards independently of its tem
     element?.textContent?.match(/Superset \d+/)?.[0] ?? null;
   // Each card names its exercise and, on the line under it, the superset it belongs to.
   const headings = Array.from(
-    host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]"),
+    host.querySelectorAll<HTMLButtonElement>('button[role="link"]'),
   ).filter((el) => /^Press \d$/.test(el.getAttribute("aria-label") ?? ""));
   expect(
     headings.map((heading) => [
@@ -5591,7 +5770,7 @@ it("keeps the corrected set when an exercise changes between removal taps", asyn
   const content = store.get("workout_set", set.id)!.content!;
   await act(() => root.render(h(ActiveWorkoutScreen)));
   await press("Manage Bench Press");
-  await press("Remove exercise");
+  await press("Remove");
   store.applyPull(
     [
       {
