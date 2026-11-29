@@ -208,8 +208,8 @@ export interface FieldView {
 
 /**
  * A field of a set as the list and the dock show it. Logged sets show what was logged. Unlogged
- * sets show what was typed, else a suggestion: the stored value, an earlier set's input, last time's, then the routine's
- * target (the order Log uses when nothing is typed).
+ * sets show what was typed, else a suggestion: the stored value, last time's, an earlier set's
+ * input, then the routine's target (the order Log uses when nothing is typed).
  */
 export function fieldView(options: {
   set: WorkoutSet;
