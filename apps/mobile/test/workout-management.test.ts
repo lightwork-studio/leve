@@ -79,7 +79,7 @@ let version = 0;
 let historyVersion = 0;
 let preventRemoval = false;
 let detailId: string;
-let detailReturn: { back?: string; fromExercise?: string; from?: string } = {};
+let detailReturn: { back?: string; fromExercise?: string; from?: string; workoutId?: string } = {};
 let activeEntryId: string | undefined;
 /** When on, a press on anything that drags (a sheet's header) acts as a long drag down. */
 const dragging = vi.hoisted(() => ({ onPress: false }));
@@ -4073,6 +4073,7 @@ it("shows the chart and records before the sessions wherever the exercise is ope
   const origins = [
     { name: "Exercises", entry: undefined, from: {} },
     { name: "Current workout", entry: liveEntry, from: {} },
+    { name: "Workout", entry: undefined, from: { workoutId: workouts[0] } },
     { name: "Progress", entry: undefined, from: { from: "muscleActivity" } },
   ];
   for (const origin of origins) {
@@ -4084,7 +4085,8 @@ it("shows the chart and records before the sessions wherever the exercise is ope
     const text = host.textContent ?? "";
     expect(host.querySelector(`[aria-label="Back to ${origin.name}"]`)).not.toBeNull();
     const records = text.indexOf("Personal records");
-    expect(records).toBeGreaterThan(-1);
+    expect(text.indexOf("Pinned notes")).toBeGreaterThan(-1);
+    expect(text.indexOf("Pinned notes")).toBeLessThan(records);
     expect(records).toBeLessThan(text.indexOf("Sessions · 9"));
     expect(sessionRows()).toHaveLength(8);
     expect(text).toContain("Show all 9 sessions");
