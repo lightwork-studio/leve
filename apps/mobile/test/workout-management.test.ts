@@ -4214,7 +4214,7 @@ describe("the logging dock and the number pad", () => {
       .querySelector('button[aria-label^="Next: "], button[aria-label="Done"]')
       ?.getAttribute("aria-label");
 
-  it("walks fields with Next and carries this session's reps into the next set", async () => {
+  it("walks fields with Next, with last time's reps still leading the next set", async () => {
     benchBefore(2);
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 0);
@@ -4231,7 +4231,7 @@ describe("the logging dock and the number pad", () => {
     expect(fieldText("reps for set 1")).toBe("10");
     expect(nextKey()).toBe("Next: set 2");
     await press("Next: set 2");
-    expect(fieldText("reps for set 2")).toBe("10");
+    expect(fieldText("reps for set 2")).toBe("8");
     await pressKey("8");
     await pressKey("5");
     await press("Next: reps");
@@ -4246,7 +4246,7 @@ describe("the logging dock and the number pad", () => {
     await press("Log set 2");
     expect(sets(bench).map(({ weightKg, reps }) => [weightKg, reps])).toEqual([
       [80, 10],
-      [85, 10],
+      [85, 8],
     ]);
     expect(sets(squat)[0]?.completedAt).toBeNull();
   });
@@ -4277,20 +4277,34 @@ describe("the logging dock and the number pad", () => {
     ]);
   });
 
-  it("fills empty sets with today's value over last time's", async () => {
-    benchBefore(3);
+  it("keeps last time's values in later sets, and fills only sets without them", async () => {
+    benchBefore(2);
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 0);
     addSet(store, bench);
     addSet(store, bench);
     await act(() => root.render(h(ActiveWorkoutScreen)));
-    expect(fieldText("kg for set 3")).toBe("80");
+    expect(fieldText("kg for set 2")).toBe("80");
+    expect(fieldText("kg for set 3")).toBe("–");
     await typeInto("kg for set 1", "85");
+    await typeInto("reps for set 1", "6");
     await press("Done typing");
-    expect(fieldText("kg for set 2")).toBe("85");
-    expect(fieldText("kg for set 3")).toBe("85");
-    // Last time's reps still fill the sets nothing was typed into.
-    expect(fieldText("reps for set 3")).toBe("8");
+    // Set 2 has a set from last time, so it keeps it; set 3 has none and takes today's.
+    expect([fieldText("kg for set 2"), fieldText("reps for set 2")]).toEqual(["80", "8"]);
+    expect([fieldText("kg for set 3"), fieldText("reps for set 3")]).toEqual(["85", "6"]);
+    // Logging set 1 changes none of that.
+    await press("Log set 1");
+    expect([fieldText("kg for set 2"), fieldText("reps for set 2")]).toEqual(["80", "8"]);
+    expect([fieldText("kg for set 3"), fieldText("reps for set 3")]).toEqual(["85", "6"]);
+    // Set 3 follows the nearest logged set once there is one.
+    await press("Log set 2");
+    expect([fieldText("kg for set 3"), fieldText("reps for set 3")]).toEqual(["80", "8"]);
+    await press("Log set 3");
+    expect(sets(bench).map(({ weightKg, reps }) => [weightKg, reps])).toEqual([
+      [85, 6],
+      [80, 8],
+      [80, 8],
+    ]);
   });
 
   it("logs the dock's set with its steppers, then shows only the rest until it is skipped", async () => {
@@ -4314,10 +4328,11 @@ describe("the logging dock and the number pad", () => {
     expect(host.querySelector('[aria-label="Log set 2 of Bench Press"]')).toBeNull();
     await press("Skip");
     expect(host.textContent).not.toContain("Skip");
-    expect(fieldText("kg for set 2")).toBe("82.5");
-    expect(fieldText("reps for set 2")).toBe("7");
+    // Set 2 keeps last time's values rather than set 1's.
+    expect(fieldText("kg for set 2")).toBe("80");
+    expect(fieldText("reps for set 2")).toBe("8");
     await press("Log set 2 of Bench Press");
-    expect(sets(bench)[1]).toMatchObject({ weightKg: 82.5, reps: 7 });
+    expect(sets(bench)[1]).toMatchObject({ weightKg: 80, reps: 8 });
     expect(host.textContent).toContain("All sets logged");
     await press("Skip");
     expect(host.textContent).toContain("Finish workout");
