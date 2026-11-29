@@ -3,7 +3,14 @@
 import type { JsonObject } from "@leve/contract";
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
-import { act, createElement as h, type ReactNode, useMemo } from "react";
+import {
+  act,
+  type ComponentProps,
+  forwardRef,
+  createElement as h,
+  type ReactNode,
+  useMemo,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -26,7 +33,20 @@ vi.mock("../src/ui/after-feedback.ts", () => ({
   afterFeedback: (run: () => void) => feedback.afterFeedback(run),
 }));
 
-vi.mock("react-native", () => vi.importActual("react-native-web"));
+vi.mock("react-native", async () => {
+  const web = await vi.importActual<typeof import("react-native")>("react-native-web");
+  // Marks each scroll view with whether it keeps a tap that lands while a keyboard is up.
+  const ScrollView = forwardRef<unknown, { keyboardShouldPersistTaps?: string }>(
+    function ScrollView(props, ref) {
+      return h(web.ScrollView, {
+        ...props,
+        ref,
+        dataSet: { keyboardTaps: props.keyboardShouldPersistTaps ?? "never" },
+      } as ComponentProps<typeof web.ScrollView>);
+    },
+  );
+  return { ...web, ScrollView };
+});
 // Mutable, so tests can stand in for local and deployed bundles.
 const build = vi.hoisted(() => ({
   commit: "abc1234",
@@ -163,6 +183,15 @@ it("shows which release is running while the app version stays the same across u
   expect(byLabel("Leve, version 0.1.0, release 27, build test, abc1234")?.textContent).toContain(
     "version 0.1.0 · release 27",
   );
+});
+
+it("lets a dialog's buttons answer the first tap while its field has the keyboard up", async () => {
+  // A dialog opened from a row is the scroll view's child, and React Native hands it the touch
+  // first: with "never" it would take that tap to put the keyboard away.
+  await render();
+  const scrolls = [...document.querySelectorAll<HTMLElement>("[data-keyboard-taps]")];
+  expect(scrolls.length).toBeGreaterThan(0);
+  expect(scrolls.map((scroll) => scroll.dataset.keyboardTaps)).not.toContain("never");
 });
 
 async function press(label: string) {
