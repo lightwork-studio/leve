@@ -272,12 +272,14 @@ vi.mock("react-native", () => {
       data,
       renderItem,
       ListHeaderComponent,
+      ListFooterComponent,
       keyExtractor,
     }: {
       ListHeaderComponent?: ReactNode;
+      ListFooterComponent?: ReactNode;
       keyExtractor?: (item: BuiltInExercise) => string;
       data: BuiltInExercise[];
-      renderItem: (props: { item: BuiltInExercise }) => ReactNode;
+      renderItem: (props: { item: BuiltInExercise; index: number }) => ReactNode;
     }) =>
       h(
         "div",
@@ -285,7 +287,10 @@ vi.mock("react-native", () => {
         ListHeaderComponent,
         data
           .slice(0, 10)
-          .map((item) => h("div", { key: keyExtractor?.(item) ?? item.id }, renderItem({ item }))),
+          .map((item, index) =>
+            h("div", { key: keyExtractor?.(item) ?? item.id }, renderItem({ item, index })),
+          ),
+        ListFooterComponent,
       ),
     SectionList: ({
       sections,
@@ -4047,24 +4052,50 @@ it("links both records and past sessions back to the exercise that opened them",
   expect(row?.textContent).toContain("record");
 });
 
-it("opens all logged sessions from muscle activity and returns a direct link to Progress", async () => {
-  const workout = beginWorkout(store);
-  const entry = addExercise(store, workout, EXERCISES.bench, 30);
-  const set = store.list("workout_set", { parentId: entry })[0];
-  if (!set) throw Error("Missing bench set");
-  logSet(store, set.id, { weightKg: 42, reps: 8 });
-  finishWorkout(store, workout, { title: "Logged press session", countForRoutine: false });
-  detailId = EXERCISES.bench.id;
-  detailReturn = { from: "muscleActivity" };
-  canGoBack.mockReturnValue(false);
-  await act(() => root.render(h(ExerciseScreen)));
-  const session = Array.from(host.querySelectorAll<HTMLElement>("[data-destination]")).find(
-    (link) => link.textContent?.includes("Logged press session"),
-  );
-  expect(JSON.parse(session?.dataset.destination ?? "null")).toMatchObject({
+it("shows the chart and records before the sessions wherever the exercise is opened from", async () => {
+  // Nine sessions: one more than the list shows before "Show all".
+  const workouts: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, EXERCISES.bench, 30);
+    const set = store.list("workout_set", { parentId: entry })[0];
+    if (!set) throw Error("Missing bench set");
+    logSet(store, set.id, { weightKg: 40 + i, reps: 8 });
+    finishWorkout(store, workout, { title: `Press day ${i + 1}`, countForRoutine: false });
+    workouts.push(workout);
+  }
+  const active = beginWorkout(store);
+  const liveEntry = addExercise(store, active, EXERCISES.bench, 0);
+  const sessionRows = () =>
+    Array.from(host.querySelectorAll<HTMLElement>("[data-destination]")).filter((link) =>
+      link.textContent?.includes("Press day"),
+    );
+  const origins = [
+    { name: "Exercises", entry: undefined, from: {} },
+    { name: "Current workout", entry: liveEntry, from: {} },
+    { name: "Progress", entry: undefined, from: { from: "muscleActivity" } },
+  ];
+  for (const origin of origins) {
+    detailId = EXERCISES.bench.id;
+    activeEntryId = origin.entry;
+    detailReturn = origin.from;
+    await act(() => root.render(h("div")));
+    await act(() => root.render(h(ExerciseScreen)));
+    const text = host.textContent ?? "";
+    expect(host.querySelector(`[aria-label="Back to ${origin.name}"]`)).not.toBeNull();
+    const records = text.indexOf("Personal records");
+    expect(records).toBeGreaterThan(-1);
+    expect(records).toBeLessThan(text.indexOf("Sessions · 9"));
+    expect(sessionRows()).toHaveLength(8);
+    expect(text).toContain("Show all 9 sessions");
+  }
+  await press("Show all 9 sessions");
+  expect(sessionRows()).toHaveLength(9);
+  expect(JSON.parse(sessionRows()[0]?.dataset.destination ?? "null")).toMatchObject({
     pathname: "/workout/[id]",
-    params: { id: workout },
+    params: { id: workouts.at(-1) },
   });
+  canGoBack.mockReturnValue(false);
   await press("Back to Progress");
   expect(replaceRoute).toHaveBeenCalledWith("/progress");
 });

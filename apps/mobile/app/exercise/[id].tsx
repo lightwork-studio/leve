@@ -106,9 +106,8 @@ const NO_SESSIONS: ExerciseSession[] = [];
 
 /**
  * One exercise: its muscles, a chart of the chosen measure that follows the finger, its records,
- * and the sessions that did it. Opened from the current workout or a muscle's exercises, the
- * sessions come first and in full. An exercise of the user's own is tagged Custom, goes by its
- * current name, and has an Edit pill that opens its form.
+ * and the sessions that did it, in that order wherever it is opened from. An exercise of the
+ * user's own is tagged Custom, goes by its current name, and has an Edit pill that opens its form.
  */
 export default function ExerciseScreen() {
   const { id, workoutId, activeEntryId, from } = useLocalSearchParams<{
@@ -136,10 +135,9 @@ export default function ExerciseScreen() {
   const unit = settings.weightUnit;
   const insets = useSafeAreaInsets();
   const fromMuscleActivity = from === "muscleActivity";
-  const sessionsFirst = !!activeEntryId || fromMuscleActivity;
   const [metric, setMetric] = useState<ExerciseMetric | null>(null);
   const [range, setRange] = useState<Range>("3M");
-  const [all, setAll] = useState(sessionsFirst);
+  const [all, setAll] = useState(false);
   const today = useToday();
   // Workouts where this exercise reached a record, to mark their sessions.
   const recordWorkouts = useMemo(() => {
@@ -292,16 +290,11 @@ export default function ExerciseScreen() {
         ListHeaderComponent={
           <>
             {intro}
-            {!sessionsFirst && summary}
+            {summary}
             {sessionsHead}
           </>
         }
-        ListFooterComponent={
-          <>
-            {showAll}
-            {sessionsFirst && summary && <View style={styles.after}>{summary}</View>}
-          </>
-        }
+        ListFooterComponent={showAll ?? undefined}
         initialNumToRender={6}
         renderItem={({ item, index: i }) =>
           history ? (
@@ -784,5 +777,4 @@ const sheet = themedStyles((c) => ({
   sessionValue: { alignItems: "flex-end", gap: 6 },
   sessionNumber: { ...numeral(22, "300"), color: c.fg },
   link: { ...type.rowTitle, color: c.fg },
-  after: { marginTop: 22 },
 }));
