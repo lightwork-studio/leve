@@ -45,9 +45,10 @@ export interface Correction {
 }
 
 /**
- * Weight and reps carry forward from earlier sets of this exercise, one field at a time: from the
- * nearest earlier set with the field typed or stored, through any unlogged sets left empty in
- * between, so one value fills every empty set after it. A logged set ends the search.
+ * Last time's matching set leads each field. Where it has no weight or reps, the field carries
+ * forward from earlier sets of this exercise instead: from the nearest earlier set with the field
+ * typed or stored, through any unlogged sets left empty in between, so one value fills every empty
+ * set after it. A logged set ends the search.
  */
 export function setDefaults(
   entry: Entry,
@@ -79,8 +80,8 @@ export function setDefaults(
     return null;
   };
   return {
-    weightKg: carry("weight") ?? history?.weightKg ?? null,
-    reps: carry("reps") ?? history?.reps ?? null,
+    weightKg: history?.weightKg ?? carry("weight"),
+    reps: history?.reps ?? carry("reps"),
     durationSeconds: history?.durationSeconds ?? null,
     distanceMeters: history?.distanceMeters ?? null,
     count: history?.count ?? null,
@@ -207,8 +208,8 @@ export interface FieldView {
 
 /**
  * A field of a set as the list and the dock show it. Logged sets show what was logged. Unlogged
- * sets show what was typed, else a suggestion: the stored value, an earlier set's input, last time's, then the routine's
- * target (the order Log uses when nothing is typed).
+ * sets show what was typed, else a suggestion: the stored value, last time's, an earlier set's
+ * input, then the routine's target (the order Log uses when nothing is typed).
  */
 export function fieldView(options: {
   set: WorkoutSet;
