@@ -19,7 +19,7 @@ import {
   targetAmounts,
 } from "../model/muscle-map.ts";
 import type { ExerciseHistory, WorkoutPoint } from "../model/progress.ts";
-import { numeral, radius, space, type } from "../theme.ts";
+import { numeral, radius, space, touch, type } from "../theme.ts";
 import { ChartTabs, Segmented } from "./chart-controls.tsx";
 import { ExercisePlate, PLATE_PRIMARY, PLATE_SECONDARY } from "./exercise-image.tsx";
 import { readoutWeight, wholeWeight } from "./format.ts";
@@ -381,16 +381,15 @@ export function MuscleCard({
           accessibilityLabel="Count secondary muscles"
           accessibilityHint="Each set counts half toward its exercise's secondary muscles"
           accessibilityState={{ checked: secondaries }}
-          aria-checked={secondaries}
           onPress={() => onSecondariesChange(!secondaries)}
           scaleTo={0.98}
           style={styles.tick}
         >
           <View style={[styles.tickBox, secondaries && styles.tickBoxOn]}>
-            {secondaries && <CheckIcon size={12} color={c.bg} strokeWidth={2.4} />}
+            {secondaries && <CheckIcon size={14} color={c.bg} strokeWidth={2.4} />}
           </View>
           <Text style={styles.tickLabel}>Count secondary muscles</Text>
-          <Text style={styles.tickMeta}>Half a set each</Text>
+          <Text style={styles.tickMeta}>Half credit</Text>
         </Tap>
       </View>
       <View style={styles.list}>
@@ -668,13 +667,19 @@ const sheet = themedStyles((c) => ({
   legendSwatch: { width: 14, height: 10, borderRadius: 3 },
   legendText: { ...type.meta, fontSize: 10, letterSpacing: 0.6, color: c.fg2 },
   pad: { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 4 },
-  tick: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 44, marginTop: 4 },
+  tick: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.md,
+    minHeight: touch,
+    marginTop: 4,
+  },
   tickBox: {
-    width: 20,
-    height: 20,
+    width: 24,
+    height: 24,
     borderColor: c.line2,
     borderWidth: 1.5,
-    borderRadius: 6,
+    borderRadius: 8,
     alignItems: "center",
     justifyContent: "center",
   },
