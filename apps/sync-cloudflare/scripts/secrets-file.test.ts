@@ -7,8 +7,17 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { SCOPES } from "@leve/sync/server";
 import { afterEach, describe, expect, it } from "vitest";
-import { clerkJwtKey, publicKeyPem, secretsFrom, writeSecretsFile } from "./secrets-file.ts";
+import {
+  checkMcpScopes,
+  clerkJwtKey,
+  LEVE_SCOPES,
+  missingScopes,
+  publicKeyPem,
+  secretsFrom,
+  writeSecretsFile,
+} from "./secrets-file.ts";
 
 const script = fileURLToPath(new URL("./secrets-file.ts", import.meta.url));
 const dirs: string[] = [];
@@ -119,6 +128,80 @@ describe("the sync Worker's deploy secrets", () => {
     await expect(
       clerkJwtKey("https://clerk.example.com", disagree.fetcher, "sk_test_x"),
     ).rejects.toThrow(/disagree/);
+  });
+
+  it("requires leve:read in the issuer's discovery document for MCP, and warns without leve:write", async () => {
+    expect(LEVE_SCOPES).toEqual(SCOPES);
+    const both = fakeFetch(200, { scopes_supported: ["openid", "leve:read", "leve:write"] });
+    expect(await checkMcpScopes("https://clerk.example.com", both.fetcher)).toEqual([]);
+    expect(both.calls[0]?.url).toBe(
+      "https://clerk.example.com/.well-known/oauth-authorization-server",
+    );
+    expect(both.calls[0]?.init?.redirect).toBe("error");
+    expect(new Headers(both.calls[0]?.init?.headers).get("authorization")).toBeNull();
+
+    const readOnly = fakeFetch(200, { scopes_supported: ["leve:read"] });
+    expect(await checkMcpScopes("https://clerk.example.com", readOnly.fetcher)).toEqual([
+      expect.stringContaining("doesn't advertise leve:write"),
+    ]);
+    for (const scopes of [["leve:readx", "leve:write"], undefined, "leve:read leve:write"]) {
+      await expect(
+        checkMcpScopes(
+          "https://clerk.example.com",
+          fakeFetch(200, { scopes_supported: scopes }).fetcher,
+        ),
+      ).rejects.toThrow("MCP is on, but the issuer doesn't advertise leve:read");
+    }
+    expect(missingScopes(null)).toEqual(["leve:read", "leve:write"]);
+    await expect(
+      checkMcpScopes("https://clerk.example.com", fakeFetch(404, {}).fetcher),
+    ).rejects.toThrow(/discovery document answered 404/);
+    const html = (async () => new Response("<html>", { status: 200 })) as typeof fetch;
+    await expect(checkMcpScopes("https://clerk.example.com", html)).rejects.toThrow(
+      /discovery document isn't JSON/,
+    );
+    const unused = fakeFetch(200, {});
+    await expect(checkMcpScopes("https://clerk.example.com/", unused.fetcher)).rejects.toThrow(
+      /https origin/,
+    );
+    expect(unused.calls).toHaveLength(0);
+  });
+
+  it("checks the scopes before reading the key only when the deploy turns MCP on", async () => {
+    const body = { keys: [jwk], scopes_supported: ["leve:read"] };
+    const issuer = { CLERK_ISSUER: "https://clerk.example.com" };
+    const withMcp = fakeFetch(200, body);
+    const warnings: string[] = [];
+    await writeSecretsFile(
+      tempFile(),
+      { ...issuer, MCP_RESOURCE_URL: "https://sync.example.com/mcp" },
+      withMcp.fetcher,
+      (message) => warnings.push(message),
+    );
+    expect(withMcp.calls.map((call) => call.url)).toEqual([
+      "https://clerk.example.com/.well-known/oauth-authorization-server",
+      "https://clerk.example.com/.well-known/jwks.json",
+    ]);
+    expect(warnings).toEqual([expect.stringContaining("leve:write")]);
+
+    // MCP off, as after its kill switch: phone sync deploys whatever the scopes.
+    const withoutMcp = fakeFetch(200, { keys: [jwk] });
+    await writeSecretsFile(tempFile(), issuer, withoutMcp.fetcher, () => {
+      throw new Error("no warning expected");
+    });
+    expect(withoutMcp.calls.map((call) => call.url)).toEqual([
+      "https://clerk.example.com/.well-known/jwks.json",
+    ]);
+
+    const path = tempFile();
+    await expect(
+      writeSecretsFile(
+        path,
+        { ...issuer, MCP_RESOURCE_URL: "https://sync.example.com/mcp" },
+        fakeFetch(200, { keys: [jwk], scopes_supported: [] }).fetcher,
+      ),
+    ).rejects.toThrow(/leve:read/);
+    expect(() => readFileSync(path)).toThrow();
   });
 
   it("names the network cause when the JWKS can't be read", async () => {

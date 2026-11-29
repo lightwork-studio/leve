@@ -43,7 +43,8 @@ commands to act on the production Worker.
 1. In the Clerk development instance, [register the full HTTPS MCP URL][clerk-mcp], including
    `/mcp`. Enable JWT access tokens and Include Audience. Allow public clients to connect using
    Client ID Metadata Documents, or register an OAuth client with its own redirect URI and PKCE.
-2. Create the `leve:read` custom OAuth scope and grant it to the OAuth clients you want to test.
+2. Create the `leve:read` custom OAuth scope with Advertise ticked (the deploy checks the
+   issuer's discovery document for it) and grant it to the OAuth clients you want to test.
    For clients that omit a scope request, configure `leve:read` as a default for dynamic clients.
    Keep Clerk's consent screen enabled and describe the synced data this scope reveals, including
    workout notes and body measurements.
@@ -210,7 +211,11 @@ hand: `scripts/secrets-file.ts` writes them from the job's GitHub environment fo
 `wrangler deploy --secrets-file`. It takes the variables `CLERK_ISSUER`, `MCP_RESOURCE_URL`,
 `APPLE_TEAM_ID` and `APPLE_CLIENT_ID` and the secrets `CLERK_SECRET_KEY`, `ADMIN_TOKEN`,
 `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and reads `CLERK_JWT_KEY` from the issuer's JWKS. If that
-read fails, the deploy stops rather than sign everyone out. A value the environment doesn't hold
+read fails, the deploy stops rather than sign everyone out. When the deploy turns MCP on
+(`MCP_RESOURCE_URL`), it also stops unless the issuer's OAuth discovery document advertises
+`leve:read`: Clerk has no API to create the scope, and without it MCP clients could sign in but
+never get a token the Worker accepts. A production deploy that stops this way also holds back the
+App Store publish. A missing `leve:write` only warns. A value the environment doesn't hold
 is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
 key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
 Each deploy job skips with a warning while its GitHub environment (`sync-development`,
