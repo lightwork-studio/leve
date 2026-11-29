@@ -1,0 +1,111 @@
+// SPDX-FileCopyrightText: Leve contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { execFileSync } from "node:child_process";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { clerkJwtKey, publicKeyPem, secretsFrom, writeSecretsFile } from "./secrets-file.ts";
+
+const script = fileURLToPath(new URL("./secrets-file.ts", import.meta.url));
+const dirs: string[] = [];
+const tempFile = () => {
+  const dir = mkdtempSync(join(tmpdir(), "sync-secrets-"));
+  dirs.push(dir);
+  return join(dir, "secrets.json");
+};
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: "jwk" }), kid: "ins_test", use: "sig", alg: "RS256" };
+const pem = publicKey.export({ type: "spki", format: "pem" }).toString().trim();
+
+/** A fetch that answers with the given status and body, and records what it was asked. */
+function fakeFetch(status: number, body: unknown) {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const fetcher = (async (url: URL | string, init?: RequestInit) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify(body), { status });
+  }) as typeof fetch;
+  return { calls, fetcher };
+}
+
+describe("the sync Worker's deploy secrets", () => {
+  it("passes on the Worker's settings and secrets, trimmed, and nothing else from the environment", () => {
+    expect(
+      secretsFrom({
+        CLERK_ISSUER: "https://clerk.example.com\n",
+        ADMIN_TOKEN: " token ",
+        APPLE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n",
+        CLOUDFLARE_API_TOKEN: "never-this",
+        CLERK_JWT_KEY: "never-a-stale-copy",
+        MCP_WRITES_ENABLED: "true",
+      }),
+    ).toEqual({
+      CLERK_ISSUER: "https://clerk.example.com",
+      ADMIN_TOKEN: "token",
+      APPLE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----",
+    });
+  });
+
+  it("turns the issuer's one RSA signing key into the PEM the Worker imports", () => {
+    expect(publicKeyPem({ keys: [jwk] })).toBe(pem);
+    expect(pem.startsWith("-----BEGIN PUBLIC KEY-----")).toBe(true);
+  });
+
+  it("refuses a JWKS it would have to guess from", () => {
+    const { publicKey: ec } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    expect(() => publicKeyPem({ keys: [] })).toThrow(/found 0/);
+    expect(() => publicKeyPem({ keys: [jwk, { ...jwk, kid: "ins_next" }] })).toThrow(/found 2/);
+    expect(() => publicKeyPem({ keys: [ec.export({ format: "jwk" })] })).toThrow(/found 0/);
+    expect(() => publicKeyPem(null)).toThrow(/found 0/);
+  });
+
+  it("reads the JWKS from the issuer over https only, without following redirects", async () => {
+    const ok = fakeFetch(200, { keys: [jwk] });
+    expect(await clerkJwtKey("https://clerk.example.com", ok.fetcher)).toBe(pem);
+    expect(ok.calls[0]?.url).toBe("https://clerk.example.com/.well-known/jwks.json");
+    expect(ok.calls[0]?.init?.redirect).toBe("error");
+    await expect(clerkJwtKey("http://clerk.example.com", ok.fetcher)).rejects.toThrow(/https/);
+    await expect(
+      clerkJwtKey("https://clerk.example.com", fakeFetch(503, {}).fetcher),
+    ).rejects.toThrow(/answered 503/);
+  });
+
+  it("adds the current JWT key when the issuer is set, in a file only this user can read", async () => {
+    const path = tempFile();
+    const names = await writeSecretsFile(
+      path,
+      { CLERK_ISSUER: "https://clerk.example.com", ADMIN_TOKEN: "token" },
+      fakeFetch(200, { keys: [jwk] }).fetcher,
+    );
+    expect(names).toEqual(["CLERK_ISSUER", "ADMIN_TOKEN", "CLERK_JWT_KEY"]);
+    expect(JSON.parse(readFileSync(path, "utf8")).CLERK_JWT_KEY).toBe(pem);
+    if (process.platform !== "win32") expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("leaves the JWT key to the Worker when the issuer isn't set", async () => {
+    const path = tempFile();
+    const unused = fakeFetch(500, {});
+    expect(await writeSecretsFile(path, { ADMIN_TOKEN: "token" }, unused.fetcher)).toEqual([
+      "ADMIN_TOKEN",
+    ]);
+    expect(unused.calls).toHaveLength(0);
+  });
+
+  it("prints the names it passes on and warns about the rest, never a value", () => {
+    const path = tempFile();
+    const output = execFileSync(process.execPath, [script, path], {
+      env: { PATH: process.env.PATH, ADMIN_TOKEN: "secret-admin-value" },
+      encoding: "utf8",
+    });
+    expect(output).toContain("Passing on ADMIN_TOKEN.");
+    expect(output).toContain("::warning::Not set here, so the Worker keeps its own: CLERK_ISSUER");
+    expect(output).not.toContain("secret-admin-value");
+  });
+});

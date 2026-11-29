@@ -160,6 +160,15 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # The Worker's settings and secrets go up with each version (see apps/sync-cloudflare/README.md).
+          CLERK_ISSUER: ${{ vars.CLERK_ISSUER }}
+          MCP_RESOURCE_URL: ${{ vars.MCP_RESOURCE_URL }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CLIENT_ID: ${{ vars.APPLE_CLIENT_ID }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_PRIVATE_KEY: ${{ secrets.APPLE_PRIVATE_KEY }}
         run: |
           # A queued older revision must not replace a newer one that already deployed.
           tip="$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)"
@@ -167,7 +176,10 @@ jobs:
             echo "$GITHUB_SHA is no longer the tip of $GITHUB_REF ($tip). Skipping."
             exit 0
           fi
-          pnpm run deploy:dev --message="main $GITHUB_SHA"
+          secrets="$RUNNER_TEMP/sync-secrets.json"
+          trap 'rm -f "$secrets"' EXIT
+          node scripts/secrets-file.ts "$secrets"
+          pnpm run deploy:dev --message="main $GITHUB_SHA" --secrets-file="$secrets"
 
   # The development Hevy import Worker (`leve-hevy-import`), used by Leve Dev and TestFlight preview
   # builds, on the development sync Worker's Cloudflare account. The production Worker deploys from
