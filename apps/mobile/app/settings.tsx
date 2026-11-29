@@ -377,6 +377,8 @@ export default function SettingsScreen() {
       <View style={styles.screen}>
         <ScrollView
           style={styles.fill}
+          // So a button in a dialog opened from a row answers the first tap while its keyboard is up.
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingTop: insets.top + space.sm,
             // Room to scroll the last rows clear of a problem banner.

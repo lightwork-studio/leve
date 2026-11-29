@@ -134,7 +134,13 @@ export function Dialog({
               </Tap>
             ) : null}
           </View>
-          {scroll ? <ScrollView style={styles.scroller}>{content}</ScrollView> : content}
+          {scroll ? (
+            <ScrollView style={styles.scroller} keyboardShouldPersistTaps="handled">
+              {content}
+            </ScrollView>
+          ) : (
+            content
+          )}
         </Enter>
       </KeyboardAvoidingView>
     </Modal>

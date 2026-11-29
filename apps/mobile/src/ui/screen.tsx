@@ -203,6 +203,7 @@ export function TabScreen({
   eyebrow?: string;
   action?: ReactNode;
   children: ReactNode;
+  /** A field on the screen itself, which the content scrolls clear of the keyboard. */
   hasTextInput?: boolean;
   /** Off while a drag grip is held, so the page stays still under the finger. */
   scrollEnabled?: boolean;
@@ -219,7 +220,9 @@ export function TabScreen({
       {...(title === undefined ? tab.scrollProps : {})}
       scrollEnabled={scrollEnabled}
       automaticallyAdjustKeyboardInsets={hasTextInput}
-      keyboardShouldPersistTaps={hasTextInput ? "handled" : "never"}
+      // Dialogs opened from the screen are its children, so with "never" the first tap on a
+      // dialog's button would only put its keyboard away.
+      keyboardShouldPersistTaps="handled"
       contentContainerStyle={[
         styles.content,
         { paddingTop: title === undefined ? tab.paddingTop : insets.top + 20, paddingBottom },
