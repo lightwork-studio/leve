@@ -322,8 +322,15 @@ vi.mock("react-native", () => {
       h("div", { role: "dialog", "aria-label": label }, children),
     Pressable: container,
     Image: ({ source }: { source: unknown }) => h("img", { src: String(source) }),
-    ScrollView: ({ children, inert }: { children: ReactNode; inert?: boolean }) =>
-      h("div", { inert }, children),
+    ScrollView: ({
+      children,
+      inert,
+      keyboardShouldPersistTaps = "never",
+    }: {
+      children: ReactNode;
+      inert?: boolean;
+      keyboardShouldPersistTaps?: string;
+    }) => h("div", { inert, "data-keyboard-taps": keyboardShouldPersistTaps }, children),
     View: ({
       children,
       onMouseDown,
@@ -953,6 +960,12 @@ it("keeps a newer correction when History receives changes while editing a logge
     await render();
     await press("Edit set 1");
     await editReps("10");
+    // The editor opens over the screen's scroll view with its keyboard up. With "never" that scroll
+    // view would take the first tap on Save changes only to put the keyboard away.
+    const save = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Save changes",
+    );
+    expect(save?.closest('[data-keyboard-taps="never"]')).toBeNull();
     updateSet(other.store, row.id, { reps: 12, weightKg: 65 });
     await other.sync();
     await editor.sync();

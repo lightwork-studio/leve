@@ -131,7 +131,13 @@ export default function WorkoutDetailScreen() {
   ];
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.content}
+      // So a button in a set or details editor opened here answers the first tap while its
+      // keyboard is up.
+      keyboardShouldPersistTaps="handled"
+    >
       {/* A small bar: the way back, the workout's title and date, and its details. */}
       <View style={[styles.bar, { paddingTop: insets.top + space.sm }]}>
         <View style={styles.side}>
