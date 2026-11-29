@@ -28,9 +28,12 @@ A valid key from the wrong instance, an issuer with a trailing `/`, or a token v
 `secret delete ADMIN_TOKEN` closes the admin endpoints. `npx wrangler@4.158.0 rollback` returns to
 an earlier version; never deploy a build from before Clerk sign-in, which let the client name its
 account. Each version keeps the secrets it was deployed with, so rolling back past a
-`secret delete` brings the deleted secret back. Clerk can rotate the instance key: then put the
-new PEM in `CLERK_JWT_KEY`. Add `--env=production` to any of these commands to act on the
-production Worker.
+`secret delete` brings the deleted secret back. So does the next CI deploy (see
+[Workers](#workers)): to keep sync off, also remove the `CLERK_ISSUER` variable from the Worker's
+GitHub environment, which stops deploys from deriving `CLERK_JWT_KEY` again, and to keep the
+admin endpoints closed, remove its `ADMIN_TOKEN` secret. Clerk can rotate the instance key: the
+next deploy reads the new one from the issuer's JWKS. Add `--env=production` to any of these
+commands to act on the production Worker.
 
 ### Enable MCP in development
 
@@ -41,13 +44,15 @@ production Worker.
    For clients that omit a scope request, configure `leve:read` as a default for dynamic clients.
    Keep Clerk's consent screen enabled and describe the synced data this scope reveals, including
    workout notes and body measurements.
-3. From this directory, run `npx wrangler@4.158.0 secret put MCP_RESOURCE_URL` on the development
-   Worker and enter the same HTTPS URL. Connect a Streamable HTTP MCP client to that URL and sign
-   in with a test account that has synced data.
+3. Set the `sync-development` environment's `MCP_RESOURCE_URL` variable to the same HTTPS URL
+   and deploy, or run `npx wrangler@4.158.0 secret put MCP_RESOURCE_URL` on a Worker you deploy by
+   hand. Connect a Streamable HTTP MCP client to that URL and sign in with a test account that has
+   synced data.
 
 The Worker publishes OAuth discovery at `/.well-known/oauth-protected-resource/mcp`. Issued JWTs
 are accepted until expiry. Delete `MCP_RESOURCE_URL` to turn off MCP immediately while phone sync
-continues. Reauthorizing the client may be needed when its audience or scopes change.
+continues, and remove it from the Worker's GitHub environment so the next deploy doesn't restore
+it. Reauthorizing the client may be needed when its audience or scopes change.
 For weekly progress, pass the lifter's IANA time zone to `get_progress` to match the phone's local
 week boundaries. The tool uses UTC when no time zone is supplied.
 
@@ -155,8 +160,9 @@ code, or it is another app's or another Apple ID's: sign in with Apple again) an
 (Apple or Clerk couldn't be reached: retry). After it, `sign_in`: the data is deleted, but
 revoking or deleting the user didn't finish, so retry.
 
-It needs these secrets on each Worker. Until all of them are set, deletion answers 503 and deletes
-nothing:
+It needs these on each Worker. CI deploys pass them from the Worker's GitHub environment (see
+[Workers](#workers)); on a Worker you deploy by hand, set them yourself. Until all of them are set,
+deletion answers 503 and deletes nothing:
 
 ```sh
 npx wrangler@4.158.0 secret put CLERK_SECRET_KEY   # Clerk API keys → Secret keys (sk_…), same instance as CLERK_ISSUER
@@ -166,14 +172,16 @@ npx wrangler@4.158.0 secret put APPLE_PRIVATE_KEY  # that key's .p8 file, as is
 npx wrangler@4.158.0 secret put APPLE_CLIENT_ID    # bundle ids, comma-separated: app.leve.dev,app.leve.preview here; app.leve.production with --env=production
 ```
 
-`CLERK_SECRET_KEY` can manage every user of its Clerk instance. Keep it on this Worker only. The
+`CLERK_SECRET_KEY` can manage every user of its Clerk instance. Keep it out of every other Worker
+and app. The
 marker object keeps only the time of each deletion, under an id derived from the Clerk user id.
 Durable Objects offer point-in-time recovery for the past 30 days, and Cloudflare doesn't say
 whether that covers storage removed with `deleteAll`. So count deleted data as recoverable by the
 operator for up to 30 days; Leve never restores a deleted account. Workers logs keep the
 failing step for their retention period, but no account data.
 
-**Turning it off:** delete `CLERK_SECRET_KEY` (`secret delete`). Deletion then answers 503 and
+**Turning it off:** delete `CLERK_SECRET_KEY` (`secret delete`), and remove it from the Worker's
+GitHub environment so the next deploy doesn't bring it back. Deletion then answers 503 and
 deletes nothing. Sync goes on for accounts whose consent is on record (see [Consent](#consent)).
 
 ## Workers
@@ -194,8 +202,15 @@ Both run the same code from `wrangler.jsonc`, each with its own secrets and acco
 development Worker is the place to try a server change with the preview app before a release tag
 carries it to production.
 
-A CI deploy publishes code only. Secrets are set by hand (below) and carried into every new
-version. Each deploy job skips with a warning while its GitHub environment (`sync-development`,
+A CI deploy brings the Worker's settings and secrets with each version, so nobody sets them by
+hand: `scripts/secrets-file.ts` writes them from the job's GitHub environment for
+`wrangler deploy --secrets-file`. It takes the variables `CLERK_ISSUER`, `MCP_RESOURCE_URL`,
+`APPLE_TEAM_ID` and `APPLE_CLIENT_ID` and the secrets `CLERK_SECRET_KEY`, `ADMIN_TOKEN`,
+`APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and reads `CLERK_JWT_KEY` from the issuer's JWKS. If that
+read fails, the deploy stops rather than sign everyone out. A value the environment doesn't hold
+is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
+key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
+Each deploy job skips with a warning while its GitHub environment (`sync-development`,
 `sync-production`) has no `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
 The production deploy runs only when App Store releases are enabled (`LEVE_APP_STORE_ENABLED`),
@@ -209,7 +224,8 @@ ships with a new release tag.
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest
 release's App Store run is re-run; re-running it also queues another store build unless the
-`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` instead.
+`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` and remove
+`CLERK_ISSUER` from its GitHub environment, so the next deploy can't derive the key again.
 
 ### Setting up CI deploys
 
@@ -220,10 +236,11 @@ release's App Store run is re-run; re-running it also queues another store build
 2. **Protect both GitHub environments before adding secrets.** A workflow run creates a missing
    environment without any protection, so check them even if they already exist. Restrict both to
    the `main` branch. Give `sync-production` the same protection as `app-store`: a separate
-   required reviewer and no administrator bypass. Keep Cloudflare secrets out of repository-level
-   secrets, which every environment would inherit.
-3. **Set a Worker's secrets before its environment's credentials.** Deploy and set the secrets by
-   hand once (below); until then the Worker answers 503.
+   required reviewer and no administrator bypass. Keep every one of the Worker's values, and the
+   Cloudflare secrets, out of repository-level secrets and variables: every environment would
+   inherit them, and an environment that lacks one would quietly take the other instance's.
+3. **Put the Worker's values in its environment before its credentials.** The deploy passes them
+   (see above); a Worker without them answers 503.
 
 ## Layout
 
