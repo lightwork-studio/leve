@@ -78,6 +78,7 @@ it("adopts lock-screen changes on resume without echoing background taps", () =>
   const updates = activityUpdates({
     isActive: () => active,
     refreshRest: restTimer.refresh,
+    saveRest: () => restTimer.save(store),
     refreshActivity,
     drain,
   });
@@ -129,10 +130,12 @@ it("adopts lock-screen changes on resume without echoing background taps", () =>
 });
 
 describe("a rest across a restart", () => {
+  const SAVED = "document/leve-rest-timer.json";
   const PREFERENCES = "document/leve-device-preferences.json";
   // One phone's data. Each launch opens it as a new store, as a restarted app does.
   let completedAt = "done";
   let endedAt: string | null = null;
+  let account: string | null = null;
   const launch = () =>
     ({
       get(kind: string) {
@@ -140,7 +143,7 @@ describe("a rest across a restart", () => {
         if (kind === "workout_exercise") return { content: { workoutId: "workout" } };
         return { content: { workoutExerciseId: "entry", completedAt } };
       },
-      syncState: () => ({ server: null, account: null, lineage: null }),
+      syncState: () => ({ server: null, account, lineage: null }),
       list: () => [{ id: "set", content: { completedAt } }],
     }) as unknown as DeviceStore;
 
@@ -148,12 +151,31 @@ describe("a rest across a restart", () => {
     files.clear();
     completedAt = "done";
     endedAt = null;
+    account = null;
     vi.useFakeTimers();
     vi.setSystemTime(100_000);
   });
   afterEach(() => {
+    vi.mocked(readLiveActivityRest).mockReset();
     vi.useRealTimers();
   });
+
+  /** A lock-screen tap while Leve is in the background, which iOS then ends. */
+  function tapInBackground(store: DeviceStore, change: { start: number; end: number }) {
+    const rest = readWorkoutRest(store, "workout");
+    if (!rest) throw Error("Missing rest");
+    vi.mocked(readLiveActivityRest).mockImplementation((key) => (key === rest.key ? change : null));
+    const updates = activityUpdates({
+      isActive: () => false,
+      refreshRest: restTimer.refresh,
+      saveRest: () => restTimer.save(store),
+      refreshActivity: vi.fn(),
+      drain: vi.fn(),
+    });
+    updates.interacted({ target: "LeveRestChanged" });
+    // The change lived only in that process.
+    vi.mocked(readLiveActivityRest).mockReset();
+  }
 
   it("carries on with the same rest when Leve opens again", () => {
     const before = launch();
@@ -183,10 +205,43 @@ describe("a rest across a restart", () => {
     expect(readWorkoutRest(launch(), "workout")).toBeNull();
   });
 
+  it("keeps a lock-screen skip or adjustment made while Leve was in the background", () => {
+    const skipped = launch();
+    restTimer.start(skipped, "workout", "set", 120);
+    tapInBackground(skipped, { start: 0, end: 0 });
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+
+    const shortened = launch();
+    restTimer.start(shortened, "workout", "set", 120);
+    tapInBackground(shortened, { start: 100_000, end: 205_000 });
+    expect(readWorkoutRest(launch(), "workout")).toMatchObject({
+      endsAt: 205_000,
+      totalSeconds: 105,
+    });
+  });
+
+  it("keeps a new length, and a new sync owner's controls, for the next launch", () => {
+    const before = launch();
+    restTimer.start(before, "workout", "set", 90);
+    const started = readWorkoutRest(before, "workout");
+    if (!started) throw Error("Missing rest");
+    restTimer.retime(before, started, 120);
+    expect(readWorkoutRest(launch(), "workout")).toMatchObject({
+      endsAt: 220_000,
+      totalSeconds: 120,
+    });
+    // Signing in keeps the countdown but replaces the controls the activity was given.
+    account = "account";
+    const signedIn = readWorkoutRest(before, "workout");
+    expect(signedIn?.key).not.toBe(started.key);
+    expect(readWorkoutRest(launch(), "workout")?.key).toBe(signedIn?.key);
+  });
+
   it("drops a rest that ran out while Leve was closed", () => {
     restTimer.start(launch(), "workout", "set", 60);
     vi.setSystemTime(160_000);
     expect(readWorkoutRest(launch(), "workout")).toBeNull();
+    expect(files.get(SAVED) ?? "").toBe("");
   });
 
   it("drops a rest whose set or workout changed while Leve was closed", () => {
@@ -202,20 +257,19 @@ describe("a rest across a restart", () => {
   });
 
   it("starts without a rest when the saved one can't be read", () => {
-    for (const saved of ["{", "[]", "null", JSON.stringify({ endsAt: 160_000 }), 7]) {
-      files.set(PREFERENCES, JSON.stringify({ restTimer: saved }));
+    // A write cut short, other shapes, and a rest missing its set.
+    for (const saved of ['{"endsAt": 16', "[]", "null", "7", JSON.stringify({ endsAt: 160_000 })]) {
+      files.set(SAVED, saved);
       expect(readWorkoutRest(launch(), "workout")).toBeNull();
+      expect(files.get(SAVED)).toBe("");
     }
-    files.set(PREFERENCES, "not json");
-    expect(readWorkoutRest(launch(), "workout")).toBeNull();
   });
 
-  it("keeps the other device preferences when it saves", () => {
-    files.set(PREFERENCES, JSON.stringify({ appearance: "dark" }));
+  it("leaves the device preferences alone", () => {
+    const preferences = JSON.stringify({ appearance: "dark", "sync.paused": true });
+    files.set(PREFERENCES, preferences);
     restTimer.start(launch(), "workout", "set", 60);
-    expect(JSON.parse(files.get(PREFERENCES) ?? "{}")).toMatchObject({
-      appearance: "dark",
-      restTimer: expect.any(String),
-    });
+    restTimer.skip(launch(), "workout");
+    expect(files.get(PREFERENCES)).toBe(preferences);
   });
 });

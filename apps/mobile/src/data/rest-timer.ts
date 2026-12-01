@@ -1,12 +1,12 @@
 import type { DeviceStore } from "@leve/storage";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { loadDevicePreference, saveDevicePreference } from "./device-preferences";
 import { newId } from "./ids.ts";
 import { readLiveActivityRest } from "./live-activity-rest";
+import { loadSavedRest, saveRest } from "./saved-rest";
 
 // The rest timer lives outside any screen, so it keeps running when the workout is minimised. It
-// is device-only and never syncs. Each change is saved beside the device preferences, so a rest
-// carries on when iOS ends Leve in the background and it opens again. A rest that ran out
+// is device-only and never syncs. Each change is saved on the device (see saved-rest.ts), so a
+// rest carries on when iOS ends Leve in the background and it opens again. A rest that ran out
 // meanwhile is gone.
 
 export interface Rest {
@@ -20,11 +20,6 @@ interface SetRest extends Rest {
   source: { workoutId: string; entryId: string; setId: string; completedAt: string };
 }
 
-/**
- * The saved rest's preference. It is read and written straight from the file, not through the
- * preference store, whose listeners mustn't run while a screen renders and reads the rest.
- */
-const SAVED = "restTimer";
 const current = new WeakMap<DeviceStore, SetRest>();
 const loaded = new WeakSet<DeviceStore>();
 const listeners = new Set<() => void>();
@@ -55,12 +50,18 @@ function parseSavedRest(raw: unknown): SetRest | undefined {
   return { endsAt, totalSeconds, key, owner, source: { workoutId, entryId, setId, completedAt } };
 }
 
-/** The store's rest, read back from the device the first time, unless it has run out. */
+/**
+ * The store's rest, read back from the device the first time unless it has run out. One that
+ * ran out or can't be read is removed. Saving notifies nobody, so it is safe while screens
+ * render and read the rest.
+ */
 function heldRest(store: DeviceStore): SetRest | undefined {
   if (!loaded.has(store)) {
     loaded.add(store);
-    const saved = parseSavedRest(loadDevicePreference(SAVED));
+    const raw = loadSavedRest();
+    const saved = parseSavedRest(raw);
     if (saved && saved.endsAt > Date.now()) current.set(store, saved);
+    else if (raw) saveRest("");
   }
   return current.get(store);
 }
@@ -70,7 +71,7 @@ function hold(store: DeviceStore, rest?: SetRest): void {
   loaded.add(store);
   if (rest) current.set(store, rest);
   else current.delete(store);
-  saveDevicePreference(SAVED, rest ? JSON.stringify(rest) : "");
+  saveRest(rest ? JSON.stringify(rest) : "");
 }
 
 function restOwner(store: DeviceStore): string {
@@ -127,6 +128,13 @@ export function restProgress(rest: Rest, now: number) {
 
 export const restTimer = {
   refresh: emit,
+  /**
+   * Saves a change made from the Live Activity while Leve is in the background, without showing
+   * it yet: iOS may end Leve before it is active again, and the change lives only in this process.
+   */
+  save(store: DeviceStore): void {
+    latestRest(store);
+  },
   start(store: DeviceStore, workoutId: string, setId: string, seconds: number): void {
     const set = store.get("workout_set", setId)?.content;
     const entryId = set?.workoutExerciseId;
