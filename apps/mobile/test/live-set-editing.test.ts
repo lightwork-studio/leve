@@ -930,21 +930,51 @@ describe("a quick burst of keys", () => {
 
   it("logs a set once when Log is tapped twice in a burst, with what was typed", async () => {
     const { sets } = benchWorkout(2);
+    const logged = vi.spyOn(restTimer, "start");
     const ui = await mount();
     await ui.press("kg for set 1");
     for (const key of ["1", "0", "0"]) await ui.press(key);
     await ui.pressTogether("Log set 1", "Log set 1");
     expect(sets()[0]).toMatchObject({ weightKg: 100, reps: 8, completedAt: expect.any(String) });
+    expect(logged).toHaveBeenCalledTimes(1);
   });
 
   it("logs a set once when the dock's Log is tapped twice in a burst", async () => {
     const { sets } = benchWorkout(2);
+    const logged = vi.spyOn(restTimer, "start");
     const ui = await mount();
     await ui.press("kg for set 1");
     for (const key of ["9", "0"]) await ui.press(key);
     await ui.press("Done typing");
     await ui.pressTogether("Log set 1 of Bench Press", "Log set 1 of Bench Press");
     expect(sets()[0]).toMatchObject({ weightKg: 90, reps: 8, completedAt: expect.any(String) });
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries a set logged earlier in a burst into the next set's values", async () => {
+    const { sets } = benchWorkout(2);
+    updateSet(store, sets()[1]?.id ?? "", { weightKg: null, reps: null });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.press("Next: reps");
+    await ui.press("5");
+    await ui.pressTogether("Log set 1", "Log set 2");
+    expect(sets().map((set) => [set.weightKg, set.reps, set.completedAt !== null])).toEqual([
+      [100, 5, true],
+      [100, 5, true],
+    ]);
+  });
+
+  it("carries a correction saved earlier in a burst into the next set's values", async () => {
+    const { sets } = benchWorkout(2);
+    updateSet(store, sets()[1]?.id ?? "", { weightKg: null, reps: null });
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.pressTogether("Done typing", "Log set 2");
+    expect(sets()[1]).toMatchObject({ weightKg: 100, reps: 8, completedAt: expect.any(String) });
   });
 
   it("steps the field Next moved to when − or + follows it in a burst", async () => {

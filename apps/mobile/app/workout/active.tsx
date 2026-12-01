@@ -32,6 +32,7 @@ import { useAppData } from "../../src/data/app-data.tsx";
 import { liveWorkoutNotes } from "../../src/data/live-workout-notes.ts";
 import { hasUnread, useSeenComments } from "../../src/data/note-seen.ts";
 import { useLive, usePastWorkouts } from "../../src/data/queries.ts";
+import { displayedSet } from "../../src/data/read.ts";
 import { restProgress, restTimer, useRest } from "../../src/data/rest-timer.ts";
 import {
   deleteHeldSet,
@@ -668,6 +669,23 @@ export default function ActiveWorkoutScreen() {
     return null;
   };
   /**
+   * A set and its exercise, with every set as stored now. A handler can run before the render
+   * that shows a set logged or corrected earlier in the same burst of taps; what it reads of the
+   * sets then agrees with what it reads of the typing (`now()`).
+   */
+  const findNow = (setId: string) => {
+    const found = find(setId);
+    if (!found) return null;
+    const entry: Entry = {
+      ...found.entry,
+      sets: found.entry.sets.map((set) => {
+        const record = store.get("workout_set", set.id);
+        return record?.content && !record.deleted ? displayedSet(record) : set;
+      }),
+    };
+    return { entry, set: entry.sets[found.setIndex] ?? found.set, setIndex: found.setIndex };
+  };
+  /**
    * What is being typed, and the unlogged sets' drafts. The screen shows them as rendered; a
    * handler reads them as of the last key (`now()`), since the render may not have caught up.
    */
@@ -785,7 +803,7 @@ export default function ActiveWorkoutScreen() {
   const commit = (at: Editing): boolean => {
     const text = at.correction?.text;
     if (!at.correction || text === undefined) return true;
-    const found = find(at.setId);
+    const found = findNow(at.setId);
     if (!found) return true;
     const distanceUnit = distanceUnitOf(found.entry);
     if (text === inputValue(found.set.content, at.metric, unit, distanceUnit)) return true;
@@ -816,9 +834,10 @@ export default function ActiveWorkoutScreen() {
     const at = editingNow.current;
     return !at || commit(at);
   };
-  const open = (entry: Entry, set: LiveSet, metric: SetMetric, from: Editing["from"]) => {
+  const open = (entry: Entry, shownSet: LiveSet, metric: SetMetric, from: Editing["from"]) => {
     const at = editingNow.current;
-    if (at && !(at.setId === set.id && at.metric === metric) && !commit(at)) return;
+    if (at && !(at.setId === shownSet.id && at.metric === metric) && !commit(at)) return;
+    const set = findNow(shownSet.id)?.set ?? shownSet;
     const logged = set.content.completedAt !== null;
     if (logged) focusExercise(entry.entry.id);
     else focusSet(entry.entry.id, set.id);
@@ -854,7 +873,7 @@ export default function ActiveWorkoutScreen() {
     const typed = now();
     const at = typed.editing;
     if (!at) return;
-    const found = find(at.setId);
+    const found = findNow(at.setId);
     if (!found) return setEditing(null);
     const { entry, set } = found;
     const running = readSetStopwatch(store, tree.workout.id, set.id)?.startedAt !== undefined;
@@ -870,13 +889,10 @@ export default function ActiveWorkoutScreen() {
     }
   };
   /** − or + on a field: moves it one step from what it stands for now. */
-  const step = (
-    entry: Entry,
-    set: LiveSet,
-    setIndex: number,
-    metric: SetMetric,
-    direction: -1 | 1,
-  ) => {
+  const step = (setId: string, metric: SetMetric, direction: -1 | 1) => {
+    const found = findNow(setId);
+    if (!found) return;
+    const { entry, set, setIndex } = found;
     const distanceUnit = distanceUnitOf(entry);
     const typed = now();
     const at = typed.editing;
@@ -902,8 +918,7 @@ export default function ActiveWorkoutScreen() {
   /** − or + on the pad: steps the field being typed as of the last key (Next may have moved it). */
   const stepTyping = (direction: -1 | 1) => {
     const at = editingNow.current;
-    const found = at && find(at.setId);
-    if (at && found) step(found.entry, found.set, found.setIndex, at.metric, direction);
+    if (at) step(at.setId, at.metric, direction);
   };
   const order = fieldOrder(
     tree.entries.map((entry) => ({
@@ -945,7 +960,7 @@ export default function ActiveWorkoutScreen() {
     const editing = typed.editing;
     if (!editing) return;
     if (!commit(editing)) return;
-    const found = find(editing.setId);
+    const found = findNow(editing.setId);
     // Next on a suggestion takes it as it is: it shows as entered from now on.
     if (found && editing.fresh && !editing.correction) {
       const key = `${editing.setId}:${editing.metric}`;
@@ -953,9 +968,10 @@ export default function ActiveWorkoutScreen() {
         setAccepted((known) => new Set(known).add(key));
     }
     const next = nextOf(editing);
-    const entry = next && tree.entries[next.entryIndex];
-    const set = entry?.sets[next?.setIndex ?? -1];
-    if (!next || !entry || !set) return setEditing(null);
+    const shown = next && tree.entries[next.entryIndex]?.sets[next.setIndex];
+    const latest = shown && findNow(shown.id);
+    if (!next || !latest) return setEditing(null);
+    const { entry, set } = latest;
     const logged = set.content.completedAt !== null;
     if (logged) focusExercise(entry.entry.id);
     else focusSet(entry.entry.id, set.id);
@@ -1007,11 +1023,13 @@ export default function ActiveWorkoutScreen() {
   };
 
   // ---- Logging ----
-  const logOne = (entry: Entry, set: LiveSet, setIndex: number) => {
+  const logOne = (shown: LiveSet) => {
     if (!ready) return;
-    // A second tap on Log, before the screen shows the first: the set is logged and its draft gone.
-    if (typeof store.get("workout_set", set.id)?.content?.completedAt === "string") return;
     if (!commitTyping()) return;
+    const found = findNow(shown.id);
+    // A second tap on Log, before the screen shows the first, finds the set logged: nothing to do.
+    if (!found || found.set.content.completedAt !== null) return;
+    const { entry, set, setIndex } = found;
     const typed = now();
     const timer = readSetStopwatch(store, tree.workout.id, set.id);
     const result = logValues({
@@ -1496,7 +1514,7 @@ export default function ActiveWorkoutScreen() {
         steps: (view.value ?? 0) / size,
         editing: fromDock?.metric === metric,
         onStep: (direction: -1 | 1) => {
-          if (!gate()) step(entry, set, setIndex, metric, direction);
+          if (!gate()) step(set.id, metric, direction);
         },
         onEdit: () => {
           if (!gate()) open(entry, set, metric, "dock");
@@ -1542,7 +1560,7 @@ export default function ActiveWorkoutScreen() {
           logLabel={`Log ${what} of ${entry.entry.content.exerciseName}`}
           canLog={ready && timer?.startedAt === undefined}
           onLog={() => {
-            if (!gate()) logOne(entry, set, setIndex);
+            if (!gate()) logOne(set);
           }}
         />
         {fromDock && fieldProblem?.setId === set.id && (
@@ -1823,8 +1841,8 @@ export default function ActiveWorkoutScreen() {
                         onCell={(set, metric) => {
                           if (!gate()) open(entry, set, metric, "list");
                         }}
-                        onLog={(set, setIndex) => {
-                          if (!gate()) logOne(entry, set, setIndex);
+                        onLog={(set) => {
+                          if (!gate()) logOne(set);
                         }}
                         onUnlog={(set) => {
                           if (!gate()) unlogOne(entry, set);

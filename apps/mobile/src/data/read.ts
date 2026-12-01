@@ -159,7 +159,7 @@ export function refreshedJournal(
 }
 
 /** Older sets can omit the timestamp. Screens use null for an unfinished set. */
-function displayedSet(record: DeviceRecord): WorkoutTree["entries"][number]["sets"][number] {
+export function displayedSet(record: DeviceRecord): WorkoutTree["entries"][number]["sets"][number] {
   const content = record.content as unknown as WorkoutSet;
   return {
     id: record.id,
