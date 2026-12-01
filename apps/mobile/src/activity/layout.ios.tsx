@@ -9,6 +9,7 @@ import {
   ZStack,
 } from "@expo/ui/swift-ui";
 import {
+  accessibilityElement,
   accessibilityLabel,
   activityBackgroundTint,
   background,
@@ -66,7 +67,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // countdown at a size of its choosing, which overflows a ring this small, so the ring hides it
   // (Leve's expo-widgets patch) and a countdown sized to fit inside is printed over it.
   const disc = resting ? (
-    <ZStack modifiers={[accessibilityLabel("Rest remaining")]}>
+    <ZStack modifiers={[accessibilityElement("combine"), accessibilityLabel("Rest remaining")]}>
       <ProgressView
         timerInterval={interval}
         {...ringWithoutCountdown}
