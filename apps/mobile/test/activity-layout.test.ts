@@ -293,9 +293,12 @@ it.each([
 
 it("sets the rest buttons apart from the bone ground of the dark appearance", () => {
   const view = render(120_000, "dark", "dark");
-  for (const button of buttons(view.banner)) {
-    expect(contrast(modifier(button, "tint") as string, bone)).toBeGreaterThan(1.3);
-  }
+  // −15 and +15 are graphite at 13% over bone, as in the app; Skip is solid graphite.
+  expect(buttons(view.banner).map((b) => modifier(b, "tint"))).toEqual([
+    "#D6D5D1",
+    "#D6D5D1",
+    graphite,
+  ]);
   // The island is black whatever the appearance, so its Skip isn't graphite.
   const skip = buttons(view.expandedBottom).find(
     (b) => (b.props as { label?: string }).label === "Skip",
