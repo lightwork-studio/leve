@@ -513,6 +513,55 @@ index 0000000000000000000000000000000000000000..13b7ca9a440d2984a7eb8a0061e1a524
 +    try? await center.add(UNNotificationRequest(identifier: id, content: alert.content, trigger: trigger))
 +  }
 +}
+diff --git a/ios/Widgets/LeveTimerRing.swift b/ios/Widgets/LeveTimerRing.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..a63523183f0407c4f34a79268c8e4ce00cd56d73
+--- /dev/null
++++ b/ios/Widgets/LeveTimerRing.swift
+@@ -0,0 +1,28 @@
++import ExpoModulesCore
++import ExpoUI
++import SwiftUI
++
++// Leve: a timer ring without the countdown that SwiftUI prints inside it. In the Dynamic Island,
++// iOS sets that countdown at its own size, ignoring the font environment, so it overflows a ring
++// small enough for the island. The layout prints its own countdown over the ring instead.
++final class LeveTimerRingProps: UIBaseViewProps {
++  @Field var timerInterval: ClosedRangeDate?
++  @Field var countsDown: Bool?
++}
++
++struct LeveTimerRingView: ExpoSwiftUI.View {
++  @ObservedObject var props: LeveTimerRingProps
++
++  var body: some View {
++    if let lower = props.timerInterval?.lower,
++      let upper = props.timerInterval?.upper,
++      lower <= upper {
++      SwiftUI.ProgressView(
++        timerInterval: lower...upper,
++        countsDown: props.countsDown ?? true,
++        label: { EmptyView() },
++        currentValueLabel: { EmptyView() }
++      )
++    }
++  }
++}
+diff --git a/ios/Widgets/ViewRenderer.swift b/ios/Widgets/ViewRenderer.swift
+index 68e376fdd5a4a1b088f6e2e28b0babb285feec12..836ef0b0e9bb9029d5e6dbf567f9d3fef571195d 100644
+--- a/ios/Widgets/ViewRenderer.swift
++++ b/ios/Widgets/ViewRenderer.swift
+@@ -49,6 +49,10 @@ struct WidgetsViewRenderer {
+     case "LabelView":
+       return renderWithModifiers(LabelView.self, LabelViewProps.self)
+     case "ProgressView":
++      // Leve: a ring whose countdown the layout prints itself.
++      if (node["props"] as? [String: Any])?["leveHidesValueLabel"] as? Bool == true {
++        return renderWithModifiers(LeveTimerRingView.self, LeveTimerRingProps.self)
++      }
+       return renderWithModifiers(ProgressView.self, ProgressViewProps.self)
+     case "SpacerView":
+       return renderWithModifiers(SpacerView.self, SpacerViewProps.self)
 diff --git a/ios/Widgets/WidgetLiveActivity.swift b/ios/Widgets/WidgetLiveActivity.swift
 index 4d135c4e4eb1f846315654ed9d835a935d120d42..c2734644807f3b6d229f459e5b3c2dda5dcdf152 100644
 --- a/ios/Widgets/WidgetLiveActivity.swift
