@@ -9,7 +9,6 @@ import {
   font,
   foregroundStyle,
   frame,
-  labelsHidden,
   lineLimit,
   minimumScaleFactor,
   monospacedDigit,
@@ -43,7 +42,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const interval = { lower: new Date(p.restStart), upper: new Date(p.restEnd) };
   const small = [font({ size: 12, design: "monospaced" }), lineLimit(1), privacySensitive()];
   const big = [
-    font({ size: 29, weight: "light" }),
+    font({ size: 32, weight: "light" }),
     monospacedDigit(),
     lineLimit(1),
     minimumScaleFactor(0.6),
@@ -90,7 +89,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const metric = resting ? (
     <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
   ) : (
-    <Text modifiers={big}>{p.measurements || p.exercise}</Text>
+    <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
   );
   // Held at their own size, so the details beside them shorten before a label does.
   const control = (label: string, target: string, fill: string, text: string) => (
@@ -143,23 +142,28 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       open
     );
   };
-  const caption = resting ? `Up next · ${p.exercise}` : p.previous ? `Last ${p.previous}` : p.set;
-  const details = (
-    <VStack alignment="leading" spacing={3}>
-      <Text modifiers={small}>{resting ? "REST" : p.exercise + (p.set ? ` · ${p.set}` : "")}</Text>
-      {metric}
-      <Text modifiers={small}>{caption}</Text>
-    </VStack>
+  // One shape in both states: the exercise, its big figure beside the buttons, then a quiet line.
+  // While resting the figure is the countdown and the line says what comes next. The inverted
+  // ground already says it's a rest, so no label repeats it.
+  const caption = resting
+    ? [p.set && `next ${p.set}`, p.measurements].filter(Boolean).join(" · ")
+    : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
+  const name = (
+    <Text
+      modifiers={[
+        font({ size: 15, weight: "semibold" }),
+        lineLimit(1),
+        minimumScaleFactor(0.8),
+        privacySensitive(),
+      ]}
+    >
+      {p.exercise}
+    </Text>
   );
-  // The banner already shows the countdown large, so the bar doesn't print it a second time.
-  const progress = resting ? (
-    <ProgressView
-      timerInterval={interval}
-      modifiers={[tint(ink), labelsHidden(), timerTransition]}
-    />
-  ) : (
-    <ProgressView value={fraction} modifiers={[tint(ink)]} />
-  );
+  // Secondary text takes the app's fg2 for the ground it sits on. The island is always black.
+  const quiet = (color: string) => [...small, foregroundStyle(color)];
+  const muted = paper ? "#484D57" : "#A9AEB8";
+  const islandMuted = "#A9AEB8";
   return {
     compactLeading: disc,
     minimal: disc,
@@ -169,7 +173,11 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     expandedTrailing: elapsed,
     expandedBottom: (
       <HStack>
-        {details}
+        <VStack alignment="leading" spacing={2}>
+          {name}
+          {metric}
+          <Text modifiers={quiet(islandMuted)}>{caption}</Text>
+        </VStack>
         <Spacer />
         {controlsOn(false)}
       </HStack>
@@ -177,7 +185,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     banner: (
       <VStack
         alignment="leading"
-        spacing={6}
+        spacing={5}
         modifiers={[
           padding({ all: 14 }),
           // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
@@ -188,26 +196,31 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
           privacySensitive(),
         ]}
       >
-        <HStack>
+        <HStack spacing={6}>
           {/* The wordmark's full stop is vermilion, as in the logo. */}
           <Text modifiers={[font({ weight: "bold", size: 14 })]}>
             Leve
             <Text modifiers={[foregroundStyle(orange)]}>.</Text>
           </Text>
-          <Text modifiers={small}>{p.title}</Text>
+          <Text modifiers={quiet(muted)}>{p.title}</Text>
           <Spacer />
           {elapsed}
         </HStack>
+        {name}
         <HStack>
-          {details}
+          {metric}
           <Spacer />
           {controlsOn(paper)}
         </HStack>
-        {progress}
-        <HStack>
-          <Text modifiers={small}>{`${count} sets`}</Text>
-          <Spacer />
-          <Text modifiers={small}>{p.volume}</Text>
+        <Text modifiers={quiet(muted)}>{caption}</Text>
+        {/* The workout's progress in sets, in both states. The countdown above is the rest's only
+            timer: a timer bar would print it a second time. */}
+        <HStack spacing={8}>
+          <Text modifiers={[...quiet(muted), accessibilityLabel(`${p.done} of ${p.total} sets`)]}>
+            {count}
+          </Text>
+          <ProgressView value={fraction} modifiers={[tint(ink)]} />
+          <Text modifiers={quiet(muted)}>{p.volume}</Text>
         </HStack>
       </VStack>
     ),
