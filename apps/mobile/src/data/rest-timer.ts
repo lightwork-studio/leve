@@ -62,11 +62,12 @@ export function adjustRest(rest: Rest, seconds: number, now: number): Rest {
 
 /**
  * The same rest with a new length, counted from when it started. A length it has already passed
- * ends it now.
+ * leaves the rest as it is: the new length applies from the next rest.
  */
 export function retimeRest(rest: Rest, seconds: number, now: number): Rest {
   const startedAt = rest.endsAt - rest.totalSeconds * 1000;
-  return { endsAt: Math.max(now, startedAt + seconds * 1000), totalSeconds: seconds };
+  const endsAt = startedAt + seconds * 1000;
+  return endsAt > now ? { endsAt, totalSeconds: seconds } : rest;
 }
 
 export function restProgress(rest: Rest, now: number) {
@@ -103,10 +104,12 @@ export const restTimer = {
   retime(store: DeviceStore, rest: SetRest, seconds: number): void {
     const latest = latestRest(store);
     if (!latest || latest.source !== rest.source) return;
-    const now = Date.now();
-    const retimed = retimeRest(latest, seconds, now);
-    if (seconds <= 0 || retimed.endsAt <= now) current.delete(store);
-    else current.set(store, { ...latest, ...retimed, key: newId() });
+    if (seconds <= 0) current.delete(store);
+    else {
+      const retimed = retimeRest(latest, seconds, Date.now());
+      if (retimed === latest) return;
+      current.set(store, { ...latest, ...retimed, key: newId() });
+    }
     emit();
   },
   expire(store: DeviceStore, rest: SetRest): boolean {
