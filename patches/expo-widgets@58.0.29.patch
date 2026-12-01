@@ -1,13 +1,14 @@
 diff --git a/ios/ExpoWidgets.podspec b/ios/ExpoWidgets.podspec
-index ad96b6aab2173cd32514b7b409960fca21791cbd..1a6a337a9a84dc0d18335f18967fed3dd84c5e1b 100644
+index ad96b6aab2173cd32514b7b409960fca21791cbd..e40d875515d014eed1363a862e532f79bd006724 100644
 --- a/ios/ExpoWidgets.podspec
 +++ b/ios/ExpoWidgets.podspec
-@@ -66,8 +66,11 @@ Pod::Spec.new do |s|
+@@ -66,8 +66,12 @@ Pod::Spec.new do |s|
      copy_bundle_script[:always_out_of_date] = "1"
    end
    s.script_phases = [build_bundle_script, copy_bundle_script]
-+  # Widget state lives in the App Group's UserDefaults (1C8F.1), the tap flag in the app's own
-+  # (CA92.1). React Native's privacy manifest aggregation reads this bundle's manifest into the app's.
++  # Widget state lives in the App Group's UserDefaults (1C8F.1), the tap flag and the lock-screen
++  # rest change in the app's own (CA92.1). React Native's privacy manifest aggregation reads this
++  # bundle's manifest into the app's.
    s.resource_bundles = {
      'ExpoWidgets' => [],
 +    'ExpoWidgets_privacy' => ['PrivacyInfo.xcprivacy'],
@@ -201,10 +202,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..43b6808c3c459b9bf6f4a724b0d40fa2
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..d66b29a9e8facf726bfb57ce19b1ea1b53b332c1
+index 0000000000000000000000000000000000000000..fb0ae7459813034a22aa1f3097e78a03166f4fff
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,214 @@
 +import Foundation
 +
 +// LiveActivityIntent runs in the containing app process. Keep only the opaque button
@@ -369,6 +370,44 @@ index 0000000000000000000000000000000000000000..d66b29a9e8facf726bfb57ce19b1ea1b
 +  }
 +}
 +
++// Only the current timer's override lives here. Its opaque key changes on each in-app edit. It is
++// also kept in the app's own UserDefaults: a lock-screen tap can run in a process that iOS ends
++// before Leve's JavaScript reads it, and the next launch restores that rest under the same key.
++final class LeveRestOverride: @unchecked Sendable {
++  static let shared = LeveRestOverride()
++  private static let savedKey = "LeveRestOverride"
++  private let defaults: UserDefaults
++  private let lock = NSLock()
++  private var latest: LeveRestChange?
++  private var loaded = false
++
++  init(defaults: UserDefaults = .standard) {
++    self.defaults = defaults
++  }
++
++  func store(_ change: LeveRestChange) {
++    lock.lock()
++    defer { lock.unlock() }
++    latest = change
++    loaded = true
++    defaults.set(["key": change.key, "start": change.start, "end": change.end], forKey: Self.savedKey)
++  }
++
++  func change(for key: String) -> LeveRestChange? {
++    lock.lock()
++    defer { lock.unlock() }
++    if !loaded {
++      loaded = true
++      if let saved = defaults.dictionary(forKey: Self.savedKey),
++         let savedKey = saved["key"] as? String,
++         let start = saved["start"] as? Double,
++         let end = saved["end"] as? Double {
++        latest = LeveRestChange(key: savedKey, start: start, end: end)
++      }
++    }
++    return latest?.key == key ? latest : nil
++  }
++}
 +
 +// The widget rewrites the deadline segment of a Log ticket after native rest edits.
 +func canLogLeveActivity(target: String, props: [String: Any], now: Double) -> Bool {
@@ -383,32 +422,13 @@ index 0000000000000000000000000000000000000000..d66b29a9e8facf726bfb57ce19b1ea1b
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..05cfe8fb4d5439811ab61809c33658acb8dbfde9
+index 0000000000000000000000000000000000000000..13b7ca9a440d2984a7eb8a0061e1a52435521fff
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,87 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
-+
-+// Only the current timer's override lives here. Its opaque key changes on each in-app edit.
-+final class LeveRestOverride: @unchecked Sendable {
-+  static let shared = LeveRestOverride()
-+  private let lock = NSLock()
-+  private var latest: LeveRestChange?
-+
-+  func store(_ change: LeveRestChange) {
-+    lock.lock()
-+    defer { lock.unlock() }
-+    latest = change
-+  }
-+
-+  func change(for key: String) -> LeveRestChange? {
-+    lock.lock()
-+    defer { lock.unlock() }
-+    return latest?.key == key ? latest : nil
-+  }
-+}
 +
 +actor LeveLiveActivityRest {
 +  static let shared = LeveLiveActivityRest()
