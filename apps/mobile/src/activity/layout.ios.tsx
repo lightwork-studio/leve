@@ -142,11 +142,11 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       open
     );
   };
-  // One shape in both states: the exercise, its big figure beside the buttons, then a quiet line.
-  // While resting the figure is the countdown and the line says what comes next. The inverted
-  // ground already says it's a rest, so no label repeats it.
+  // Between sets the exercise leads, with its values beside Log. While resting the countdown
+  // leads, large, with what comes next under it, and the sets bar steps aside. The two shapes and
+  // the inverted ground tell the states apart at a glance, so no label says it's a rest.
   const caption = resting
-    ? [p.set && `next ${p.set}`, p.measurements].filter(Boolean).join(" · ")
+    ? [p.set, p.measurements, `${count} sets`].filter(Boolean).join(" · ")
     : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
   const name = (
     <Text
@@ -164,6 +164,42 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const quiet = (color: string) => [...small, foregroundStyle(color)];
   const muted = paper ? "#484D57" : "#A9AEB8";
   const islandMuted = "#A9AEB8";
+  const countdown = (
+    <Text
+      timerInterval={interval}
+      modifiers={[...big, font({ size: 44, weight: "light" }), timerTransition]}
+    />
+  );
+  const next = (color: string) => (
+    <HStack spacing={6} alignment="firstTextBaseline">
+      <Text modifiers={quiet(color)}>next</Text>
+      {name}
+    </HStack>
+  );
+  const header = (
+    <HStack spacing={6}>
+      {/* The wordmark's full stop is vermilion, as in the logo. */}
+      <Text modifiers={[font({ weight: "bold", size: 14 })]}>
+        Leve
+        <Text modifiers={[foregroundStyle(orange)]}>.</Text>
+      </Text>
+      <Text modifiers={quiet(muted)}>{p.title}</Text>
+      <Spacer />
+      {elapsed}
+    </HStack>
+  );
+  const card = [
+    padding({ all: 14 }),
+    // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
+    // khaki), so paint the ground too. The tint stays for the system's own controls.
+    background(ground),
+    activityBackgroundTint(ground),
+    foregroundStyle(ink),
+    privacySensitive(),
+  ];
+  const captionLine = (color: string) => (
+    <Text modifiers={[...quiet(color), minimumScaleFactor(0.75)]}>{caption}</Text>
+  );
   return {
     compactLeading: disc,
     minimal: disc,
@@ -173,48 +209,45 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     expandedTrailing: elapsed,
     expandedBottom: (
       <HStack>
-        <VStack alignment="leading" spacing={2}>
-          {name}
-          {metric}
-          <Text modifiers={[...quiet(islandMuted), minimumScaleFactor(0.75)]}>{caption}</Text>
-        </VStack>
+        {resting ? (
+          <VStack alignment="leading" spacing={2}>
+            {metric}
+            {next(islandMuted)}
+            {captionLine(islandMuted)}
+          </VStack>
+        ) : (
+          <VStack alignment="leading" spacing={2}>
+            {name}
+            {metric}
+            {captionLine(islandMuted)}
+          </VStack>
+        )}
         <Spacer />
         {controlsOn(false)}
       </HStack>
     ),
-    banner: (
-      <VStack
-        alignment="leading"
-        spacing={5}
-        modifiers={[
-          padding({ all: 14 }),
-          // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
-          // khaki), so paint the ground too. The tint stays for the system's own controls.
-          background(ground),
-          activityBackgroundTint(ground),
-          foregroundStyle(ink),
-          privacySensitive(),
-        ]}
-      >
-        <HStack spacing={6}>
-          {/* The wordmark's full stop is vermilion, as in the logo. */}
-          <Text modifiers={[font({ weight: "bold", size: 14 })]}>
-            Leve
-            <Text modifiers={[foregroundStyle(orange)]}>.</Text>
-          </Text>
-          <Text modifiers={quiet(muted)}>{p.title}</Text>
+    banner: resting ? (
+      <VStack alignment="leading" spacing={5} modifiers={card}>
+        {header}
+        <HStack>
+          {countdown}
           <Spacer />
-          {elapsed}
+          {controlsOn(paper)}
         </HStack>
+        {next(muted)}
+        {captionLine(muted)}
+      </VStack>
+    ) : (
+      <VStack alignment="leading" spacing={5} modifiers={card}>
+        {header}
         {name}
         <HStack>
           {metric}
           <Spacer />
           {controlsOn(paper)}
         </HStack>
-        <Text modifiers={[...quiet(muted), minimumScaleFactor(0.75)]}>{caption}</Text>
-        {/* The workout's progress in sets, in both states. The countdown above is the rest's only
-            timer: a timer bar would print it a second time. */}
+        {captionLine(muted)}
+        {/* The workout's progress in sets. A rest has no bar: its countdown is its only timer. */}
         <HStack spacing={8}>
           <Text modifiers={[...quiet(muted), accessibilityLabel(`${p.done} of ${p.total} sets`)]}>
             {count}

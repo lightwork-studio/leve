@@ -323,13 +323,29 @@ const texts = (node: unknown) =>
     .map(textOf)
     .filter(Boolean);
 
-it("counts the rest down once on the banner, under a bar of the sets done", () => {
+it("counts the rest down once, large, with no bar while resting", () => {
   const { banner } = render(120_000, "dark");
   const timers = collect(banner, (n) => "timerInterval" in n.props || "date" in n.props);
-  // The countdown and the workout's elapsed time; the bar under them shows no third timer.
+  // The countdown and the workout's elapsed time; no bar prints the rest a second time.
   expect(timers.map((t) => t.type)).toEqual(["Text", "Text"]);
-  const bars = collect(banner, (n) => n.type === "ProgressView");
+  const fonts = (timers[1]?.props.modifiers ?? []).filter((m) => m.$type === "font");
+  expect(fonts.at(-1)?.args[0]).toMatchObject({ size: 44 });
+  expect(collect(banner, (n) => n.type === "ProgressView")).toEqual([]);
+  // Between rests the bar shows the sets done.
+  const bars = collect(render(0, "dark").banner, (n) => n.type === "ProgressView");
   expect(bars.map((b) => (b.props as { value?: number }).value)).toEqual([1 / 3]);
+});
+
+it("leads with the countdown while resting and with the exercise between sets", () => {
+  // The row under the header tells the states apart at a glance.
+  const second = (end: number) =>
+    ((render(end, "dark").banner as Node).props.children as Node[])[1];
+  const restRow = second(120_000) as Node;
+  expect(restRow.type).toBe("HStack");
+  expect("timerInterval" in ((restRow.props.children as Node[])[0] as Node).props).toBe(true);
+  const setRow = second(0) as Node;
+  expect(setRow.type).toBe("Text");
+  expect(textOf(setRow)).toBe("Press");
 });
 
 it.each([
@@ -342,12 +358,13 @@ it.each([
     for (const line of texts(slot)) expect(line).not.toMatch(/rest/i);
 });
 
-it("names the exercise on its own line and says what comes next while resting", () => {
+it("says what comes next under the countdown while resting", () => {
   const view = render(120_000, "dark");
   for (const slot of [view.banner, view.expandedBottom]) {
     const lines = texts(slot);
-    expect(lines).toContain("Press");
-    expect(lines).toContain("next set 2 · 50 kg × 8 reps");
+    expect(lines).toEqual(
+      expect.arrayContaining(["next", "Press", "set 2 · 50 kg × 8 reps · 1/3 sets"]),
+    );
   }
   // A warm-up says so in place of a set number.
   const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
@@ -356,7 +373,7 @@ it("names the exercise on its own line and says what comes next while resting", 
       { ...content, set: "warm-up", restEnd: 120_000 },
       { colorScheme: "dark", isStale: false },
     );
-    expect(texts(warmUp.banner)).toContain("next warm-up · 50 kg × 8 reps");
+    expect(texts(warmUp.banner)).toContain("warm-up · 50 kg × 8 reps · 1/3 sets");
   } finally {
     clock.mockRestore();
   }
@@ -388,11 +405,12 @@ it("prints secondary lines in the app's secondary ink for the ground", () => {
     ["dark", 0, "#A9AEB8"],
     ["light", 0, "#484D57"],
     ["dark", 120_000, "#484D57"],
+    ["light", 120_000, "#A9AEB8"],
   ] as const) {
-    const quiet = collect(
+    const title = collect(
       render(end, scheme).banner,
-      (n) => n.type === "Text" && textOf(n) === "400 kg",
+      (n) => n.type === "Text" && textOf(n) === "Push",
     );
-    expect(modifier(quiet[0], "foregroundStyle")).toBe(muted);
+    expect(modifier(title[0], "foregroundStyle")).toBe(muted);
   }
 });
