@@ -273,18 +273,18 @@ Phase 2 shows the Watch is used.
 
 ## Failure cases
 
-| Situation                                            | What the Watch shows                                                    | Why it's safe                                                   |
-| ---------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------------------- |
-| iPhone locked, Leve suspended                        | Normal: `sendMessage` wakes Leve in the background (F4)                 | Same validation as a foreground tap                             |
-| Leve killed or restarted during rest                 | Last countdown, then "checking iPhone", then the new session's snapshot | New session rejects old commands. The phone restores the rest   |
-| Set edited on iPhone after the snapshot              | Log → "Changed on iPhone", new values                                   | The digest covers the set version, values and measurements      |
-| Log tapped twice, or from the Watch and the activity | One set logged, both surfaces confirm                                   | Command `id` de-duplication and a shared `applied` digest       |
-| Link drops after the phone committed                 | "Checking whether it saved", then the next set or rest                  | Log stays disabled until a fresh snapshot settles it            |
-| iPhone out of range                                  | "iPhone unavailable" with the snapshot's age, actions off               | No queued commands. Cache expires after 5 min                   |
-| Workout finished, discarded or switched elsewhere    | "No workout", or the new workout once confirmed                         | Frame becomes null and the session snapshot is replaced         |
-| Timed set, or values Leve can't prefill              | "Enter on iPhone"                                                       | `canLog` is false, as for the activity                          |
-| Phone clock changes                                  | Refresh                                                                 | The phone checks deadlines against its own clock                |
-| Older or newer Watch app                             | Update needed, actions off                                              | Transport `v` checked on both sides                             |
+| Situation                                            | What the Watch shows                                                    | Why it's safe                                                 |
+| ---------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- |
+| iPhone locked, Leve suspended                        | Normal: `sendMessage` wakes Leve in the background (F4)                 | Same validation as a foreground tap                           |
+| Leve killed or restarted during rest                 | Last countdown, then "checking iPhone", then the new session's snapshot | New session rejects old commands. The phone restores the rest |
+| Set edited on iPhone after the snapshot              | Log → "Changed on iPhone", new values                                   | The digest covers the set version, values and measurements    |
+| Log tapped twice, or from the Watch and the activity | One set logged, both surfaces confirm                                   | Command `id` de-duplication and a shared `applied` digest     |
+| Link drops after the phone committed                 | "Checking whether it saved", then the next set or rest                  | Log stays disabled until a fresh snapshot settles it          |
+| iPhone out of range                                  | "iPhone unavailable" with the snapshot's age, actions off               | No queued commands. Cache expires after 5 min                 |
+| Workout finished, discarded or switched elsewhere    | "No workout", or the new workout once confirmed                         | Frame becomes null and the session snapshot is replaced       |
+| Timed set, or values Leve can't prefill              | "Enter on iPhone"                                                       | `canLog` is false, as for the activity                        |
+| Phone clock changes                                  | Refresh                                                                 | The phone checks deadlines against its own clock              |
+| Older or newer Watch app                             | Update needed, actions off                                              | Transport `v` checked on both sides                           |
 
 ## Integration with the iPhone app
 
