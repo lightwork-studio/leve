@@ -899,6 +899,12 @@ export default function ActiveWorkoutScreen() {
     writeDraft(entry, set, metric, text);
     if (on) setEditing({ ...at, fresh: true });
   };
+  /** − or + on the pad: steps the field being typed as of the last key (Next may have moved it). */
+  const stepTyping = (direction: -1 | 1) => {
+    const at = editingNow.current;
+    const found = at && find(at.setId);
+    if (at && found) step(found.entry, found.set, found.setIndex, at.metric, direction);
+  };
   const order = fieldOrder(
     tree.entries.map((entry) => ({
       metrics: metricsOf(entry.entry.content.exerciseType),
@@ -1003,6 +1009,8 @@ export default function ActiveWorkoutScreen() {
   // ---- Logging ----
   const logOne = (entry: Entry, set: LiveSet, setIndex: number) => {
     if (!ready) return;
+    // A second tap on Log, before the screen shows the first: the set is logged and its draft gone.
+    if (typeof store.get("workout_set", set.id)?.content?.completedAt === "string") return;
     if (!commitTyping()) return;
     const typed = now();
     const timer = readSetStopwatch(store, tree.workout.id, set.id);
@@ -1331,7 +1339,7 @@ export default function ActiveWorkoutScreen() {
             step={stepLabel(editing.metric, unit, distanceUnitOf(entry))}
             next={{ to: nextName(editing) }}
             onKey={press}
-            onStep={(direction) => step(entry, set, setIndex, editing.metric, direction)}
+            onStep={stepTyping}
             onNext={goNext}
           />
         </>
@@ -1548,7 +1556,7 @@ export default function ActiveWorkoutScreen() {
             step={stepLabel(fromDock.metric, unit, distanceUnit)}
             next={{ to: nextName(fromDock) }}
             onKey={press}
-            onStep={(direction) => step(entry, set, setIndex, fromDock.metric, direction)}
+            onStep={stepTyping}
             onNext={goNext}
           />
         )}
