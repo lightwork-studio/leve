@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import type { LiveActivityEnvironment, LiveActivityLayout } from "expo-widgets";
 import { isValidElement } from "react";
 import { expect, it, vi } from "vitest";
@@ -7,12 +10,16 @@ import type { WorkoutContent } from "../src/activity/session.ts";
 vi.mock("expo-widgets", () => ({ createLiveActivity: (_name: string, render: unknown) => render }));
 vi.mock("@expo/ui/swift-ui", () =>
   Object.fromEntries(
-    ["Button", "HStack", "Link", "ProgressView", "Spacer", "Text", "VStack"].map((k) => [k, k]),
+    ["Button", "HStack", "Link", "ProgressView", "Spacer", "Text", "VStack", "ZStack"].map((k) => [
+      k,
+      k,
+    ]),
   ),
 );
 vi.mock("@expo/ui/swift-ui/modifiers", () =>
   Object.fromEntries(
     [
+      "accessibilityElement",
       "accessibilityLabel",
       "activityBackgroundTint",
       "background",
@@ -24,6 +31,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "lineLimit",
       "minimumScaleFactor",
       "monospacedDigit",
+      "multilineTextAlignment",
       "padding",
       "privacySensitive",
       "progressViewStyle",
@@ -162,13 +170,49 @@ it("shows the sets done and the set's values in the island between rests", () =>
 it("counts the rest down once in the island, in a ring that fits its countdown", () => {
   const view = render(120_000, "dark");
   for (const slot of [view.compactLeading, view.minimal] as Node[]) {
-    expect(slot.type).toBe("ProgressView");
-    expect(modifier(slot, "progressViewStyle")).toBe("circular");
-    expect(modifier(slot, "minimumScaleFactor")).toBeLessThan(1);
+    expect(slot.type).toBe("ZStack");
+    // One VoiceOver element for the ring and its countdown.
+    expect(modifier(slot, "accessibilityElement")).toBe("combine");
+    expect(modifier(slot, "accessibilityLabel")).toBe("Rest remaining");
+    const [ring, countdown] = slot.props.children as [
+      Node & { props: { leveHidesValueLabel?: boolean; timerInterval?: unknown } },
+      Node & { props: { timerInterval?: unknown } },
+    ];
+    // iOS prints the ring's own countdown too large for the island (it ran over the ring), so
+    // the ring has to hide it and leave the countdown to a text sized to fit inside.
+    expect(ring.type).toBe("ProgressView");
+    expect(modifier(ring, "progressViewStyle")).toBe("circular");
+    expect(ring.props.leveHidesValueLabel).toBe(true);
+    const diameter = (modifier(ring, "frame") as { width: number }).width;
+    expect(countdown.type).toBe("Text");
+    expect(countdown.props.timerInterval).toEqual(ring.props.timerInterval);
+    expect(modifier(countdown, "multilineTextAlignment")).toBe("center");
+    const width = (modifier(countdown, "frame") as { width: number }).width;
+    const size = (modifier(countdown, "font") as { size: number }).size;
+    // "0:00" in tabular figures is about 2.2 ems wide; keep it clear of the ring's stroke.
+    expect(width).toBeLessThanOrEqual(diameter - 6);
+    expect(size * 2.2).toBeLessThanOrEqual(width);
   }
   const trailing = view.compactTrailing as Node & { props: { timerInterval?: unknown } };
   expect(trailing.props.timerInterval).toBeUndefined();
   expect(trailing.props.children).toBe("50 kg × 8");
+});
+
+it("hides the ring's own countdown through the flag the patched renderer reads", () => {
+  const view = render(120_000, "dark");
+  const [ring] = (view.minimal as Node).props.children as [Node];
+  const flags = Object.keys(ring.props).filter((key) => key.startsWith("leve"));
+  expect(flags).toEqual(["leveHidesValueLabel"]);
+  // The installed, patched expo-widgets, as `pod install` will build it.
+  const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+  const renderer = readFileSync(join(widgets, "ios", "Widgets", "ViewRenderer.swift"), "utf8");
+  expect(renderer).toMatch(
+    new RegExp(
+      `\\["${flags[0]}"\\] as\\? Bool == true \\{\\s*return renderWithModifiers\\(LeveTimerRingView\\.self`,
+    ),
+  );
+  const ringView = readFileSync(join(widgets, "ios", "Widgets", "LeveTimerRing.swift"), "utf8");
+  expect(ringView).toContain("currentValueLabel: { EmptyView() }");
 });
 
 it("prints the wordmark's full stop in vermilion on the banner", () => {
@@ -242,6 +286,8 @@ it("disables content fades for the countdown and its progress views", () => {
     }
   };
   [view.banner, view.expandedBottom, view.compactLeading, view.minimal].forEach(visit);
-  expect(timers).toHaveLength(5);
+  // The banner's countdown and bar, the expanded countdown, and each island slot's ring and
+  // countdown.
+  expect(timers).toHaveLength(7);
   for (const timer of timers) expect(modifier(timer, "contentTransition")).toBe("identity");
 });

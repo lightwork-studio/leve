@@ -1,5 +1,15 @@
-import { Button, HStack, Link, ProgressView, Spacer, Text, VStack } from "@expo/ui/swift-ui";
 import {
+  Button,
+  HStack,
+  Link,
+  ProgressView,
+  Spacer,
+  Text,
+  VStack,
+  ZStack,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityElement,
   accessibilityLabel,
   activityBackgroundTint,
   background,
@@ -11,6 +21,7 @@ import {
   lineLimit,
   minimumScaleFactor,
   monospacedDigit,
+  multilineTextAlignment,
   padding,
   privacySensitive,
   progressViewStyle,
@@ -46,24 +57,40 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     privacySensitive(),
   ];
   const count = `${p.done}/${p.total}`;
+  // Read by Leve's expo-widgets patch, which then draws the ring without its countdown.
+  const ringWithoutCountdown = { leveHidesValueLabel: true };
+  // The ring's diameter in the island, and the width its countdown has inside the stroke.
+  const ring = 26;
+  const ringInside = 20;
   // The island's leading slot: the rest ring while resting, otherwise the sets done. SwiftUI's
-  // Gauge draws nothing in a Live Activity, so the count is text. The ring prints its own
-  // countdown, which has to shrink to fit inside it.
+  // Gauge draws nothing in a Live Activity, so the count is text. iOS prints the ring's own
+  // countdown at a size of its choosing, which overflows a ring this small, so the ring hides it
+  // (Leve's expo-widgets patch) and a countdown sized to fit inside is printed over it.
   const disc = resting ? (
-    <ProgressView
-      timerInterval={interval}
-      modifiers={[
-        progressViewStyle("circular"),
-        timerTransition,
-        tint(bone),
-        font({ size: 9, design: "monospaced" }),
-        monospacedDigit(),
-        lineLimit(1),
-        minimumScaleFactor(0.5),
-        frame({ width: 26, height: 26 }),
-        accessibilityLabel("Rest remaining"),
-      ]}
-    />
+    <ZStack modifiers={[accessibilityElement("combine"), accessibilityLabel("Rest remaining")]}>
+      <ProgressView
+        timerInterval={interval}
+        {...ringWithoutCountdown}
+        modifiers={[
+          progressViewStyle("circular"),
+          timerTransition,
+          tint(bone),
+          frame({ width: ring, height: ring }),
+        ]}
+      />
+      <Text
+        timerInterval={interval}
+        modifiers={[
+          timerTransition,
+          font({ size: 9, weight: "medium" }),
+          monospacedDigit(),
+          lineLimit(1),
+          minimumScaleFactor(0.6),
+          multilineTextAlignment("center"),
+          frame({ width: ringInside }),
+        ]}
+      />
+    </ZStack>
   ) : (
     <Text
       modifiers={[
