@@ -992,6 +992,31 @@ describe("a quick burst of keys", () => {
     expect(sets()[1]).toMatchObject({ weightKg: 60, reps: 9 });
   });
 
+  it("keeps Delete and − in a burst", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await ui.pressTogether("1", "0", "5", "Delete", "Delete", "7");
+    expect(cell(ui, "kg for set 1")).toBe("17");
+    await ui.press("Log set 1");
+    expect(sets()[0]?.weightKg).toBe(17);
+    await ui.press("kg for set 2");
+    await ui.pressTogether("Step down 2.5", "Step down 2.5");
+    expect(cell(ui, "kg for set 2")).toBe("55");
+    await ui.press("Log set 2");
+    expect(sets()[1]?.weightKg).toBe(55);
+  });
+
+  it("takes every − and + on the effort pad", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("5 or more: opens the number pad");
+    await ui.pressTogether("Step up 1", "Step up 1", "Step up 1", "Step down 1", "Done");
+    expect(sets()[0]?.repsInReserve).toBe(7);
+  });
+
   it("keeps every key on the effort pad", async () => {
     const { sets } = benchWorkout();
     saveTrackRir(store, true);
