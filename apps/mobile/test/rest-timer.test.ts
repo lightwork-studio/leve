@@ -1,10 +1,17 @@
 import type { DeviceStore } from "@leve/storage";
 import { act, createElement } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activityUpdates } from "../src/activity/delivery.ts";
 import { readLiveActivityRest } from "../src/data/live-activity-rest";
-import { adjustRest, restProgress, restTimer, useRest } from "../src/data/rest-timer.ts";
+import {
+  adjustRest,
+  readWorkoutRest,
+  restProgress,
+  restTimer,
+  useRest,
+} from "../src/data/rest-timer.ts";
+import { files } from "./support/expo-file-system.ts";
 
 describe("rest timer adjustments", () => {
   const rest = { endsAt: 60000, totalSeconds: 60, label: "Bench Press" };
@@ -119,4 +126,96 @@ it("adopts lock-screen changes on resume without echoing background taps", () =>
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+describe("a rest across a restart", () => {
+  const PREFERENCES = "document/leve-device-preferences.json";
+  // One phone's data. Each launch opens it as a new store, as a restarted app does.
+  let completedAt = "done";
+  let endedAt: string | null = null;
+  const launch = () =>
+    ({
+      get(kind: string) {
+        if (kind === "workout") return { content: { endedAt } };
+        if (kind === "workout_exercise") return { content: { workoutId: "workout" } };
+        return { content: { workoutExerciseId: "entry", completedAt } };
+      },
+      syncState: () => ({ server: null, account: null, lineage: null }),
+      list: () => [{ id: "set", content: { completedAt } }],
+    }) as unknown as DeviceStore;
+
+  beforeEach(() => {
+    files.clear();
+    completedAt = "done";
+    endedAt = null;
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("carries on with the same rest when Leve opens again", () => {
+    const before = launch();
+    restTimer.start(before, "workout", "set", 90);
+    const started = readWorkoutRest(before, "workout");
+    if (!started) throw Error("Missing rest");
+    restTimer.adjust(before, started, 15);
+    const adjusted = readWorkoutRest(before, "workout");
+
+    vi.setSystemTime(130_000);
+    const after = launch();
+    const restored = readWorkoutRest(after, "workout");
+    expect(restored).toEqual(adjusted);
+    expect(restored).toMatchObject({ endsAt: 205_000, totalSeconds: 105 });
+    if (!restored) throw Error("Missing rest");
+    expect(restProgress(restored, 130_000).left).toBe(75_000);
+
+    // Skipping it there ends it for the next launch too.
+    restTimer.skip(after, "workout", restored.source);
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+  });
+
+  it("lets a later launch skip the rest before anything reads it", () => {
+    restTimer.start(launch(), "workout", "set", 90);
+    // Finishing or switching workouts ends the rest without reading it first.
+    restTimer.skip(launch(), "workout");
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+  });
+
+  it("drops a rest that ran out while Leve was closed", () => {
+    restTimer.start(launch(), "workout", "set", 60);
+    vi.setSystemTime(160_000);
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+  });
+
+  it("drops a rest whose set or workout changed while Leve was closed", () => {
+    restTimer.start(launch(), "workout", "set", 60);
+    // The set was unlogged and logged again, from another phone.
+    completedAt = "later";
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+    completedAt = "done";
+    endedAt = "finished";
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+    endedAt = null;
+    expect(readWorkoutRest(launch(), "other workout")).toBeNull();
+  });
+
+  it("starts without a rest when the saved one can't be read", () => {
+    for (const saved of ["{", "[]", "null", JSON.stringify({ endsAt: 160_000 }), 7]) {
+      files.set(PREFERENCES, JSON.stringify({ restTimer: saved }));
+      expect(readWorkoutRest(launch(), "workout")).toBeNull();
+    }
+    files.set(PREFERENCES, "not json");
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+  });
+
+  it("keeps the other device preferences when it saves", () => {
+    files.set(PREFERENCES, JSON.stringify({ appearance: "dark" }));
+    restTimer.start(launch(), "workout", "set", 60);
+    expect(JSON.parse(files.get(PREFERENCES) ?? "{}")).toMatchObject({
+      appearance: "dark",
+      restTimer: expect.any(String),
+    });
+  });
 });

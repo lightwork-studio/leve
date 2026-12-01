@@ -1,10 +1,13 @@
 import type { DeviceStore } from "@leve/storage";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { loadDevicePreference, saveDevicePreference } from "./device-preferences";
 import { newId } from "./ids.ts";
 import { readLiveActivityRest } from "./live-activity-rest";
 
 // The rest timer lives outside any screen, so it keeps running when the workout is minimised. It
-// is device-only and not stored: a restart ends it.
+// is device-only and never syncs. Each change is saved beside the device preferences, so a rest
+// carries on when iOS ends Leve in the background and it opens again. A rest that ran out
+// meanwhile is gone.
 
 export interface Rest {
   endsAt: number;
@@ -17,11 +20,58 @@ interface SetRest extends Rest {
   source: { workoutId: string; entryId: string; setId: string; completedAt: string };
 }
 
+/**
+ * The saved rest's preference. It is read and written straight from the file, not through the
+ * preference store, whose listeners mustn't run while a screen renders and reads the rest.
+ */
+const SAVED = "restTimer";
 const current = new WeakMap<DeviceStore, SetRest>();
+const loaded = new WeakSet<DeviceStore>();
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of listeners) listener();
 };
+
+const isText = (value: unknown): value is string => typeof value === "string";
+const isTime = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+
+/** A rest saved by `hold`, or nothing for anything else. */
+function parseSavedRest(raw: unknown): SetRest | undefined {
+  if (!isText(raw) || raw === "") return;
+  let saved: Partial<Record<keyof SetRest, unknown>>;
+  try {
+    saved = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!saved || typeof saved !== "object") return;
+  const { endsAt, totalSeconds, key, owner } = saved;
+  const source = (saved.source ?? {}) as Partial<Record<keyof SetRest["source"], unknown>>;
+  const { workoutId, entryId, setId, completedAt } = source;
+  if (!isTime(endsAt) || !isTime(totalSeconds) || totalSeconds <= 0) return;
+  if (!isText(key) || !isText(owner)) return;
+  if (!isText(workoutId) || !isText(entryId) || !isText(setId) || !isText(completedAt)) return;
+  return { endsAt, totalSeconds, key, owner, source: { workoutId, entryId, setId, completedAt } };
+}
+
+/** The store's rest, read back from the device the first time, unless it has run out. */
+function heldRest(store: DeviceStore): SetRest | undefined {
+  if (!loaded.has(store)) {
+    loaded.add(store);
+    const saved = parseSavedRest(loadDevicePreference(SAVED));
+    if (saved && saved.endsAt > Date.now()) current.set(store, saved);
+  }
+  return current.get(store);
+}
+
+/** Sets or ends the store's rest, and saves it for the next launch. */
+function hold(store: DeviceStore, rest?: SetRest): void {
+  loaded.add(store);
+  if (rest) current.set(store, rest);
+  else current.delete(store);
+  saveDevicePreference(SAVED, rest ? JSON.stringify(rest) : "");
+}
 
 function restOwner(store: DeviceStore): string {
   const { server, account, lineage } = store.syncState();
@@ -29,25 +79,25 @@ function restOwner(store: DeviceStore): string {
 }
 
 function latestRest(store: DeviceStore): SetRest | undefined {
-  const rest = current.get(store);
+  const rest = heldRest(store);
   if (!rest) return;
   const owner = restOwner(store);
   if (owner !== rest.owner) {
     // Keep the countdown, but invalidate controls published under the prior sync owner.
     const rebound = { ...rest, owner, key: newId() };
-    current.set(store, rebound);
+    hold(store, rebound);
     return rebound;
   }
   const change = readLiveActivityRest(rest.key);
   if (!change) return rest;
   if (change.end === 0) {
-    current.delete(store);
+    hold(store);
     return;
   }
   const totalSeconds = (change.end - change.start) / 1000;
   if (rest.endsAt === change.end && rest.totalSeconds === totalSeconds) return rest;
   const updated = { ...rest, endsAt: change.end, totalSeconds };
-  current.set(store, updated);
+  hold(store, updated);
   return updated;
 }
 
@@ -82,7 +132,7 @@ export const restTimer = {
     const entryId = set?.workoutExerciseId;
     const completedAt = set?.completedAt;
     if (seconds > 0 && typeof completedAt === "string" && typeof entryId === "string") {
-      current.set(store, {
+      hold(store, {
         source: { workoutId, entryId, setId, completedAt },
         key: newId(),
         owner: restOwner(store),
@@ -90,25 +140,25 @@ export const restTimer = {
         totalSeconds: seconds,
       });
     } else {
-      current.delete(store);
+      hold(store);
     }
     emit();
   },
   adjust(store: DeviceStore, rest: SetRest, seconds: number): void {
     const latest = latestRest(store);
     if (!latest || latest.source !== rest.source) return;
-    current.set(store, { ...latest, ...adjustRest(latest, seconds, Date.now()), key: newId() });
+    hold(store, { ...latest, ...adjustRest(latest, seconds, Date.now()), key: newId() });
     emit();
   },
   /** Gives the running rest a new length (see retimeRest); none ends it. */
   retime(store: DeviceStore, rest: SetRest, seconds: number): void {
     const latest = latestRest(store);
     if (!latest || latest.source !== rest.source) return;
-    if (seconds <= 0) current.delete(store);
+    if (seconds <= 0) hold(store);
     else {
       const retimed = retimeRest(latest, seconds, Date.now());
       if (retimed === latest) return;
-      current.set(store, { ...latest, ...retimed, key: newId() });
+      hold(store, { ...latest, ...retimed, key: newId() });
     }
     emit();
   },
@@ -118,9 +168,9 @@ export const restTimer = {
     return true;
   },
   skip(store: DeviceStore, workoutId: string, expected?: SetRest["source"]): void {
-    const rest = current.get(store);
+    const rest = heldRest(store);
     if (rest?.source.workoutId !== workoutId || (expected && rest.source !== expected)) return;
-    current.delete(store);
+    hold(store);
     emit();
   },
 };
