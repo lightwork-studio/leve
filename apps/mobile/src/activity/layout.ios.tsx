@@ -176,7 +176,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         <VStack alignment="leading" spacing={2}>
           {name}
           {metric}
-          <Text modifiers={quiet(islandMuted)}>{caption}</Text>
+          <Text modifiers={[...quiet(islandMuted), minimumScaleFactor(0.75)]}>{caption}</Text>
         </VStack>
         <Spacer />
         {controlsOn(false)}
@@ -212,7 +212,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
           <Spacer />
           {controlsOn(paper)}
         </HStack>
-        <Text modifiers={quiet(muted)}>{caption}</Text>
+        <Text modifiers={[...quiet(muted), minimumScaleFactor(0.75)]}>{caption}</Text>
         {/* The workout's progress in sets, in both states. The countdown above is the rest's only
             timer: a timer bar would print it a second time. */}
         <HStack spacing={8}>

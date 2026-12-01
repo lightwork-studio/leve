@@ -41,7 +41,7 @@ const content: WorkoutContent = {
   openUrl: "leve-dev:///workout/active",
   title: "Push",
   exercise: "Press",
-  set: "Set 2",
+  set: "set 2",
   measurements: "50 kg × 8 reps",
   compact: "50 kg × 8",
   previous: "",
@@ -347,7 +347,18 @@ it("names the exercise on its own line and says what comes next while resting", 
   for (const slot of [view.banner, view.expandedBottom]) {
     const lines = texts(slot);
     expect(lines).toContain("Press");
-    expect(lines).toContain("next Set 2 · 50 kg × 8 reps");
+    expect(lines).toContain("next set 2 · 50 kg × 8 reps");
+  }
+  // A warm-up says so in place of a set number.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const warmUp = layout(
+      { ...content, set: "warm-up", restEnd: 120_000 },
+      { colorScheme: "dark", isStale: false },
+    );
+    expect(texts(warmUp.banner)).toContain("next warm-up · 50 kg × 8 reps");
+  } finally {
+    clock.mockRestore();
   }
 });
 
@@ -361,7 +372,7 @@ it("shows the set's values large between rests, with the set and last time's val
     const lines = texts(view.banner);
     expect(lines).toContain("Press");
     expect(lines).toContain("50 kg × 8 reps");
-    expect(lines).toContain("Set 2 · last 47.5 kg × 8");
+    expect(lines).toContain("set 2 · last 47.5 kg × 8");
     // The exercise isn't repeated as the big figure when there are no values to show.
     const empty = texts(
       layout({ ...content, measurements: "" }, { colorScheme: "light", isStale: false }).banner,
