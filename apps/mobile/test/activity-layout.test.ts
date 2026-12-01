@@ -200,7 +200,7 @@ it("counts the rest down once in the island, in a ring that fits its countdown",
 
 it("hides the ring's own countdown through the flag the patched renderer reads", () => {
   const view = render(120_000, "dark");
-  const [ring] = (view.minimal as Node).props.children as Node[];
+  const [ring] = (view.minimal as Node).props.children as [Node];
   const flags = Object.keys(ring.props).filter((key) => key.startsWith("leve"));
   expect(flags).toEqual(["leveHidesValueLabel"]);
   // The installed, patched expo-widgets, as `pod install` will build it.
