@@ -7,6 +7,7 @@ import { readLiveActivityRest } from "../src/data/live-activity-rest";
 import {
   adjustRest,
   readWorkoutRest,
+  relaunchRestTimer,
   restProgress,
   restTimer,
   useRest,
@@ -136,7 +137,7 @@ describe("a rest across a restart", () => {
   let completedAt = "done";
   let endedAt: string | null = null;
   let account: string | null = null;
-  const launch = () =>
+  const open = () =>
     ({
       get(kind: string) {
         if (kind === "workout") return { content: { endedAt } };
@@ -146,6 +147,10 @@ describe("a rest across a restart", () => {
       syncState: () => ({ server: null, account, lineage: null }),
       list: () => [{ id: "set", content: { completedAt } }],
     }) as unknown as DeviceStore;
+  const launch = () => {
+    relaunchRestTimer();
+    return open();
+  };
 
   beforeEach(() => {
     files.clear();
@@ -285,6 +290,15 @@ describe("a rest across a restart", () => {
       expect(readWorkoutRest(launch(), "workout")).toBeNull();
       expect(files.get(SAVED)).toBe("");
     }
+  });
+
+  it("gives the saved rest back only to the first store a launch uses", () => {
+    restTimer.start(launch(), "workout", "set", 90);
+    const first = launch();
+    expect(readWorkoutRest(first, "workout")).not.toBeNull();
+    // Opened after it in the same launch, over the same data: starting over, say.
+    expect(readWorkoutRest(open(), "workout")).toBeNull();
+    expect(readWorkoutRest(first, "workout")).not.toBeNull();
   });
 
   it("leaves the device preferences alone", () => {

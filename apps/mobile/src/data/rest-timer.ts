@@ -22,6 +22,16 @@ interface SetRest extends Rest {
 
 const current = new WeakMap<DeviceStore, SetRest>();
 const loaded = new WeakSet<DeviceStore>();
+/**
+ * Only the first store this launch uses gets back the rest an earlier launch saved. A store opened
+ * after it (starting over, or another phone in tests) has its own rests.
+ */
+let restorable = true;
+
+/** A new launch, for tests: the next store used restores the saved rest again. */
+export function relaunchRestTimer(): void {
+  restorable = true;
+}
 const listeners = new Set<() => void>();
 const emit = () => {
   for (const listener of listeners) listener();
@@ -71,6 +81,8 @@ function withActivityChange(rest: SetRest): SetRest | undefined {
 function heldRest(store: DeviceStore): SetRest | undefined {
   if (!loaded.has(store)) {
     loaded.add(store);
+    if (!restorable) return current.get(store);
+    restorable = false;
     const raw = loadSavedRest();
     const saved = parseSavedRest(raw);
     const rest = saved && withActivityChange(saved);
@@ -85,6 +97,7 @@ function heldRest(store: DeviceStore): SetRest | undefined {
 /** Sets or ends the store's rest, and saves it for the next launch. */
 function hold(store: DeviceStore, rest?: SetRest): void {
   loaded.add(store);
+  restorable = false;
   if (rest) current.set(store, rest);
   else current.delete(store);
   saveRest(rest ? JSON.stringify(rest) : "");
