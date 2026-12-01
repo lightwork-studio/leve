@@ -4447,6 +4447,37 @@ describe("the logging dock and the number pad", () => {
     expect(host.querySelector('[aria-label="Set rest to 2:00"]')).toBeNull();
   });
 
+  it("keeps the running rest when the new length has already passed", async () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 90);
+    addSet(store, bench);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    onTestFinished(() => now.mockRestore());
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await typeInto("reps for set 1", "5");
+    await press("Log set 1");
+    await press("Rest, 1:30 left of 1:30. Change the rest time");
+    // A minute in, the rest is shortened to 45 seconds: that applies from the next rest.
+    now.mockReturnValue(1_060_000);
+    await press("0:45");
+    await press("Set rest to 0:45");
+    expect(store.get("workout_exercise", bench)?.content?.restSeconds).toBe(45);
+    // Still the 1:30 rest. (The clock in its label moves on the next tick.)
+    const running = host.querySelector<HTMLElement>(
+      '[aria-label^="Rest, "][aria-label$=" left of 1:30. Change the rest time"]',
+    );
+    expect(running).not.toBeNull();
+    // The next set rests for the new length.
+    await typeInto("reps for set 2", "5");
+    await press("Log set 2");
+    await press("Rest, 0:45 left of 0:45. Change the rest time");
+    // Off still ends a running rest.
+    await press("Off");
+    await press("Set rest to Off");
+    expect(store.get("workout_exercise", bench)?.content?.restSeconds).toBe(0);
+    expect(host.querySelector('[aria-label^="Rest, "]')).toBeNull();
+  });
+
   it("closes the rest dialog before the workout is left in any way", async () => {
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 90);
