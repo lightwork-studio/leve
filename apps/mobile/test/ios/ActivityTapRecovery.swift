@@ -8,11 +8,18 @@ struct ActivityTapRecovery {
     let inbox = LeveActivityInbox(root: root)
     switch CommandLine.arguments[1] {
     case "tap":
+      // A lock-screen Skip, in a process iOS ends before Leve's JavaScript reads it.
+      restDefaults.removePersistentDomain(forName: restSuite)
+      LeveRestOverride(defaults: restDefaults).store(skipped)
       for target in ["unchanged:log", "edited:log"] {
         let applied = await inbox.deliver(source: "system-activity", target: target) { _ in }
         precondition(!applied) // Opens the foreground scene. The files must still be there.
       }
     case "recover":
+      // The next launch finds the skip under the rest's key, and only there.
+      let restored = LeveRestOverride(defaults: restDefaults)
+      precondition(restored.change(for: "rest-1") == skipped)
+      precondition(restored.change(for: "rest-0") == nil)
       let taps = try await inbox.pending()
       precondition(Set(taps.map(\.target)) == ["unchanged:log", "edited:log"])
       for tap in taps {
@@ -24,6 +31,12 @@ struct ActivityTapRecovery {
       precondition(taps.count == 1 && taps[0].reviewOnly && taps[0].target == "edited:log")
       try await inbox.finish(id: taps[0].id.uuidString, applied: false, reviewed: true)
     case "verify":
+      // A later tap replaces it, for this process and the next.
+      let extended = LeveRestChange(key: "rest-2", start: 90_000, end: 165_000)
+      LeveRestOverride(defaults: restDefaults).store(extended)
+      let next = LeveRestOverride(defaults: restDefaults)
+      precondition(next.change(for: "rest-2") == extended && next.change(for: "rest-1") == nil)
+      restDefaults.removePersistentDomain(forName: restSuite)
       verifyRestActions()
       verifyLogDeadline()
       let cold = LeveActivityInbox(root: root)
@@ -75,6 +88,10 @@ struct ActivityTapRecovery {
       preconditionFailure("Unexpected test phase")
     }
   }
+
+  static let restSuite = "LeveActivityTapRecovery.rest"
+  static let restDefaults = UserDefaults(suiteName: restSuite)!
+  static let skipped = LeveRestChange(key: "rest-1", start: 0, end: 0)
 
   static func verifyLogDeadline() {
     let button = "leve1.process.1.90000.digest:log"

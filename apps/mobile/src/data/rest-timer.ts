@@ -51,17 +51,33 @@ function parseSavedRest(raw: unknown): SetRest | undefined {
 }
 
 /**
- * The store's rest, read back from the device the first time unless it has run out. One that
- * ran out or can't be read is removed. Saving notifies nobody, so it is safe while screens
- * render and read the rest.
+ * The rest with any change made to it from the Live Activity, which iOS keeps across launches, or
+ * nothing if it was skipped there.
+ */
+function withActivityChange(rest: SetRest): SetRest | undefined {
+  const change = readLiveActivityRest(rest.key);
+  if (!change) return rest;
+  if (change.end === 0) return;
+  const totalSeconds = (change.end - change.start) / 1000;
+  if (rest.endsAt === change.end && rest.totalSeconds === totalSeconds) return rest;
+  return { ...rest, endsAt: change.end, totalSeconds };
+}
+
+/**
+ * The store's rest, read back from the device the first time unless it has run out, counting
+ * lock-screen changes. One that ran out or can't be read is removed. Saving notifies nobody, so
+ * it is safe while screens render and read the rest.
  */
 function heldRest(store: DeviceStore): SetRest | undefined {
   if (!loaded.has(store)) {
     loaded.add(store);
     const raw = loadSavedRest();
     const saved = parseSavedRest(raw);
-    if (saved && saved.endsAt > Date.now()) current.set(store, saved);
-    else if (raw) saveRest("");
+    const rest = saved && withActivityChange(saved);
+    if (rest && rest.endsAt > Date.now()) {
+      current.set(store, rest);
+      if (rest !== saved) saveRest(JSON.stringify(rest));
+    } else if (raw) saveRest("");
   }
   return current.get(store);
 }
@@ -89,16 +105,8 @@ function latestRest(store: DeviceStore): SetRest | undefined {
     hold(store, rebound);
     return rebound;
   }
-  const change = readLiveActivityRest(rest.key);
-  if (!change) return rest;
-  if (change.end === 0) {
-    hold(store);
-    return;
-  }
-  const totalSeconds = (change.end - change.start) / 1000;
-  if (rest.endsAt === change.end && rest.totalSeconds === totalSeconds) return rest;
-  const updated = { ...rest, endsAt: change.end, totalSeconds };
-  hold(store, updated);
+  const updated = withActivityChange(rest);
+  if (updated !== rest) hold(store, updated);
   return updated;
 }
 
@@ -130,7 +138,7 @@ export const restTimer = {
   refresh: emit,
   /**
    * Saves a change made from the Live Activity while Leve is in the background, without showing
-   * it yet: iOS may end Leve before it is active again, and the change lives only in this process.
+   * it yet, so the saved rest matches it even if iOS ends Leve before it is active again.
    */
   save(store: DeviceStore): void {
     latestRest(store);

@@ -220,6 +220,28 @@ describe("a rest across a restart", () => {
     });
   });
 
+  it("follows a lock-screen tap that no JavaScript saw, which iOS keeps for the next launch", () => {
+    restTimer.start(launch(), "workout", "set", 120);
+    const key = readWorkoutRest(launch(), "workout")?.key;
+    // Skipped, then +15 s on a later rest that ran past its saved end.
+    vi.mocked(readLiveActivityRest).mockImplementation((k) =>
+      k === key ? { start: 0, end: 0 } : null,
+    );
+    expect(readWorkoutRest(launch(), "workout")).toBeNull();
+    expect(files.get(SAVED)).toBe("");
+
+    restTimer.start(launch(), "workout", "set", 60);
+    const later = readWorkoutRest(launch(), "workout");
+    vi.mocked(readLiveActivityRest).mockImplementation((k) =>
+      k === later?.key ? { start: 100_000, end: 175_000 } : null,
+    );
+    vi.setSystemTime(165_000);
+    expect(readWorkoutRest(launch(), "workout")).toMatchObject({
+      endsAt: 175_000,
+      totalSeconds: 75,
+    });
+  });
+
   it("keeps a new length, and a new sync owner's controls, for the next launch", () => {
     const before = launch();
     restTimer.start(before, "workout", "set", 90);
@@ -244,7 +266,7 @@ describe("a rest across a restart", () => {
     expect(files.get(SAVED) ?? "").toBe("");
   });
 
-  it("drops a rest whose set or workout changed while Leve was closed", () => {
+  it("doesn't show a rest whose set or workout changed while Leve was closed", () => {
     restTimer.start(launch(), "workout", "set", 60);
     // The set was unlogged and logged again, from another phone.
     completedAt = "later";
