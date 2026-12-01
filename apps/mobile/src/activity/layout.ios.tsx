@@ -41,13 +41,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const timerTransition = contentTransition("identity");
   const interval = { lower: new Date(p.restStart), upper: new Date(p.restEnd) };
   const small = [font({ size: 12, design: "monospaced" }), lineLimit(1), privacySensitive()];
-  const big = [
-    font({ size: 32, weight: "light" }),
-    monospacedDigit(),
-    lineLimit(1),
-    minimumScaleFactor(0.6),
-    privacySensitive(),
-  ];
+  // Each figure takes exactly one font: SwiftUI uses the one nearest the text, so a second font
+  // added after the first would be ignored.
+  const figure = [monospacedDigit(), lineLimit(1), minimumScaleFactor(0.6), privacySensitive()];
+  const big = [font({ size: 32, weight: "light" }), ...figure];
   const count = `${p.done}/${p.total}`;
   // The island's leading slot: the rest ring while resting, otherwise the sets done. SwiftUI's
   // Gauge draws nothing in a Live Activity, so the count is text. The ring prints its own
@@ -167,15 +164,19 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const countdown = (
     <Text
       timerInterval={interval}
-      modifiers={[...big, font({ size: 44, weight: "light" }), timerTransition]}
+      modifiers={[font({ size: 44, weight: "light" }), ...figure, timerTransition]}
     />
   );
-  const next = (color: string) => (
-    <HStack spacing={6} alignment="firstTextBaseline">
-      <Text modifiers={quiet(color)}>next</Text>
-      {name}
-    </HStack>
-  );
+  // After the last set there's nothing next, only "All sets logged".
+  const next = (color: string) =>
+    p.set ? (
+      <HStack spacing={6} alignment="firstTextBaseline">
+        <Text modifiers={quiet(color)}>next</Text>
+        {name}
+      </HStack>
+    ) : (
+      name
+    );
   const header = (
     <HStack spacing={6}>
       {/* The wordmark's full stop is vermilion, as in the logo. */}

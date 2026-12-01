@@ -329,7 +329,8 @@ it("counts the rest down once, large, with no bar while resting", () => {
   // The countdown and the workout's elapsed time; no bar prints the rest a second time.
   expect(timers.map((t) => t.type)).toEqual(["Text", "Text"]);
   const fonts = (timers[1]?.props.modifiers ?? []).filter((m) => m.$type === "font");
-  expect(fonts.at(-1)?.args[0]).toMatchObject({ size: 44 });
+  // One font only: SwiftUI would ignore any font after the first.
+  expect(fonts.map((m) => m.args[0])).toEqual([{ size: 44, weight: "light" }]);
   expect(collect(banner, (n) => n.type === "ProgressView")).toEqual([]);
   // Between rests the bar shows the sets done.
   const bars = collect(render(0, "dark").banner, (n) => n.type === "ProgressView");
@@ -412,5 +413,23 @@ it("prints secondary lines in the app's secondary ink for the ground", () => {
       (n) => n.type === "Text" && textOf(n) === "Push",
     );
     expect(modifier(title[0], "foregroundStyle")).toBe(muted);
+  }
+});
+
+it("doesn't promise a next set during the rest after the last one", () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const last = { ...content, exercise: "All sets logged", set: "", measurements: "", done: 3 };
+    const view = layout(
+      { ...last, finish: true, restEnd: 120_000 },
+      { colorScheme: "dark", isStale: false },
+    );
+    for (const slot of [view.banner, view.expandedBottom]) {
+      const lines = texts(slot);
+      expect(lines).toContain("All sets logged");
+      expect(lines).not.toContain("next");
+    }
+  } finally {
+    clock.mockRestore();
   }
 });
