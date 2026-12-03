@@ -1553,7 +1553,7 @@ describe("the logging strip", () => {
     ...(metric === "weight" ? { step: "2.5" } : {}),
     steps: 0,
     editing: false,
-    onStep: () => {},
+    onStep: () => true,
     onEdit: () => {},
   });
   type Style = Record<string, number | string | undefined>;
