@@ -460,6 +460,12 @@ it("refuses a drop into another folder when either folder changed from what was 
   expect(() => moveRoutineToFolder(store, "pull", ["push", "pull"], "gone", [], 0)).toThrow(
     /available folder/,
   );
+  // A folder deleted since the screen showed it, empty when it went.
+  store.put("routine_folder", "old", { title: "Old", position: 3 });
+  store.delete("routine_folder", "old");
+  expect(() => moveRoutineToFolder(store, "pull", ["push", "pull"], "old", [], 0)).toThrow(
+    /available folder/,
+  );
   expect(titles(store)).toEqual([before[0], ["Run", "Row"]]);
   expect(store.get("routine", "pull")?.content?.folderId).toBe("ppl");
   // Out of range writes nothing; within its own folder it is a reorder.
@@ -493,12 +499,16 @@ it("numbers the folder it lands in afresh when no position fits, and refuses rou
     { position: 3 },
   ]);
 
-  // A routine rejected by the server stays where it is until its issue is settled.
+  // A routine rejected by the server stays where it is until its issue is settled, and so does a
+  // routine dropped where a renumber would rewrite one.
   store.put("routine", "legs", routineAt("Legs", "ppl", 1));
+  store.put("routine_folder", "ties", { title: "Ties", position: 3 });
+  store.put("routine", "t1", routineAt("T1", "ties", 1));
+  store.put("routine", "t2", routineAt("T2", "ties", 1));
   const pending = store.prepareSubmissions("1.0");
   store.applyPushResults(
     pending.map(({ submission }, i) =>
-      submission.id === "legs"
+      submission.id === "legs" || submission.id === "t2"
         ? {
             status: "invalid" as const,
             submissionId: submission.submissionId,
@@ -512,5 +522,34 @@ it("numbers the folder it lands in afresh when no position fits, and refuses rou
     moveRoutineToFolder(store, "legs", ["legs"], "cardio", ["row", "push", "run"], 0),
   ).toThrow(/sync issue/);
   expect(store.get("routine", "legs")?.content?.folderId).toBe("ppl");
+  expect(() =>
+    moveRoutineToFolder(store, "run", ["row", "push", "run"], "ties", ["t1", "t2"], 1),
+  ).toThrow(/sync issues in this folder/);
+  expect(store.get("routine", "run")?.content?.folderId).toBe("cardio");
+  expect(["t1", "t2"].map((id) => store.get("routine", id)?.content?.position)).toEqual([1, 1]);
   store.close();
+
+  // After a server restore, a routine waiting to be offered again can't change folder meanwhile.
+  const restored = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/drop-folder-restore.db",
+    appVersion: "test",
+  });
+  restored.put("routine_folder", "ppl", { title: "PPL", position: 1 });
+  restored.put("routine_folder", "cardio", { title: "Cardio", position: 2 });
+  restored.put("routine", "push", routineAt("Push", "ppl", 1));
+  restored.applyPushResults(
+    restored.prepareSubmissions("1.0").map(({ submission }, i) => ({
+      status: "accepted" as const,
+      submissionId: submission.submissionId,
+      revision: i + 1,
+    })),
+  );
+  restored.resetForServerRestore();
+  expect(restored.get("routine", "push")?.fromRestore).toBe(true);
+  expect(() => moveRoutineToFolder(restored, "push", ["push"], "cardio", [], 0)).toThrow(
+    /sync issue/,
+  );
+  expect(restored.get("routine", "push")?.content?.folderId).toBe("ppl");
+  restored.close();
 });

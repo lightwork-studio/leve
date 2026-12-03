@@ -143,6 +143,8 @@ vi.mock("../src/data/queries.ts", () => ({
   }),
 }));
 
+type RoutineGroupLike = { folder: { id: string } | null };
+
 /** Presses the control with this accessibility label. */
 /** Presses the control with this accessibility label (the pressable itself, not a wrapper). */
 const press = (root: ReactTestRenderer["root"], label: string) =>
@@ -1009,8 +1011,28 @@ it("drags a routine onto another folder, open or closed, and back over its own t
   ];
   let screen: ReactTestRenderer | undefined;
   try {
+    // Where each group's view really is in the section, as measuring it says when a drag starts.
+    const positions = new Map<string, { y: number; height: number }>([
+      ["Home", { y: 100, height: 340 }],
+      ["Gym", { y: 452, height: 58 }],
+    ]);
     await act(() => {
-      screen = create(createElement(TrainScreen));
+      screen = create(createElement(TrainScreen), {
+        createNodeMock: (element) => ({
+          measureLayout: (
+            _within: unknown,
+            done: (x: number, y: number, width: number, height: number) => void,
+          ) => {
+            // A group's view holds its entrance, which holds the group (or a run's groups).
+            type Node = { props?: { children?: unknown; group?: RoutineGroupLike } };
+            const entrance = (element.props as Node["props"])?.children as Node | undefined;
+            const group = ([entrance?.props?.children].flat(2)[0] as Node | undefined)?.props
+              ?.group;
+            const at = group?.folder ? positions.get(group.folder.id) : undefined;
+            if (at) done(0, at.y, 398, at.height);
+          },
+        }),
+      });
     });
     if (!screen) throw Error("Train did not mount");
     const root = screen.root;
@@ -1068,7 +1090,9 @@ it("drags a routine onto another folder, open or closed, and back over its own t
         (n) => n.type === Text && n.props.children === "Drag ⠿ to reorder, or onto another folder.",
       ),
     ).toHaveLength(1);
-    // Home is open from y 100 (rows from 144), and Gym is closed below it, at 452 to 510.
+    // Home is open from y 100 (rows from 144), and Gym is closed below it, at 452 to 510. Its card
+    // reported where it first laid out, before the banner pushed it down, as a browser leaves it:
+    // the drag measures it again as it starts.
     layOut("Home", 100, 340);
     root
       .find(
@@ -1080,7 +1104,7 @@ it("drags a routine onto another folder, open or closed, and back over its own t
           n.findAllByType("Enter" as never).length === 1 &&
           n.findAll((t) => t.props.children === "Home").length === 0,
       )
-      .props.onLayout(frame(452, 58));
+      .props.onLayout(frame(380, 58));
     gym().props.onLayout(frame(0, 58));
 
     // Routine a's middle starts at 184: dragged 296 it is over Gym, which shows it would land
@@ -1113,6 +1137,7 @@ it("drags a routine onto another folder, open or closed, and back over its own t
     // Now open, Gym lies at 452, its rows from 496. Routine b's middle starts at 264: dragged 312
     // it is at 576, past Routine x's middle and short of y's, so a line shows above y.
     layOut("Gym", 452, 260);
+    positions.set("Gym", { y: 452, height: 260 });
     await act(() => block("b")?.props.onGrab());
     await act(() => block("b")?.props.onMove(312));
     expect(dropLines()).toHaveLength(1);
@@ -1164,6 +1189,23 @@ it("drags a routine onto another folder, open or closed, and back over its own t
     change.mock.calls.at(-1)?.[0](store);
     expect(moveRoutine.mock.calls).toEqual([[store, "a", ["a", "b", "c"], 2]]);
     expect(moveRoutineToFolder).toHaveBeenCalledTimes(2);
+
+    // Gym goes (a sync) while a routine is shown landing in it: the drop still asks for Gym, so
+    // the store refuses it rather than leaving the routine somewhere else.
+    await act(() => block("b")?.props.onMove(312));
+    groupsOverride = [{ folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) }];
+    await act(() => screen?.update(createElement(TrainScreen)));
+    await act(() => block("b")?.props.onEnd(312));
+    change.mock.calls.at(-1)?.[0](store);
+    expect(moveRoutineToFolder.mock.calls.at(-1)).toEqual([
+      store,
+      "b",
+      ["a", "b", "c"],
+      "Gym",
+      [],
+      1,
+    ]);
+    expect(moveRoutine).toHaveBeenCalledTimes(1);
   } finally {
     activeTitle = "Bench";
     groupsOverride = null;
