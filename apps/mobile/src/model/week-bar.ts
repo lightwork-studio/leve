@@ -96,6 +96,14 @@ export interface DayStrength {
   changes: LiftChange[];
 }
 
+/** A lift done on a day with nothing earlier to compare it with, so it has no change. */
+export interface UncomparedLift {
+  exerciseId: string;
+  name: string;
+  /** Whether the day was its first session ever (otherwise no earlier session had an estimate). */
+  first: boolean;
+}
+
 /** A week's change: each lift's best estimate in the week against its last one before the week. */
 export interface WeekStrength {
   /** The median of the lifts' changes. */
@@ -115,6 +123,8 @@ export interface WeekBarDay {
   future: boolean;
   workouts: WeekBarWorkout[];
   strength: DayStrength | null;
+  /** The day's other lifts, with no earlier estimate to compare with, by name. */
+  uncompared: UncomparedLift[];
   /** Whether this weekday was trained in each of the four weeks before, oldest first. */
   habit: boolean[];
 }
@@ -203,6 +213,55 @@ function strengthOf(
   return { days, week };
 }
 
+/**
+ * The lifts done on each day (a session with sets that count) that the day's strength change
+ * leaves out, because no earlier session of theirs had an estimate.
+ */
+function uncomparedOf(
+  exercises: readonly ExerciseHistory[],
+  start: number,
+  end: number,
+  compared: ReadonlyMap<string, DayStrength>,
+): Map<string, UncomparedLift[]> {
+  const days = new Map<string, UncomparedLift[]>();
+  for (const { exerciseId, name, sessions } of exercises) {
+    const oldest = sessions.at(-1);
+    const seen = new Set<string>();
+    for (const session of sessions) {
+      if (session.time >= end) continue;
+      if (session.time < start) break;
+      const key = dayKey(session.time);
+      if (session.counted <= 0 || seen.has(key)) continue;
+      seen.add(key);
+      if (compared.get(key)?.changes.some((change) => change.exerciseId === exerciseId)) continue;
+      const lifts = days.get(key) ?? [];
+      lifts.push({ exerciseId, name, first: !!oldest && dayKey(oldest.time) === key });
+      days.set(key, lifts);
+    }
+  }
+  for (const lifts of days.values()) lifts.sort((a, b) => a.name.localeCompare(b.name));
+  return days;
+}
+
+/** The most ticks a day's column shows on Progress. */
+export const MAX_TICKS = 6;
+
+/**
+ * The changes a day's column draws a tick for, at most `max`, biggest gain first: the biggest
+ * drops in up to half the room and the biggest gains in the rest, either side leaving room it
+ * doesn't need to the other. A lift that stayed level only shows on a day with no gain or drop.
+ */
+export function tickedChanges(changes: readonly LiftChange[], max = MAX_TICKS): LiftChange[] {
+  const gains = changes.filter((c) => c.percent > 0);
+  const drops = changes.filter((c) => c.percent < 0);
+  if (gains.length + drops.length === 0) return changes.slice(0, max);
+  const half = Math.floor(max / 2);
+  const dropCount = Math.min(drops.length, Math.max(half, max - gains.length));
+  const gainCount = Math.min(gains.length, max - dropCount);
+  // Changes come biggest gain first, so the biggest drops are the last ones.
+  return [...gains.slice(0, gainCount), ...drops.slice(drops.length - dropCount)];
+}
+
 /** The most weeks before this one the bar pages back to, however old the first workout is. */
 export const MAX_WEEKS_BACK = 520;
 
@@ -267,6 +326,7 @@ export function weekBarWeeks(
     const start = dayAt(first).getTime();
     const end = Math.min(tomorrow.getTime(), dayAt(first + 7).getTime());
     const strength = strengthOf(exercises, start, end, isRecord);
+    const uncompared = uncomparedOf(exercises, start, end, strength.days);
     const days = Array.from({ length: 7 }, (_, i): WeekBarDay => {
       const date = dayAt(first + i);
       const key = dayKey(date.getTime());
@@ -289,6 +349,7 @@ export function weekBarWeeks(
           };
         }),
         strength: strength.days.get(key) ?? null,
+        uncompared: uncompared.get(key) ?? [],
         habit: Array.from({ length: HABIT_WEEKS }, (_, w) =>
           byDay.has(dayKey(dayAt(first + i - 7 * (HABIT_WEEKS - w)).getTime())),
         ),
