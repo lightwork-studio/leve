@@ -68,7 +68,8 @@ vi.mock("react-native", () => ({
     isScreenReaderEnabled: () => Promise.resolve(screenReader),
     announceForAccessibilityWithOptions: (message: string) => announced.push(message),
   },
-  PanResponder: { create: () => ({ panHandlers: {} }) },
+  // A view's drag handlers are its props, so a test can move a finger over it.
+  PanResponder: { create: (config: object) => ({ panHandlers: config }) },
   StyleSheet: { create: (s: object) => s, absoluteFill: {} },
 }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Line: "Line" }));
@@ -1053,6 +1054,76 @@ describe("the dock's own pad", () => {
   });
 });
 
+describe("dragging a value in the dock", () => {
+  it("steps the weight as the finger moves, back as it returns, and a tap still types", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    // The field that holds the weight's − value +, which the drag belongs to.
+    const field = ui.control("Type weight").parent;
+    if (!field) throw Error("No weight field");
+    const claims = (dx: number, dy: number) =>
+      field.props.onMoveShouldSetPanResponderCapture({}, { dx, dy });
+    const move = (dx: number) => act(() => field.props.onPanResponderMove({}, { dx, dy: 2 }));
+    // A tremble and a vertical pull stay with the tap and the sheet.
+    expect(claims(-5, 0)).toBe(false);
+    expect(claims(-6, 30)).toBe(false);
+    expect(claims(-9, 1)).toBe(true);
+    await act(() => field.props.onPanResponderGrant({}, { dx: -9, dy: 1 }));
+    // Left 25 pt past where it was taken, in one move: up three 2.5 kg steps from 60 kg.
+    await move(-34);
+    expect(cell(ui, "Type weight")).toBe("67.5");
+    // Back right: down again, a step at a time.
+    await move(-21);
+    expect(cell(ui, "Type weight")).toBe("62.5");
+    await act(() => field.props.onPanResponderRelease({}, { dx: -21, dy: 2 }));
+    // A tap still types the value, from where the drag left it.
+    await ui.press("Type weight");
+    expect(ui.has("Delete")).toBe(true);
+    await ui.press("Log set 1 of Bench Press");
+    expect(sets()[0]?.weightKg).toBe(62.5);
+  });
+
+  it("closes a row slid open first, then steps on from where the value stopped", async () => {
+    benchWorkout(2);
+    const ui = await mount();
+    // Slide set 2's row open, as a sideways swipe on it does.
+    let row = ui.control("kg for set 2").parent;
+    while (row && typeof row.props.onPanResponderRelease !== "function") row = row.parent;
+    const swipe = row;
+    if (!swipe) throw Error("No swipe row");
+    // Remove, behind the row, takes touches only while the row is open.
+    const open = () => {
+      const behind = swipe.parent?.children[0];
+      return typeof behind === "object" && behind.props.pointerEvents === "auto";
+    };
+    await act(() => swipe.props.onPanResponderRelease({}, { dx: -200, dy: 0 }));
+    expect(open()).toBe(true);
+    const field = () => {
+      const found = ui.control("Type weight").parent;
+      if (!found) throw Error("No weight field");
+      return found;
+    };
+    await act(() => field().props.onPanResponderGrant({}, { dx: -9, dy: 1 }));
+    // Three steps' worth in one move: the first closes the row, as a tap on − or + would, and
+    // the value stays at 60 kg, where the drag then carries on from.
+    await act(() => field().props.onPanResponderMove({}, { dx: -34, dy: 2 }));
+    expect(open()).toBe(false);
+    expect(cell(ui, "Type weight")).toBe("60");
+    // The weight's ruler (the strip's first) stays with the value: 24 steps of 2.5 kg.
+    const ruler = () =>
+      field().findAll((n) => typeof n.type === "function" && n.type.name === "Ruler")[0]?.props
+        .steps;
+    expect(ruler()).toBe(24);
+    // One more step left is one step up, not the three the closed row swallowed as well.
+    await act(() => field().props.onPanResponderMove({}, { dx: -44, dy: 2 }));
+    expect(cell(ui, "Type weight")).toBe("62.5");
+    expect(ruler()).toBe(25);
+    await act(() => field().props.onPanResponderMove({}, { dx: -34, dy: 2 }));
+    expect(cell(ui, "Type weight")).toBe("60");
+    await act(() => field().props.onPanResponderRelease({}, { dx: -34, dy: 2 }));
+  });
+});
+
 describe("removing from the row", () => {
   it("offers Remove set to screen readers on every part of a row, and moves to Undo", async () => {
     const { sets } = benchWorkout();
@@ -1483,7 +1554,7 @@ describe("the logging strip", () => {
     ...(metric === "weight" ? { step: "2.5" } : {}),
     steps: 0,
     editing: false,
-    onStep: () => {},
+    onStep: () => true,
     onEdit: () => {},
   });
   type Style = Record<string, number | string | undefined>;

@@ -939,32 +939,33 @@ export default function ActiveWorkoutScreen() {
       setEditing({ ...at, fresh: false });
     }
   };
-  /** − or + on a field: moves it one step from what it stands for now. */
-  const step = (setId: string, metric: SetMetric, direction: -1 | 1) => {
+  /** − or + on a field: moves it one step from what it stands for now. Returns whether it did. */
+  const step = (setId: string, metric: SetMetric, direction: -1 | 1): boolean => {
     const found = findNow(setId);
-    if (!found) return;
+    if (!found) return false;
     const { entry, set, setIndex } = found;
     const distanceUnit = distanceUnitOf(entry);
     const typed = now();
     const at = typed.editing;
     const view = viewOf(entry, set, setIndex, metric, typed);
     const text = stepText(metric, view.value, direction, unit, distanceUnit);
-    haptic.select();
     const on = at?.setId === set.id && at.metric === metric;
     if (set.content.completedAt !== null) {
-      if (on && at.correction) {
-        typedInto(set.id, metric, text);
-        setEditing({ ...at, fresh: true, correction: { ...at.correction, text } });
-      }
-      return;
+      if (!(on && at.correction)) return false;
+      haptic.select();
+      typedInto(set.id, metric, text);
+      setEditing({ ...at, fresh: true, correction: { ...at.correction, text } });
+      return true;
     }
     if (
       metric === "duration" &&
       readSetStopwatch(store, tree.workout.id, set.id)?.startedAt !== undefined
     )
-      return;
+      return false;
+    haptic.select();
     writeDraft(entry, set, metric, text);
     if (on) setEditing({ ...at, fresh: true });
+    return true;
   };
   /** − or + on the pad: steps the field being typed as of the last key (Next may have moved it). */
   const stepTyping = (direction: -1 | 1) => {
@@ -1564,9 +1565,7 @@ export default function ActiveWorkoutScreen() {
         ...(metric === "weight" ? { step: stepLabel(metric, unit, distanceUnit) } : {}),
         steps: (view.value ?? 0) / size,
         editing: fromDock?.metric === metric,
-        onStep: (direction: -1 | 1) => {
-          if (!gate()) step(set.id, metric, direction);
-        },
+        onStep: (direction: -1 | 1) => !gate() && step(set.id, metric, direction),
         onEdit: () => {
           if (!gate()) open(entry, set, metric, "dock");
         },

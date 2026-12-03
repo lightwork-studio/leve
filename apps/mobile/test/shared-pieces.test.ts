@@ -906,7 +906,7 @@ describe("the dock's logging strip on the web", () => {
     unit: metric === "weight" ? "kg" : "reps",
     steps: 0,
     editing: false,
-    onStep: () => {},
+    onStep: () => true,
     onEdit: () => {},
   });
 
