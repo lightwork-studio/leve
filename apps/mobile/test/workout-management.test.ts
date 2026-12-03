@@ -146,7 +146,8 @@ vi.mock("../src/data/queries.ts", async (load) => ({
   useHistory: () => historyData(store),
   useProgress: () => progressData(store),
   // Read at once here; the hook's idle read has its own test.
-  useWorkoutRecords: (id: string) => heldRecords(progressData(store).index, id),
+  useWorkoutRecords: (id: string, ended = true) =>
+    ended ? heldRecords(progressData(store).index, id) : { records: [], firsts: new Set() },
 }));
 vi.mock("../src/ui/line-chart.tsx", () => ({ LineChart: () => null }));
 const toasts: string[] = [];

@@ -88,9 +88,10 @@ const NO_RECORDS: HeldRecords = { records: [], firsts: new Set() };
  * shared progress index: when it is current they show at once, and when it is cold (just after an
  * edit, say) the last known records stay up while the index is read again at idle, so an edit
  * never waits for a whole-history read. `firsts` names the exercises with no session before this
- * one, whose records are all firsts.
+ * one, whose records are all firsts. A workout still in progress (`ended` false) holds none, and
+ * reads nothing.
  */
-export function useWorkoutRecords(workoutId: string): HeldRecords {
+export function useWorkoutRecords(workoutId: string, ended = true): HeldRecords {
   const { store, historyVersion } = useAppData();
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const cached = cachedProgress(store, historyVersion);
@@ -107,13 +108,13 @@ export function useWorkoutRecords(workoutId: string): HeldRecords {
     };
   }
   useEffect(() => {
-    if (cached) return;
+    if (cached || !ended) return;
     return whenIdle(() => {
       sharedProgress(store, historyVersion);
       refresh();
     });
-  }, [store, historyVersion, cached]);
-  return held.current?.workoutId === workoutId ? held.current.held : NO_RECORDS;
+  }, [store, historyVersion, cached, ended]);
+  return ended && held.current?.workoutId === workoutId ? held.current.held : NO_RECORDS;
 }
 
 // The full workout, mini-player and Live Activity can hand off the same snapshot.

@@ -19,7 +19,10 @@ vi.mock("../src/data/app-data.tsx", () => ({
 vi.mock("../src/ui/when-idle.ts", () => ({
   whenIdle: (fn: () => void) => {
     idle.push(fn);
-    return () => idle.splice(idle.indexOf(fn), 1);
+    return () => {
+      const at = idle.indexOf(fn);
+      if (at >= 0) idle.splice(at, 1);
+    };
   },
 }));
 vi.mock("../src/model/progress.ts", () => ({
@@ -38,8 +41,8 @@ vi.mock("../src/data/read.ts", () => ({
 const { useWorkoutRecords } = await import("../src/data/queries.ts");
 
 let shown: readonly unknown[] = [];
-function Records({ id }: { id: string }) {
-  shown = useWorkoutRecords(id).records;
+function Records({ id, ended = true }: { id: string; ended?: boolean }) {
+  shown = useWorkoutRecords(id, ended).records;
   return null;
 }
 
@@ -74,4 +77,16 @@ it("reads a workout's records at idle when the history is cold, keeping the last
   await act(() => tree?.update(h(Records, { id: "other" })));
   expect(shown).toEqual([]);
   expect(idle).toHaveLength(0);
+});
+
+it("reads nothing for a workout still in progress", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  historyVersion = 3;
+  sharedProgress.mockClear();
+  await act(() => {
+    tree = create(h(Records, { id: "w", ended: false }));
+  });
+  expect(shown).toEqual([]);
+  expect(idle).toHaveLength(0);
+  expect(sharedProgress).not.toHaveBeenCalled();
 });

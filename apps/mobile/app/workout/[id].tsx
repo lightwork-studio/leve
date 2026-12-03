@@ -67,7 +67,7 @@ export default function WorkoutDetailScreen() {
   const styles = useStyles(sheet);
   const c = useColors();
   // Records are judged among finished workouts, so they show only once this one has ended.
-  const { records, firsts } = useWorkoutRecords(id);
+  const { records, firsts } = useWorkoutRecords(id, !!data?.tree.workout.content.endedAt);
   const held = useMemo(() => recordsBy(records), [records]);
 
   const backLabel = fromExercise
