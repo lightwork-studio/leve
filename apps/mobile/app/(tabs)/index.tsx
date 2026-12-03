@@ -208,8 +208,17 @@ export default function TrainScreen() {
   const section = useRef<ComponentRef<typeof View>>(null);
   const [nodes] = useState(() => ({
     groups: new Map<string, ComponentRef<typeof View>>(),
-    runs: new Map<string, ComponentRef<typeof View>>(),
+    rows: new Map<string, ComponentRef<typeof View>>(),
   }));
+  // Each closed folder's row, measured against the section as a drag starts: its card has no
+  // place of its own to measure, as an entrance that leaves wraps it.
+  const closedNode = useCallback(
+    (key: string, node: ComponentRef<typeof View> | null) => {
+      if (node) nodes.rows.set(key, node);
+      else nodes.rows.delete(key);
+    },
+    [nodes],
+  );
   // Where the routine being dragged was last, to place it again once the groups are measured.
   const lastHover = useRef<{ key: string; id: string; dy: number } | null>(null);
   const rehover = useRef(() => {});
@@ -231,11 +240,11 @@ export default function TrainScreen() {
         },
         ignore,
       );
-    for (const [key, node] of nodes.runs)
+    for (const [key, node] of nodes.rows)
       node.measureLayout?.(
         within,
-        (_x, y) => {
-          layout.runs.set(key, y);
+        (_x, y, _w, height) => {
+          layout.rows.set(key, { y, height });
           rehover.current();
         },
         ignore,
@@ -245,7 +254,6 @@ export default function TrainScreen() {
   const zones = useCallback((): DropZone[] => {
     const result: DropZone[] = [];
     for (const run of latest.current.groupRuns) {
-      const runY = layout.runs.get(runKey(run.groups));
       for (const group of run.groups) {
         const key = groupKey(group);
         const count = group.routines.length;
@@ -263,8 +271,8 @@ export default function TrainScreen() {
           result.push({ key, top: frame.y, bottom: frame.y + frame.height, count, rows });
         } else {
           const row = layout.rows.get(key);
-          if (!row || runY === undefined) continue;
-          result.push({ key, top: runY + row.y, bottom: runY + row.y + row.height, count });
+          if (!row) continue;
+          result.push({ key, top: row.y, bottom: row.y + row.height, count });
         }
       }
     }
@@ -534,32 +542,20 @@ export default function TrainScreen() {
               </View>
             ))
           ) : (
-            // Closed folders next to each other share one card, one row each. The card is measured
-            // from a plain view: an entrance that leaves wraps its own, which would put it at 0.
-            <View
-              key={runKey(run.groups)}
-              ref={(node) => {
-                if (node) nodes.runs.set(runKey(run.groups), node);
-                else nodes.runs.delete(runKey(run.groups));
-              }}
-              onLayout={({ nativeEvent }) => {
-                layout.runs.set(runKey(run.groups), nativeEvent.layout.y);
-              }}
-            >
-              <Enter leaves style={styles.card}>
-                {run.groups.map((group, i) => (
-                  <ClosedGroup
-                    key={groupKey(group)}
-                    group={group}
-                    first={i === 0}
-                    onToggle={toggle}
-                    layout={layout}
-                    dropping={shownDrop?.to === groupKey(group)}
-                  />
-                ))}
-                {r === groupRuns.length - 1 && <NewFolderRow onPress={newFolder} />}
-              </Enter>
-            </View>
+            // Closed folders next to each other share one card, one row each.
+            <Enter key={runKey(run.groups)} leaves style={styles.card}>
+              {run.groups.map((group, i) => (
+                <ClosedGroup
+                  key={groupKey(group)}
+                  group={group}
+                  first={i === 0}
+                  onToggle={toggle}
+                  onNode={closedNode}
+                  dropping={shownDrop?.to === groupKey(group)}
+                />
+              ))}
+              {r === groupRuns.length - 1 && <NewFolderRow onPress={newFolder} />}
+            </Enter>
           ),
         )}
         {groups.length === 0 ? (
@@ -653,15 +649,12 @@ interface TrainLayout {
   groups: Map<string, Frame>;
   /** Each open group's card top, within the group, and its rows' heights by routine. */
   cards: Map<string, { y: number; heights: Map<string, number> }>;
-  /** The top of each card of closed groups, by its groups. */
-  runs: Map<string, number>;
-  /** Each closed group's row, within its card. */
+  /** Each closed group's row, as measured when a drag starts. */
   rows: Map<string, Frame>;
 }
 const newLayout = (): TrainLayout => ({
   groups: new Map(),
   cards: new Map(),
-  runs: new Map(),
   rows: new Map(),
 });
 /**
@@ -976,13 +969,14 @@ const ClosedGroup = memo(function ClosedGroup({
   group,
   first,
   onToggle,
-  layout,
+  onNode,
   dropping,
 }: {
   group: RoutineGroup;
   first: boolean;
   onToggle: (key: string) => void;
-  layout: TrainLayout;
+  /** Hands over the row's view, to measure where it is as a drag starts. */
+  onNode: (key: string, node: ComponentRef<typeof View> | null) => void;
   /** Whether a routine dragged from another folder is over this one, to land at its end. */
   dropping: boolean;
 }) {
@@ -993,10 +987,7 @@ const ClosedGroup = memo(function ClosedGroup({
       accessibilityRole="button"
       accessibilityState={{ expanded: false }}
       onPress={() => onToggle(groupKey(group))}
-      onLayout={({ nativeEvent }) => {
-        const { y, height } = nativeEvent.layout;
-        layout.rows.set(groupKey(group), { y, height });
-      }}
+      ref={(node) => onNode(groupKey(group), node)}
       style={[styles.closedFolder, !first && styles.divider, dropping && styles.closedDrop]}
     >
       <View style={styles.badge}>

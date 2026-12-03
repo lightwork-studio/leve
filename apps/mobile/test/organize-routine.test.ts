@@ -420,7 +420,11 @@ it("drops a routine into another folder between the routines shown there, on eve
       folderId: "cardio",
       position: 1.5,
     });
-    // Into an empty folder it starts where a new routine would; to no folder, before Loose.
+    // Dropped after the last routine of a folder (as onto a closed one), it follows it.
+    moveRoutineToFolder(a.store, "push", ["push"], "cardio", ["run", "pull", "row"], 3);
+    expect(titles(a.store)).toEqual([[], ["Run", "Pull", "Row", "Push"], [], ["Loose"]]);
+    expect(a.store.get("routine", "push")?.content?.position).toBe(3);
+    moveRoutineToFolder(a.store, "push", ["run", "pull", "row", "push"], "ppl", [], 0); // Into an empty folder it starts where a new routine would; to no folder, before Loose.
     moveRoutineToFolder(a.store, "push", ["push"], "empty", [], 0);
     moveRoutineToFolder(a.store, "row", ["run", "pull", "row"], null, ["loose"], 0);
     expect(a.store.get("routine", "push")?.content).toMatchObject({
