@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
 import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { radius, type } from "../theme.ts";
+import { type } from "../theme.ts";
 import { Button } from "./buttons.tsx";
 import { Enter } from "./enter.tsx";
 import { haptic } from "./haptics.ts";
+import { popupCard } from "./popup.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useStyles } from "./themed.ts";
 
@@ -203,13 +204,7 @@ export function DestructiveButton({
 const sheet = themedStyles((c) => ({
   overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: c.scrim },
   stack: { paddingHorizontal: 10, gap: 8 },
-  card: {
-    backgroundColor: c.s1,
-    borderWidth: 1,
-    borderColor: c.line2,
-    borderRadius: radius.card,
-    overflow: "hidden",
-  },
+  card: { ...popupCard(c), overflow: "hidden" },
   message: {
     ...type.caption,
     fontSize: 13,

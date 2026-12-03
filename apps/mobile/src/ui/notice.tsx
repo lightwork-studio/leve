@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { type StyleProp, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { radius, touch, type } from "../theme.ts";
+import { gutter, type } from "../theme.ts";
 import { Enter } from "./enter.tsx";
 import { announce } from "./focus.ts";
-import { CheckIcon } from "./icons.tsx";
-import { Tap } from "./tap.tsx";
-import { themedStyles, useColors, useStyles } from "./themed.ts";
+import { PopupAction, popupCard, popupMessage, ToastCard } from "./popup.tsx";
+import { themedStyles, useStyles } from "./themed.ts";
 
 /**
  * A problem that stays until it is fixed or dismissed (changes can't be saved, a setting was
@@ -36,29 +35,13 @@ export function Banner({
         <Text style={styles.bannerMessage}>{message}</Text>
       </View>
       {action ? (
-        <Tap
-          accessibilityRole="button"
-          accessibilityLabel={action.label}
+        <PopupAction
+          label={action.label}
           accessibilityHint={action.hint}
           onPress={action.onPress}
-          scaleTo={0.94}
-          hitSlop={4}
-          style={styles.ok}
-        >
-          <Text style={styles.okLabel}>{action.label.toUpperCase()}</Text>
-        </Tap>
+        />
       ) : onDismiss ? (
-        <Tap
-          accessibilityRole="button"
-          accessibilityLabel="OK"
-          accessibilityHint="Dismisses this message"
-          onPress={onDismiss}
-          scaleTo={0.94}
-          hitSlop={4}
-          style={styles.ok}
-        >
-          <Text style={styles.okLabel}>OK</Text>
-        </Tap>
+        <PopupAction label="OK" accessibilityHint="Dismisses this message" onPress={onDismiss} />
       ) : null}
     </View>
   );
@@ -74,8 +57,8 @@ const listeners = new Set<(toast: ToastMessage | null) => void>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /**
- * Confirms that something happened with a short message at the top of the screen, which goes by
- * itself. The newest message replaces one still showing.
+ * Says something happened, or couldn't, with a short message on a pop-up card at the top of the
+ * screen, which goes by itself. The newest message replaces one still showing.
  */
 export function showToast(text: string) {
   current = { id: ++next, text };
@@ -91,7 +74,6 @@ export function showToast(text: string) {
 /** Where toasts appear: once, near the root of the app. */
 export function ToastHost() {
   const styles = useStyles(sheet);
-  const c = useColors();
   const insets = useSafeAreaInsets();
   const [toast, setToast] = useState<ToastMessage | null>(current);
   useEffect(() => {
@@ -104,12 +86,7 @@ export function ToastHost() {
   return (
     <View pointerEvents="none" style={[styles.toastDock, { top: insets.top + 8 }]}>
       <Enter key={toast.id} distance={-20} leaves>
-        <View accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.toast}>
-          <CheckIcon color={c.bg} size={16} strokeWidth={2.4} />
-          <Text style={styles.toastText} numberOfLines={1}>
-            {toast.text}
-          </Text>
-        </View>
+        <ToastCard message={toast.text} />
       </Enter>
     </View>
   );
@@ -117,45 +94,18 @@ export function ToastHost() {
 
 const sheet = themedStyles((c) => ({
   banner: {
+    ...popupCard(c),
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 12,
     paddingVertical: 12,
-    paddingLeft: 14,
-    paddingRight: 10,
-    borderRadius: 18,
-    backgroundColor: c.s1,
-    borderWidth: 1,
-    borderColor: c.line2,
-    boxShadow: c.shadow,
+    paddingLeft: 16,
+    paddingRight: 8,
     overflow: "hidden",
   },
   rule: { position: "absolute", left: 0, top: 0, bottom: 0, width: 3, backgroundColor: c.alert },
   bannerText: { flex: 1, minWidth: 0, gap: 4 },
   bannerLabel: { ...type.label, color: c.alert },
-  bannerMessage: { ...type.body, fontSize: 13.5, lineHeight: 19.5, color: c.fg },
-  ok: {
-    minWidth: touch,
-    height: 36,
-    paddingHorizontal: 12,
-    borderRadius: 11,
-    borderWidth: 1,
-    borderColor: c.line2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  okLabel: { ...type.action, fontSize: 10, letterSpacing: 1.4, color: c.fg },
-  toastDock: { position: "absolute", left: 0, right: 0, alignItems: "center", zIndex: 25 },
-  toast: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    height: 38,
-    paddingLeft: 11,
-    paddingRight: 15,
-    borderRadius: radius.input,
-    backgroundColor: c.fg,
-    boxShadow: c.shadow,
-  },
-  toastText: { ...type.action, letterSpacing: 1.26, color: c.bg },
+  bannerMessage: popupMessage(c),
+  toastDock: { position: "absolute", left: gutter.group, right: gutter.group, zIndex: 25 },
 }));

@@ -24,7 +24,7 @@ import {
   writeDevicePreference,
 } from "../src/data/device-preference-store.ts";
 import { addExerciseNote, workoutExerciseNotes } from "../src/data/exercise-notes.ts";
-import { type BuiltInExercise, EXERCISES } from "../src/data/exercises.ts";
+import { type BuiltInExercise, builtInExercise, EXERCISES } from "../src/data/exercises.ts";
 import { newId } from "../src/data/ids.ts";
 import { readLiveActivityRest } from "../src/data/live-activity-rest";
 import {
@@ -35,6 +35,7 @@ import {
   readAllWorkoutTrees,
   readSettings,
   readWorkoutTree,
+  sharedProgress,
   workoutDetail,
 } from "../src/data/read.ts";
 import { restTimer } from "../src/data/rest-timer.ts";
@@ -1308,6 +1309,64 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
   expect(store.get("workout_exercise", bench)?.content?.exerciseName).toBe("Bench Press");
   expect(readSetStopwatch(store, workout, timed.id)?.startedAt).toBeUndefined();
   expect(fieldText("kg for set 1")).toBe("–");
+});
+
+it("opens Replace with the exercises done most often for the same muscle", async () => {
+  // Finished workouts: the incline press twice, the crossover once, and other muscles more often.
+  const crossover = builtInExercise("builtin:cable-crossover");
+  if (!crossover) throw Error("Missing cable crossover");
+  const done = (...exercises: BuiltInExercise[]) => {
+    const id = beginWorkout(store);
+    for (const exercise of exercises) {
+      const entry = addExercise(store, id, exercise, 0);
+      const [set] = store.list("workout_set", { parentId: entry });
+      if (!set) throw Error("Missing set");
+      logSet(store, set.id, { weightKg: 20, reps: 8 });
+    }
+    finishWorkout(store, id, { countForRoutine: false });
+  };
+  done(EXERCISES.ohp, EXERCISES.bench, EXERCISES.incline);
+  done(EXERCISES.ohp, EXERCISES.incline, crossover);
+  done(EXERCISES.ohp, EXERCISES.bench);
+  beginWorkout(store);
+  const workout = store.activeWorkout()?.id;
+  if (!workout) throw Error("Missing workout");
+  addExercise(store, workout, EXERCISES.bench, 0);
+  // The history is read before the picker opens, as the tabs under the workout read it.
+  sharedProgress(store, historyVersion);
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await press("Manage Bench Press");
+  await press("Replace");
+  const choices = () =>
+    Array.from(host.querySelectorAll('[aria-label^="Replace with "]')).map((row) =>
+      row.getAttribute("aria-label")?.replace(/^Replace with (.*?),.*$/, "$1"),
+    );
+  // Bench press itself and the shoulder press are left out of the top; the rest follow.
+  expect(choices().slice(0, 3)).toEqual([
+    "Incline Dumbbell Press",
+    "Cable Crossover",
+    "Bench Press",
+  ]);
+  expect(host.textContent).toContain("Most done · Chest");
+  expect(host.textContent).toContain("All exercises");
+  expect(choices().filter((name) => name === "Incline Dumbbell Press")).toHaveLength(1);
+  // Searching shows matches in their usual order, without the top group.
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search exercises"]');
+  if (!search) throw Error("Missing exercise search");
+  await act(() => {
+    search.value = "Press";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.textContent).not.toContain("Most done");
+  expect(choices()).toContain("Incline Dumbbell Press");
+  await act(() => {
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Replace with Cable Crossover, Weight and reps");
+  expect(store.list("workout_exercise", { parentId: workout })[0]?.content?.exerciseId).toBe(
+    crossover.id,
+  );
 });
 
 it("shows a refused set deletion on its card and uses up the tap, and an Add set error by its button", async () => {

@@ -318,7 +318,7 @@ export function historyData(store: DeviceStore) {
   };
 }
 
-function muscleLookup(
+export function muscleLookup(
   store: DeviceStore,
   exercises = records<Exercise>(store, "custom_exercise"),
 ): TargetLookup {

@@ -17,6 +17,7 @@ import { Button } from "./buttons.tsx";
 import { Enter } from "./enter.tsx";
 import { HelperLine } from "./field.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
+import { popupCard } from "./popup.tsx";
 import { Shake } from "./shake.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -201,12 +202,8 @@ const sheet = themedStyles((c) => ({
     paddingRight: 14,
     paddingBottom: 14,
     paddingLeft: 18,
-    backgroundColor: c.s1,
-    borderWidth: 1,
-    borderColor: c.line2,
-    borderRadius: 26,
+    ...popupCard(c),
     overflow: "hidden",
-    boxShadow: c.shadow,
   },
   top: { flexDirection: "row", alignItems: "center", gap: 10 },
   scrollableCard: { flexShrink: 1 },

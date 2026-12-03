@@ -2081,6 +2081,7 @@ export default function ActiveWorkoutScreen() {
                     backLabel="Workout"
                     title="Replace exercise"
                     pickVerb="Replace with"
+                    replacing={replacing.exerciseId}
                     // Choosing the exercise being replaced changes nothing, so it isn't marked added.
                     included={tree.entries
                       .filter((e) => e.entry.id !== replacing.entryId)
