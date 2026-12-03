@@ -4765,7 +4765,7 @@ describe("the minimised workout", () => {
     expect(timed?.canLog).toBe(true);
     expect(timed?.logReps).toBeNull();
     expect(timed?.log(undefined, { repsDelta: 1 })).toBeUndefined();
-    expect(store.get("workout_set", hold.id)?.content.completedAt).toBeNull();
+    expect(store.get("workout_set", hold.id)?.content?.completedAt).toBeNull();
   });
 
   it("resumes with notes, logged values, and previous-set suggestions before the transition ends", async () => {
