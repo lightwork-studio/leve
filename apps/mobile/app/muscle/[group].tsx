@@ -162,7 +162,7 @@ export default function MuscleWeeksScreen() {
         </View>
       )}
       ListFooterComponent={
-        group ? <Text style={styles.note}>{weeklyNote(data.history, secondaries)}</Text> : null
+        group ? <Text style={styles.note}>{weeklyNote(data.history, secondaries)}</Text> : undefined
       }
     />
   );
