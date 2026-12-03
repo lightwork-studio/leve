@@ -15,7 +15,7 @@ import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { addExerciseNote } from "../src/data/exercise-notes.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
-import { liveData, readSettings } from "../src/data/read.ts";
+import { liveData, liveWorkoutRecords, progressData, readSettings } from "../src/data/read.ts";
 import { restTimer } from "../src/data/rest-timer.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { saveTrackRir } from "../src/data/track-rir.ts";
@@ -27,6 +27,7 @@ import {
   logSet,
   updateSet,
 } from "../src/data/workout-actions.ts";
+import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
 import {
@@ -36,6 +37,7 @@ import {
   stripLayout,
   valueSize,
 } from "../src/ui/live/dock.tsx";
+import { RecordPop } from "../src/ui/live/record-pop.tsx";
 import { isSwipe, SWIPE_OPEN, swipeOffset } from "../src/ui/live/swipe-row.tsx";
 
 // The live workout's set editor in the dock, removing with Undo, and reps in reserve. Native views
@@ -63,6 +65,7 @@ vi.mock("react-native", () => ({
     // Records where a screen reader's focus is sent, by the control's name.
     sendAccessibilityEvent: (target: { label?: string }) => focused.push(target.label),
     isScreenReaderEnabled: () => Promise.resolve(screenReader),
+    announceForAccessibilityWithOptions: (message: string) => announced.push(message),
   },
   PanResponder: { create: () => ({ panHandlers: {} }) },
   StyleSheet: { create: (s: object) => s, absoluteFill: {} },
@@ -129,6 +132,8 @@ let store: DeviceStore;
 /** Where focus was sent, latest last, and whether a screen reader runs. */
 let focused: (string | undefined)[] = [];
 let screenReader = false;
+/** What was read out to a screen reader, oldest first. */
+let announced: string[] = [];
 /** Every toast shown, oldest first. */
 let toasts: string[] = [];
 vi.mock("../src/ui/notice.tsx", async (original) => ({
@@ -138,6 +143,9 @@ vi.mock("../src/ui/notice.tsx", async (original) => ({
 const keyboardEvents = new Map<string, () => void>();
 vi.mock("../src/data/queries.ts", () => ({
   useLive: () => liveData(store),
+  // Records judged as the app does, against the finished workouts in the store.
+  useLiveRecords: (tree: WorkoutTree | undefined) =>
+    tree ? liveWorkoutRecords(store, progressData(store), tree) : null,
   usePastWorkouts: () => [],
   useSettings: () => readSettings(store),
 }));
@@ -174,6 +182,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   focused = [];
   toasts = [];
+  announced = [];
   screenReader = false;
 });
 
@@ -1704,4 +1713,54 @@ it("keeps the field being typed above the dock without animating when motion is 
   await ui.press("reps for set 3");
   expect(scrollTo).toHaveBeenCalledWith({ y: 60, animated: false });
   expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ animated: true }));
+});
+
+describe("records while training", () => {
+  /** A finished Bench Press session of one set, to beat. */
+  function earlierBench(kg: number, reps: number) {
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, EXERCISES.bench, 120);
+    const set = addSet(store, entry);
+    logSet(store, set, { weightKg: kg, reps });
+    finishWorkout(store, workout, { countForRoutine: false });
+  }
+
+  it("marks a logged set that beats the best so far and pops up once, not for a tie", async () => {
+    earlierBench(57.5, 8);
+    const { sets } = benchWorkout();
+    const ui = await mount();
+    const pops = () => ui.root.findAllByType(RecordPop);
+    expect(pops()).toHaveLength(0);
+    expect(ui.has("Set 1: personal record")).toBe(false);
+
+    // 60 × 8 beats 57.5 × 8: the heaviest weight and the estimated 1RM, both on set 1.
+    await ui.press("Log set 1");
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(pops()).toHaveLength(1);
+    const said =
+      "2 records, Bench Press: heaviest weight 60 kg, was 57.5 kg; best estimated 1rm 76 kg, was 72.8 kg";
+    expect(pops()[0]?.findByProps({ "aria-live": "polite" }).props.accessibilityLabel).toBe(said);
+    expect(announced).toEqual([said]);
+
+    // Set 2 ties set 1: no record of its own, and set 1 keeps them.
+    await ui.press("Log set 2");
+    expect(ui.has("Set 2: personal record")).toBe(false);
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    // The pop-up still shows set 1's records.
+    expect(pops().map((pop) => pop.props.reached.setId)).toEqual([sets()[0]?.id]);
+
+    // Undoing set 1 hands its records to set 2, without a pop-up for a record it already had.
+    await ui.press("Undo logged set 1");
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    expect(ui.has("Set 2: personal record")).toBe(true);
+    expect(announced).toHaveLength(1);
+  });
+
+  it("marks nothing for an exercise's first session", async () => {
+    benchWorkout();
+    const ui = await mount();
+    await ui.press("Log set 1");
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
+  });
 });

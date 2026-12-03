@@ -7,9 +7,10 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import initSqlJs from "sql.js";
 import { expect, it, vi } from "vitest";
 import ActiveWorkoutScreen from "../app/workout/active.tsx";
-import { liveData, readSettings } from "../src/data/read.ts";
+import { liveData, liveWorkoutRecords, progressData, readSettings } from "../src/data/read.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { addExercise, addSet, beginWorkout } from "../src/data/workout-actions.ts";
+import type { WorkoutTree } from "../src/model/past-workouts.ts";
 
 // Drive the screen's controls and SQLite writes. Native views and animations are inert in Node.
 vi.mock("react-native", () => ({
@@ -79,6 +80,9 @@ vi.mock("../src/data/rest-timer.ts", () => ({
 let store: DeviceStore;
 vi.mock("../src/data/queries.ts", () => ({
   useLive: () => liveData(store),
+  // Records judged as the app does, against the finished workouts in the store.
+  useLiveRecords: (tree: WorkoutTree | undefined) =>
+    tree ? liveWorkoutRecords(store, progressData(store), tree) : null,
   usePastWorkouts: () => [],
   useSettings: () => readSettings(store),
 }));
