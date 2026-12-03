@@ -36,11 +36,12 @@ afterEach(async () => {
 });
 
 function button(reps: number | null, onLog: (delta: number) => void) {
-  return createElement(
-    LogButton,
-    { accessibilityLabel: "Log set 1 of Bench Press", reps, onLog },
-    "✓",
-  );
+  return createElement(LogButton, {
+    accessibilityLabel: "Log set 1 of Bench Press",
+    reps,
+    onLog,
+    children: "✓",
+  });
 }
 
 async function mount(reps: number | null) {
