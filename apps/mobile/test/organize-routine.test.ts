@@ -468,8 +468,11 @@ it("refuses a drop into another folder when either folder changed from what was 
   );
   expect(titles(store)).toEqual([before[0], ["Run", "Row"]]);
   expect(store.get("routine", "pull")?.content?.folderId).toBe("ppl");
-  // Out of range writes nothing; within its own folder it is a reorder.
-  moveRoutineToFolder(store, "pull", ["push", "pull"], "cardio", ["run", "row"], 3);
+  // A place beyond the folder (worked out from more routines than it has) is refused; within its
+  // own folder it is a reorder.
+  expect(() =>
+    moveRoutineToFolder(store, "pull", ["push", "pull"], "cardio", ["run", "row"], 3),
+  ).toThrow(/changed/);
   expect(store.get("routine", "pull")?.content?.folderId).toBe("ppl");
   moveRoutineToFolder(store, "pull", ["push", "pull"], "ppl", ["push", "pull"], 0);
   expect(titles(store)).toEqual([

@@ -215,7 +215,8 @@ export function moveRoutineToFolder(
   if (from === folderId) return moveRoutine(store, id, seen, to);
   const there = members(folderId);
   if (!sameOrder(there, seenThere)) throw new Error("Your routines changed. Try moving it again.");
-  if (to < 0 || to > there.length) return;
+  // A place beyond the folder was worked out from more routines than it has.
+  if (to < 0 || to > there.length) throw new Error("Your routines changed. Try moving it again.");
   if (moved.problem || moved.fromRestore)
     throw new Error("Resolve the sync issue on this routine before moving it.");
   const order = [...there];

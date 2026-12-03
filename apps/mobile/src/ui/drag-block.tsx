@@ -17,6 +17,7 @@ export function DragBlock({
   lifted,
   offset,
   shrunk = false,
+  onStart,
   onGrab,
   onMove,
   onEnd,
@@ -26,6 +27,9 @@ export function DragBlock({
   offset: number;
   /** Drawn a little smaller, to show what lies under it (where it would land, say). */
   shrunk?: boolean;
+  /** A grip is taken, on every platform, before it moves. */
+  onStart?: () => void;
+  /** A grip is taken where the page should stop scrolling for it (not in browsers). */
   onGrab: () => void;
   onMove: (dy: number) => void;
   /** The distance dragged when it is let go, or undefined when it never moved or was cancelled. */
@@ -35,8 +39,8 @@ export function DragBlock({
   const styles = useStyles(sheet);
   const c = useColors();
   // The latest callbacks, for the gesture made once.
-  const handlers = useRef({ onGrab, onMove, onEnd });
-  handlers.current = { onGrab, onMove, onEnd };
+  const handlers = useRef({ onStart, onGrab, onMove, onEnd });
+  handlers.current = { onStart, onGrab, onMove, onEnd };
   const [pan] = useState(() => {
     let dragging = false;
     const end = (dy?: number) => {
@@ -49,6 +53,7 @@ export function DragBlock({
       onPanResponderTerminationRequest: () => false,
       // Start fires once the grip has acquired the responder, even on a scrolling page.
       onPanResponderStart: () => {
+        handlers.current.onStart?.();
         // On web the grip's touch action handles the swipe and keeps the scrollbar in place.
         if (Platform.OS !== "web") handlers.current.onGrab();
       },

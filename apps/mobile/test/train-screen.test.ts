@@ -1016,6 +1016,11 @@ it("drags a routine onto another folder, open or closed, and back over its own t
       ["Home", { y: 100, height: 340 }],
       ["Gym", { y: 452, height: 58 }],
     ]);
+    const measures: (() => void)[] = [];
+    const arrive = () =>
+      act(() => {
+        for (const done of measures.splice(0)) done();
+      });
     await act(() => {
       screen = create(createElement(TrainScreen), {
         createNodeMock: (element) => ({
@@ -1029,7 +1034,8 @@ it("drags a routine onto another folder, open or closed, and back over its own t
             const group = ([entrance?.props?.children].flat(2)[0] as Node | undefined)?.props
               ?.group;
             const at = group?.folder ? positions.get(group.folder.id) : undefined;
-            if (at) done(0, at.y, 398, at.height);
+            // Measures arrive later, as in a browser.
+            if (at) measures.push(() => done(0, at.y, 398, at.height));
           },
         }),
       });
@@ -1107,10 +1113,19 @@ it("drags a routine onto another folder, open or closed, and back over its own t
       .props.onLayout(frame(380, 58));
     gym().props.onLayout(frame(0, 58));
 
-    // Routine a's middle starts at 184: dragged 296 it is over Gym, which shows it would land
-    // there, and Home's other rows stay where they are.
-    await act(() => block("a")?.props.onGrab());
+    // Routine a's middle starts at 184: dragged 296 it is over Gym. As in a browser, the grip is
+    // taken without a grab and the first move comes before Gym is measured again: with Gym where
+    // it last laid out, 380 to 438, the routine is over no folder yet.
+    const marked = () =>
+      [gym().props.style]
+        .flat()
+        .some((s: { backgroundColor?: string } | false) => !!s && !!s.backgroundColor);
+    await act(() => block("a")?.props.onStart());
     await act(() => block("a")?.props.onMove(296));
+    expect(marked()).toBe(false);
+    // Once Gym's real place arrives, the routine is placed again, over Gym, without moving.
+    await arrive();
+    expect(marked()).toBe(true);
     expect(gym().props.style).toContainEqual(
       expect.objectContaining({ backgroundColor: expect.any(String) }),
     );
@@ -1190,8 +1205,32 @@ it("drags a routine onto another folder, open or closed, and back over its own t
     expect(moveRoutine.mock.calls).toEqual([[store, "a", ["a", "b", "c"], 2]]);
     expect(moveRoutineToFolder).toHaveBeenCalledTimes(2);
 
-    // Gym goes (a sync) while a routine is shown landing in it: the drop still asks for Gym, so
-    // the store refuses it rather than leaving the routine somewhere else.
+    // Gym loses a routine (a sync) while b is held still over it: the drop asks for the place
+    // shown, checked against Gym as shown, so the store refuses it rather than placing b
+    // somewhere never marked.
+    await act(() => block("b")?.props.onMove(312));
+    groupsOverride = [
+      { folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) },
+      { folder: folder("Gym", 2), routines: ["x"].map(row) },
+    ];
+    await act(() => screen?.update(createElement(TrainScreen)));
+    await act(() => block("b")?.props.onEnd(312));
+    change.mock.calls.at(-1)?.[0](store);
+    expect(moveRoutineToFolder.mock.calls.at(-1)).toEqual([
+      store,
+      "b",
+      ["a", "b", "c"],
+      "Gym",
+      ["x", "y"],
+      1,
+    ]);
+
+    // Gym goes altogether: the drop still asks for Gym, so it is refused too.
+    groupsOverride = [
+      { folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) },
+      { folder: folder("Gym", 2), routines: ["x", "y"].map(row) },
+    ];
+    await act(() => screen?.update(createElement(TrainScreen)));
     await act(() => block("b")?.props.onMove(312));
     groupsOverride = [{ folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) }];
     await act(() => screen?.update(createElement(TrainScreen)));
@@ -1202,7 +1241,7 @@ it("drags a routine onto another folder, open or closed, and back over its own t
       "b",
       ["a", "b", "c"],
       "Gym",
-      [],
+      ["x", "y"],
       1,
     ]);
     expect(moveRoutine).toHaveBeenCalledTimes(1);

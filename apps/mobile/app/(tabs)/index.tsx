@@ -210,9 +210,13 @@ export default function TrainScreen() {
     groups: new Map<string, ComponentRef<typeof View>>(),
     runs: new Map<string, ComponentRef<typeof View>>(),
   }));
+  // Where the routine being dragged was last, to place it again once the groups are measured.
+  const lastHover = useRef<{ key: string; id: string; dy: number } | null>(null);
+  const rehover = useRef(() => {});
   /**
-   * Measures where the groups sit now. Something laid out above them moves them without a layout
-   * event in browsers, which report only a change of size.
+   * Measures where the groups sit as a drag starts. Something laid out above them moves them
+   * without a layout event in browsers, which report only a change of size. The measures arrive
+   * later, so the routine being dragged is placed again as each one does.
    */
   const remeasure = useCallback(() => {
     const within = section.current;
@@ -221,11 +225,21 @@ export default function TrainScreen() {
     for (const [key, node] of nodes.groups)
       node.measureLayout?.(
         within,
-        (_x, y, _w, height) => layout.groups.set(key, { y, height }),
+        (_x, y, _w, height) => {
+          layout.groups.set(key, { y, height });
+          rehover.current();
+        },
         ignore,
       );
     for (const [key, node] of nodes.runs)
-      node.measureLayout?.(within, (_x, y) => layout.runs.set(key, y), ignore);
+      node.measureLayout?.(
+        within,
+        (_x, y) => {
+          layout.runs.set(key, y);
+          rehover.current();
+        },
+        ignore,
+      );
   }, [layout, nodes]);
   /** The groups on show, as places to drop a routine, from where they last laid out. */
   const zones = useCallback((): DropZone[] => {
@@ -240,8 +254,8 @@ export default function TrainScreen() {
           const card = layout.cards.get(key);
           if (!frame || !card) continue;
           let top = frame.y + card.y;
-          const rows = group.routines.map((_, i) => {
-            const height = card.heights[i] ?? 0;
+          const rows = group.routines.map((routine) => {
+            const height = card.heights.get(routine.id) ?? 0;
             const row = { top, height };
             top += height;
             return row;
@@ -256,33 +270,50 @@ export default function TrainScreen() {
     }
     return result;
   }, [layout]);
-  /** The other group, and place in it, that row `from` of group `key` is over, dragged `dy`. */
+  /**
+   * The other group that routine `id` of group `key`, dragged `dy`, is over: its place there, and
+   * that group's routines as shown, which the drop is checked against.
+   */
   const overOther = useCallback(
-    (key: string, from: number, dy: number) => {
+    (key: string, id: string, dy: number) => {
       const frame = layout.groups.get(key);
       const card = layout.cards.get(key);
-      if (!frame || !card) return null;
+      const own = latest.current.groups.find((g) => groupKey(g) === key);
+      if (!frame || !card || !own) return null;
       let top = frame.y + card.y;
-      for (let i = 0; i < from; i++) top += card.heights[i] ?? 0;
-      const middle = top + dy + (card.heights[from] ?? 0) / 2;
+      for (const routine of own.routines) {
+        if (routine.id === id) break;
+        top += card.heights.get(routine.id) ?? 0;
+      }
+      const middle = top + dy + (card.heights.get(id) ?? 0) / 2;
       const target = dropZone(zones(), middle, space.md);
-      return target && target.key !== key ? target : null;
+      const there = target && latest.current.groups.find((g) => groupKey(g) === target.key);
+      if (!target || !there || target.key === key) return null;
+      return { ...target, seen: there.routines.map((r) => r.id) };
     },
     [layout, zones],
   );
   const hover = useCallback(
-    (key: string, from: number, dy: number | null) => {
+    (key: string, id: string, dy: number | null) => {
       const current = dropNow.current;
       // Letting go clears only a drag from this group.
       if (dy === null && current?.from !== key) return;
-      if (dy !== null && current?.from !== key) remeasure();
-      const target = dy === null ? null : overOther(key, from, dy);
+      lastHover.current = dy === null ? null : { key, id, dy };
+      const target = dy === null ? null : overOther(key, id, dy);
       const next: Drop | null =
-        dy === null ? null : { from: key, to: target?.key ?? null, place: target?.place ?? 0 };
+        dy === null
+          ? null
+          : {
+              from: key,
+              to: target?.key ?? null,
+              place: target?.place ?? 0,
+              seen: target?.seen ?? [],
+            };
       if (
         current?.from === next?.from &&
         current?.to === next?.to &&
-        current?.place === next?.place
+        current?.place === next?.place &&
+        current?.seen.join() === next?.seen.join()
       )
         return;
       // A tick as it reaches another folder.
@@ -290,8 +321,12 @@ export default function TrainScreen() {
       dropNow.current = next;
       setDrop(next);
     },
-    [overOther, remeasure],
+    [overOther],
   );
+  rehover.current = () => {
+    const last = lastHover.current;
+    if (last) hover(last.key, last.id, last.dy);
+  };
   /**
    * Lets go of a routine dragged from group `key`: over another group, it moves to the place shown
    * there and this is true; anywhere else this is false, for its own folder to place it.
@@ -301,13 +336,13 @@ export default function TrainScreen() {
       const target = dropNow.current;
       if (target?.from !== key || target.to === null) return false;
       const to = target.to;
-      // A folder that went since it was shown is still the one asked for, so the move is refused.
+      // It asks for the folder and place shown, checked against that folder as shown: one that
+      // changed or went since is refused, never filled somewhere else.
       const there = latest.current.groups.find((g) => groupKey(g) === to);
       const folderId = to === "unfiled" ? null : to;
-      const seenThere = there?.routines.map((r) => r.id) ?? [];
       try {
         change((store) =>
-          moveRoutineToFolder(store, routine.id, seen, folderId, seenThere, target.place),
+          moveRoutineToFolder(store, routine.id, seen, folderId, target.seen, target.place),
         );
       } catch (error) {
         haptic.warning();
@@ -488,6 +523,7 @@ export default function TrainScreen() {
                     onMove={move}
                     onGripHeld={setGripHeld}
                     onHover={hover}
+                    onDragStart={remeasure}
                     onDropElsewhere={dropElsewhere}
                     layout={layout}
                     dropAt={shownDrop?.to === groupKey(group) ? shownDrop.place : null}
@@ -615,8 +651,8 @@ interface Frame {
 interface TrainLayout {
   /** Each open group's frame. */
   groups: Map<string, Frame>;
-  /** Each open group's card top, within the group, and its rows' heights. */
-  cards: Map<string, { y: number; heights: number[] }>;
+  /** Each open group's card top, within the group, and its rows' heights by routine. */
+  cards: Map<string, { y: number; heights: Map<string, number> }>;
   /** The top of each card of closed groups, by its groups. */
   runs: Map<string, number>;
   /** Each closed group's row, within its card. */
@@ -628,11 +664,15 @@ const newLayout = (): TrainLayout => ({
   runs: new Map(),
   rows: new Map(),
 });
-/** A routine being dragged from group `from`, over group `to` at `place` when that is another. */
+/**
+ * A routine being dragged from group `from`, over group `to` at `place` when that is another,
+ * whose routines were `seen` as shown then.
+ */
 interface Drop {
   from: string;
   to: string | null;
   place: number;
+  seen: readonly string[];
 }
 const groupTitle = (group: RoutineGroup) => group.folder?.content.title ?? "Not in a folder";
 
@@ -657,6 +697,7 @@ const OpenGroup = memo(function OpenGroup({
   onMove,
   onGripHeld,
   onHover,
+  onDragStart,
   onDropElsewhere,
   layout,
   dropAt,
@@ -673,8 +714,10 @@ const OpenGroup = memo(function OpenGroup({
   /** Moves a routine to place `to` of the group, as `seen` showed it. */
   onMove: (routine: RoutineCard, seen: readonly string[], to: number) => void;
   onGripHeld: (held: boolean) => void;
-  /** Where row `index` of group `key` has been dragged, or null once it is let go. */
-  onHover: (key: string, index: number, dy: number | null) => void;
+  /** Where routine `id` of group `key` has been dragged, or null once it is let go. */
+  onHover: (key: string, id: string, dy: number | null) => void;
+  /** A grip is taken, before the routine moves. */
+  onDragStart: () => void;
   /** Moves a routine let go over another group to the place shown there, and says whether it was. */
   onDropElsewhere: (key: string, routine: RoutineCard, seen: readonly string[]) => boolean;
   layout: TrainLayout;
@@ -689,11 +732,12 @@ const OpenGroup = memo(function OpenGroup({
   const c = useColors();
   const { folder } = group;
   const key = groupKey(group);
-  // Each row's measured height, for where a dragged one lands, here or in another group.
-  const heights = useRef<number[]>([]);
-  // Rows that went (deleted, or moved to another folder) take no room any more.
-  heights.current.length = Math.min(heights.current.length, group.routines.length);
+  // Each row's measured height by routine, for where a dragged one lands, here or in another
+  // group. By routine, not place: a browser doesn't measure a row again when only its place moves.
+  const heights = useRef(new Map<string, number>());
   const seen = group.routines.map((routine) => routine.id);
+  // Rows that went (deleted, or moved to another folder) take no room any more.
+  const rowHeights = seen.map((id) => heights.current.get(id) ?? 0);
   // The drag under way, with the folder as it was when the grip was taken: the drop is placed and
   // checked against that order, so one that changes mid-drag (a sync) is refused, not misplaced.
   const [drag, setDrag] = useState<{
@@ -704,18 +748,18 @@ const OpenGroup = memo(function OpenGroup({
   } | null>(null);
   const take = (id: string, from: number, dy: number) => {
     setDrag((current) => (current?.id === id ? { ...current, dy } : { id, from, seen, dy }));
-    onHover(key, from, dy);
+    onHover(key, id, dy);
   };
   // A grip held as editing ends, or as the folder goes, lets go of the page and of any folder it
   // was over.
   useEffect(() => {
     if (!editing) {
       setDrag(null);
-      onHover(key, 0, null);
+      onHover(key, "", null);
     }
     return () => {
       onGripHeld(false);
-      onHover(key, 0, null);
+      onHover(key, "", null);
     };
   }, [editing, onGripHeld, onHover, key]);
   // So does one whose routine leaves the folder mid-drag: its grip is gone and never lets go.
@@ -724,16 +768,16 @@ const OpenGroup = memo(function OpenGroup({
     if (!gone) return;
     setDrag(null);
     onGripHeld(false);
-    onHover(key, 0, null);
+    onHover(key, "", null);
   }, [gone, onGripHeld, onHover, key]);
-  const place = drag ? dropPlace(heights.current, drag.from, drag.dy) : null;
+  const place = drag ? dropPlace(rowHeights, drag.from, drag.dy) : null;
   // The dragged row follows the finger; the rows it passes step aside by its height, unless it is
   // over another group.
   const offset = (index: number) => {
     if (!drag || place === null) return 0;
     if (index === drag.from) return drag.dy;
     if (away) return 0;
-    const moved = heights.current[drag.from] ?? 0;
+    const moved = rowHeights[drag.from] ?? 0;
     if (drag.from < place && index > drag.from && index <= place) return -moved;
     if (place < drag.from && index >= place && index < drag.from) return moved;
     return 0;
@@ -751,9 +795,9 @@ const OpenGroup = memo(function OpenGroup({
     // It lands where the screen showed it would, before that is cleared.
     const landed =
       !!held && !!routine && dy !== undefined && onDropElsewhere(key, routine, held.seen);
-    onHover(key, 0, null);
+    onHover(key, "", null);
     if (!held || !routine || dy === undefined || landed) return;
-    const to = dropPlace(heights.current, held.from, dy);
+    const to = dropPlace(rowHeights, held.from, dy);
     if (to !== held.from) onMove(routine, held.seen, to);
   };
   return (
@@ -796,6 +840,7 @@ const OpenGroup = memo(function OpenGroup({
               offset={offset(i)}
               // Over another folder it shrinks, so the place it would land shows around it.
               shrunk={away && drag?.id === routine.id}
+              onStart={onDragStart}
               onGrab={() => {
                 onGripHeld(true);
                 take(routine.id, i, 0);
@@ -811,7 +856,7 @@ const OpenGroup = memo(function OpenGroup({
                   dropAbove={dropAt === i}
                   grip={grip(`Drag to reorder ${routine.title}`)}
                   onLayout={(height) => {
-                    heights.current[i] = height;
+                    heights.current.set(routine.id, height);
                   }}
                   onShift={
                     // Screen readers move a routine one place at a time instead of dragging it.
