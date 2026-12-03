@@ -29,7 +29,7 @@ export function isValueDrag(dx: number, dy: number): boolean {
 export interface ValueDrag {
   /** How many steps from zero the value was when the drag began. */
   start: number;
-  /** The finger's travel (dx) that counts as no change; it moves along at zero. */
+  /** The finger's travel (dx) that counts as no change. */
   origin: number;
   /** The steps taken so far, up less down. */
   taken: number;
@@ -50,23 +50,26 @@ export function moveValueDrag(
   drag: ValueDrag,
   dx: number,
 ): { steps: number; drag: ValueDrag; shown: number } {
-  let origin = drag.origin;
-  let moved = (origin - dx) / DRAG_STEP;
+  const moved = (drag.origin - dx) / DRAG_STEP;
   if (drag.start + moved <= 0) {
-    moved = -drag.start;
-    origin = dx - drag.start * DRAG_STEP;
+    // At zero every step down that − would take has been taken (a value between steps, typed,
+    // takes one more to reach zero). The drag then carries on as if it began at zero, here: a
+    // tremble at zero takes no steps, and turning back steps up from zero as + would.
+    return {
+      steps: -Math.ceil(drag.start - 1e-9) - drag.taken || 0,
+      drag: { start: 0, origin: dx, taken: 0 },
+      shown: 0,
+    };
   }
-  const atZero = drag.start + moved <= 0;
-  // At zero every step down that − would take has been taken (a value between steps, typed,
-  // takes one more to reach zero).
-  const taken = atZero
-    ? -Math.ceil(drag.start - 1e-9)
-    : Math.abs(moved - drag.taken) > 0.5 + HOLD
-      ? Math.round(moved) || 0
-      : drag.taken;
-  return {
-    steps: taken - drag.taken,
-    drag: { start: drag.start, origin, taken },
-    shown: drag.start + moved,
-  };
+  const taken = Math.abs(moved - drag.taken) > 0.5 + HOLD ? Math.round(moved) || 0 : drag.taken;
+  return { steps: taken - drag.taken, drag: { ...drag, taken }, shown: drag.start + moved };
+}
+
+/**
+ * The drag after the screen refused a step (a row slid open closes first; a running stopwatch or a
+ * logged set doesn't change): it carries on from where the value stopped, `applied` steps on from
+ * `before`, with the finger at `dx`, so the ruler stays with the value and no later step is lost.
+ */
+export function refusedValueDrag(before: ValueDrag, applied: number, dx: number): ValueDrag {
+  return beginValueDrag(before.start + before.taken + applied, dx);
 }

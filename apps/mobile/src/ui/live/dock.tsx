@@ -33,7 +33,13 @@ import { easeOut, layout, layoutDuration } from "../motion.ts";
 import { Tap } from "../tap.tsx";
 import { themedStyles, useColors, useStyles } from "../themed.ts";
 import { clock, useTicker } from "../use-ticker.ts";
-import { beginValueDrag, isValueDrag, moveValueDrag, type ValueDrag } from "./value-drag.ts";
+import {
+  beginValueDrag,
+  isValueDrag,
+  moveValueDrag,
+  refusedValueDrag,
+  type ValueDrag,
+} from "./value-drag.ts";
 
 // The live workout's dock: the one place a set is typed and logged. It is a strip of steppers with
 // the log button at its end, a number pad while a field is being typed, or, during rest, only the
@@ -258,7 +264,8 @@ export interface StripField {
   /** How many steps the value is from zero, to slide the ruler under it. */
   steps: number;
   editing: boolean;
-  onStep: (direction: -1 | 1) => void;
+  /** Steps the value as − or + does; false when the screen refused the step. */
+  onStep: (direction: -1 | 1) => boolean;
   onEdit: () => void;
 }
 
@@ -448,13 +455,22 @@ function StripSegment({
         setDragged(drag.current.start);
       },
       onPanResponderMove: (_, g) => {
-        if (!drag.current) return;
-        const next = moveValueDrag(drag.current, g.dx);
-        drag.current = next.drag;
+        const before = drag.current;
+        if (!before) return;
+        const next = moveValueDrag(before, g.dx);
         // Each step on its own and in order, through the same path as − and + (and with their
         // haptic tick). Drafts are this device's memory, so a step per crossing is cheap.
-        for (let i = 0; i < Math.abs(next.steps); i++)
-          latest.current.onStep(next.steps < 0 ? -1 : 1);
+        const direction = next.steps < 0 ? -1 : 1;
+        for (let i = 0; i < Math.abs(next.steps); i++) {
+          if (!latest.current.onStep(direction)) {
+            // Refused: the value stays where it got to, and so does the ruler, until the finger
+            // moves on from here.
+            drag.current = refusedValueDrag(before, i * direction, g.dx);
+            setDragged(drag.current.start);
+            return;
+          }
+        }
+        drag.current = next.drag;
         setDragged(next.shown);
       },
       onPanResponderRelease: end,
