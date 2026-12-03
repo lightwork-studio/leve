@@ -79,6 +79,7 @@ const day = (i: number, over: Partial<WeekBarDay> = {}): WeekBarDay => {
     future: i > 3,
     workouts: [],
     strength: null,
+    uncompared: [],
     habit: [false, false, false, false],
     ...over,
   };
@@ -107,9 +108,16 @@ const week: Week = {
       workouts: [workout("a", "Upper Body A", "UA", 2)],
       habit: [true, true, true, true],
       strength: lifts(4.4, ["Squat", 6, true], ["Row", 4.4], ["Bench", -0.5]),
+      uncompared: [
+        { exerciseId: "curl", name: "Curl", first: true },
+        { exerciseId: "plank", name: "Plank", first: false },
+      ],
     }),
     // The first Full Body session, so there are no comparable lifts.
-    day(1, { workouts: [workout("d", "Full Body", "FB")] }),
+    day(1, {
+      workouts: [workout("d", "Full Body", "FB")],
+      uncompared: [{ exerciseId: "goblet", name: "Goblet Squat", first: true }],
+    }),
     day(2, {
       workouts: [workout("b", "Lower Body", "LB"), workout("c", "Evening Run", "ER")],
       habit: [false, true, false, true],
@@ -263,28 +271,31 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
       [7, 2.5, "#858B96"],
     ]);
     expect(ticks("Wednesday")).toEqual([[7, 2.5, "#858B96"]]);
-    expect(root.findAll((n) => isType(n, "Tap"))).toHaveLength(2);
+    // Tuesday has lifts though none compares, so it opens too.
+    expect(root.findAll((n) => isType(n, "Tap"))).toHaveLength(3);
 
-    // Tapping a day opens its lifts under it, best first; a lift opens its exercise. The line on
-    // top keeps the week.
+    // Tapping a day opens every lift done under it: the compared ones best first, then those with
+    // nothing to compare with. A lift opens its exercise. The line on top keeps the week.
     const monday = () =>
       root.find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"));
     expect(root.findAll((n) => isType(n, "PopoverMenu"))).toHaveLength(0);
     await act(() => monday().props.onPress());
     const menu = root.find((n) => isType(n, "PopoverMenu"));
-    expect(menu.props.title).toBe("Monday 9");
+    const date = (d: number) =>
+      new Date(2026, 10, d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    expect(menu.props.title).toBe(`Monday · ${date(9)}`);
     expect(menu.props.meta).toBe("2 of 3 lifts up · +4.4%");
-    expect(
-      menu.props.items.map((i: { label: string; value: string; hint?: string }) => [
-        i.label,
-        i.value,
-        i.hint ?? null,
-      ]),
-    ).toEqual([
-      ["Squat", "+6%", "Set a record"],
-      ["Row", "+4.4%", null],
-      ["Bench", "−0.5%", null],
+    const rows = (items: { label: string; value: string; hint?: string; apart?: boolean }[]) =>
+      items.map((i) => [i.label, i.value, i.hint ?? null, !!i.apart]);
+    expect(rows(menu.props.items)).toEqual([
+      ["Squat", "+6%", "Set a record", false],
+      ["Row", "+4.4%", null, false],
+      ["Bench", "−0.5%", null, false],
+      ["Curl", "New", "First time", true],
+      ["Plank", "–", "Nothing to compare with", false],
     ]);
+    await act(() => menu.props.items[4].onPress());
+    expect(onExercise).toHaveBeenCalledWith("plank");
     expect(monday().props.accessibilityState).toEqual({ selected: true, expanded: true });
     expect(head()).toBe("This week · 9–15 Nov");
     expect(text(root)[1]).toBe("Strength +2.1%");
@@ -293,6 +304,18 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
     await act(() => menu.props.onClose());
     expect(root.findAll((n) => isType(n, "PopoverMenu"))).toHaveLength(0);
     expect(monday().props.accessibilityState).toEqual({ selected: false, expanded: false });
+
+    // A day with nothing to compare still lists its lifts.
+    await act(() =>
+      root
+        .find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Tuesday"))
+        .props.onPress(),
+    );
+    const tuesday = root.find((n) => isType(n, "PopoverMenu"));
+    expect(tuesday.props.title).toBe(`Tuesday · ${date(10)}`);
+    expect(tuesday.props.meta).toBe("Nothing to compare yet");
+    expect(rows(tuesday.props.items)).toEqual([["Goblet Squat", "New", "First time", true]]);
+    await act(() => tuesday.props.onClose());
 
     await act(() =>
       tree?.update(h(WeekBar, { weeks, mode: "progress", action: null, folded: true })),
@@ -445,6 +468,7 @@ const pastWeek = (first: Date, over: Record<number, Partial<WeekBarDay>> = {}): 
       future: false,
       workouts: [],
       strength: null,
+      uncompared: [],
       habit: [false, false, false, false],
       ...over[i],
     };
@@ -729,6 +753,64 @@ it("settles the week on the web where a scroll reaches a page edge", async () =>
   } finally {
     await act(() => tree?.unmount());
     platform.OS = "ios";
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a busy day's column to six ticks, its biggest drops among them, and lists every lift", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tree: ReactTestRenderer | undefined;
+  // Monday: five gains, three drops and a lift that stayed level.
+  const busy: Week = {
+    ...week,
+    days: week.days.map((d, i) =>
+      i === 0
+        ? {
+            ...d,
+            strength: lifts(
+              2,
+              ["A", 9],
+              ["B", 8],
+              ["C", 7],
+              ["D", 6],
+              ["E", 5],
+              ["F", 0],
+              ["G", -1],
+              ["H", -1.5],
+              ["I", -3],
+            ),
+            uncompared: [],
+          }
+        : d,
+    ),
+  };
+  try {
+    await act(() => {
+      tree = create(
+        h(WeekBar, { weeks: { ...weeks, week: () => busy }, mode: "progress", action: null }),
+      );
+    });
+    const root = (tree as ReactTestRenderer).root;
+    const monday = () =>
+      root.find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"));
+    // Each tick's top and height: three full gains (from 3%), then the three drops.
+    const ticks = monday()
+      .findAll((n) => isType(n, "View") && n.props.style?.position === "absolute")
+      .filter((n) => n.props.style.left === 0)
+      .map(({ props: { style } }) => [style.top, style.height]);
+    expect(ticks).toEqual([
+      [0, 7],
+      [0, 7],
+      [0, 7],
+      [7, 2.5],
+      [7, 3.5],
+      [7, 7],
+    ]);
+    await act(() => monday().props.onPress());
+    const menu = root.find((n) => isType(n, "PopoverMenu"));
+    expect(menu.props.items.map((i: { label: string }) => i.label)).toEqual([..."ABCDEFGHI"]);
+  } finally {
+    await act(() => tree?.unmount());
     vi.unstubAllGlobals();
   }
 });

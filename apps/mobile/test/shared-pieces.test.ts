@@ -12,6 +12,7 @@ import { ExercisePicker } from "../src/ui/exercise-picker.tsx";
 import { ErrorRow, FieldError, TextField } from "../src/ui/field.tsx";
 import { SetStrip, type StripField } from "../src/ui/live/dock.tsx";
 import { gridRows, RestDialog } from "../src/ui/live/rest-dialog.tsx";
+import { UndoToast } from "../src/ui/live/undo-toast.tsx";
 import { NewFolderDialog } from "../src/ui/new-folder-dialog.tsx";
 import { Banner, showToast, TOAST_MS, ToastHost } from "../src/ui/notice.tsx";
 import { MoreButton, menuPlacement } from "../src/ui/popover-menu.tsx";
@@ -615,6 +616,70 @@ describe("fields, search and notices", () => {
     await press("OK");
     expect(dismiss).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("No notes on this workout");
+  });
+
+  it("draws the toast, the Undo toast and a banner on one pop-up card", async () => {
+    vi.useFakeTimers();
+    try {
+      await act(() =>
+        root.render(
+          h(
+            "div",
+            null,
+            h(ToastHost),
+            h(UndoToast, {
+              message: "Set 4 removed",
+              onUndo: () => {},
+              undoRef: { current: null },
+            }),
+            h(Banner, { label: "Not saving", message: "Storage is full.", onDismiss: () => {} }),
+          ),
+        ),
+      );
+      await act(async () => showToast("Workout added to History"));
+      const card = (text: string) => {
+        const alert = [...document.querySelectorAll<HTMLElement>('[role="alert"]')].find((el) =>
+          el.textContent?.includes(text),
+        );
+        if (!alert) throw Error(`Missing ${text}`);
+        return alert;
+      };
+      const look = (el: HTMLElement) => {
+        const style = getComputedStyle(el);
+        return [
+          style.backgroundColor,
+          style.borderTopLeftRadius,
+          style.borderTopWidth,
+          style.borderTopColor,
+          style.boxShadow,
+        ];
+      };
+      const toast = look(card("Workout added to History"));
+      // A raised card: its own surface and outline, not the screen's ink.
+      expect(toast[0]).not.toBe("");
+      expect(toast[1]).not.toBe("");
+      expect(look(card("Set 4 removed"))).toEqual(toast);
+      expect(look(card("Storage is full."))).toEqual(toast);
+
+      const button = (label: string) => {
+        const tap = byLabel(label);
+        const outline = tap?.firstElementChild;
+        if (!tap || !(outline instanceof HTMLElement)) throw Error(`Missing ${label}`);
+        // A full 44 pt tap, with the outline drawn inside it.
+        expect(getComputedStyle(tap).minHeight).toBe("44px");
+        const style = getComputedStyle(outline);
+        return [
+          style.height,
+          style.borderTopLeftRadius,
+          style.borderTopWidth,
+          style.borderTopColor,
+        ];
+      };
+      expect(button("Undo: Set 4 removed")).toEqual(button("OK"));
+      await act(async () => vi.advanceTimersByTime(TOAST_MS));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

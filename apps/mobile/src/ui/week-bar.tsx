@@ -22,6 +22,7 @@ import {
   dayMonograms,
   liftsUp,
   strengthLabel,
+  tickedChanges,
   tickHeight,
   type WeekBar as Week,
   type WeekBarDay,
@@ -32,7 +33,7 @@ import {
 } from "../model/week-bar.ts";
 import { font, space, type } from "../theme.ts";
 import { announce, moveFocus, outOfReach } from "./focus.ts";
-import { weekLabel } from "./format.ts";
+import { shortDay, weekLabel } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { easeOut } from "./motion.ts";
 import { type Anchor, PopoverMenu } from "./popover-menu.tsx";
@@ -41,6 +42,9 @@ import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 export type { WeekBarMode };
+
+/** Whether a day has lifts for Progress to list: compared ones, or ones with nothing to compare. */
+const hasLifts = (d: WeekBarDay) => d.strength !== null || d.uncompared.length > 0;
 
 /** The height of the marks under the dates, the same on every tab so the bar never moves. */
 const MARK_HEIGHT = 14;
@@ -68,8 +72,9 @@ export function useShownWeek(today: number): [number, (back: number) => void] {
  * The week over the tabs: "This week" and its dates, the tab's action beside them (after `status`,
  * such as sync's tag, when there is one), and a day per column with a date and a small mark under
  * it. The frame stays put between tabs; Progress draws a tick per lift compared in the same mark
- * row. Tapping a day shows its workouts on top, tapping again goes back; on Progress it opens a
- * popover under the day listing its lifts, each of which opens its exercise.
+ * row, up to six (see tickedChanges). Tapping a day shows its workouts on top, tapping again goes
+ * back; on Progress it opens a popover under the day listing every lift done, each of which opens
+ * its exercise.
  *
  * The days page sideways, a week at a time: swiping right goes back to the week before, as far as
  * the first workout's week, and left comes forward again, never past this week. An earlier week is
@@ -179,7 +184,7 @@ export function WeekBar({
       : undefined;
   const liftsDay =
     strengthMode && lifts && lifts.week === week.start
-      ? week.days.find((d) => d.start === lifts.start && d.strength !== null)
+      ? week.days.find((d) => d.start === lifts.start && hasLifts(d))
       : undefined;
   const strength = strengthMode ? week.strength : null;
   const pick = (start: number | null, node: HostInstance | null) => {
@@ -326,18 +331,35 @@ export function WeekBar({
           />
         )}
       </Animated.View>
-      {liftsDay?.strength && lifts && (
+      {liftsDay && lifts && (
         <PopoverMenu
           anchor={lifts.anchor}
-          title={`${liftsDay.name} ${liftsDay.date}`}
-          meta={`${liftsUp(liftsDay.strength)} · ${strengthLabel(liftsDay.strength.percent)}`}
-          items={liftsDay.strength.changes.map((change) => ({
-            label: change.name,
-            value: strengthLabel(change.percent),
-            icon: () => <LiftTicks strength={{ changes: [change] }} />,
-            ...(change.record ? { hint: "Set a record" } : {}),
-            onPress: () => onExercise?.(change.exerciseId),
-          }))}
+          title={`${liftsDay.name} · ${shortDay(liftsDay.start, undefined, weeks.now)}`}
+          meta={
+            liftsDay.strength
+              ? `${liftsUp(liftsDay.strength)} · ${strengthLabel(liftsDay.strength.percent)}`
+              : "Nothing to compare yet"
+          }
+          items={[
+            ...(liftsDay.strength?.changes ?? []).map((change) => ({
+              label: change.name,
+              value: strengthLabel(change.percent),
+              icon: () => <LiftTicks strength={{ changes: [change] }} />,
+              ...(change.record ? { hint: "Set a record" } : {}),
+              onPress: () => onExercise?.(change.exerciseId),
+            })),
+            // Lifts with nothing earlier to compare with follow, set apart, so the day lists
+            // every lift done.
+            ...liftsDay.uncompared.map((lift, i) => ({
+              label: lift.name,
+              value: lift.first ? "New" : "–",
+              hint: lift.first ? "First time" : "Nothing to compare with",
+              // As wide as a compared row's tick, so the values line up.
+              icon: () => <View style={{ width: TICK_STEP / 2 }} />,
+              apart: i === 0,
+              onPress: () => onExercise?.(lift.exerciseId),
+            })),
+          ]}
           onClose={() => setLifts(null)}
         />
       )}
@@ -463,7 +485,7 @@ function WeekDays({
 }) {
   const styles = useStyles(sheet);
   const strengthMode = mode === "progress";
-  const canPick = (d: WeekBarDay) => (strengthMode ? d.strength !== null : d.workouts.length > 0);
+  const canPick = (d: WeekBarDay) => (strengthMode ? hasLifts(d) : d.workouts.length > 0);
   const nodes = useRef(new Map<number, HostInstance | null>());
   // A lift's tick and gap narrow when more lifts than fit a day's column at full width.
   const column = width > 0 ? (width - DAY_GAP * (week.days.length - 1)) / week.days.length : 0;
@@ -489,7 +511,11 @@ function WeekDays({
               {!strengthMode ? (
                 <Mark day={d} mode={mode} picked={on} />
               ) : d.strength ? (
-                <LiftTicks strength={d.strength} picked={on} room={column} />
+                <LiftTicks
+                  strength={{ changes: tickedChanges(d.strength.changes) }}
+                  picked={on}
+                  room={column}
+                />
               ) : (
                 <View style={styles.stub} />
               )}

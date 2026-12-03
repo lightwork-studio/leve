@@ -14,6 +14,7 @@ import { radius, touch, type } from "../theme.ts";
 import { Enter } from "./enter.tsx";
 import { haptic } from "./haptics.ts";
 import { CheckIcon, MoreIcon } from "./icons.tsx";
+import { popupCard } from "./popup.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -276,12 +277,8 @@ const sheet = themedStyles((c) => ({
   overlay: { flex: 1, backgroundColor: `${c.bg}59` },
   menu: {
     position: "absolute",
-    backgroundColor: c.s1,
-    borderWidth: 1,
-    borderColor: c.line2,
-    borderRadius: 20,
+    ...popupCard(c),
     overflow: "hidden",
-    boxShadow: c.shadow,
   },
   head: { paddingTop: 13, paddingBottom: 11, paddingHorizontal: 16, gap: 5 },
   title: { ...type.rowTitle, fontSize: 15.5, color: c.fg },

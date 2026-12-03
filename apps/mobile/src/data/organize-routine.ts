@@ -1,6 +1,6 @@
 import { type JsonObject, jsonEqual, MAX_POSITION } from "@leve/contract";
 import { type EffortScale, LIMITS } from "@leve/core";
-import type { DeviceStore } from "@leve/storage";
+import type { DeviceRecord, DeviceStore } from "@leve/storage";
 
 import { nextRoutinePosition, type StoredPlan } from "./routine-actions.ts";
 
@@ -89,6 +89,18 @@ export function organizeRoutine(
  * when it has none or its folder is gone, the routines not in a folder.
  */
 function routineGroupOf(store: DeviceStore, id: string) {
+  const moved = store.get("routine", id);
+  if (moved?.deleted || !moved?.content) throw new Error("This routine is no longer available.");
+  const { groupOf, members } = routineGroups(store);
+  return members(groupOf(moved.content));
+}
+
+/**
+ * Train's grouping of routines: which group a routine shows in (its folder, or null for the
+ * routines not in a folder, which include those whose folder is gone), and a group's routines in
+ * Train's order.
+ */
+function routineGroups(store: DeviceStore) {
   const folders = new Set(
     store
       .list("routine_folder")
@@ -99,14 +111,62 @@ function routineGroupOf(store: DeviceStore, id: string) {
     const filed = typeof content.folderId === "string" ? content.folderId : null;
     return filed && folders.has(filed) ? filed : null;
   };
-  const moved = store.get("routine", id);
-  if (moved?.deleted || !moved?.content) throw new Error("This routine is no longer available.");
-  const group = groupOf(moved.content);
   const position = (content: JsonObject | null) => Number(content?.position ?? 0);
-  return store
-    .list("routine")
-    .filter((row) => row.content && !row.deleted && groupOf(row.content) === group)
-    .sort((a, b) => position(a.content) - position(b.content) || (a.id < b.id ? -1 : 1));
+  const members = (group: string | null) =>
+    store
+      .list("routine")
+      .filter((row) => row.content && !row.deleted && groupOf(row.content) === group)
+      .sort((a, b) => position(a.content) - position(b.content) || (a.id < b.id ? -1 : 1));
+  return { folders, groupOf, members };
+}
+
+const sameOrder = (group: { id: string }[], seen: readonly string[]) =>
+  jsonEqual(
+    group.map((row) => row.id),
+    [...seen],
+  );
+
+/**
+ * Writes `order`, a group's routines with `moved` placed at `to`, giving `moved` the content
+ * `content` and a position between its neighbours'. When no number fits there the group is
+ * numbered afresh, changing each routine whose position moves.
+ */
+function place(
+  store: DeviceStore,
+  order: readonly DeviceRecord[],
+  moved: DeviceRecord,
+  to: number,
+  content: JsonObject,
+) {
+  const before = order[to - 1]?.content?.position;
+  const after = order[to + 1]?.content?.position;
+  const low = typeof before === "number" ? before : -MAX_POSITION;
+  const high = typeof after === "number" ? after : MAX_POSITION;
+  // Alone in its group it starts where a new routine would.
+  const position =
+    before === undefined && after === undefined
+      ? 1
+      : before === undefined
+        ? high - 1
+        : after === undefined
+          ? low + 1
+          : (low + high) / 2;
+  if (low < position && position < high) {
+    store.put("routine", moved.id, { ...content, position });
+    return;
+  }
+  // Equal neighbours, exhausted floating-point precision, or the protocol bound leave no gap.
+  const writes = order.flatMap((row, i) => {
+    if (row.id === moved.id) {
+      const next = { ...content, position: i + 1 };
+      return jsonEqual(next, row.content) ? [] : [{ kind: "routine", id: row.id, content: next }];
+    }
+    if (!row.content || row.content.position === i + 1) return [];
+    if (row.problem || row.fromRestore)
+      throw new Error("Resolve the sync issues in this folder before reordering it.");
+    return [{ kind: "routine", id: row.id, content: { ...row.content, position: i + 1 } }];
+  });
+  store.putMany(writes);
 }
 
 /**
@@ -118,13 +178,7 @@ function routineGroupOf(store: DeviceStore, id: string) {
  */
 export function moveRoutine(store: DeviceStore, id: string, seen: readonly string[], to: number) {
   const group = routineGroupOf(store, id);
-  if (
-    !jsonEqual(
-      group.map((row) => row.id),
-      [...seen],
-    )
-  )
-    throw new Error("Your routines changed. Try moving it again.");
+  if (!sameOrder(group, seen)) throw new Error("Your routines changed. Try moving it again.");
   const from = group.findIndex((row) => row.id === id);
   const moved = group[from];
   if (!moved?.content || to === from || to < 0 || to >= group.length) return;
@@ -133,24 +187,41 @@ export function moveRoutine(store: DeviceStore, id: string, seen: readonly strin
   const order = [...group];
   order.splice(from, 1);
   order.splice(to, 0, moved);
-  const before = order[to - 1]?.content?.position;
-  const after = order[to + 1]?.content?.position;
-  const low = typeof before === "number" ? before : -MAX_POSITION;
-  const high = typeof after === "number" ? after : MAX_POSITION;
-  const position =
-    before === undefined ? high - 1 : after === undefined ? low + 1 : (low + high) / 2;
-  if (low < position && position < high) {
-    store.put("routine", id, { ...moved.content, position });
-    return;
-  }
-  // Equal neighbours, exhausted floating-point precision, or the protocol bound leave no gap.
-  const writes = order.flatMap((row, i) => {
-    if (!row.content || row.content.position === i + 1) return [];
-    if (row.problem || row.fromRestore)
-      throw new Error("Resolve the sync issues in this folder before reordering it.");
-    return [{ kind: "routine", id: row.id, content: { ...row.content, position: i + 1 } }];
-  });
-  store.putMany(writes);
+  place(store, order, moved, to, moved.content);
+}
+
+/**
+ * Moves a routine out of its group into another folder (`folderId`, or null for no folder), at
+ * place `to` among that group's routines. `seen` and `seenThere` are the two groups' orders as
+ * they were on screen; either one changed since is refused, as is a folder that is gone. Only the
+ * routine changes, unless no position fits at its new place (see `moveRoutine`). A move within its
+ * own group is a reorder.
+ */
+export function moveRoutineToFolder(
+  store: DeviceStore,
+  id: string,
+  seen: readonly string[],
+  folderId: string | null,
+  seenThere: readonly string[],
+  to: number,
+) {
+  const moved = store.get("routine", id);
+  if (moved?.deleted || !moved?.content) throw new Error("This routine is no longer available.");
+  const { folders, groupOf, members } = routineGroups(store);
+  if (folderId !== null && !folders.has(folderId)) throw new Error("Choose an available folder.");
+  const from = groupOf(moved.content);
+  if (!sameOrder(members(from), seen))
+    throw new Error("Your routines changed. Try moving it again.");
+  if (from === folderId) return moveRoutine(store, id, seen, to);
+  const there = members(folderId);
+  if (!sameOrder(there, seenThere)) throw new Error("Your routines changed. Try moving it again.");
+  // A place beyond the folder was worked out from more routines than it has.
+  if (to < 0 || to > there.length) throw new Error("Your routines changed. Try moving it again.");
+  if (moved.problem || moved.fromRestore)
+    throw new Error("Resolve the sync issue on this routine before moving it.");
+  const order = [...there];
+  order.splice(to, 0, moved);
+  place(store, order, moved, to, { ...moved.content, folderId });
 }
 
 /**
