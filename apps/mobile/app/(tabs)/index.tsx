@@ -17,7 +17,7 @@ import {
   finishFolderCreation,
   finishFolderRename,
 } from "../../src/data/folder-actions.ts";
-import { moveRoutine } from "../../src/data/organize-routine.ts";
+import { moveRoutine, moveRoutineToFolder } from "../../src/data/organize-routine.ts";
 import { useLive, useTrain } from "../../src/data/queries.ts";
 import { restTimer } from "../../src/data/rest-timer.ts";
 import { beginWorkout } from "../../src/data/workout-actions.ts";
@@ -27,6 +27,7 @@ import {
 } from "../../src/data/workout-review.ts";
 import { setProgress } from "../../src/model/live.ts";
 import { dropPlace } from "../../src/model/plan-order.ts";
+import { type DropZone, dropZone } from "../../src/model/routine-drop.ts";
 import { lastDoneLabel, type RoutineCard, type RoutineGroup } from "../../src/model/train.ts";
 import { font, radius, space, touch, type } from "../../src/theme.ts";
 import { ActionSheet } from "../../src/ui/action-sheet.tsx";
@@ -158,7 +159,8 @@ export default function TrainScreen() {
     [open],
   );
   // Editing is for arranging: a tap on a routine opens its editor instead of starting it, its
-  // grip drags it within its folder, and folders can be renamed. Starting steps aside meanwhile.
+  // grip drags it within its folder or onto another one, and folders can be renamed. Starting
+  // steps aside meanwhile.
   const [editingMode, setEditing] = useState(false);
   const editing = editingMode && groups.length > 0;
   // With nothing left to edit, editing ends, rather than waiting to come back with the next routine.
@@ -192,6 +194,119 @@ export default function TrainScreen() {
     [change],
   );
   const groupRuns = runs(groups, (g) => open.has(groupKey(g)));
+  // Where each group sits in the section, kept as it lays out, for where a routine dragged out of
+  // its folder lands.
+  const [layout] = useState(newLayout);
+  // The latest groups, for the drag callbacks, which stay the same so unchanged groups don't render.
+  const latest = useRef({ groups, groupRuns });
+  latest.current = { groups, groupRuns };
+  // A drag under way: the group it came from, and the group and place it would land in while it
+  // is over another one.
+  const [drop, setDrop] = useState<Drop | null>(null);
+  const dropNow = useRef<Drop | null>(null);
+  /** The groups on show, as places to drop a routine, from where they last laid out. */
+  const zones = useCallback((): DropZone[] => {
+    const result: DropZone[] = [];
+    for (const run of latest.current.groupRuns) {
+      const runY = layout.runs.get(runKey(run.groups));
+      for (const group of run.groups) {
+        const key = groupKey(group);
+        const count = group.routines.length;
+        if (run.open) {
+          const frame = layout.groups.get(key);
+          const card = layout.cards.get(key);
+          if (!frame || !card) continue;
+          let top = frame.y + card.y;
+          const rows = group.routines.map((_, i) => {
+            const height = card.heights[i] ?? 0;
+            const row = { top, height };
+            top += height;
+            return row;
+          });
+          result.push({ key, top: frame.y, bottom: frame.y + frame.height, count, rows });
+        } else {
+          const row = layout.rows.get(key);
+          if (!row || runY === undefined) continue;
+          result.push({ key, top: runY + row.y, bottom: runY + row.y + row.height, count });
+        }
+      }
+    }
+    return result;
+  }, [layout]);
+  /** The other group, and place in it, that row `from` of group `key` is over, dragged `dy`. */
+  const overOther = useCallback(
+    (key: string, from: number, dy: number) => {
+      const frame = layout.groups.get(key);
+      const card = layout.cards.get(key);
+      if (!frame || !card) return null;
+      let top = frame.y + card.y;
+      for (let i = 0; i < from; i++) top += card.heights[i] ?? 0;
+      const middle = top + dy + (card.heights[from] ?? 0) / 2;
+      const target = dropZone(zones(), middle, space.md);
+      return target && target.key !== key ? target : null;
+    },
+    [layout, zones],
+  );
+  const hover = useCallback(
+    (key: string, from: number, dy: number | null) => {
+      const current = dropNow.current;
+      // Letting go clears only a drag from this group.
+      if (dy === null && current?.from !== key) return;
+      const target = dy === null ? null : overOther(key, from, dy);
+      const next: Drop | null =
+        dy === null ? null : { from: key, to: target?.key ?? null, place: target?.place ?? 0 };
+      if (
+        current?.from === next?.from &&
+        current?.to === next?.to &&
+        current?.place === next?.place
+      )
+        return;
+      // A tick as it reaches another folder.
+      if (next?.to && next.to !== current?.to) haptic.select();
+      dropNow.current = next;
+      setDrop(next);
+    },
+    [overOther],
+  );
+  /**
+   * Lets go of a routine dragged from group `key`: over another group, it moves there and this is
+   * true; anywhere else this is false, for its own folder to place it.
+   */
+  const dropElsewhere = useCallback(
+    (key: string, routine: RoutineCard, seen: readonly string[], from: number, dy: number) => {
+      const target = overOther(key, from, dy);
+      const there = target && latest.current.groups.find((g) => groupKey(g) === target.key);
+      if (!target || !there) return false;
+      const folderId = there.folder?.id ?? null;
+      const seenThere = there.routines.map((r) => r.id);
+      try {
+        change((store) =>
+          moveRoutineToFolder(store, routine.id, seen, folderId, seenThere, target.place),
+        );
+      } catch (error) {
+        haptic.warning();
+        showToast((error as Error).message);
+        return true;
+      }
+      haptic.select();
+      // A folder taking it while closed opens, to show where it went.
+      setOpen((current) => new Set(current).add(target.key));
+      announce(
+        there.folder
+          ? `${routine.title} moved to ${there.folder.content.title}`
+          : `${routine.title} moved out of its folder`,
+      );
+      return true;
+    },
+    [overOther, change],
+  );
+  // A drag from a group no longer on show, or left as editing ended, lands nowhere.
+  const shownDrop =
+    drop &&
+    editing &&
+    groupRuns.some((run) => run.open && run.groups.some((g) => groupKey(g) === drop.from))
+      ? drop
+      : null;
   const newFolder = useCallback(() => setCreatingFolder(true), []);
   const routineCount = groups.reduce((sum, group) => sum + group.routines.length, 0);
   const folderCount = groups.filter((group) => group.folder).length;
@@ -246,8 +361,10 @@ export default function TrainScreen() {
             <Text style={styles.bannerText}>
               {routineCount > 0 ? (
                 <>
-                  <Text style={styles.bannerStrong}>Drag ⠿ to reorder.</Text> Tap a routine to edit
-                  it or move it to another folder.
+                  <Text style={styles.bannerStrong}>
+                    Drag ⠿ to reorder, or onto another folder.
+                  </Text>{" "}
+                  Tap a routine to edit it.
                 </>
               ) : (
                 "Rename or delete a folder with the pencil beside its name."
@@ -312,10 +429,13 @@ export default function TrainScreen() {
             run.groups.map((group) => (
               <View
                 key={groupKey(group)}
+                // A routine lifted from this folder floats over the groups after it.
+                style={shownDrop?.from === groupKey(group) && styles.lifting}
                 onLayout={({ nativeEvent }) => {
                   const key = groupKey(group);
+                  const { y, height } = nativeEvent.layout;
+                  layout.groups.set(key, { y, height });
                   if (reveal.current !== key) return;
-                  const y = nativeEvent.layout.y;
                   requestAnimationFrame(() => {
                     if (reveal.current !== key) return;
                     reveal.current = null;
@@ -336,24 +456,39 @@ export default function TrainScreen() {
                     onStartEditing={startEditing}
                     onMove={move}
                     onGripHeld={setGripHeld}
+                    onHover={hover}
+                    onDropElsewhere={dropElsewhere}
+                    layout={layout}
+                    dropAt={shownDrop?.to === groupKey(group) ? shownDrop.place : null}
+                    away={shownDrop?.from === groupKey(group) && shownDrop.to !== null}
                     running={runningRoutine}
                   />
                 </Enter>
               </View>
             ))
           ) : (
-            // Closed folders next to each other share one card, one row each.
-            <Enter key={run.groups.map(groupKey).join("+")} leaves style={styles.card}>
-              {run.groups.map((group, i) => (
-                <ClosedGroup
-                  key={groupKey(group)}
-                  group={group}
-                  first={i === 0}
-                  onToggle={toggle}
-                />
-              ))}
-              {r === groupRuns.length - 1 && <NewFolderRow onPress={newFolder} />}
-            </Enter>
+            // Closed folders next to each other share one card, one row each. The card is measured
+            // from a plain view: an entrance that leaves wraps its own, which would put it at 0.
+            <View
+              key={runKey(run.groups)}
+              onLayout={({ nativeEvent }) => {
+                layout.runs.set(runKey(run.groups), nativeEvent.layout.y);
+              }}
+            >
+              <Enter leaves style={styles.card}>
+                {run.groups.map((group, i) => (
+                  <ClosedGroup
+                    key={groupKey(group)}
+                    group={group}
+                    first={i === 0}
+                    onToggle={toggle}
+                    layout={layout}
+                    dropping={shownDrop?.to === groupKey(group)}
+                  />
+                ))}
+                {r === groupRuns.length - 1 && <NewFolderRow onPress={newFolder} />}
+              </Enter>
+            </View>
           ),
         )}
         {groups.length === 0 ? (
@@ -435,6 +570,35 @@ const newRoutine = (folderId?: string) =>
   );
 
 const groupKey = (group: RoutineGroup) => group.folder?.id ?? "unfiled";
+const runKey = (groups: RoutineGroup[]) => groups.map(groupKey).join("+");
+
+interface Frame {
+  y: number;
+  height: number;
+}
+/** Where the groups sit in the routines section, each part as it last laid out. */
+interface TrainLayout {
+  /** Each open group's frame. */
+  groups: Map<string, Frame>;
+  /** Each open group's card top, within the group, and its rows' heights. */
+  cards: Map<string, { y: number; heights: number[] }>;
+  /** The top of each card of closed groups, by its groups. */
+  runs: Map<string, number>;
+  /** Each closed group's row, within its card. */
+  rows: Map<string, Frame>;
+}
+const newLayout = (): TrainLayout => ({
+  groups: new Map(),
+  cards: new Map(),
+  runs: new Map(),
+  rows: new Map(),
+});
+/** A routine being dragged from group `from`, over group `to` at `place` when that is another. */
+interface Drop {
+  from: string;
+  to: string | null;
+  place: number;
+}
 const groupTitle = (group: RoutineGroup) => group.folder?.content.title ?? "Not in a folder";
 
 /** Splits the groups into runs of open and closed ones, keeping their order. */
@@ -457,6 +621,11 @@ const OpenGroup = memo(function OpenGroup({
   onStartEditing,
   onMove,
   onGripHeld,
+  onHover,
+  onDropElsewhere,
+  layout,
+  dropAt,
+  away,
   running,
   onRename,
 }: {
@@ -469,13 +638,29 @@ const OpenGroup = memo(function OpenGroup({
   /** Moves a routine to place `to` of the group, as `seen` showed it. */
   onMove: (routine: RoutineCard, seen: readonly string[], to: number) => void;
   onGripHeld: (held: boolean) => void;
+  /** Where row `index` of group `key` has been dragged, or null once it is let go. */
+  onHover: (key: string, index: number, dy: number | null) => void;
+  /** Moves a routine let go over another group there, and says whether it was. */
+  onDropElsewhere: (
+    key: string,
+    routine: RoutineCard,
+    seen: readonly string[],
+    index: number,
+    dy: number,
+  ) => boolean;
+  layout: TrainLayout;
+  /** The place a routine dragged from another group would land here, if it is over this one. */
+  dropAt: number | null;
+  /** Whether the routine dragged from here is over another group. */
+  away: boolean;
   /** The running workout's routine: null for an empty workout, undefined when none runs. */
   running: string | null | undefined;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
   const { folder } = group;
-  // Each row's measured height, for where a dragged one lands.
+  const key = groupKey(group);
+  // Each row's measured height, for where a dragged one lands, here or in another group.
   const heights = useRef<number[]>([]);
   // Rows that went (deleted, or moved to another folder) take no room any more.
   heights.current.length = Math.min(heights.current.length, group.routines.length);
@@ -488,25 +673,37 @@ const OpenGroup = memo(function OpenGroup({
     seen: readonly string[];
     dy: number;
   } | null>(null);
-  const take = (id: string, from: number, dy: number) =>
+  const take = (id: string, from: number, dy: number) => {
     setDrag((current) => (current?.id === id ? { ...current, dy } : { id, from, seen, dy }));
-  // A grip held as editing ends, or as the folder goes, lets go of the page.
+    onHover(key, from, dy);
+  };
+  // A grip held as editing ends, or as the folder goes, lets go of the page and of any folder it
+  // was over.
   useEffect(() => {
-    if (!editing) setDrag(null);
-    return () => onGripHeld(false);
-  }, [editing, onGripHeld]);
+    if (!editing) {
+      setDrag(null);
+      onHover(key, 0, null);
+    }
+    return () => {
+      onGripHeld(false);
+      onHover(key, 0, null);
+    };
+  }, [editing, onGripHeld, onHover, key]);
   // So does one whose routine leaves the folder mid-drag: its grip is gone and never lets go.
   const gone = drag !== null && !seen.includes(drag.id);
   useEffect(() => {
     if (!gone) return;
     setDrag(null);
     onGripHeld(false);
-  }, [gone, onGripHeld]);
+    onHover(key, 0, null);
+  }, [gone, onGripHeld, onHover, key]);
   const place = drag ? dropPlace(heights.current, drag.from, drag.dy) : null;
-  // The dragged row follows the finger; the rows it passes step aside by its height.
+  // The dragged row follows the finger; the rows it passes step aside by its height, unless it is
+  // over another group.
   const offset = (index: number) => {
     if (!drag || place === null) return 0;
     if (index === drag.from) return drag.dy;
+    if (away) return 0;
     const moved = heights.current[drag.from] ?? 0;
     if (drag.from < place && index > drag.from && index <= place) return -moved;
     if (place < drag.from && index >= place && index < drag.from) return moved;
@@ -515,13 +712,17 @@ const OpenGroup = memo(function OpenGroup({
   // The lifted row floats without the line above it, and when the first row is carried down, the
   // row that takes its place at the top drops its line too, as in the routine editor.
   const lineHidden = (index: number) =>
-    drag !== null && (index === drag.from || (drag.from === 0 && place !== 0 && index === 1));
+    drag !== null &&
+    (index === drag.from || (!away && drag.from === 0 && place !== 0 && index === 1));
   const endDrag = (dy?: number) => {
     const held = drag;
     onGripHeld(false);
     setDrag(null);
+    onHover(key, 0, null);
     const routine = held && group.routines.find((r) => r.id === held.id);
     if (!held || !routine || dy === undefined) return;
+    // Placed from where its row is now, as the other groups are measured.
+    if (onDropElsewhere(key, routine, held.seen, seen.indexOf(routine.id), dy)) return;
     const to = dropPlace(heights.current, held.from, dy);
     if (to !== held.from) onMove(routine, held.seen, to);
   };
@@ -551,13 +752,20 @@ const OpenGroup = memo(function OpenGroup({
         )}
       </View>
       {/* While editing, a lifted row's shadow may reach past the card. */}
-      <View style={[styles.card, editing && styles.cardEditing]}>
+      <View
+        style={[styles.card, editing && styles.cardEditing, dropAt !== null && styles.cardDrop]}
+        onLayout={({ nativeEvent }) => {
+          layout.cards.set(key, { y: nativeEvent.layout.y, heights: heights.current });
+        }}
+      >
         {group.routines.map((routine, i) =>
           editing ? (
             <DragBlock
               key={routine.id}
               lifted={drag?.id === routine.id}
               offset={offset(i)}
+              // Over another folder it shrinks, so the place it would land shows around it.
+              shrunk={away && drag?.id === routine.id}
               onGrab={() => {
                 onGripHeld(true);
                 take(routine.id, i, 0);
@@ -570,6 +778,7 @@ const OpenGroup = memo(function OpenGroup({
                   routine={routine}
                   first={i === 0}
                   lineHidden={lineHidden(i)}
+                  dropAbove={dropAt === i}
                   grip={grip(`Drag to reorder ${routine.title}`)}
                   onLayout={(height) => {
                     heights.current[i] = height;
@@ -598,11 +807,21 @@ const OpenGroup = memo(function OpenGroup({
             />
           ),
         )}
-        <AddRoutineRow folder={folder} first={group.routines.length === 0} />
+        <AddRoutineRow
+          folder={folder}
+          first={group.routines.length === 0}
+          dropAbove={dropAt !== null && dropAt >= group.routines.length}
+        />
       </View>
     </View>
   );
 });
+
+/** Where a routine dragged in from another folder would land: a line above the row it'd take. */
+function DropLine() {
+  const styles = useStyles(sheet);
+  return <View pointerEvents="none" style={styles.dropLine} />;
+}
 
 /** A bare icon with a full touch target, for the one secondary action a row or header has. */
 function IconAction({
@@ -628,7 +847,15 @@ function IconAction({
 }
 
 /** Ends a folder's card: adds a routine filed in that folder, or in none for the unfiled group. */
-function AddRoutineRow({ folder, first }: { folder: RoutineGroup["folder"]; first: boolean }) {
+function AddRoutineRow({
+  folder,
+  first,
+  dropAbove = false,
+}: {
+  folder: RoutineGroup["folder"];
+  first: boolean;
+  dropAbove?: boolean;
+}) {
   const styles = useStyles(sheet);
   const c = useColors();
   return (
@@ -639,6 +866,7 @@ function AddRoutineRow({ folder, first }: { folder: RoutineGroup["folder"]; firs
       scaleTo={0.98}
       style={[styles.addRoutine, !first && styles.divider]}
     >
+      {dropAbove && <DropLine />}
       <View style={styles.addRoutineIcon}>
         <PlusIcon color={c.fg2} size={16} />
       </View>
@@ -673,10 +901,15 @@ const ClosedGroup = memo(function ClosedGroup({
   group,
   first,
   onToggle,
+  layout,
+  dropping,
 }: {
   group: RoutineGroup;
   first: boolean;
   onToggle: (key: string) => void;
+  layout: TrainLayout;
+  /** Whether a routine dragged from another folder is over this one, to land at its end. */
+  dropping: boolean;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -685,7 +918,11 @@ const ClosedGroup = memo(function ClosedGroup({
       accessibilityRole="button"
       accessibilityState={{ expanded: false }}
       onPress={() => onToggle(groupKey(group))}
-      style={[styles.closedFolder, !first && styles.divider]}
+      onLayout={({ nativeEvent }) => {
+        const { y, height } = nativeEvent.layout;
+        layout.rows.set(groupKey(group), { y, height });
+      }}
+      style={[styles.closedFolder, !first && styles.divider, dropping && styles.closedDrop]}
     >
       <View style={styles.badge}>
         {group.folder ? (
@@ -783,13 +1020,14 @@ const RoutineRow = memo(function RoutineRow({
 });
 
 /**
- * A routine while editing: its grip drags it within the folder, and a tap opens its editor, where
- * it can also be moved to another folder or deleted.
+ * A routine while editing: its grip drags it within the folder or onto another one, and a tap
+ * opens its editor, where it can also be moved to another folder or deleted.
  */
 function EditRoutineRow({
   routine,
   first,
   lineHidden,
+  dropAbove,
   grip,
   onLayout,
   onShift,
@@ -800,6 +1038,8 @@ function EditRoutineRow({
   first: boolean;
   /** Keeps the line's room but draws none, so rows don't shift by its width mid-drag. */
   lineHidden: boolean;
+  /** Whether a routine dragged in from another folder would land just above this one. */
+  dropAbove: boolean;
   grip: ReactNode;
   onLayout: (height: number) => void;
   onShift: (direction: -1 | 1) => void;
@@ -819,6 +1059,7 @@ function EditRoutineRow({
       ]}
       onLayout={({ nativeEvent }) => onLayout(nativeEvent.layout.height)}
     >
+      {dropAbove && <DropLine />}
       {grip}
       <Tap
         accessibilityRole="button"
@@ -856,6 +1097,21 @@ const sheet = themedStyles((c) => ({
     overflow: "hidden",
   },
   cardEditing: { overflow: "visible" },
+  // The folder a dragged routine would land in, outlined as a selection is.
+  cardDrop: { borderColor: c.fg2 },
+  // A selected row, as the folder a dragged routine would land at the end of.
+  closedDrop: { backgroundColor: c.s2 },
+  dropLine: {
+    position: "absolute",
+    top: -1,
+    left: space.lg,
+    right: space.lg,
+    height: 2,
+    borderRadius: 1,
+    backgroundColor: c.fg,
+  },
+  // Above the groups after it, which would otherwise be drawn over a routine lifted from it.
+  lifting: { zIndex: 1 },
   divider: { borderTopWidth: 1, borderTopColor: c.line },
   dividerHidden: { borderTopColor: "transparent" },
   // As in the routine editor's reorder mode: what dragging does, in a dashed box.

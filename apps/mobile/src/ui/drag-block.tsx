@@ -6,6 +6,8 @@ import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 /** How far a held grip moves before it counts as a drag rather than a touch. */
 const DRAG_SLOP = 8;
+/** How small a shrunk block is drawn. */
+const SHRUNK = 0.86;
 
 /**
  * A block of rows that follows the finger while one of its grips is held. It reports how far it
@@ -14,6 +16,7 @@ const DRAG_SLOP = 8;
 export function DragBlock({
   lifted,
   offset,
+  shrunk = false,
   onGrab,
   onMove,
   onEnd,
@@ -21,6 +24,8 @@ export function DragBlock({
 }: {
   lifted: boolean;
   offset: number;
+  /** Drawn a little smaller, to show what lies under it (where it would land, say). */
+  shrunk?: boolean;
   onGrab: () => void;
   onMove: (dy: number) => void;
   /** The distance dragged when it is let go, or undefined when it never moved or was cancelled. */
@@ -61,7 +66,14 @@ export function DragBlock({
   });
   return (
     <View
-      style={[lifted && styles.lifted, offset !== 0 && { transform: [{ translateY: offset }] }]}
+      style={[
+        lifted && styles.lifted,
+        (offset !== 0 || shrunk) && {
+          transform: shrunk
+            ? [{ translateY: offset }, { scale: SHRUNK }]
+            : [{ translateY: offset }],
+        },
+      ]}
     >
       {children((label) => (
         <View
