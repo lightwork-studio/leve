@@ -17,8 +17,9 @@ account.
 - **Admin** (`/admin/*`) needs the operator token (`ADMIN_TOKEN`, at least 32 characters) and names
   the account in the `x-leve-account` header. Without it the admin endpoints are closed.
 - **MCP** (`/mcp`) uses stateless Streamable HTTP. It takes a Clerk OAuth access token with the MCP
-  endpoint URL as its audience and the `leve:read` scope. Tools can only read the Clerk user's
-  synced workouts, progress, routines, notes, measurements and settings.
+  endpoint URL as its audience. The `leve:read` scope gives access to the Clerk user's synced
+  workouts, progress, routines, notes, measurements and settings. The `leve:write` scope also
+  allows writes when the Worker has writes enabled.
 
 A missing setting, or a key that can't be read, makes sync answer 503 rather than let anyone in.
 A valid key from the wrong instance, an issuer with a trailing `/`, or a token version other than 2
@@ -222,13 +223,12 @@ Each deploy job skips with a warning while its GitHub environment (`sync-develop
 `sync-production`) has neither the `CLOUDFLARE_API_TOKEN` secret nor the `CLOUDFLARE_ACCOUNT_ID`
 variable, and fails if it has only one of them.
 
-The production deploy runs only when App Store releases are enabled (`LEVE_APP_STORE_ENABLED`),
-and once `sync-production` holds credentials, the App Store publish waits for it, so a release
-never reaches users before its server. Without them the deploy is skipped and the app still
-publishes. Only a store build deploys it, and only when every other `vX.Y.Z` release on `main` is
-already part of the tagged commit. Otherwise the run fails and the app isn't published, so CI
-never moves production back to an older release. OTA fixes don't change the server; a server fix
-ships with a new release tag.
+Once `sync-production` holds credentials, the App Store publish waits for the production deploy,
+so a release never reaches users before its server. Without them the deploy is skipped and the app
+still publishes. Only a store build deploys it, and only when every other `vX.Y.Z` release on
+`main` is already part of the tagged commit. Otherwise the run fails and the app isn't published,
+so CI never moves production back to an older release. OTA fixes don't change the server; a server
+fix ships with a new release tag.
 
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest
