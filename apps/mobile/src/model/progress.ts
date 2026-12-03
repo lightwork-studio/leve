@@ -10,6 +10,7 @@ import {
   metricValue,
   type ProgressIndex,
   RECORD_METRICS,
+  sessionBest as sessionBestOf,
   type WorkoutPoint,
 } from "@leve/core";
 import type { WorkoutTree } from "./past-workouts.ts";
@@ -252,7 +253,11 @@ function setValue(set: WorkoutSet, metric: ExerciseMetric): number | null {
 }
 
 /** The first logged set reaching `value`, preferring working sets over warm-ups. */
-function recordSet(session: ExerciseSession, metric: ExerciseMetric, value: number) {
+function recordSet(
+  session: { sets: readonly WithId<WorkoutSet>[] },
+  metric: ExerciseMetric,
+  value: number,
+) {
   const logged = session.sets.filter((set) => set.content.completedAt !== null);
   const reaches = (set: WithId<WorkoutSet>) => {
     const own = setValue(set.content, metric);
@@ -298,6 +303,90 @@ export function recordsByWorkout(index: ProgressIndex): Map<string, WorkoutRecor
     }
   }
   return byWorkout;
+}
+
+/** The records one set can hold on its own, each shown in that set's row. */
+export const SET_RECORD_METRICS: readonly ExerciseMetric[] = [
+  "heaviest",
+  "oneRepMax",
+  "mostReps",
+  "longestDuration",
+  "longestDistance",
+];
+
+/**
+ * The records a workout still in progress holds so far, as each set is logged: for every metric
+ * one set can hold, its best logged set where that beats the best of every finished session
+ * before the workout started. The set named is the one that would hold it once the workout is
+ * saved (see `recordsByWorkout`), so a heavier set later on takes the record over. A record needs
+ * an earlier value to beat: an exercise's first session, or a metric with no earlier value, holds
+ * none here, so a new exercise isn't marked on every set.
+ */
+export function liveRecords(
+  index: ProgressIndex,
+  tree: WorkoutTree,
+  options: { countWarmups: boolean; bodyweightKg: number | null },
+): WorkoutRecord[] {
+  const start = Date.parse(tree.workout.content.startedAt);
+  // An exercise done twice in one workout is one session, as it is once saved.
+  const sessions = new Map<
+    string,
+    {
+      type: ExerciseType;
+      best: Partial<Record<ExerciseMetric, number>>;
+      sets: WithId<WorkoutSet>[];
+    }
+  >();
+  const entries = [...tree.entries].sort(
+    (a, b) => a.entry.content.position - b.entry.content.position,
+  );
+  for (const { entry, sets } of entries) {
+    const { exerciseId } = entry.content;
+    const history = index.byExercise.get(exerciseId);
+    if (!history || !sets.length) continue;
+    const own = [...sets].sort((a, b) => a.content.position - b.content.position);
+    const { best } = sessionBestOf(
+      own.map((set) => set.content),
+      entry.content,
+      {
+        countWarmups: options.countWarmups,
+        usesBodyweight: history.usesBodyweight,
+        bodyweightKg: options.bodyweightKg,
+      },
+    );
+    const session = sessions.get(exerciseId) ?? {
+      type: entry.content.exerciseType as ExerciseType,
+      best: {},
+      sets: [],
+    };
+    for (const metric of SET_RECORD_METRICS) {
+      const value = metricValue({ best } as ExerciseSession, metric);
+      const held = session.best[metric];
+      if (value !== null && (held === undefined || value > held)) session.best[metric] = value;
+    }
+    session.sets.push(...own);
+    sessions.set(exerciseId, session);
+  }
+  const found: WorkoutRecord[] = [];
+  for (const [exerciseId, session] of sessions) {
+    const history = index.byExercise.get(exerciseId) as ExerciseHistory;
+    const earlier = history.sessions.filter(
+      (past) => past.workoutId !== tree.workout.id && !(past.time > start),
+    );
+    const applies = exerciseMetrics(session.type, history.usesBodyweight);
+    for (const metric of SET_RECORD_METRICS) {
+      const value = session.best[metric];
+      if (value === undefined || !applies.includes(metric)) continue;
+      let before: number | null = null;
+      for (const past of earlier) {
+        const was = metricValue(past, metric);
+        if (was !== null && (before === null || was > before)) before = was;
+      }
+      if (before === null || !beats(value, before)) continue;
+      found.push({ exerciseId, metric, value, before, setId: recordSet(session, metric, value) });
+    }
+  }
+  return found;
 }
 
 /** A workout's records, and the exercises it was the first session of. */
