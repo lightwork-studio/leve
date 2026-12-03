@@ -67,7 +67,8 @@ vi.mock("react-native", () => ({
     isScreenReaderEnabled: () => Promise.resolve(screenReader),
     announceForAccessibilityWithOptions: (message: string) => announced.push(message),
   },
-  PanResponder: { create: () => ({ panHandlers: {} }) },
+  // A view's drag handlers are its props, so a test can move a finger over it.
+  PanResponder: { create: (config: object) => ({ panHandlers: config }) },
   StyleSheet: { create: (s: object) => s, absoluteFill: {} },
 }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Line: "Line" }));
@@ -1049,6 +1050,36 @@ describe("the dock's own pad", () => {
     // Typing again answers it.
     await ui.press("Delete");
     expect(alerts(ui)).toEqual([]);
+  });
+});
+
+describe("dragging a value in the dock", () => {
+  it("steps the weight as the finger moves, back as it returns, and a tap still types", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    // The field that holds the weight's − value +, which the drag belongs to.
+    const field = ui.control("Type weight").parent;
+    if (!field) throw Error("No weight field");
+    const claims = (dx: number, dy: number) =>
+      field.props.onMoveShouldSetPanResponderCapture({}, { dx, dy });
+    const move = (dx: number) => act(() => field.props.onPanResponderMove({}, { dx, dy: 2 }));
+    // A tremble and a vertical pull stay with the tap and the sheet.
+    expect(claims(-5, 0)).toBe(false);
+    expect(claims(-6, 30)).toBe(false);
+    expect(claims(-9, 1)).toBe(true);
+    await act(() => field.props.onPanResponderGrant({}, { dx: -9, dy: 1 }));
+    // Left 25 pt past where it was taken, in one move: up three 2.5 kg steps from 60 kg.
+    await move(-34);
+    expect(cell(ui, "Type weight")).toBe("67.5");
+    // Back right: down again, a step at a time.
+    await move(-21);
+    expect(cell(ui, "Type weight")).toBe("62.5");
+    await act(() => field.props.onPanResponderRelease({}, { dx: -21, dy: 2 }));
+    // A tap still types the value, from where the drag left it.
+    await ui.press("Type weight");
+    expect(ui.has("Delete")).toBe(true);
+    await ui.press("Log set 1 of Bench Press");
+    expect(sets()[0]?.weightKg).toBe(62.5);
   });
 });
 

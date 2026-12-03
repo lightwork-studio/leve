@@ -39,6 +39,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "Scroll",
+    PanResponder: { create: () => ({ panHandlers: {} }) },
   };
 });
 // Animated styles are worked out at once, at the value they settle on.

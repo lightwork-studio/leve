@@ -1,6 +1,14 @@
 import type { SetMetric } from "@leve/core";
-import { type ReactNode, useEffect, useState } from "react";
-import { Platform, type StyleProp, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  PanResponder,
+  Platform,
+  type StyleProp,
+  StyleSheet,
+  Text,
+  View,
+  type ViewStyle,
+} from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -25,6 +33,7 @@ import { easeOut, layout, layoutDuration } from "../motion.ts";
 import { Tap } from "../tap.tsx";
 import { themedStyles, useColors, useStyles } from "../themed.ts";
 import { clock, useTicker } from "../use-ticker.ts";
+import { beginValueDrag, isValueDrag, moveValueDrag, type ValueDrag } from "./value-drag.ts";
 
 // The live workout's dock: the one place a set is typed and logged. It is a strip of steppers with
 // the log button at its end, a number pad while a field is being typed, or, during rest, only the
@@ -390,7 +399,9 @@ export function SetStrip({
 
 /**
  * One field of the strip: − value +. Each stepper's touch reaches into the value beside it (and
- * sits above it), up to a 44 pt target where the value keeps room to be tapped too.
+ * sits above it), up to a 44 pt target where the value keeps room to be tapped too. Dragging the
+ * field sideways scrolls its ruler and steps the value as − and + do, one step per `DRAG_STEP`
+ * (`value-drag.ts` says which way); a tap still types the value or steps it.
  */
 function StripSegment({
   field,
@@ -416,8 +427,43 @@ function StripSegment({
   const size = valueSize(field.text, width, field.text.length > 4 ? 25 : 31);
   const stepper = [styles.stepper, { width: layout.stepper }];
   const step = field.step ? `, ${field.step} ${field.unit}` : "";
+  // Where the ruler is drawn while the field is dragged. It follows the finger between steps on
+  // its own, rather than adding to `field.steps`, which a step's render may update a frame apart.
+  const [dragged, setDragged] = useState<number | null>(null);
+  const latest = useRef(field);
+  latest.current = field;
+  const drag = useRef<ValueDrag | null>(null);
+  const responder = useMemo(() => {
+    const end = () => {
+      drag.current = null;
+      setDragged(null);
+    };
+    return PanResponder.create({
+      // Taken from the value's or a stepper's tap once the finger clearly goes sideways, so the
+      // tap is cancelled; a vertical move is left to the sheet and the list.
+      onMoveShouldSetPanResponderCapture: (_, g) => isValueDrag(g.dx, g.dy),
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: (_, g) => {
+        drag.current = beginValueDrag(latest.current.steps, g.dx);
+        setDragged(drag.current.start);
+      },
+      onPanResponderMove: (_, g) => {
+        if (!drag.current) return;
+        const next = moveValueDrag(drag.current, g.dx);
+        drag.current = next.drag;
+        // Each step on its own and in order, through the same path as − and + (and with their
+        // haptic tick). Drafts are this device's memory, so a step per crossing is cheap.
+        for (let i = 0; i < Math.abs(next.steps); i++)
+          latest.current.onStep(next.steps < 0 ? -1 : 1);
+        setDragged(next.shown);
+      },
+      onPanResponderRelease: end,
+      onPanResponderTerminate: end,
+    });
+  }, []);
   return (
     <View
+      {...responder.panHandlers}
       style={[
         styles.segment,
         // Laid out by flex alone, as `stripLayout` describes it, so the fields fill the strip
@@ -470,7 +516,7 @@ function StripSegment({
             <Text style={styles.valueStep}>{`  ±${field.step}`}</Text>
           ) : null}
         </Text>
-        <Ruler steps={field.steps} />
+        <Ruler steps={dragged ?? field.steps} />
       </Tap>
       <Tap
         accessibilityRole="button"
@@ -489,7 +535,10 @@ function StripSegment({
 const TICK = 7;
 const MAJOR = 5;
 
-/** Ruler ticks under a value, slid by the value so a step reads as movement. */
+/**
+ * Ruler ticks under a value, slid by the value so a step reads as movement: left as it goes up.
+ * While the value is dragged, `steps` falls between whole steps as the ruler follows the finger.
+ */
 function Ruler({ steps }: { steps: number }) {
   const styles = useStyles(sheet);
   const c = useColors();
