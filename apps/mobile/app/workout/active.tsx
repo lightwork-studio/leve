@@ -1929,6 +1929,13 @@ export default function ActiveWorkoutScreen() {
                             restTimer.skip(store, tree.workout.id);
                           }
                         }}
+                        onFold={() => {
+                          // A card folds in place, so one whose top is above the view would take
+                          // the exercises after it up out of sight: the view goes back to its line.
+                          const y = cardPositions.current.get(entry.entry.id);
+                          if (y !== undefined && y < scrollY.current)
+                            scroll.current?.scrollTo({ y, animated: !reduced });
+                        }}
                         onSyncResolved={(set) => {
                           clearSetStopwatch(store, tree.workout.id, set.id);
                           setDrafts((d) => {
@@ -2289,6 +2296,7 @@ function EntryCard({
   onAddSet,
   onTimer,
   onSyncResolved,
+  onFold,
   volumeKg,
   countWarmups,
   distancePrefs,
@@ -2361,6 +2369,8 @@ function EntryCard({
   onAddSet: () => void;
   onTimer: (set: LiveSet) => void;
   onSyncResolved: (set: LiveSet) => void;
+  /** Called as the card folds while it is shown. */
+  onFold: () => void;
   /** The volume of the exercise's counted sets, for its folded card. */
   volumeKg: number;
   countWarmups: boolean;
@@ -2441,6 +2451,13 @@ function EntryCard({
     refocus.current = false;
     return moveFocus(folded ? line.current : title.current);
   }, [folded]);
+  // Each fold while it is shown, by itself or by hand, is told to the list (not opening folded).
+  const wasFolded = useRef(folded);
+  useEffect(() => {
+    const before = wasFolded.current;
+    wasFolded.current = folded;
+    if (folded && !before) onFold();
+  }, [folded, onFold]);
   const topOfRange = topOfRepRanges(entry, plan);
   const rangeCount = topOfRange ?? previousTopOfRange;
   const labelLegacyEffort =
