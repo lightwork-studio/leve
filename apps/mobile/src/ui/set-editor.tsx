@@ -24,6 +24,7 @@ import { distanceSuffix } from "./format.ts";
 import { SetMetricInput } from "./set-metric-input.tsx";
 import { SetTypeChoices } from "./set-type-choices.tsx";
 import { inputValue, setColumns } from "./set-values.ts";
+import { SheetOutline, sheetBorderWidth, sheetRadius } from "./sheet-outline.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -140,97 +141,106 @@ export function SetEditor({
   const editor = (
     <View style={[styles.overlay, { paddingTop: insets.top + space.md }]}>
       <Pressable accessible={false} onPress={onClose} style={StyleSheet.absoluteFill} />
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        style={styles.page}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + space.xl }]}
-      >
-        <Text style={styles.meta}>
-          {opened.exercise}
-          {!addToWorkout && ` · Set ${opened.rowLabel}`}
-        </Text>
-        <Text accessibilityRole="header" style={styles.title}>
-          {addToWorkout ? "Add set" : "Edit set"}
-        </Text>
-        {addToWorkout && <Text style={styles.meta}>This set uses the workout’s finish time.</Text>}
-        <Text style={styles.label}>Set type</Text>
-        <SetTypeChoices value={kind} onChange={setKind} />
-        {/* A rep-counted set's values sit side by side, reps in reserve third. */}
-        <View style={countsReps && styles.cells}>
-          {(addToWorkout || opened.values.completedAt !== null) &&
-            columns.map(({ metric, heading }) => {
-              const label =
-                metric === "distance"
-                  ? `Distance (${distanceSuffix(distanceUnit)})`
-                  : metric === "duration"
-                    ? "Time (m:ss or seconds)"
-                    : heading;
-              return (
-                <View key={metric} style={countsReps && styles.cell}>
-                  <Text style={styles.label}>{label}</Text>
-                  <SetMetricInput
-                    metric={metric}
-                    accessibilityLabel={label}
-                    autoFocus={focusMetric === metric}
-                    onSubmitEditing={save}
-                    value={draft[metric] ?? inputValue(opened.values, metric, unit, distanceUnit)}
-                    onChangeText={(value) => setDraft((d) => ({ ...d, [metric]: value }))}
-                    style={styles.input}
-                  />
-                </View>
-              );
-            })}
-          {countsReps && (canRecordReserve || recordedEffort !== null) && (
-            <View style={styles.cell}>
-              <Text style={styles.label}>{effortLabel(effortScale)}</Text>
-              <TextInput
-                accessibilityLabel={effortScale === "rpe" ? "RPE" : "Reps in reserve"}
-                inputMode={effortScale === "rpe" ? "decimal" : "numeric"}
-                editable={canRecordReserve}
-                value={reserve ?? String(recordedEffort ?? "")}
-                onChangeText={setReserve}
-                placeholder="–"
-                placeholderTextColor={c.fg2}
-                style={styles.input}
-              />
-            </View>
+      <View style={styles.page}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          style={styles.scroll}
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + space.xl }]}
+        >
+          <Text style={styles.meta}>
+            {opened.exercise}
+            {!addToWorkout && ` · Set ${opened.rowLabel}`}
+          </Text>
+          <Text accessibilityRole="header" style={styles.title}>
+            {addToWorkout ? "Add set" : "Edit set"}
+          </Text>
+          {addToWorkout && (
+            <Text style={styles.meta}>This set uses the workout’s finish time.</Text>
           )}
-        </View>
-        {cleared && (
-          <Text style={styles.error}>
-            This set will stay logged with its {missingLabel} missing.
-          </Text>
-        )}
-        {!!error && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
-        <Tap accessibilityRole="button" onPress={save} style={[styles.action, styles.selected]}>
-          <Text style={[styles.label, styles.selectedLabel]}>
-            {addToWorkout ? "Save set" : cleared ? `Save without ${missingLabel}` : "Save changes"}
-          </Text>
-        </Tap>
-        <Tap accessibilityRole="button" onPress={onClose} style={styles.action}>
-          <Text style={styles.label}>Cancel</Text>
-        </Tap>
-        {!addToWorkout && (
-          <DestructiveButton
-            label="Remove set"
-            message={`Set ${opened.rowLabel} of ${opened.exercise} will be removed from this workout.`}
-            keep="Keep it"
-            busyLabel="Removing…"
-            onConfirm={() => {
-              try {
-                change((store) => removeWorkoutSet(store, set.id, opened), scope);
-                onClose();
-              } catch (err) {
-                setError((err as Error).message);
-              }
-            }}
-          />
-        )}
-      </ScrollView>
+          <Text style={styles.label}>Set type</Text>
+          <SetTypeChoices value={kind} onChange={setKind} />
+          {/* A rep-counted set's values sit side by side, reps in reserve third. */}
+          <View style={countsReps && styles.cells}>
+            {(addToWorkout || opened.values.completedAt !== null) &&
+              columns.map(({ metric, heading }) => {
+                const label =
+                  metric === "distance"
+                    ? `Distance (${distanceSuffix(distanceUnit)})`
+                    : metric === "duration"
+                      ? "Time (m:ss or seconds)"
+                      : heading;
+                return (
+                  <View key={metric} style={countsReps && styles.cell}>
+                    <Text style={styles.label}>{label}</Text>
+                    <SetMetricInput
+                      metric={metric}
+                      accessibilityLabel={label}
+                      autoFocus={focusMetric === metric}
+                      onSubmitEditing={save}
+                      value={draft[metric] ?? inputValue(opened.values, metric, unit, distanceUnit)}
+                      onChangeText={(value) => setDraft((d) => ({ ...d, [metric]: value }))}
+                      style={styles.input}
+                    />
+                  </View>
+                );
+              })}
+            {countsReps && (canRecordReserve || recordedEffort !== null) && (
+              <View style={styles.cell}>
+                <Text style={styles.label}>{effortLabel(effortScale)}</Text>
+                <TextInput
+                  accessibilityLabel={effortScale === "rpe" ? "RPE" : "Reps in reserve"}
+                  inputMode={effortScale === "rpe" ? "decimal" : "numeric"}
+                  editable={canRecordReserve}
+                  value={reserve ?? String(recordedEffort ?? "")}
+                  onChangeText={setReserve}
+                  placeholder="–"
+                  placeholderTextColor={c.fg2}
+                  style={styles.input}
+                />
+              </View>
+            )}
+          </View>
+          {cleared && (
+            <Text style={styles.error}>
+              This set will stay logged with its {missingLabel} missing.
+            </Text>
+          )}
+          {!!error && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+          )}
+          <Tap accessibilityRole="button" onPress={save} style={[styles.action, styles.selected]}>
+            <Text style={[styles.label, styles.selectedLabel]}>
+              {addToWorkout
+                ? "Save set"
+                : cleared
+                  ? `Save without ${missingLabel}`
+                  : "Save changes"}
+            </Text>
+          </Tap>
+          <Tap accessibilityRole="button" onPress={onClose} style={styles.action}>
+            <Text style={styles.label}>Cancel</Text>
+          </Tap>
+          {!addToWorkout && (
+            <DestructiveButton
+              label="Remove set"
+              message={`Set ${opened.rowLabel} of ${opened.exercise} will be removed from this workout.`}
+              keep="Keep it"
+              busyLabel="Removing…"
+              onConfirm={() => {
+                try {
+                  change((store) => removeWorkoutSet(store, set.id, opened), scope);
+                  onClose();
+                } catch (err) {
+                  setError((err as Error).message);
+                }
+              }}
+            />
+          )}
+        </ScrollView>
+        <SheetOutline />
+      </View>
     </View>
   );
   return (
@@ -242,13 +252,17 @@ export function SetEditor({
 
 const sheet = themedStyles((c) => ({
   overlay: { flex: 1, justifyContent: "flex-end", backgroundColor: c.scrim },
+  // The same sheet as every other one rising from the bottom edge: its corner and outline.
   page: {
-    flexGrow: 0,
+    flexShrink: 1,
     maxHeight: "100%",
     backgroundColor: c.bg,
-    borderTopLeftRadius: radius.card,
-    borderTopRightRadius: radius.card,
+    borderTopLeftRadius: sheetRadius,
+    borderTopRightRadius: sheetRadius,
+    paddingTop: sheetBorderWidth,
+    overflow: "hidden",
   },
+  scroll: { flexGrow: 0, flexShrink: 1 },
   content: { padding: space.xl, gap: space.md },
   meta: { ...font.body, color: c.fg2, fontSize: 15 },
   title: { ...type.title, color: c.fg },

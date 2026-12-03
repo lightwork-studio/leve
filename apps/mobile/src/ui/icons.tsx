@@ -142,6 +142,20 @@ export const ArrowIcon = ({ direction, ...props }: IconProps & { direction: "up"
   </Svg>
 );
 
+/** Two arrows passing each other: swapping one thing for another. */
+export const SwapIcon = (props: IconProps) => (
+  <Svg {...frame(props)}>
+    <Path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />
+  </Svg>
+);
+
+/** A bin: removing something. */
+export const TrashIcon = (props: IconProps) => (
+  <Svg {...frame(props)}>
+    <Path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+  </Svg>
+);
+
 /** An arrow pointing on: starting or going ahead. */
 export const ForwardIcon = (props: IconProps) => (
   <Svg {...frame({ strokeWidth: 2, ...props })}>

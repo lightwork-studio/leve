@@ -1,21 +1,23 @@
 import { jsonEqual } from "@leve/contract";
-import type { EffortScale } from "@leve/core";
+import type { EffortScale, ExerciseType } from "@leve/core";
 import { Link, router, useLocalSearchParams } from "expo-router";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { notesWrittenIn } from "../../src/data/exercise-notes.ts";
-import { useWorkoutDetail } from "../../src/data/queries.ts";
+import { useWorkoutDetail, useWorkoutRecords } from "../../src/data/queries.ts";
 import { workoutJournalData } from "../../src/data/read.ts";
 import { discardWorkout } from "../../src/data/workout-actions.ts";
 import { deletedWorkoutReview, workoutDeletionSnapshot } from "../../src/data/workout-review.ts";
+import type { ExerciseMetric, WorkoutRecord } from "../../src/model/progress.ts";
 import { supersetLabels } from "../../src/model/supersets.ts";
 import type { ExerciseNote, WithId, WorkoutEntry, WorkoutSet } from "../../src/model/types.ts";
 import { radius, space, touch, type } from "../../src/theme.ts";
 import { ActionSheet, useConfirmation } from "../../src/ui/action-sheet.tsx";
 import { AddPastExercises } from "../../src/ui/add-past-exercises.tsx";
 import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
+import { metricParts, recordName } from "../../src/ui/exercise-metrics.ts";
 import { FieldError } from "../../src/ui/field.tsx";
 import {
   type DistancePreferences,
@@ -30,6 +32,7 @@ import { PlusIcon } from "../../src/ui/icons.tsx";
 import { MuscleStrip } from "../../src/ui/muscle-strip.tsx";
 import { type MenuItem, MoreButton } from "../../src/ui/popover-menu.tsx";
 import { Readouts } from "../../src/ui/readout.tsx";
+import { RecordMark } from "../../src/ui/record-mark.tsx";
 import { BackButton } from "../../src/ui/screen.tsx";
 import { SetTable } from "../../src/ui/set-table.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
@@ -63,6 +66,9 @@ export default function WorkoutDetailScreen() {
   const deletionReview = useRef<ReturnType<typeof workoutDeletionSnapshot>>(null);
   const styles = useStyles(sheet);
   const c = useColors();
+  // Records are judged among finished workouts, so they show only once this one has ended.
+  const { records, firsts } = useWorkoutRecords(id, !!data?.tree.workout.content.endedAt);
+  const held = useMemo(() => recordsBy(records), [records]);
 
   const backLabel = fromExercise
     ? backTo || "Exercise"
@@ -81,6 +87,13 @@ export default function WorkoutDetailScreen() {
   );
   const visibleEntries = data?.tree.entries.filter((item) => ended || item.sets.length > 0) ?? [];
   const groups = supersetLabels(visibleEntries.map(({ entry }) => entry.content.supersetId));
+  // An exercise logged twice lists its records once, on its first card.
+  const recordsShownOn = new Map<string, string>();
+  for (const { entry } of visibleEntries) {
+    if (!recordsShownOn.has(entry.content.exerciseId))
+      recordsShownOn.set(entry.content.exerciseId, entry.id);
+  }
+  const recordCount = ended ? records.length : 0;
   const time = data && readoutMinutes(data.summary.durationMinutes);
   const started = data ? new Date(data.summary.startedAt) : null;
   const logged = !!data?.tree.entries.some(({ sets }) =>
@@ -131,7 +144,13 @@ export default function WorkoutDetailScreen() {
   ];
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.content}
+      // So a button in a set or details editor opened here answers the first tap while its
+      // keyboard is up.
+      keyboardShouldPersistTaps="handled"
+    >
       {/* A small bar: the way back, the workout's title and date, and its details. */}
       <View style={[styles.bar, { paddingTop: insets.top + space.sm }]}>
         <View style={styles.side}>
@@ -206,6 +225,11 @@ export default function WorkoutDetailScreen() {
                   : ""}
               </Text>
               <Text style={styles.label}>
+                {recordCount > 0 && (
+                  <Text style={styles.recordLabel}>
+                    {recordCount} {recordCount === 1 ? "record" : "records"} ·{" "}
+                  </Text>
+                )}
                 {visibleEntries.length} {visibleEntries.length === 1 ? "exercise" : "exercises"}
               </Text>
             </View>
@@ -236,7 +260,7 @@ export default function WorkoutDetailScreen() {
                   { label: "Reps", value: String(data.summary.reps), width: 0.85 },
                 ]}
               />
-              <MuscleStrip amounts={data.muscleSets} height={56} />
+              <MuscleStrip amounts={data.muscleSets} exercises={data.muscleExercises} height={56} />
             </View>
             {(data.excludedWarmups > 0 || unknownTargets) && (
               <Text style={styles.footnote}>
@@ -271,6 +295,13 @@ export default function WorkoutDetailScreen() {
               sets={sets}
               unit={unit}
               prefs={data.settings}
+              records={
+                ended && recordsShownOn.get(entry.content.exerciseId) === entry.id
+                  ? (held.byExercise.get(entry.content.exerciseId) ?? NO_RECORDS)
+                  : NO_RECORDS
+              }
+              recordSets={ended ? held.bySet : undefined}
+              first={firsts.has(entry.content.exerciseId)}
             />
           ))}
           {ended && (
@@ -315,9 +346,22 @@ export default function WorkoutDetailScreen() {
   );
 }
 
+const NO_RECORDS: readonly WorkoutRecord[] = [];
+
+/** A workout's records by exercise, and the records each set reached, by set id. */
+function recordsBy(records: readonly WorkoutRecord[]) {
+  const byExercise = new Map<string, WorkoutRecord[]>();
+  const bySet = new Map<string, ExerciseMetric[]>();
+  for (const record of records) {
+    byExercise.set(record.exerciseId, [...(byExercise.get(record.exerciseId) ?? []), record]);
+    if (record.setId) bySet.set(record.setId, [...(bySet.get(record.setId) ?? []), record.metric]);
+  }
+  return { byExercise, bySet };
+}
+
 /**
- * One exercise: its name and a Trend pill (opening its history), its notes, and its sets as
- * logged, each tappable to correct it.
+ * One exercise: its name and a Trend pill (opening its history), the records it set in this
+ * workout, its notes, and its sets as logged, each tappable to correct it.
  */
 function ExerciseCard({
   notes,
@@ -329,6 +373,9 @@ function ExerciseCard({
   sets,
   unit,
   prefs,
+  records,
+  recordSets,
+  first,
 }: {
   notes: readonly ExerciseNote[];
   group: string | undefined;
@@ -339,9 +386,21 @@ function ExerciseCard({
   sets: WithId<WorkoutSet>[];
   unit: Unit;
   prefs: DistancePreferences;
+  records: readonly WorkoutRecord[];
+  recordSets: ReadonlyMap<string, readonly ExerciseMetric[]> | undefined;
+  /** Whether this workout was the exercise's first session, so its records are all firsts. */
+  first: boolean;
 }) {
   const styles = useStyles(sheet);
   const { exerciseId, exerciseName, exerciseType } = entry.content;
+  const ownSets =
+    recordSets &&
+    new Map(
+      sets.flatMap(({ id }) => {
+        const held = recordSets.get(id);
+        return held ? [[id, held] as const] : [];
+      }),
+    );
   return (
     <View style={styles.group}>
       <View style={[styles.card, styles.exerciseCard]}>
@@ -354,6 +413,7 @@ function ExerciseCard({
             // A link passes its style on as one object.
             style={StyleSheet.flatten([styles.exerciseHead])}
           >
+            {records.length > 0 && <RecordMark />}
             <Text style={styles.exercise} numberOfLines={1}>
               {exerciseName}
             </Text>
@@ -362,6 +422,49 @@ function ExerciseCard({
             </View>
           </Tap>
         </Link>
+        {records.length > 0 && (
+          <View style={styles.records}>
+            {/* An exercise's first session reaches every record at once: one mark says so. */}
+            {first ? (
+              <View
+                accessible
+                accessibilityLabel={`First time logged, ${records.length} ${records.length === 1 ? "record" : "records"}`}
+                style={styles.recordChip}
+              >
+                <RecordMark small />
+                <Text style={styles.recordText} numberOfLines={1}>
+                  First time logged
+                </Text>
+              </View>
+            ) : null}
+            {!first &&
+              records.map((record) => {
+                const name = recordName(record.metric, exerciseType as ExerciseType);
+                const value = metricParts(record.metric, record.value, unit, prefs)
+                  .filter(Boolean)
+                  .join(" ");
+                const was =
+                  record.before === null
+                    ? "first time"
+                    : `was ${metricParts(record.metric, record.before, unit, prefs)
+                        .filter(Boolean)
+                        .join(" ")}`;
+                return (
+                  <View
+                    key={record.metric}
+                    accessible
+                    accessibilityLabel={`${name} record, ${value}, ${was}`}
+                    style={styles.recordChip}
+                  >
+                    <RecordMark small />
+                    <Text style={styles.recordText} numberOfLines={1}>
+                      {name} <Text style={styles.recordValue}>{value}</Text>
+                    </Text>
+                  </View>
+                );
+              })}
+          </View>
+        )}
         {finished && (
           <ExerciseCardNotes
             exerciseId={exerciseId}
@@ -379,6 +482,7 @@ function ExerciseCard({
           sets={sets}
           unit={unit}
           prefs={prefs}
+          records={ownSets}
         />
       </View>
     </View>
@@ -482,4 +586,19 @@ const sheet = themedStyles((c) => ({
     justifyContent: "center",
   },
   pillLabel: { ...type.action, fontSize: 10, letterSpacing: 1, color: c.fg2 },
+  recordLabel: { color: c.record },
+  records: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: space.sm },
+  recordChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    maxWidth: "100%",
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: radius.chip,
+    borderWidth: 1,
+    borderColor: c.record,
+  },
+  recordText: { ...type.meta, fontSize: 11, color: c.fg2, flexShrink: 1 },
+  recordValue: { color: c.record },
 }));

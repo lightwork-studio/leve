@@ -32,7 +32,7 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "button" }));
-vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "chevron" }));
+vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "chevron", CheckIcon: "check" }));
 vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "tabs", Segmented: "segmented" }));
 vi.mock("expo-router", () => ({ Link: "link-row" }));
 vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
@@ -81,13 +81,15 @@ const bigFigure = (root: ReactTestInstance) => {
 };
 const row = (root: ReactTestInstance, label: string) =>
   root.findByProps({ accessibilityLabel: label, accessibilityRole: "button" });
-const card = () =>
+const card = (secondaries = true, onSecondariesChange: (on: boolean) => void = () => {}) =>
   createElement(MuscleCard, {
     exercises,
     workouts: workouts as WorkoutPoint[],
     today: TODAY,
     lookup: (id: string) => TARGETS[id],
     unit: "kg",
+    secondaries,
+    onSecondariesChange,
   });
 
 it("highlights the same muscle on the figure and in the list from either one", async () => {
@@ -180,6 +182,36 @@ it("measures volume and changes the period, saying when a muscle had sets but no
     await act(() => root.findByType(Segmented).props.onChange("7d"));
     await act(() => root.findByType(ChartTabs).props.onChange("sets"));
     expect(figure().amounts).toEqual({ chest: 3, triceps: 3.5, abdominals: 2 });
+  } finally {
+    await act(() => screen.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("leaves secondary muscles out when unticked, and offers to count them again", async () => {
+  const changes: boolean[] = [];
+  const screen = await mount(card(true, (on) => changes.push(on)));
+  try {
+    const root = screen.root;
+    const tick = () => root.findByProps({ accessibilityRole: "checkbox" });
+    expect(tick().props.accessibilityState).toEqual({ checked: true });
+    await act(() => tick().props.onPress());
+    expect(changes).toEqual([false]);
+
+    // Unticked: the bench press no longer credits the triceps, but its sets still count once.
+    await act(() => screen.update(card(false, (on) => changes.push(on))));
+    expect(tick().props.accessibilityState).toEqual({ checked: false });
+    expect(bigFigure(root).amounts).toEqual({ chest: 3, triceps: 2, abdominals: 2 });
+    expect(texts(root)).toContain("7");
+    expect(texts(root)).toContain("Most · Chest · Abdominals · Triceps");
+    await act(() => row(root, "Triceps, 2 sets").props.onPress());
+    expect(root.findAllByProps({ accessibilityLabel: "Triceps: view 1 exercise" })).toHaveLength(1);
+    // Volume follows the same choice.
+    await act(() => root.findByType(ChartTabs).props.onChange("volume"));
+    expect(bigFigure(root).amounts).toEqual({ chest: 1200, triceps: 300 });
+
+    await act(() => tick().props.onPress());
+    expect(changes).toEqual([false, true]);
   } finally {
     await act(() => screen.unmount());
     vi.unstubAllGlobals();

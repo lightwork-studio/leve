@@ -1,0 +1,33 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Two Workers, like the sync Worker's. The top level is development (`leve-hevy-import`), used by
+  // Leve Dev and TestFlight preview builds and deployed from every main commit whose check passed.
+  // `production` (`leve-hevy-import-prod`) serves App Store builds and deploys from release tags'
+  // store builds. Each keeps its own secrets.
+  "name": "leve-hevy-import",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // Every 6 hours: check that reading routines from Hevy still works (src/canary.ts).
+  "triggers": { "crons": ["17 */6 * * *"] },
+  // Ten imports a minute for each address: plenty for a person, little for a script.
+  "ratelimits": [
+    { "name": "IMPORT_LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "env": {
+    "production": {
+      "name": "leve-hevy-import-prod",
+      // App Store builds reach production here (EXPO_PUBLIC_HEVY_IMPORT_URL in eas.json). The
+      // development Worker keeps its workers.dev address: its account doesn't hold timweb.app.
+      "routes": [{ "pattern": "hevy.leve.timweb.app", "custom_domain": true }],
+      "workers_dev": false,
+      // Bindings aren't inherited by an environment, so the limit is repeated here
+      // (src/wrangler-config.test.ts checks that it matches).
+      "ratelimits": [
+        { "name": "IMPORT_LIMIT", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }
+      ]
+    }
+  }
+}

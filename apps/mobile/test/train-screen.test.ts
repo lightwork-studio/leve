@@ -53,8 +53,10 @@ vi.mock("../src/ui/drag-block.tsx", async () => {
 const announce = vi.fn();
 vi.mock("../src/ui/focus.ts", () => ({ announce: (text: string) => announce(text) }));
 const moveRoutine = vi.fn();
+const moveRoutineToFolder = vi.fn();
 vi.mock("../src/data/organize-routine.ts", () => ({
   moveRoutine: (...args: unknown[]) => moveRoutine(...args),
+  moveRoutineToFolder: (...args: unknown[]) => moveRoutineToFolder(...args),
 }));
 vi.mock("../src/ui/train-sync-review.tsx", () => ({ TrainSyncReview: "TrainSyncReview" }));
 vi.mock("../src/ui/use-now.ts", () => ({ useNow: () => 0 }));
@@ -141,6 +143,8 @@ vi.mock("../src/data/queries.ts", () => ({
   }),
 }));
 
+type RoutineGroupLike = { folder: { id: string } | null };
+
 /** Presses the control with this accessibility label. */
 /** Presses the control with this accessibility label (the pressable itself, not a wrapper). */
 const press = (root: ReactTestRenderer["root"], label: string) =>
@@ -195,7 +199,14 @@ it.each([false, true])(
       await act(() =>
         root.find((n) => n.props.accessibilityState?.expanded === false).props.onPress(),
       );
-      layouts().at(-1)?.props.onLayout(layout(1050, 1300));
+      // The last open folder's own frame, not its card's within it.
+      const groupFrames = () =>
+        layouts().filter((n) =>
+          n.children.some(
+            (child) => typeof child !== "string" && child.type === ("Enter" as never),
+          ),
+        );
+      groupFrames().at(-1)?.props.onLayout(layout(1050, 1300));
       expect(scrollTo).not.toHaveBeenCalled();
       nextFrame?.();
       // The header lands just below the folded bar, not under it.
@@ -325,7 +336,9 @@ it("edits routines in edit mode: a tap opens one, its grip reorders the folder, 
     const root = screen.root;
     const slot = () => root.findByType("MainAction" as never).props.children;
     const banner = () =>
-      root.findAll((n) => n.type === Text && n.props.children === "Drag ⠿ to reorder.");
+      root.findAll(
+        (n) => n.type === Text && n.props.children === "Drag ⠿ to reorder, or onto another folder.",
+      );
     const scrolls = () => root.findByType("Screen" as never).props.scrollEnabled;
     expect(slot()).not.toBeNull();
     expect(banner()).toHaveLength(0);
@@ -974,6 +987,320 @@ it("shows each routine or folder waiting for sync review, with nothing else yet 
   } finally {
     reviews = [];
     groupsOverride = null;
+    await act(() => screen?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("drags a routine onto another folder, open or closed, and back over its own to reorder", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  activeTitle = null;
+  for (const mock of [change, moveRoutine, moveRoutineToFolder, announce, showToast])
+    mock.mockReset();
+  const row = (id: string) => ({
+    id,
+    title: `Routine ${id}`,
+    exerciseNames: [],
+    exerciseCount: 0,
+    daysSinceLast: null,
+  });
+  const folder = (id: string, position: number) => ({ id, content: { title: id, position } });
+  groupsOverride = [
+    { folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) },
+    { folder: folder("Gym", 2), routines: ["x", "y"].map(row) },
+  ];
+  let screen: ReactTestRenderer | undefined;
+  try {
+    // Where each group's view really is in the section, as measuring it says when a drag starts.
+    const positions = new Map<string, { y: number; height: number }>([
+      ["Home", { y: 100, height: 340 }],
+      ["Gym", { y: 452, height: 58 }],
+    ]);
+    const measures: (() => void)[] = [];
+    const arrive = () =>
+      act(() => {
+        for (const done of measures.splice(0)) done();
+      });
+    await act(() => {
+      screen = create(createElement(TrainScreen), {
+        createNodeMock: (element) => ({
+          measureLayout: (
+            _within: unknown,
+            done: (x: number, y: number, width: number, height: number) => void,
+          ) => {
+            // An open folder's view holds its entrance, which holds the group; a closed folder's
+            // row holds its title.
+            type Node = {
+              type?: unknown;
+              props?: { children?: unknown; group?: RoutineGroupLike };
+            };
+            const props = element.props as Node["props"];
+            const entrance = props?.children as Node | undefined;
+            const open = (entrance?.props?.children as Node | undefined)?.props?.group?.folder?.id;
+            const closed = [props?.children]
+              .flat(3)
+              .map((child) => (child as Node | undefined)?.props?.children)
+              .find((text) => typeof text === "string");
+            const id = open ?? (typeof closed === "string" ? closed : undefined);
+            const at = id === undefined ? undefined : positions.get(id);
+            // Measures arrive later, as in a browser.
+            if (at) measures.push(() => done(0, at.y, 398, at.height));
+          },
+        }),
+      });
+    });
+    if (!screen) throw Error("Train did not mount");
+    const root = screen.root;
+    const store = { name: "store" };
+    const frame = (y: number, height: number) => ({ nativeEvent: { layout: { y, height } } });
+    const block = (id: string) =>
+      root
+        .findAllByType("DragBlock" as never)
+        .find(
+          (b) =>
+            b.findAll((n) => n.props.accessibilityLabel === `Drag to reorder Routine ${id}`).length,
+        );
+    const offsets = (ids: string[]) =>
+      ids.map((id) => [block(id)?.props.lifted, block(id)?.props.offset]);
+    const gym = () =>
+      root.find(
+        (n) =>
+          n.type === ("Tap" as never) &&
+          n.props.accessibilityState?.expanded === false &&
+          n.findAll((t) => t.type === Text && t.props.children === "Gym").length > 0,
+      );
+    const dropLines = () =>
+      root.findAll((n) => n.type === View && n.props.pointerEvents === "none");
+    // Each open folder's frame, its card under a 44-point header, and 80-point rows.
+    const layOut = (key: string, y: number, height: number) => {
+      const group = root.find(
+        (n) =>
+          n.type === View &&
+          typeof n.props.onLayout === "function" &&
+          // The folder's own frame holds just its entrance; the section holds every group.
+          n.children.length === 1 &&
+          n.children.some(
+            (child) => typeof child !== "string" && child.type === ("Enter" as never),
+          ) &&
+          n.findAll((t) => t.type === Text && t.props.children === key).length > 0,
+      );
+      group.props.onLayout(frame(y, height));
+      group
+        .find(
+          (n) =>
+            n.type === View &&
+            typeof n.props.onLayout === "function" &&
+            // The card holds the rows' drag blocks.
+            n.children.some((child) => typeof child !== "string" && "lifted" in child.props),
+        )
+        .props.onLayout(frame(44, 0));
+      for (const b of group.findAllByType("DragBlock" as never))
+        b.find((n) => n.type === View && typeof n.props.onLayout === "function").props.onLayout(
+          frame(0, 80),
+        );
+    };
+    await act(() => press(root, "Edit routines"));
+    expect(
+      root.findAll(
+        (n) => n.type === Text && n.props.children === "Drag ⠿ to reorder, or onto another folder.",
+      ),
+    ).toHaveLength(1);
+    // Home is open from y 100 (rows from 144), and Gym is closed below it, at 452 to 510. Gym's row
+    // is only measured as a drag starts.
+    layOut("Home", 100, 340);
+
+    // Routine a's middle starts at 184: dragged 296 it is over Gym. As in a browser, the grip is
+    // taken without a grab and the first move comes before Gym's measure arrives, so the routine
+    // is over no folder yet.
+    const marked = () =>
+      [gym().props.style]
+        .flat()
+        .some((s: { backgroundColor?: string } | false) => !!s && !!s.backgroundColor);
+    await act(() => block("a")?.props.onStart());
+    await act(() => block("a")?.props.onMove(296));
+    expect(marked()).toBe(false);
+    // Once Gym's real place arrives, the routine is placed again, over Gym, without moving.
+    await arrive();
+    expect(marked()).toBe(true);
+    expect(gym().props.style).toContainEqual(
+      expect.objectContaining({ backgroundColor: expect.any(String) }),
+    );
+    expect(offsets(["a", "b", "c"])).toEqual([
+      [true, 296],
+      [false, 0],
+      [false, 0],
+    ]);
+    // The lifted routine shrinks there, so Gym shows around it.
+    expect(block("a")?.props.shrunk).toBe(true);
+    expect(block("b")?.props.shrunk).toBe(false);
+    // Let go there, it moves to the end of Gym as Gym was shown, and Gym opens to show it.
+    await act(() => block("a")?.props.onEnd(296));
+    expect(change).toHaveBeenCalledTimes(1);
+    change.mock.calls[0]?.[0](store);
+    expect(moveRoutineToFolder.mock.calls).toEqual([
+      [store, "a", ["a", "b", "c"], "Gym", ["x", "y"], 2],
+    ]);
+    expect(moveRoutine).not.toHaveBeenCalled();
+    expect(announce).toHaveBeenLastCalledWith("Routine a moved to Gym");
+    expect(root.findAll((n) => n.props.accessibilityState?.expanded === true)).toHaveLength(2);
+    expect(offsets(["a"])).toEqual([[false, 0]]);
+
+    // Now open, Gym lies at 452, its rows from 496. Routine b's middle starts at 264: dragged 312
+    // it is at 576, past Routine x's middle and short of y's, so a line shows above y.
+    layOut("Gym", 452, 260);
+    positions.set("Gym", { y: 452, height: 260 });
+    await act(() => block("b")?.props.onGrab());
+    await act(() => block("b")?.props.onMove(312));
+    expect(dropLines()).toHaveLength(1);
+    expect(
+      block("y")?.findAll((n) => n.type === View && n.props.pointerEvents === "none"),
+    ).toHaveLength(1);
+    // Back over Home, it reorders there again: the line goes and the rows it passes step aside.
+    await act(() => block("b")?.props.onMove(90));
+    expect(dropLines()).toHaveLength(0);
+    expect(offsets(["a", "b", "c"])).toEqual([
+      [false, 0],
+      [true, 90],
+      [false, -80],
+    ]);
+    await act(() => block("b")?.props.onMove(312));
+    await act(() => block("b")?.props.onEnd(312));
+    expect(dropLines()).toHaveLength(0);
+    change.mock.calls[1]?.[0](store);
+    expect(moveRoutineToFolder.mock.calls[1]).toEqual([
+      store,
+      "b",
+      ["a", "b", "c"],
+      "Gym",
+      ["x", "y"],
+      1,
+    ]);
+
+    // A refusal says why and moves nothing.
+    change.mockImplementationOnce(() => {
+      throw Error("Your routines changed. Try moving it again.");
+    });
+    await act(() => block("c")?.props.onMove(150));
+    await act(() => block("c")?.props.onEnd(150));
+    expect(showToast).toHaveBeenCalledWith("Your routines changed. Try moving it again.");
+    expect(moveRoutine).not.toHaveBeenCalled();
+
+    // Editing ending while it is over another folder leaves no folder marked when it comes back.
+    await act(() => block("b")?.props.onMove(312));
+    expect(dropLines()).toHaveLength(1);
+    await act(() => press(root, "Done editing routines"));
+    await act(() => press(root, "Edit routines"));
+    expect(dropLines()).toHaveLength(0);
+    expect(change).toHaveBeenCalledTimes(3);
+
+    // Let go below every folder, it falls back to its own folder's last place.
+    await act(() => block("a")?.props.onMove(900));
+    expect(dropLines()).toHaveLength(0);
+    await act(() => block("a")?.props.onEnd(900));
+    change.mock.calls.at(-1)?.[0](store);
+    expect(moveRoutine.mock.calls).toEqual([[store, "a", ["a", "b", "c"], 2]]);
+    expect(moveRoutineToFolder).toHaveBeenCalledTimes(2);
+
+    // Gym loses a routine (a sync) while b is held still over it: the drop asks for the place
+    // shown, checked against Gym as shown, so the store refuses it rather than placing b
+    // somewhere never marked.
+    await act(() => block("b")?.props.onMove(312));
+    groupsOverride = [
+      { folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) },
+      { folder: folder("Gym", 2), routines: ["x"].map(row) },
+    ];
+    await act(() => screen?.update(createElement(TrainScreen)));
+    await act(() => block("b")?.props.onEnd(312));
+    change.mock.calls.at(-1)?.[0](store);
+    expect(moveRoutineToFolder.mock.calls.at(-1)).toEqual([
+      store,
+      "b",
+      ["a", "b", "c"],
+      "Gym",
+      ["x", "y"],
+      1,
+    ]);
+
+    // Gym goes altogether: the drop still asks for Gym, so it is refused too.
+    groupsOverride = [
+      { folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) },
+      { folder: folder("Gym", 2), routines: ["x", "y"].map(row) },
+    ];
+    await act(() => screen?.update(createElement(TrainScreen)));
+    await act(() => block("b")?.props.onMove(312));
+    groupsOverride = [{ folder: folder("Home", 1), routines: ["a", "b", "c"].map(row) }];
+    await act(() => screen?.update(createElement(TrainScreen)));
+    await act(() => block("b")?.props.onEnd(312));
+    change.mock.calls.at(-1)?.[0](store);
+    expect(moveRoutineToFolder.mock.calls.at(-1)).toEqual([
+      store,
+      "b",
+      ["a", "b", "c"],
+      "Gym",
+      ["x", "y"],
+      1,
+    ]);
+    expect(moveRoutine).toHaveBeenCalledTimes(1);
+  } finally {
+    activeTitle = "Bench";
+    groupsOverride = null;
+    change.mockReset();
+    await act(() => screen?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("places a dragged routine by each row's own height after the rows change places", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  activeTitle = null;
+  for (const mock of [change, moveRoutine]) mock.mockReset();
+  const row = (id: string) => ({
+    id,
+    title: `Routine ${id}`,
+    exerciseNames: [],
+    exerciseCount: 0,
+    daysSinceLast: null,
+  });
+  const folder = { id: "Home", content: { title: "Home", position: 1 } };
+  groupsOverride = [{ folder, routines: ["a", "b", "c"].map(row) }];
+  let screen: ReactTestRenderer | undefined;
+  try {
+    await act(() => {
+      screen = create(createElement(TrainScreen));
+    });
+    if (!screen) throw Error("Train did not mount");
+    const root = screen.root;
+    const block = (id: string) =>
+      root
+        .findAllByType("DragBlock" as never)
+        .find(
+          (b) =>
+            b.findAll((n) => n.props.accessibilityLabel === `Drag to reorder Routine ${id}`).length,
+        );
+    await act(() => press(root, "Edit routines"));
+    // a is a tall row (120), b and c are 80.
+    for (const [id, height] of [
+      ["a", 120],
+      ["b", 80],
+      ["c", 80],
+    ] as const)
+      block(id)
+        ?.find((n) => n.type === View && typeof n.props.onLayout === "function")
+        .props.onLayout({ nativeEvent: { layout: { height } } });
+    // A sync moves a to the end. A browser measures no row again, as none changed size.
+    groupsOverride = [{ folder, routines: ["b", "c", "a"].map(row) }];
+    await act(() => screen?.update(createElement(TrainScreen)));
+    // b's middle starts at 40: dragged 90 it is at 130, past c's middle (120), so it takes c's
+    // place. Heights kept by place would put c's middle at 160 and move nothing.
+    await act(() => block("b")?.props.onMove(90));
+    await act(() => block("b")?.props.onEnd(90));
+    const store = { name: "store" };
+    change.mock.calls[0]?.[0](store);
+    expect(moveRoutine.mock.calls).toEqual([[store, "b", ["b", "c", "a"], 1]]);
+  } finally {
+    activeTitle = "Bench";
+    groupsOverride = null;
+    change.mockReset();
     await act(() => screen?.unmount());
     vi.unstubAllGlobals();
   }

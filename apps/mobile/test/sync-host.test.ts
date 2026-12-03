@@ -22,7 +22,13 @@ import {
 } from "../src/sync/own-server-store.ts";
 import { turnSyncOff } from "../src/sync/sync-destination.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
-import { SyncLine, SyncLineLayout, SyncTag, useSyncNote } from "../src/sync/sync-note.tsx";
+import {
+  SyncLine,
+  SyncLineLayout,
+  SyncLineOverSheet,
+  SyncTag,
+  useSyncNote,
+} from "../src/sync/sync-note.tsx";
 import {
   accountBeingDeleted,
   setAccountBeingDeleted,
@@ -77,6 +83,9 @@ vi.mock("../src/sync/sync-session.ts", () => ({
     }
     retry() {
       this.calls.push("retry");
+    }
+    consentGiven() {
+      this.calls.push("consent given");
     }
   },
 }));
@@ -152,6 +161,13 @@ vi.mock("../src/data/app-data.tsx", () => ({
   }),
 }));
 const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
+/** The update channel built into the app: none, like a development build, unless a test sets it. */
+const updates = vi.hoisted(() => ({ channel: null as string | null }));
+vi.mock("expo-updates", () => ({
+  get channel() {
+    return updates.channel;
+  },
+}));
 /** Links the app opened. */
 const opened = vi.hoisted(() => [] as string[]);
 vi.mock("react-native", async () => {
@@ -238,6 +254,8 @@ beforeEach(() => {
   Object.assign(pending, { conflicts: [], settled: [], refuse: null });
   Object.assign(route, { path: "/exercises", pushed: [] });
   sessions.created.length = 0;
+  updates.channel = null;
+  opened.length = 0;
   keychain.reset();
   forgetServerChoice();
   host = document.createElement("div");
@@ -261,7 +279,7 @@ function NoteDetails() {
 /** Everything on screen, modals included. */
 const screen = () => document.body.textContent ?? "";
 
-it("stops the session in local mode and does not restart it with the retained Apple account", async () => {
+it("stops sync and signs out after switching to local mode", async () => {
   data.account = "user_1";
   data.server = "https://sync.test";
   await render();
@@ -269,15 +287,26 @@ it("stops the session in local mode and does not restart it with the retained Ap
   await act(async () => turnSyncOff());
   expect(active.calls).toContain("stop");
   expect(screen()).toContain("Changes stay on this phone");
-  expect(clerk.signedIn).toBe(true);
+  expect(clerk.signedIn).toBe(false);
 
-  // The local destination, rather than the pause bit or the Apple session, gates syncing.
+  // The saved local destination stays off even if the pause bit changes.
   await act(async () => setSyncPaused(false));
   forgetDevicePreferences();
   forgetServerChoice();
   await render();
   expect(sessions.created).toHaveLength(1);
   expect(screen()).not.toContain("Your sign-in has run out");
+});
+
+it("signs out an older local-mode session on launch before opening Settings", async () => {
+  route.path = "/";
+  turnSyncOff();
+  expect(clerk.signedIn).toBe(true);
+  await renderWithTag();
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(sessions.created).toHaveLength(0);
+  expect(header()).toBe("Sync off");
 });
 const session = () => {
   const current = sessions.created.at(-1);
@@ -425,6 +454,7 @@ it("holds questions back only for a workout logged on this phone, and says one i
 
   // Ended: the question comes up straight away.
   data.workout = false;
+  route.path = "/";
   await render();
   expect(screen()).toContain("This version of Leve can't sync anymore.");
 });
@@ -453,6 +483,32 @@ it("can't put off an update: pausing sync is the way out, and every screen says 
   expect(syncPaused()).toBe(false);
   expect(sessions.created).toHaveLength(sessionsWhilePaused + 1);
   expect(screen()).not.toContain("Sync paused");
+});
+
+it("leads each build to where its update comes from", async () => {
+  // The App Store build (production channel) syncs too: its update is on Leve's App Store page.
+  updates.channel = "production";
+  await render();
+  await report({ prompt: { kind: "update" } });
+  expect(screen()).toContain("This version of Leve can't sync anymore.");
+  expect(screen()).not.toContain("Open TestFlight");
+  await tap("Open App Store");
+  expect(opened).toEqual(["itms-apps://apps.apple.com/app/id6838507749"]);
+
+  // TestFlight builds (preview channel) update from TestFlight.
+  updates.channel = "preview";
+  await render();
+  expect(screen()).not.toContain("Open App Store");
+  await tap("Open TestFlight");
+  expect(opened.at(-1)).toBe("itms-beta://");
+
+  // Development builds are rebuilt: no store to open, only pausing.
+  updates.channel = null;
+  await render();
+  expect(screen()).toContain("This version of Leve can't sync anymore.");
+  expect(screen()).not.toContain("Open App Store");
+  expect(screen()).not.toContain("Open TestFlight");
+  expect(screen()).toContain("Pause sync");
 });
 
 it("asks to sign in again whenever the sign-in ran out, with pausing as the way out", async () => {
@@ -601,13 +657,53 @@ it("notes a day without syncing only when changes are waiting", async () => {
 });
 
 describe("consent to keep workouts on the build's own server", () => {
+  /** The sync server's consent endpoint: what reached it, and how it answers. */
+  const consentServer = {
+    requests: [] as { url: string; authorization: string; body: unknown }[],
+    answer: 200 as number | "offline",
+    /** Whether the server's copy at Clerk is made (it isn't without CLERK_SECRET_KEY). */
+    copies: true,
+  };
+  const recorded = {
+    version: 1,
+    recordedAt: "2026-11-28T10:00:00.000Z",
+    app: "leve-preview local",
+    session: "sess_1",
+  };
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
   beforeEach(() => {
     clerk.metadata = { theme: "kept" };
     opened.length = 0;
+    consentServer.requests = [];
+    consentServer.answer = 200;
+    consentServer.copies = true;
+    vi.stubGlobal(
+      "fetch",
+      async (url: string, init: { headers: Record<string, string>; body: string }) => {
+        consentServer.requests.push({
+          url,
+          authorization: init.headers.authorization ?? "",
+          body: JSON.parse(init.body),
+        });
+        if (consentServer.answer === "offline") throw new TypeError("Network request failed");
+        // The server records it and keeps its copy at Clerk, which the phone fetches next.
+        if (consentServer.answer === 200 && consentServer.copies) {
+          clerk.server = { publicMetadata: { healthDataConsent: recorded } };
+        }
+        const update = consentServer.answer === 426 ? "client" : undefined;
+        return {
+          status: consentServer.answer,
+          json: async () => ({ error: { code: "update_required", message: "update", update } }),
+        };
+      },
+    );
   });
   const question = "Leve needs your explicit consent first";
 
-  it("syncs nothing until the person agrees, and keeps the answer with the account", async () => {
+  it("syncs nothing until the person agrees, and has the server record the answer", async () => {
     await render();
     expect(sessions.created).toHaveLength(0);
     expect(screen()).toContain(question);
@@ -624,13 +720,20 @@ describe("consent to keep workouts on the build's own server", () => {
     await act(async () => policy.click());
     expect(opened).toEqual(["https://leve.timweb.app/privacy"]);
 
+    expect(consentServer.requests).toEqual([]);
     await tap("Agree and sync");
-    expect(clerk.calls).toContain("update user");
-    // Kept with the account, with when it was given, alongside what was there already.
-    expect(clerk.metadata).toMatchObject({
-      theme: "kept",
-      healthDataConsent: { version: 1, givenAt: expect.any(String) },
-    });
+    // The server records it, by its own clock: the phone sends the wording and its build, no time.
+    expect(consentServer.requests).toEqual([
+      {
+        url: "https://sync.test/account/consent",
+        authorization: "Bearer token-user_1",
+        body: { version: 1, app: "leve-preview local" },
+      },
+    ]);
+    // The phone writes nothing to the account itself, and fetches the server's copy.
+    expect(clerk.metadata).toEqual({ theme: "kept" });
+    expect(clerk.calls).toContain("reload user");
+    expect(clerk.publicMetadata).toEqual({ healthDataConsent: recorded });
     expect(session().options).toMatchObject({ account: "user_1", server: "https://sync.test" });
     expect(screen()).not.toContain(question);
   });
@@ -646,28 +749,96 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(screen()).not.toContain(question);
   });
 
-  it("keeps asking when the answer can't be saved, with pausing as the way out", async () => {
-    clerk.updateFails = true;
-    await render();
-    await tap("Agree and sync");
-    expect(screen()).toContain("Your answer wasn't saved");
-    expect(sessions.created).toHaveLength(0);
-    await tap("Pause sync");
-    expect(syncPaused()).toBe(true);
-    expect(sessions.created).toHaveLength(0);
-    expect(screen()).not.toContain(question);
+  it("keeps asking when the server didn't record the answer, with pausing as the way out", async () => {
+    for (const answer of ["offline", 503] as const) {
+      consentServer.answer = answer;
+      setSyncPaused(false);
+      await render();
+      await tap("Agree and sync");
+      expect(screen()).toContain("Your answer wasn't saved");
+      expect(sessions.created).toHaveLength(0);
+      await tap("Pause sync");
+      expect(syncPaused()).toBe(true);
+      expect(sessions.created).toHaveLength(0);
+      expect(screen()).not.toContain(question);
+    }
   });
 
-  it("keeps when consent was first given if another phone agreed meanwhile", async () => {
+  it("lets people scroll to all the actions below the consent text", async () => {
     await render();
-    // Another phone agreed after this one asked; this phone's copy of the account doesn't know yet.
-    const first = { version: 1, givenAt: "2026-11-20T08:00:00.000Z" };
-    clerk.server = { theme: "kept", healthDataConsent: first };
+    const dialog = document.querySelector("[role=dialog]");
+    const scroller = [...(dialog?.querySelectorAll("div") ?? [])].find(
+      (view) => getComputedStyle(view).overflowY === "auto",
+    );
+    expect(scroller?.textContent).toContain(question);
+    expect(scroller?.textContent).toContain("Agree and sync");
+    expect(scroller?.textContent).toContain("Don't sync and sign out");
+    expect(scroller?.textContent).toContain("Delete account in Settings");
+  });
+
+  it("doesn't ask again on this phone after a restart when the copy at Clerk is missing", async () => {
+    consentServer.copies = false;
+    await render();
     await tap("Agree and sync");
-    expect(clerk.calls).toContain("reload user");
-    expect(clerk.calls).not.toContain("update user");
-    expect(clerk.server).toMatchObject({ healthDataConsent: first });
     expect(sessions.created).toHaveLength(1);
+    // The app starts again: nothing at Clerk says so, but the phone remembers the server's answer.
+    await act(() => root.unmount());
+    root = createRoot(host);
+    await render();
+    expect(clerk.publicMetadata).toEqual({});
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(2);
+    // Only for that account.
+    clerk.userId = "user_2";
+    await render();
+    expect(screen()).toContain(question);
+  });
+
+  it("says to update when the server asks about newer terms than this build shows", async () => {
+    consentServer.answer = 426;
+    await render();
+    await tap("Agree and sync");
+    expect(screen()).toContain("Update Leve to agree, or pause sync until you can");
+    expect(sessions.created).toHaveLength(0);
+  });
+
+  it("goes by the server's copy at Clerk, and by an answer an earlier Leve kept itself", async () => {
+    clerk.publicMetadata = { healthDataConsent: recorded };
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(1);
+
+    // Earlier builds kept the answer in the user's own metadata; the server takes it on.
+    clerk.publicMetadata = {};
+    clerk.userId = "user_2";
+    clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-20T08:00:00.000Z" } };
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(2);
+    expect(consentServer.requests).toEqual([]);
+  });
+
+  it("asks when the server holds no consent, whatever Clerk shows, and syncs once it recorded it", async () => {
+    clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-20T08:00:00.000Z" } };
+    await render();
+    expect(screen()).not.toContain(question);
+    await act(async () => session().report({ prompt: { kind: "consent" } }));
+    expect(screen()).toContain(question);
+    // Settings stays uncovered, and says sync waits.
+    route.path = "/settings";
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("Nothing syncs until you agree");
+    route.path = "/exercises";
+    await render();
+
+    await tap("Agree and sync");
+    expect(consentServer.requests).toHaveLength(1);
+    // The same session goes on.
+    expect(sessions.created).toHaveLength(1);
+    expect(session().calls).toContain("consent given");
+    await act(async () => session().report({ prompt: null }));
+    expect(screen()).not.toContain(question);
   });
 
   it("asks another account that signs in on this phone for its own consent", async () => {
@@ -676,6 +847,7 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(sessions.created).toHaveLength(1);
     clerk.userId = "user_2";
     clerk.metadata = {};
+    clerk.publicMetadata = {};
     await render();
     expect(sessions.created).toHaveLength(1);
     expect(screen()).toContain(question);
@@ -708,6 +880,63 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(screen()).toContain(question);
   });
 
+  it("opens the consent question from the Settings header and starts sync after agreement", async () => {
+    route.path = "/settings";
+    await render();
+    expect(screen()).toContain("consent needed");
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(0);
+
+    await tap("Review");
+    expect(screen()).toContain(question);
+    await tap("Delete account in Settings");
+    expect(route.pushed).toEqual([]);
+    expect(screen()).not.toContain(question);
+    expect(sessions.created).toHaveLength(0);
+
+    await tap("Review");
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    expect(screen()).not.toContain("consent needed");
+  });
+
+  it("answers the server's consent question from Settings, and the same session goes on", async () => {
+    clerk.publicMetadata = { healthDataConsent: recorded };
+    await render();
+    expect(sessions.created).toHaveLength(1);
+    // The server holds no current record after all: it stops the session to ask.
+    route.path = "/settings";
+    await act(async () => session().report({ prompt: { kind: "consent" } }));
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("Nothing syncs until you agree");
+
+    await tap("Review");
+    expect(screen()).toContain(question);
+    await tap("Agree and sync");
+    expect(consentServer.requests).toHaveLength(1);
+    expect(sessions.created).toHaveLength(1);
+    expect(session().calls).toContain("consent given");
+  });
+
+  it("can present the consent question again from the Train header", async () => {
+    route.path = "/";
+    consentServer.answer = "offline";
+    await renderWithTag();
+    expect(header()).toBe("Consent needed");
+    await tap("Agree and sync");
+    expect(screen()).toContain("Your answer wasn't saved");
+    expect(sessions.created).toHaveLength(0);
+
+    // If the native dialog was missed during navigation, its tag can try a fresh presentation.
+    await tap("Consent needed");
+    expect(screen()).toContain(question);
+    expect(screen()).not.toContain("Your answer wasn't saved");
+    consentServer.answer = 200;
+    await tap("Agree and sync");
+    expect(sessions.created).toHaveLength(1);
+    expect(header()).toBe("");
+  });
+
   it("asks again for consent to older wording", async () => {
     clerk.metadata = { healthDataConsent: { version: 0, givenAt: "2026-01-01T00:00:00.000Z" } };
     await render();
@@ -729,6 +958,18 @@ describe("consent to keep workouts on the build's own server", () => {
     expect(sessions.created).toHaveLength(0);
     expect(screen()).not.toContain(question);
     expect(screen()).toContain("Sync has a question for you");
+
+    // The workout has finished saving, but its native sheet is still on screen.
+    data.workout = false;
+    route.path = "/workout/finish";
+    await render();
+    expect(screen()).not.toContain(question);
+    expect(screen()).toContain("It comes up once you leave this screen.");
+    expect(sessions.created).toHaveLength(0);
+
+    route.path = "/";
+    await render();
+    expect(screen()).toContain(question);
   });
 
   it("doesn't ask for a server the person paired", async () => {
@@ -1039,6 +1280,36 @@ describe("a server the person paired", () => {
     expect(screen()).toContain("Training");
   });
 
+  it("doesn't switch back to a Leve session kept by a failed local-mode sign-out", async () => {
+    clerk.signOutFails = true;
+    turnSyncOff();
+    await render();
+    expect(clerk.signedIn).toBe(true);
+    // Pairing in Settings resumes sync.
+    chooseOwnServer(home);
+    setSyncPaused(false);
+    // The data still belongs to that Leve account, with changes waiting.
+    data.server = "https://sync.test";
+    data.account = "user_1";
+    data.unsyncedCount = 2;
+    await render();
+    await report({ prompt: { kind: "switch", reason: "server" } });
+    expect(screen()).toContain("2 changes that haven't reached the previous server");
+    expect(screen()).not.toContain("switch back");
+  });
+
+  it("doesn't sync with a kept Leve session when no server is chosen and Leve needs a sign-in", async () => {
+    // Stored by an earlier build of this change: no server, and a fresh Apple sign-in required.
+    forgetServerChoice();
+    keychain.items.set("sync.ownServer", {
+      value: JSON.stringify({ current: null, previous: home, leveSignInRequired: true }),
+      options: undefined,
+    });
+    await render();
+    expect(sessions.created).toHaveLength(0);
+    expect(clerk.calls).toEqual(["signOut"]);
+  });
+
   it("doesn't offer to switch back into a different Clerk account", async () => {
     data.server = "https://sync.test";
     data.account = "user_0";
@@ -1343,9 +1614,38 @@ it("shows the same note on screens drawn above the app, such as the live workout
   await render();
   await report({ prompt: { kind: "update" } });
   expect(above.textContent).toBe("Sync · question after this workout");
+  const line = above.querySelector("[role=button]")?.parentElement;
+  if (!line) throw Error("Missing sync line");
+  const styles = getComputedStyle(line);
+  expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
+  expect(styles.borderBottomWidth).toBe("1px");
   data.workout = false;
   await render();
   expect(above.textContent).toBe("");
+  await act(async () => modal.unmount());
+  above.remove();
+});
+
+it("draws the line over the live workout's scrim as one solid band with the status bar", async () => {
+  const above = document.createElement("div");
+  document.body.append(above);
+  const modal = createRoot(above);
+  const band = () => above.querySelector<HTMLElement>("[data-testid=sync-line-band]");
+  await act(async () => modal.render(h(SyncLineOverSheet, { top: 47 })));
+  // Nothing while all is well: the scrim shows, as without a note.
+  expect(band()).toBeNull();
+  await render();
+  await act(async () => setSyncPaused(true));
+  const shown = band();
+  if (!shown) throw Error("Missing sync line band");
+  expect(shown.textContent).toBe("Sync pausedResume");
+  const styles = getComputedStyle(shown);
+  // Opaque, and up over the status bar the screen pads for.
+  expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
+  expect(styles.marginTop).toBe("-47px");
+  expect(styles.paddingTop).toBe("47px");
+  await act(async () => setSyncPaused(false));
+  expect(band()).toBeNull();
   await act(async () => modal.unmount());
   above.remove();
 });
@@ -1419,6 +1719,10 @@ it("puts the line over the top of screens that don't show the note themselves, a
   expect(offset()).not.toBe("45px");
   await act(async () => setSyncPaused(true));
   expect(screen()).toBe("Sync pausedResumestarts at 47");
+  const line = document.querySelector("[aria-label=Resume]")?.parentElement;
+  if (!line?.parentElement?.parentElement) throw Error("Missing sync line dock");
+  expect(getComputedStyle(line).borderBottomWidth).toBe("1px");
+  expect(getComputedStyle(line.parentElement.parentElement).paddingLeft || "0px").toBe("0px");
   // Down by the line's height; the screen still pads for the status bar, and so do the sheets and
   // dialogs it opens, which read the same insets.
   expect(offset()).toBe("45px");
@@ -1460,6 +1764,33 @@ it("doesn't offer Settings twice when the note's own action opens it", async () 
   await tap("Signed out");
   expect(screen()).toContain("until you sign in");
   expect(screen()).not.toContain("Sync settings");
+  await tap("Sign in");
+  expect(route.pushed).toEqual(["/settings"]);
+});
+
+it("drops an action that only opens Settings on Settings and while a workout is logged", async () => {
+  data.account = "user_1";
+  data.server = "https://sync.test";
+  setSignedOutOnPurpose(true);
+  clerk.signedIn = false;
+  const signIn = () => document.querySelector("[aria-label='Sign in']");
+  // Settings itself, and the live workout and its summary: there Settings would open as a page
+  // sheet over the workout's own.
+  for (const path of ["/settings", "/workout/active", "/workout/finish"]) {
+    route.path = path;
+    await render();
+    expect(screen()).toContain("Signed out");
+    expect(signIn()).toBeNull();
+    await tap("Signed out");
+    expect(screen()).toContain("until you sign in");
+    expect(signIn()).toBeNull();
+    expect(screen()).not.toContain("Sync settings");
+    await tap("Close");
+  }
+  expect(route.pushed).toEqual([]);
+  // Anywhere else the line keeps it.
+  route.path = "/exercises";
+  await render();
   await tap("Sign in");
   expect(route.pushed).toEqual(["/settings"]);
 });

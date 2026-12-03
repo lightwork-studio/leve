@@ -2,8 +2,10 @@ import { type ReactNode, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import { choiceLabel, createCustomExercise, pickerLibrary } from "../data/custom-exercises.ts";
+import { useDoneExercises } from "../data/done-exercises.ts";
 import { type BuiltInExercise, findExercises, type PickerExercise } from "../data/exercises.ts";
-import { muscleSections } from "../model/muscle-map.ts";
+import { muscleLookup } from "../data/read.ts";
+import { muscleSections, usualSections } from "../model/muscle-map.ts";
 import { radius, space, touch, type } from "../theme.ts";
 import { BottomSheet } from "./bottom-sheet.tsx";
 import { Button } from "./buttons.tsx";
@@ -14,6 +16,7 @@ import { ExerciseFilters, ExerciseSearch, keepExerciseSearchFocused } from "./ex
 import { FieldError } from "./field.tsx";
 import { CheckIcon, PlusIcon } from "./icons.tsx";
 import { MuscleFilter, MusclePreview } from "./muscle-filter.tsx";
+import { SheetPage } from "./sheet-page.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -43,6 +46,22 @@ type PickerProps = {
   includedLabel?: string;
   /** A small line above the title, such as the workout being added to. */
   eyebrow?: string;
+  /** The list's title, "Add exercise" unless given. */
+  title?: string;
+  /** What choosing an exercise does, for screen readers when choosing one acts at once. */
+  pickVerb?: string;
+  /**
+   * The exercise being replaced: the list then opens with those done most often that share a
+   * primary muscle with it.
+   */
+  replacing?: string;
+  /**
+   * A sheet of its own (the default), or a page inside the sheet it was opened from (see
+   * SheetPage), so a sheet never opens over another.
+   */
+  presentation?: "sheet" | "page";
+  /** The way out of the list: "Cancel" in a sheet; in a page, where Back returns ("Workout"). */
+  backLabel?: string;
   onClose: () => void;
 } & (
   | {
@@ -64,6 +83,11 @@ export function ExercisePicker({
   included,
   includedLabel = "Already added",
   eyebrow,
+  title: browseTitle = PAGE_TITLES.browse,
+  pickVerb = "Add",
+  replacing,
+  presentation = "sheet",
+  backLabel,
   onClose,
   onPick,
   onPickMany,
@@ -96,10 +120,21 @@ export function ExercisePicker({
     [library, equipment],
   );
   const matches = useMemo(() => findExercises(query, "", available), [query, available]);
+  const done = useDoneExercises(!!replacing);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version marks changes to device records.
+  const replaced = useMemo(
+    () => (replacing ? { id: replacing, targets: muscleLookup(store)(replacing) } : null),
+    [store, version, replacing],
+  );
+  const browsing = !muscle && !query.trim();
   // With a muscle chosen, the exercises that target it come first, then those that also work it.
+  // Replacing one, the list opens with the user's usual exercises for its muscles.
   const sections = useMemo(
-    () => muscleSections(matches, muscle, (item) => item, choiceLabel),
-    [matches, muscle],
+    () =>
+      replaced && browsing
+        ? usualSections(matches, replaced, done, choiceLabel)
+        : muscleSections(matches, muscle, (item) => item, choiceLabel),
+    [matches, muscle, replaced, browsing, done],
   );
   const resultCount = sections.reduce((total, section) => total + section.data.length, 0);
   const choose = (item: PickerExercise) => {
@@ -162,29 +197,31 @@ export function ExercisePicker({
   if (page === "next" && next) {
     const { body, footer } = next.render(selected);
     return (
-      <BottomSheet
+      <PickerFrame
+        presentation={presentation}
         title={next.title}
-        size="large"
-        scroll={false}
-        closeLabel={next.backLabel}
+        backLabel={next.backLabel}
+        leaves={false}
         {...(eyebrow ? { eyebrow } : {})}
-        onClose={back}
+        onBack={back}
         footer={footer}
       >
         {body}
-      </BottomSheet>
+      </PickerFrame>
     );
   }
-  const title = PAGE_TITLES[page];
+  const title = page === "browse" ? browseTitle : PAGE_TITLES[page];
   const caption = eyebrow ?? (multi && selected.length ? `${selected.length} selected` : undefined);
   return (
-    <BottomSheet
+    <PickerFrame
+      presentation={presentation}
       title={title}
-      size="large"
-      scroll={false}
-      closeLabel={page === "browse" ? "Cancel" : "Back"}
+      backLabel={
+        page === "browse" ? (backLabel ?? (presentation === "page" ? "Back" : "Cancel")) : "Back"
+      }
+      leaves={page === "browse"}
       {...(caption ? { eyebrow: caption } : {})}
-      onClose={back}
+      onBack={back}
       action={
         page === "browse" ? (
           <Tap
@@ -256,7 +293,7 @@ export function ExercisePicker({
       )}
       {page === "create" ? (
         <CustomExerciseForm
-          initialName={query}
+          initial={{ name: query }}
           onSave={(draft) => {
             const saved = change((db) => createCustomExercise(db, draft));
             setQuery(saved.name);
@@ -333,7 +370,7 @@ export function ExercisePicker({
               <Tap
                 accessibilityRole={multi ? "checkbox" : "button"}
                 accessibilityState={multi ? { checked } : undefined}
-                accessibilityLabel={`${multi ? "" : "Add "}${item.name}${includedAlready ? " again" : ""}, ${TYPE_NAMES[item.type]}${selectedMuscle ? `, ${selectedMuscle}` : ""}`}
+                accessibilityLabel={`${multi ? "" : `${pickVerb} `}${item.name}${includedAlready ? " again" : ""}, ${TYPE_NAMES[item.type]}${selectedMuscle ? `, ${selectedMuscle}` : ""}`}
                 onPress={() => choose(item)}
                 scaleTo={0.98}
                 style={[
@@ -372,6 +409,59 @@ export function ExercisePicker({
           }}
         />
       )}
+    </PickerFrame>
+  );
+}
+
+/** The picker's sheet, or its page inside the sheet it was opened from. */
+function PickerFrame({
+  presentation,
+  title,
+  eyebrow,
+  backLabel,
+  leaves,
+  onBack,
+  action,
+  footer,
+  children,
+}: {
+  presentation: "sheet" | "page";
+  title: string;
+  eyebrow?: string;
+  backLabel: string;
+  /** Whether Back leaves the picker, rather than going back to its list. */
+  leaves: boolean;
+  onBack: () => void;
+  action?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  if (presentation === "page")
+    return (
+      <SheetPage
+        title={title}
+        {...(eyebrow ? { eyebrow } : {})}
+        backLabel={backLabel}
+        backLeaves={leaves}
+        onBack={onBack}
+        action={action}
+        footer={footer}
+      >
+        {children}
+      </SheetPage>
+    );
+  return (
+    <BottomSheet
+      title={title}
+      size="large"
+      scroll={false}
+      closeLabel={backLabel}
+      {...(eyebrow ? { eyebrow } : {})}
+      onClose={onBack}
+      action={action}
+      footer={footer}
+    >
+      {children}
     </BottomSheet>
   );
 }

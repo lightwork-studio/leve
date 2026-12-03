@@ -59,22 +59,6 @@ export function minutesLabel(minutes: number): string {
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
 }
 
-/**
- * Like minutesLabel, split into numbers and their units so the numbers can be set large:
- * 64 → [["1", "h"], ["4", "min"]].
- */
-export function minutesParts(minutes: number): [string, string][] {
-  if (minutes < 60) return [[String(minutes), "min"]];
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest === 0
-    ? [[String(hours), "h"]]
-    : [
-        [String(hours), "h"],
-        [String(rest), "min"],
-      ];
-}
-
 /** A workout's length: like minutesLabel, but a workout under a minute reads "<1 min", not "0 min". */
 export const workoutMinutesLabel = (minutes: number) =>
   minutes < 1 ? "<1 min" : minutesLabel(minutes);
@@ -207,21 +191,27 @@ export function distanceLabel(
   return `${number(distanceFromMetres(meters, unit), decimals, locale)} ${distanceSuffix(unit)}`;
 }
 
-/** A length of time on an axis, in minutes: "30 min", "2 h". */
-export const axisMinutes = (minutes: number) =>
-  minutes % 60 === 0 && minutes > 0 ? `${minutes / 60} h` : `${Math.round(minutes)} min`;
-
 export const shortMonth = (month: number, locale?: string) =>
   new Date(2026, month, 1).toLocaleDateString(locale, { month: "short" });
 
-/** A week as "9–15 Nov", or "30 Nov – 6 Dec" across months. */
-export function weekLabel(start: number, locale?: string): string {
+/**
+ * A week as "9–15 Nov", or "30 Nov – 6 Dec" across months. Given `now`, a week outside its year
+ * has the year too: "16–22 Nov 2025", or "29 Dec 2025 – 4 Jan 2026" across years.
+ */
+export function weekLabel(start: number, locale?: string, now?: number): string {
   const first = new Date(start);
   const last = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 6);
   const month = (d: Date) => d.toLocaleDateString(locale, { month: "short" });
+  const thisYear = now === undefined ? null : new Date(now).getFullYear();
+  const dated =
+    thisYear !== null && (first.getFullYear() !== thisYear || last.getFullYear() !== thisYear);
+  const year = (d: Date) => (dated ? ` ${d.getFullYear()}` : "");
+  if (first.getFullYear() !== last.getFullYear() && dated) {
+    return `${first.getDate()} ${month(first)}${year(first)} – ${last.getDate()} ${month(last)}${year(last)}`;
+  }
   return first.getMonth() === last.getMonth()
-    ? `${first.getDate()}–${last.getDate()} ${month(last)}`
-    : `${first.getDate()} ${month(first)} – ${last.getDate()} ${month(last)}`;
+    ? `${first.getDate()}–${last.getDate()} ${month(last)}${year(last)}`
+    : `${first.getDate()} ${month(first)} – ${last.getDate()} ${month(last)}${year(last)}`;
 }
 
 /**

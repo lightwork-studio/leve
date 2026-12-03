@@ -248,7 +248,14 @@ describe("MCP reads", () => {
       "list_routines",
       "list_workouts",
     ]);
-    for (const tool of tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
+    // ChatGPT and Claude both check each hint as an explicit boolean before listing a server.
+    for (const tool of tools) {
+      expect(tool.annotations, tool.name).toMatchObject({
+        readOnlyHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      });
+    }
   });
 
   it("lists workouts newest first with the app's figures, and pages", async () => {

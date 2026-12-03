@@ -1,8 +1,8 @@
 # Leve licenses
 
 - [GNU Affero General Public License v3.0 only](LICENSES/AGPL-3.0-only.txt) applies to
-  `apps/sync-node/`, `apps/sync-cloudflare/`, `apps/sync-playground/`, and
-  `packages/sync/src/server/`, as well as the server-only storage files
+  `apps/sync-node/`, `apps/sync-cloudflare/`, `apps/sync-playground/`, `apps/hevy-import/`, and
+  `packages/sync/src/server/`, as well as the server-only files `packages/hevy/src/read.ts`,
   `packages/storage/src/server.ts` and `packages/storage/src/server-store.ts`.
 - [Mozilla Public License 2.0](LICENSES/MPL-2.0.txt) applies to all other original Leve
   code and documentation, including the iOS app, shared packages, and sync client.

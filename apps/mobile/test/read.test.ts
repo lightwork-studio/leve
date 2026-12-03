@@ -223,3 +223,45 @@ it("tracks logged sets live and in history, and credits primary and secondary se
     store.close();
   }
 });
+
+it("names the exercises behind each muscle's sets in a finished workout, an exercise logged twice once", async () => {
+  const store = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/workout-muscles.db",
+    appVersion: "test",
+  });
+  try {
+    const id = beginWorkout(store);
+    const log = (entry: string, sets: number) => {
+      const first = store.list("workout_set", { parentId: entry })[0];
+      if (!first) throw new Error("Missing set");
+      logSet(store, first.id, { weightKg: 40, reps: 8 });
+      for (let i = 1; i < sets; i++) logSet(store, addSet(store, entry), { weightKg: 40, reps: 8 });
+    };
+    log(addExercise(store, id, EXERCISES.bench, 90), 2);
+    log(addExercise(store, id, EXERCISES.pushdown, 90), 3);
+    // Bench again later in the session: its sets count with the first time's.
+    const again = addExercise(store, id, EXERCISES.bench, 90);
+    log(again, 1);
+    // A warm-up doesn't count unless warm-ups do.
+    logSet(store, addSet(store, again), { type: "warmup", weightKg: 20, reps: 5 });
+    finishWorkout(store, id, { title: "Push", countForRoutine: false });
+    saveSettings(store, { countWarmups: false });
+
+    const detail = workoutDetail(store, id);
+    expect(detail?.muscleSets).toEqual({ chest: 3, shoulders: 1.5, triceps: 4.5 });
+    expect(detail?.muscleExercises.get("triceps")).toEqual([
+      { exerciseId: EXERCISES.pushdown.id, name: "Triceps Pushdown", sets: 3, credit: 3 },
+      { exerciseId: EXERCISES.bench.id, name: "Bench Press", sets: 3, credit: 1.5 },
+    ]);
+    expect(detail?.muscleExercises.get("chest")).toEqual([
+      { exerciseId: EXERCISES.bench.id, name: "Bench Press", sets: 3, credit: 3 },
+    ]);
+    saveSettings(store, { countWarmups: true });
+    expect(workoutDetail(store, id)?.muscleExercises.get("chest")).toEqual([
+      { exerciseId: EXERCISES.bench.id, name: "Bench Press", sets: 4, credit: 4 },
+    ]);
+  } finally {
+    store.close();
+  }
+});

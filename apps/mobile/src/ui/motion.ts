@@ -18,6 +18,8 @@ import {
 
 /** Things arriving and settling: fast at first, easing into place (ease-out cubic). */
 export const easeOut = Easing.bezier(0.33, 1, 0.68, 1);
+/** Things leaving: slow at first, then away (ease-in). */
+export const easeIn = Easing.bezier(0.4, 0, 1, 1);
 /** Emphasised moves that should feel decisive, such as a press or a tab change. */
 export const emphasised = Easing.bezier(0.2, 0, 0, 1);
 

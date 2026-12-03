@@ -3,7 +3,12 @@ import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
 import { expect, it } from "vitest";
 import { World } from "../../../packages/sync/test/support/harness.ts";
-import { deleteRoutine, moveRoutine, organizeRoutine } from "../src/data/organize-routine.ts";
+import {
+  deleteRoutine,
+  moveRoutine,
+  moveRoutineToFolder,
+  organizeRoutine,
+} from "../src/data/organize-routine.ts";
 import { trainData } from "../src/data/read.ts";
 import { seedSyntheticData } from "../src/data/seed.ts";
 import { beginWorkout } from "../src/data/workout-actions.ts";
@@ -379,4 +384,181 @@ it("keeps another phone's concurrent rename when a routine is moved, as a confli
   } finally {
     await world.dispose();
   }
+});
+
+it("drops a routine into another folder between the routines shown there, on every phone", {
+  timeout: 60000,
+}, async () => {
+  const world = new World();
+  try {
+    const server = world.server({ releases: ["1.0"] });
+    const account = { server: "s", account: "athlete", transport: server.transport("athlete") };
+    const a = await world.phone("a", account);
+    const b = await world.phone("b", account);
+    a.store.put("routine_folder", "ppl", { title: "PPL", position: 1 });
+    a.store.put("routine_folder", "cardio", { title: "Cardio", position: 2 });
+    a.store.put("routine_folder", "empty", { title: "Empty", position: 3 });
+    a.store.put("routine", "push", routineAt("Push", "ppl", 1));
+    a.store.put("routine", "pull", routineAt("Pull", "ppl", 2));
+    a.store.put("routine", "run", routineAt("Run", "cardio", 1));
+    a.store.put("routine", "row", routineAt("Row", "cardio", 2));
+    a.store.put("routine", "loose", routineAt("Loose", null, 1));
+    await a.sync();
+    await b.sync();
+
+    // Pull dropped between Run and Row: it alone changes, taking the folder and a position
+    // between theirs.
+    moveRoutineToFolder(a.store, "pull", ["push", "pull"], "cardio", ["run", "row"], 1);
+    expect(titles(a.store)).toEqual([["Push"], ["Run", "Pull", "Row"], [], ["Loose"]]);
+    expect(
+      a.store
+        .list("routine")
+        .filter((row) => row.status !== "synced")
+        .map((row) => row.id),
+    ).toEqual(["pull"]);
+    expect(a.store.get("routine", "pull")?.content).toMatchObject({
+      folderId: "cardio",
+      position: 1.5,
+    });
+    // Dropped after the last routine of a folder (as onto a closed one), it follows it.
+    moveRoutineToFolder(a.store, "push", ["push"], "cardio", ["run", "pull", "row"], 3);
+    expect(titles(a.store)).toEqual([[], ["Run", "Pull", "Row", "Push"], [], ["Loose"]]);
+    expect(a.store.get("routine", "push")?.content?.position).toBe(3);
+    // Push goes back to PPL for the cases below.
+    moveRoutineToFolder(a.store, "push", ["run", "pull", "row", "push"], "ppl", [], 0);
+    // Into an empty folder it starts where a new routine would; to no folder, before Loose.
+    moveRoutineToFolder(a.store, "push", ["push"], "empty", [], 0);
+    moveRoutineToFolder(a.store, "row", ["run", "pull", "row"], null, ["loose"], 0);
+    expect(a.store.get("routine", "push")?.content).toMatchObject({
+      folderId: "empty",
+      position: 1,
+    });
+    expect(titles(a.store)).toEqual([[], ["Run", "Pull"], ["Push"], ["Row", "Loose"]]);
+    await a.sync();
+    await b.sync();
+    expect(titles(b.store)).toEqual([[], ["Run", "Pull"], ["Push"], ["Row", "Loose"]]);
+    expect(b.store.get("routine", "row")?.content?.folderId).toBeNull();
+  } finally {
+    await world.dispose();
+  }
+});
+
+it("refuses a drop into another folder when either folder changed from what was shown", async () => {
+  const store = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/drop-folder-guards.db",
+    appVersion: "test",
+  });
+  store.put("routine_folder", "ppl", { title: "PPL", position: 1 });
+  store.put("routine_folder", "cardio", { title: "Cardio", position: 2 });
+  store.put("routine", "push", routineAt("Push", "ppl", 1));
+  store.put("routine", "pull", routineAt("Pull", "ppl", 2));
+  store.put("routine", "run", routineAt("Run", "cardio", 1));
+  const before = titles(store);
+  // Cardio gained a routine since the screen showed it; PPL lost one; the folder went away.
+  store.put("routine", "row", routineAt("Row", "cardio", 2));
+  expect(() => moveRoutineToFolder(store, "pull", ["push", "pull"], "cardio", ["run"], 1)).toThrow(
+    /changed/,
+  );
+  expect(() =>
+    moveRoutineToFolder(store, "pull", ["push", "pull", "legs"], "cardio", ["run", "row"], 1),
+  ).toThrow(/changed/);
+  expect(() => moveRoutineToFolder(store, "pull", ["push", "pull"], "gone", [], 0)).toThrow(
+    /available folder/,
+  );
+  // A folder deleted since the screen showed it, empty when it went.
+  store.put("routine_folder", "old", { title: "Old", position: 3 });
+  store.delete("routine_folder", "old");
+  expect(() => moveRoutineToFolder(store, "pull", ["push", "pull"], "old", [], 0)).toThrow(
+    /available folder/,
+  );
+  expect(titles(store)).toEqual([before[0], ["Run", "Row"]]);
+  expect(store.get("routine", "pull")?.content?.folderId).toBe("ppl");
+  // A place beyond the folder (worked out from more routines than it has) is refused; within its
+  // own folder it is a reorder.
+  expect(() =>
+    moveRoutineToFolder(store, "pull", ["push", "pull"], "cardio", ["run", "row"], 3),
+  ).toThrow(/changed/);
+  expect(store.get("routine", "pull")?.content?.folderId).toBe("ppl");
+  moveRoutineToFolder(store, "pull", ["push", "pull"], "ppl", ["push", "pull"], 0);
+  expect(titles(store)).toEqual([
+    ["Pull", "Push"],
+    ["Run", "Row"],
+  ]);
+  store.close();
+});
+
+it("numbers the folder it lands in afresh when no position fits, and refuses routines with sync issues", async () => {
+  const store = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/drop-folder-renumber.db",
+    appVersion: "test",
+  });
+  store.put("routine_folder", "ppl", { title: "PPL", position: 1 });
+  store.put("routine_folder", "cardio", { title: "Cardio", position: 2 });
+  store.put("routine", "push", routineAt("Push", "ppl", 1));
+  // Two ties: nothing fits between them.
+  store.put("routine", "run", routineAt("Run", "cardio", 4));
+  store.put("routine", "row", routineAt("Row", "cardio", 4));
+  moveRoutineToFolder(store, "push", ["push"], "cardio", ["row", "run"], 1);
+  expect(titles(store)).toEqual([[], ["Row", "Push", "Run"]]);
+  expect(["row", "push", "run"].map((id) => store.get("routine", id)?.content)).toMatchObject([
+    { position: 1 },
+    { position: 2, folderId: "cardio" },
+    { position: 3 },
+  ]);
+
+  // A routine rejected by the server stays where it is until its issue is settled, and so does a
+  // routine dropped where a renumber would rewrite one.
+  store.put("routine", "legs", routineAt("Legs", "ppl", 1));
+  store.put("routine_folder", "ties", { title: "Ties", position: 3 });
+  store.put("routine", "t1", routineAt("T1", "ties", 1));
+  store.put("routine", "t2", routineAt("T2", "ties", 1));
+  const pending = store.prepareSubmissions("1.0");
+  store.applyPushResults(
+    pending.map(({ submission }, i) =>
+      submission.id === "legs" || submission.id === "t2"
+        ? {
+            status: "invalid" as const,
+            submissionId: submission.submissionId,
+            code: "invalid_content",
+            message: "Review this routine",
+          }
+        : { status: "accepted" as const, submissionId: submission.submissionId, revision: i + 1 },
+    ),
+  );
+  expect(() =>
+    moveRoutineToFolder(store, "legs", ["legs"], "cardio", ["row", "push", "run"], 0),
+  ).toThrow(/sync issue/);
+  expect(store.get("routine", "legs")?.content?.folderId).toBe("ppl");
+  expect(() =>
+    moveRoutineToFolder(store, "run", ["row", "push", "run"], "ties", ["t1", "t2"], 1),
+  ).toThrow(/sync issues in this folder/);
+  expect(store.get("routine", "run")?.content?.folderId).toBe("cardio");
+  expect(["t1", "t2"].map((id) => store.get("routine", id)?.content?.position)).toEqual([1, 1]);
+  store.close();
+
+  // After a server restore, a routine waiting to be offered again can't change folder meanwhile.
+  const restored = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/drop-folder-restore.db",
+    appVersion: "test",
+  });
+  restored.put("routine_folder", "ppl", { title: "PPL", position: 1 });
+  restored.put("routine_folder", "cardio", { title: "Cardio", position: 2 });
+  restored.put("routine", "push", routineAt("Push", "ppl", 1));
+  restored.applyPushResults(
+    restored.prepareSubmissions("1.0").map(({ submission }, i) => ({
+      status: "accepted" as const,
+      submissionId: submission.submissionId,
+      revision: i + 1,
+    })),
+  );
+  restored.resetForServerRestore();
+  expect(restored.get("routine", "push")?.fromRestore).toBe(true);
+  expect(() => moveRoutineToFolder(restored, "push", ["push"], "cardio", [], 0)).toThrow(
+    /sync issue/,
+  );
+  expect(restored.get("routine", "push")?.content?.folderId).toBe("ppl");
+  restored.close();
 });

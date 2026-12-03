@@ -12,6 +12,7 @@ import {
   rankedMuscles,
   stripNames,
   targetAmounts,
+  usualSections,
 } from "../src/model/muscle-map.ts";
 import type { ExerciseHistory } from "../src/model/progress.ts";
 import { palettes } from "../src/theme.ts";
@@ -302,6 +303,84 @@ describe("grouping exercises by a muscle", () => {
   });
 });
 
+describe("the usual exercises when replacing one", () => {
+  const item = (id: string, primary: string[], secondary: string[] = []) =>
+    ({
+      id,
+      primaryMuscles: primary,
+      secondaryMuscles: secondary,
+    }) as { id: string } & MuscleTargets;
+  const items = [
+    item("bench", ["chest"], ["triceps"]),
+    item("incline", ["chest"]),
+    item("fly", ["chest"]),
+    item("crossover", ["chest"]),
+    item("dip", ["triceps"], ["chest"]),
+    item("ohp", ["shoulders"]),
+    item("squat", ["quadriceps", "glutes"]),
+    item("lunge", ["glutes"]),
+  ];
+  // Most recently done first, as the progress index lists them.
+  const done = (...rows: [string, number][]) =>
+    rows.map(([exerciseId, n]) => ({ exerciseId, sessions: Array.from({ length: n }) }));
+  const label = (m: string) => m[0]?.toUpperCase() + m.slice(1);
+  const ids = (sections: { title: string; data: { id: string }[] }[]) =>
+    sections.map((section) => [section.title, section.data.map((row) => row.id)]);
+  const bench = { id: "bench", targets: { primaryMuscles: ["chest"], secondaryMuscles: [] } } as {
+    id: string;
+    targets: MuscleTargets;
+  };
+
+  it("puts the exercises done most often for the same primary muscle first, then the rest in order", () => {
+    const history = done(
+      ["ohp", 9],
+      ["fly", 2],
+      ["dip", 7],
+      ["incline", 2],
+      ["bench", 8],
+      ["crossover", 5],
+    );
+    expect(ids(usualSections(items, bench, history, label))).toEqual([
+      // The replaced exercise, one that only also works the chest, and another muscle's are left
+      // out; equal counts keep the most recently done first.
+      ["Most done · Chest", ["crossover", "fly", "incline"]],
+      ["All exercises", ["bench", "dip", "ohp", "squat", "lunge"]],
+    ]);
+  });
+
+  it("shows at most the limit, and matches any of several primary muscles", () => {
+    const squat = {
+      id: "squat",
+      targets: { primaryMuscles: ["quadriceps", "glutes"], secondaryMuscles: [] },
+    } as {
+      id: string;
+      targets: MuscleTargets;
+    };
+    expect(ids(usualSections(items, squat, done(["lunge", 1], ["bench", 3]), label))[0]).toEqual([
+      "Most done · Quadriceps, glutes",
+      ["lunge"],
+    ]);
+    expect(
+      ids(
+        usualSections(items, bench, done(["fly", 1], ["incline", 3], ["crossover", 2]), label, 2),
+      )[0],
+    ).toEqual(["Most done · Chest", ["incline", "crossover"]]);
+  });
+
+  it("keeps one plain list without a usual exercise to offer", () => {
+    const plain = [["", items.map((row) => row.id)]];
+    // Nothing done yet, only other muscles, nothing counted, an exercise filtered out of the
+    // list, or a replaced exercise whose muscles aren't known.
+    expect(ids(usualSections(items, bench, [], label))).toEqual(plain);
+    expect(ids(usualSections(items, bench, done(["ohp", 4], ["bench", 2]), label))).toEqual(plain);
+    expect(ids(usualSections(items, bench, done(["fly", 0]), label))).toEqual(plain);
+    expect(ids(usualSections(items, bench, done(["gone", 3]), label))).toEqual(plain);
+    expect(
+      ids(usualSections(items, { id: "x", targets: undefined }, done(["fly", 3]), label)),
+    ).toEqual(plain);
+  });
+});
+
 describe("a period's muscles", () => {
   const session = (time: number, counted: number, volumeKg: number | null) =>
     ({ time, counted, best: { volumeKg } }) as unknown as ExerciseHistory["sessions"][number];
@@ -329,6 +408,34 @@ describe("a period's muscles", () => {
     expect(volume.byGroup.get("triceps")).toEqual([
       { exerciseId: "bench", name: "bench", sets: 600, credit: 300 },
     ]);
+  });
+
+  it("counts only primary muscles when secondary ones are left out, keeping the total", () => {
+    const sets = periodMuscleActivity(exercises, 5, 20, lookup, "sets", false);
+    expect(sets.amounts).toEqual({ chest: 3, lats: 4 });
+    expect(sets.total).toBe(7);
+    expect(sets.byGroup.has("triceps")).toBe(false);
+    const volume = periodMuscleActivity(exercises, 5, 20, lookup, "volume", false);
+    expect(volume.amounts).toEqual({ chest: 600 });
+    // A muscle that is one exercise's secondary and another's primary keeps only the primary sets.
+    const withCurl = (id: string): MuscleTargets | undefined =>
+      id === "pullup"
+        ? { primaryMuscles: ["lats"], secondaryMuscles: ["biceps"] }
+        : id === "curl"
+          ? { primaryMuscles: ["biceps"], secondaryMuscles: [] }
+          : lookup(id);
+    const mixed = [...exercises, history("curl", [session(8, 2, 100)])];
+    expect(periodMuscleActivity(mixed, 5, 20, withCurl, "sets", false).amounts).toEqual({
+      chest: 3,
+      lats: 4,
+      biceps: 2,
+    });
+    expect(periodMuscleActivity(mixed, 5, 20, withCurl, "sets").amounts).toEqual({
+      chest: 3,
+      triceps: 1.5,
+      lats: 4,
+      biceps: 4,
+    });
   });
 
   it("covers today and the six or twenty-nine days before it, or three months back", () => {

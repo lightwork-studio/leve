@@ -97,6 +97,10 @@ function LiveWorkout() {
     const updates = activityUpdates({
       isActive: () => AppState.currentState === "active",
       refreshRest: restTimer.refresh,
+      saveRest: () => {
+        const store = latestStore.current;
+        if (store) restTimer.save(store);
+      },
       refreshActivity: () => refresh((n) => n + 1),
       drain,
     });

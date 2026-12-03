@@ -19,11 +19,11 @@ import {
   targetAmounts,
 } from "../model/muscle-map.ts";
 import type { ExerciseHistory, WorkoutPoint } from "../model/progress.ts";
-import { numeral, radius, space, type } from "../theme.ts";
+import { numeral, radius, space, touch, type } from "../theme.ts";
 import { ChartTabs, Segmented } from "./chart-controls.tsx";
 import { ExercisePlate, PLATE_PRIMARY, PLATE_SECONDARY } from "./exercise-image.tsx";
 import { readoutWeight, wholeWeight } from "./format.ts";
-import { ChevronIcon } from "./icons.tsx";
+import { CheckIcon, ChevronIcon } from "./icons.tsx";
 import { MuscleFigure } from "./muscle-figure.tsx";
 import { FIGURE_MUSCLES } from "./muscle-geometry.ts";
 import { amountLabel, spokenMuscles } from "./muscle-strip.tsx";
@@ -242,7 +242,8 @@ const MEASURES: { value: MuscleMeasure; label: string }[] = [
 
 /**
  * Progress's muscle card: sets or volume per muscle over a period, as a figure and a list that pick
- * out a muscle together. A picked muscle's exercises open from the readout.
+ * out a muscle together. A picked muscle's exercises open from the readout. A tick below the period
+ * chooses whether secondary muscles get their half credit or only primary muscles count.
  */
 export function MuscleCard({
   exercises,
@@ -250,12 +251,16 @@ export function MuscleCard({
   today,
   lookup,
   unit,
+  secondaries,
+  onSecondariesChange,
 }: {
   exercises: ExerciseHistory[];
   workouts: WorkoutPoint[];
   today: number;
   lookup: TargetLookup;
   unit: WeightUnit;
+  secondaries: boolean;
+  onSecondariesChange: (on: boolean) => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -266,16 +271,17 @@ export function MuscleCard({
   const [sources, setSources] = useState(false);
   const bounds = useMemo(() => musclePeriodBounds(period, today), [period, today]);
   const activity = useMemo(
-    () => periodMuscleActivity(exercises, bounds.start, bounds.end, lookup, measure),
-    [exercises, bounds, lookup, measure],
+    () => periodMuscleActivity(exercises, bounds.start, bounds.end, lookup, measure, secondaries),
+    [exercises, bounds, lookup, measure, secondaries],
   );
   // Whether a muscle without volume still had sets, to say why it is blank.
   const setsOnly = useMemo(
     () =>
       measure === "volume"
-        ? periodMuscleActivity(exercises, bounds.start, bounds.end, lookup, "sets").amounts
+        ? periodMuscleActivity(exercises, bounds.start, bounds.end, lookup, "sets", secondaries)
+            .amounts
         : null,
-    [exercises, bounds, lookup, measure],
+    [exercises, bounds, lookup, measure, secondaries],
   );
   const sessions = useMemo(
     () => workouts.filter((w) => w.time >= bounds.start && w.time < bounds.end).length,
@@ -370,6 +376,21 @@ export function MuscleCard({
           value={period}
           onChange={(next) => setPeriod(next)}
         />
+        <Tap
+          accessibilityRole="checkbox"
+          accessibilityLabel="Count secondary muscles"
+          accessibilityHint="Each set counts half toward its exercise's secondary muscles"
+          accessibilityState={{ checked: secondaries }}
+          onPress={() => onSecondariesChange(!secondaries)}
+          scaleTo={0.98}
+          style={styles.tick}
+        >
+          <View style={[styles.tickBox, secondaries && styles.tickBoxOn]}>
+            {secondaries && <CheckIcon size={14} color={c.bg} strokeWidth={2.4} />}
+          </View>
+          <Text style={styles.tickLabel}>Count secondary muscles</Text>
+          <Text style={styles.tickMeta}>Half credit</Text>
+        </Tap>
       </View>
       <View style={styles.list}>
         <MuscleRows
@@ -645,7 +666,26 @@ const sheet = themedStyles((c) => ({
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   legendSwatch: { width: 14, height: 10, borderRadius: 3 },
   legendText: { ...type.meta, fontSize: 10, letterSpacing: 0.6, color: c.fg2 },
-  pad: { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14 },
+  pad: { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 4 },
+  tick: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.md,
+    minHeight: touch,
+    marginTop: 4,
+  },
+  tickBox: {
+    width: 24,
+    height: 24,
+    borderColor: c.line2,
+    borderWidth: 1.5,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tickBoxOn: { backgroundColor: c.fg, borderColor: c.fg },
+  tickLabel: { ...type.body, fontSize: 13.5, color: c.fg, flex: 1 },
+  tickMeta: { ...type.meta, color: c.fg3 },
   list: { borderTopWidth: 1, borderTopColor: c.line },
   rows: {},
   row: {

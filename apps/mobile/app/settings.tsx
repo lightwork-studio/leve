@@ -1,7 +1,7 @@
 import Constants from "expo-constants";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Platform, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { buildInfo } from "../src/build-info.ts";
 import { useAppData } from "../src/data/app-data.tsx";
@@ -15,6 +15,14 @@ import {
   importHevyWorkouts,
   prepareHevyImport,
 } from "../src/data/hevy-import.ts";
+import {
+  fetchSharedHevyRoutine,
+  hevyImportUrl,
+  hevyRoutineImportSummary,
+  hevyRoutineShortId,
+  importHevyRoutine,
+  prepareHevyRoutine,
+} from "../src/data/hevy-routine-import.ts";
 import { useOptimisticSettings } from "../src/data/optimistic-settings.ts";
 // Without an extension, so browsers get the file input in place of the system picker.
 import { pickCsv } from "../src/data/pick-csv";
@@ -50,6 +58,7 @@ import { font, gutter, numeral, radius, space, type } from "../src/theme.ts";
 import { ActionSheet, useConfirmation } from "../src/ui/action-sheet.tsx";
 import { afterFeedback } from "../src/ui/after-feedback.ts";
 import { ActionRow, ChoiceRow, Stepper, ToggleRow } from "../src/ui/choice-row.tsx";
+import { Dialog, DialogField } from "../src/ui/dialog.tsx";
 import { Enter, StillOnOpen } from "../src/ui/enter.tsx";
 import { announce } from "../src/ui/focus.ts";
 import { Group } from "../src/ui/group.tsx";
@@ -115,6 +124,12 @@ const APPEARANCE_CHOICES: readonly Choice<AppearanceSetting>[] = [
   { value: "dark", label: "Dark" },
 ];
 
+/**
+ * Builds with an import Worker can read Hevy links. Not in browsers: the Worker answers apps only
+ * (it sends no CORS headers), so a web page can't borrow it as a Hevy proxy.
+ */
+const canImportHevyLinks = !!hevyImportUrl && Platform.OS !== "web";
+
 export default function SettingsScreen() {
   // Builds that sync never load made-up workouts: they would go up to the signed-in account.
   // Nor builds that could pair a server of the person's own.
@@ -142,6 +157,11 @@ export default function SettingsScreen() {
   const importRunning = useRef(false);
   const [exporting, setExporting] = useState(false);
   const exportRunning = useRef(false);
+  /** The Hevy routine link being pasted, while its dialog is open. */
+  const [routineLink, setRoutineLink] = useState<string | null>(null);
+  const [linkProblem, setLinkProblem] = useState("");
+  const [linkAttempt, setLinkAttempt] = useState(0);
+  const [importingRoutine, setImportingRoutine] = useState(false);
   const [trackRir, setTrackRir] = useTrackRir();
   const showTargets = useShowTargets();
   const restAlert = useRestAlertSetting();
@@ -217,6 +237,63 @@ export default function SettingsScreen() {
     } finally {
       exportRunning.current = false;
       setExporting(false);
+    }
+  };
+
+  /** Opens the dialog for a Hevy routine link. */
+  const openRoutineLink = () => {
+    if (importRunning.current) {
+      haptic.tap();
+      return;
+    }
+    haptic.select();
+    setLinkProblem("");
+    setRoutineLink("");
+  };
+
+  /**
+   * Adds the routine behind the pasted link, read through Leve's Hevy import. Nothing is written
+   * unless the whole routine reads.
+   */
+  const importRoutineLink = async () => {
+    if (routineLink === null || importRunning.current) return;
+    const shortId = hevyRoutineShortId(routineLink);
+    if (!shortId) {
+      haptic.warning();
+      setLinkProblem("Paste a link that starts with https://hevy.com/routine/");
+      setLinkAttempt((n) => n + 1);
+      return;
+    }
+    importRunning.current = true;
+    haptic.select();
+    setRoutineLink(null);
+    setNotice(null);
+    setImportingRoutine(true);
+    try {
+      const routine = await fetchSharedHevyRoutine(shortId);
+      const prepared = await prepareHevyRoutine(store, shortId, routine);
+      // The write is synchronous: let the busy row paint first.
+      const result = await new Promise<ReturnType<typeof importHevyRoutine>>((resolve, reject) => {
+        afterFeedback(() => {
+          try {
+            resolve(change((current) => importHevyRoutine(current, prepared)));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      });
+      if (result === "added") haptic.success();
+      else haptic.tap();
+      tell(
+        result === "added" ? "Imported" : "Not imported",
+        hevyRoutineImportSummary(result, prepared.title),
+      );
+    } catch (error) {
+      haptic.warning();
+      tell("Not imported", (error as Error).message || "Leve couldn't import that routine.");
+    } finally {
+      importRunning.current = false;
+      setImportingRoutine(false);
     }
   };
 
@@ -300,6 +377,8 @@ export default function SettingsScreen() {
       <View style={styles.screen}>
         <ScrollView
           style={styles.fill}
+          // So a button in a dialog opened from a row answers the first tap while its keyboard is up.
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
             paddingTop: insets.top + space.sm,
             // Room to scroll the last rows clear of a problem banner.
@@ -361,17 +440,39 @@ export default function SettingsScreen() {
               </View>
             </Group>
 
-            <Group label="Display">
+            <Group label="Workout">
               <ChoiceRow
-                label="Appearance"
-                hint="Choose a theme or match your device"
-                value={appearance}
-                choices={APPEARANCE_CHOICES}
-                onChoose={(value) => {
-                  saveAppearanceSetting(value);
-                  haptic.select();
-                }}
+                label="Previous values"
+                hint="Last time's values for each set"
+                value={settings.previousValues}
+                choices={PREVIOUS_CHOICES}
+                onChoose={(value) => save({ previousValues: value })}
               />
+              <ToggleRow
+                label="Show targets"
+                hint="Routine goals under set values, weight until first logged"
+                on={showTargets}
+                onChange={saveShowTargets}
+                divider
+              />
+              {/* Hidden while the connected server can't keep the setting. */}
+              {canChangeTrackRir(store) && (
+                <ToggleRow
+                  label="Ask for effort"
+                  hint="An optional prompt after each working set"
+                  on={trackRir}
+                  onChange={(on) => {
+                    try {
+                      setTrackRir(on);
+                      haptic.select();
+                      setProblem(null);
+                    } catch (error) {
+                      showProblem((error as Error).message);
+                    }
+                  }}
+                  divider
+                />
+              )}
             </Group>
 
             <Group label="Rest timer">
@@ -412,47 +513,12 @@ export default function SettingsScreen() {
               )}
             </Group>
 
-            <Group
-              label="More"
-              footnote={
-                seedsSample
-                  ? "This preview keeps made-up workouts on this device only. Starting again deletes everything here, including your settings, and brings the made-up data back."
-                  : sampleOnRequest
-                    ? "Deleting everything removes your workouts and settings from this device. Leve then starts empty, or with made-up workouts when you start again with sample data."
-                    : "Deleting everything removes your workouts and settings from this device. Leve then starts empty."
-              }
-            >
+            <Group label="Progress">
               <ChoiceRow
-                label="Previous values"
-                hint="Last time's values, shown while logging"
-                value={settings.previousValues}
-                choices={PREVIOUS_CHOICES}
-                onChoose={(value) => save({ previousValues: value })}
-              />
-              {/* Hidden while the connected server can't keep the setting. */}
-              {canChangeTrackRir(store) && (
-                <ToggleRow
-                  label="Ask for effort"
-                  hint="An optional prompt after each working set"
-                  on={trackRir}
-                  onChange={(on) => {
-                    try {
-                      setTrackRir(on);
-                      haptic.select();
-                      setProblem(null);
-                    } catch (error) {
-                      showProblem((error as Error).message);
-                    }
-                  }}
-                  divider
-                />
-              )}
-              <ToggleRow
-                label="Show targets"
-                hint="Routine goals under set values, weight until first logged"
-                on={showTargets}
-                onChange={saveShowTargets}
-                divider
+                label="Week starts on"
+                value={settings.firstWeekday as StoredSettings["firstWeekday"]}
+                choices={WEEKDAY_CHOICES}
+                onChoose={(value) => save({ firstWeekday: value })}
               />
               <ToggleRow
                 label="Warm-ups in stats"
@@ -465,17 +531,25 @@ export default function SettingsScreen() {
                 }
                 divider
               />
+            </Group>
+
+            <Group label="Display">
               <ChoiceRow
-                label="Week starts on"
-                value={settings.firstWeekday as StoredSettings["firstWeekday"]}
-                choices={WEEKDAY_CHOICES}
-                onChoose={(value) => save({ firstWeekday: value })}
-                divider
+                label="Appearance"
+                hint="Choose a theme or match your device"
+                value={appearance}
+                choices={APPEARANCE_CHOICES}
+                onChoose={(value) => {
+                  saveAppearanceSetting(value);
+                  haptic.select();
+                }}
               />
+            </Group>
+
+            <Group label="Your data">
               <ActionRow
                 label={exporting ? "Exporting workouts…" : "Export workouts"}
                 hint="Every finished workout as a CSV file"
-                divider
                 onPress={() => void exportAll()}
               />
               <ActionRow
@@ -484,6 +558,26 @@ export default function SettingsScreen() {
                 divider
                 onPress={() => void importFromHevy()}
               />
+              {canImportHevyLinks && (
+                <ActionRow
+                  label={importingRoutine ? "Importing routine…" : "Import Hevy routine link"}
+                  hint="Adds a routine someone shared from Hevy"
+                  divider
+                  onPress={openRoutineLink}
+                />
+              )}
+            </Group>
+
+            <Group
+              label="Start over"
+              footnote={
+                seedsSample
+                  ? "This preview keeps made-up workouts on this device only. Starting again deletes everything here, including your settings, and brings the made-up data back."
+                  : sampleOnRequest
+                    ? "Deleting everything removes your workouts and settings from this device. Leve then starts empty, or with made-up workouts when you start again with sample data."
+                    : "Deleting everything removes your workouts and settings from this device. Leve then starts empty."
+              }
+            >
               <ActionRow
                 label={
                   seedsSample
@@ -491,9 +585,13 @@ export default function SettingsScreen() {
                     : "Delete everything on this device"
                 }
                 danger
-                divider
                 accessibilityHint="Asks before it does anything"
                 onPress={() => {
+                  // An import still reading or writing this device's data finishes first.
+                  if (importRunning.current) {
+                    haptic.tap();
+                    return;
+                  }
                   haptic.warning();
                   fresh.ask();
                 }}
@@ -505,6 +603,10 @@ export default function SettingsScreen() {
                   divider
                   accessibilityHint="Asks before it does anything"
                   onPress={() => {
+                    if (importRunning.current) {
+                      haptic.tap();
+                      return;
+                    }
                     haptic.warning();
                     sample.ask();
                   }}
@@ -543,6 +645,35 @@ export default function SettingsScreen() {
           )}
         </View>
 
+        {routineLink !== null && (
+          <Dialog
+            eyebrow="Hevy routine link"
+            onClose={() => {
+              setRoutineLink(null);
+              setLinkProblem("");
+            }}
+            confirm={{ label: "Import routine", onPress: () => void importRoutineLink() }}
+          >
+            <DialogField
+              autoFocus
+              accessibilityLabel="Hevy routine link"
+              value={routineLink}
+              onChangeText={(text) => {
+                setRoutineLink(text);
+                setLinkProblem("");
+              }}
+              placeholder="https://hevy.com/routine/…"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="done"
+              onSubmitEditing={() => void importRoutineLink()}
+              hint="From Share Routine in Hevy"
+              error={linkProblem}
+              attempt={linkAttempt}
+            />
+          </Dialog>
+        )}
         {fresh.asking && (
           <ActionSheet
             message={

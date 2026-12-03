@@ -95,6 +95,8 @@ export function registerWriteTools(
   service: SyncService,
   principal: Principal,
   release: ReleaseId,
+  /** Whether the account's owner agreed to keep data on this server; writes wait for it. */
+  storageConsent?: (account: string) => Promise<boolean>,
 ): void {
   const { account, client } = principal;
   const agent = (client.name?.trim() || client.id)
@@ -117,6 +119,18 @@ export function registerWriteTools(
     // Also enforce the scope in the handler, independently of the transport's OAuth challenge.
     if (client.kind !== "agent" || !allows(principal, SCOPES.write)) {
       return reply({ status: "insufficient_scope", scope: SCOPES.write }, true);
+    }
+    // An agent's write stores health data on the server too, so it needs the same consent as a
+    // phone's upload. Approving the agent's access consents to handing it the data, not to storing.
+    if (storageConsent && !(await storageConsent(account))) {
+      return reply(
+        {
+          status: "consent_required",
+          message:
+            "The lifter hasn't agreed to keep their workouts on this server. They can agree in the Leve app when it asks to sync; until then nothing can be written.",
+        },
+        true,
+      );
     }
     const { kind, id } = submission;
     try {
@@ -172,7 +186,7 @@ export function registerWriteTools(
         id,
         includeSchema: z.boolean().default(false),
       }),
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     async ({ kind, id, includeSchema }) => {
       const snapshot = await service.readRecordTree(account, kind, id, release);

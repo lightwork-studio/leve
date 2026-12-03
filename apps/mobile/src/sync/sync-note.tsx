@@ -1,6 +1,6 @@
 import { router, usePathname } from "expo-router";
 import { type ReactElement, useState, useSyncExternalStore } from "react";
-import { type StyleProp, Text, View, type ViewStyle } from "react-native";
+import { Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { font, gutter, touch, type } from "../theme.ts";
 import { Button } from "../ui/buttons.tsx";
@@ -23,11 +23,20 @@ export interface SyncNote {
   tag: string;
   /** Why, in a few words, after the label on one line: "since 26 Nov". */
   short?: string;
+  /** What is blocking sync, even when its action must wait. */
+  reason?: "consent" | "local-sign-out-failed";
   /** The way back: "Resume", "Sign in", "Pause". `opensSettings` when that is all it does. */
-  action?: { label: string; hint: string; onPress: () => void; opensSettings?: boolean };
+  action?: {
+    label: string;
+    hint: string;
+    onPress: () => void;
+    opensSettings?: boolean;
+    /** Open the question directly, without presenting the details dialog first. */
+    opensPrompt?: boolean;
+  };
 }
 
-// SyncHost decides the note. The week bar shows it as a tag on the tabs, SyncHost as a line on
+// SyncHost decides the note. The week bar shows it as a tag on the tabs, SyncLineLayout as a line on
 // every other screen, and screens the system draws above the app (the live workout and finishing
 // it, which are native modals) read it from here and show the line themselves.
 let current: SyncNote | null = null;
@@ -41,7 +50,11 @@ const same = (a: SyncNote | null, b: SyncNote | null) =>
   a?.tone === b?.tone &&
   a?.tag === b?.tag &&
   a?.short === b?.short &&
-  a?.action?.label === b?.action?.label;
+  a?.reason === b?.reason &&
+  a?.action?.label === b?.action?.label &&
+  a?.action?.hint === b?.action?.hint &&
+  a?.action?.opensSettings === b?.action?.opensSettings &&
+  a?.action?.opensPrompt === b?.action?.opensPrompt;
 
 export function publishSyncNote(note: SyncNote | null): void {
   // The same note keeps its snapshot (nothing draws again) but always acts with the latest handler.
@@ -68,8 +81,16 @@ export function useSyncNote(): SyncNote | null {
   );
 }
 
-/** Where the details offer no way to Settings: already there, or logging a workout. */
+/**
+ * Where nothing on the note leads to Settings: already there, or logging a workout. Settings
+ * opened above the live workout's modal would come up as an iOS page sheet around it.
+ */
 const NO_SETTINGS = new Set(["/settings", "/workout/active", "/workout/finish"]);
+
+/** The note's action, unless all it does is open Settings where Settings is out of reach. */
+function reachableAction(note: SyncNote, pathname: string): SyncNote["action"] {
+  return note.action?.opensSettings && NO_SETTINGS.has(pathname) ? undefined : note.action;
+}
 
 /**
  * The whole note: what it says, when this phone last synced, its action, and the way to Settings.
@@ -79,8 +100,8 @@ function SyncDetails({ note, onClose }: { note: SyncNote; onClose: () => void })
   const styles = useStyles(sheet);
   const pathname = usePathname();
   const last = readLastSynced();
-  const { action } = note;
-  const settings = !NO_SETTINGS.has(pathname) && !action?.opensSettings;
+  const action = reachableAction(note, pathname);
+  const settings = !NO_SETTINGS.has(pathname) && !note.action?.opensSettings;
   return (
     <Dialog
       eyebrow={note.label}
@@ -144,13 +165,14 @@ export function SyncTag() {
   // Once the note has gone, its details are closed: they don't come back by themselves with the next.
   if (!note && open) setOpen(false);
   if (!note) return null;
+  const { action } = note;
   return (
     <>
       <Tap
         accessibilityRole="button"
         accessibilityLabel={spoken(note)}
-        accessibilityHint={DETAILS_HINT}
-        onPress={() => setOpen(true)}
+        accessibilityHint={action?.opensPrompt ? action.hint : DETAILS_HINT}
+        onPress={action?.opensPrompt ? action.onPress : () => setOpen(true)}
         scaleTo={0.94}
         hitSlop={TAG_SLOP}
         style={[styles.tag, note.tone === "problem" && styles.tagProblem]}
@@ -175,30 +197,22 @@ const TAG_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
  * The note as one line, for every screen without the week bar: a dot, the label and why, with the
  * action beside it. Tapping the line opens the details. `note` defaults to the published one.
  */
-export function SyncLine({
-  note: given,
-  rule = false,
-  style,
-}: {
-  note?: SyncNote | null;
-  /** A hairline under it, where it sits on the screen's own ground. */
-  rule?: boolean;
-  style?: StyleProp<ViewStyle>;
-}) {
+export function SyncLine({ note: given }: { note?: SyncNote | null }) {
   const styles = useStyles(sheet);
   const published = useSyncNote();
+  const pathname = usePathname();
   const note = given === undefined ? published : given;
   const [open, setOpen] = useState(false);
   if (!note && open) setOpen(false);
   if (!note) return null;
-  const { action } = note;
+  const action = reachableAction(note, pathname);
   return (
-    <View style={[styles.line, rule && styles.lineRule, style]}>
+    <View style={styles.line}>
       <Tap
         accessibilityRole="button"
         accessibilityLabel={spoken(note)}
-        accessibilityHint={DETAILS_HINT}
-        onPress={() => setOpen(true)}
+        accessibilityHint={action?.opensPrompt ? action.hint : DETAILS_HINT}
+        onPress={action?.opensPrompt ? action.onPress : () => setOpen(true)}
         scaleTo={0.98}
         style={styles.lineText}
       >
@@ -224,6 +238,22 @@ export function SyncLine({
         </Tap>
       ) : null}
       {open ? <SyncDetails note={note} onClose={() => setOpen(false)} /> : null}
+    </View>
+  );
+}
+
+/**
+ * The line above a sheet drawn over a scrim, such as the live workout's: the line and the status
+ * bar above it as one solid band, so nothing behind the scrim shows around the line. `top` is
+ * what the screen pads for the status bar; the band reaches up over it.
+ */
+export function SyncLineOverSheet({ top }: { top: number }) {
+  const styles = useStyles(sheet);
+  const note = useSyncNote();
+  if (!note) return null;
+  return (
+    <View testID="sync-line-band" style={[styles.band, { marginTop: -top, paddingTop: top }]}>
+      <SyncLine note={note} />
     </View>
   );
 }
@@ -267,7 +297,7 @@ function WithSyncLine({ children }: { children: ReactElement }) {
       {note ? (
         <View style={[styles.dock, { paddingTop: insets.top }]}>
           <View onLayout={(event) => setLine(event.nativeEvent.layout.height)}>
-            <SyncLine note={note} rule />
+            <SyncLine note={note} />
           </View>
         </View>
       ) : null}
@@ -280,13 +310,13 @@ function WithSyncLine({ children }: { children: ReactElement }) {
 
 const sheet = themedStyles((c) => ({
   screen: { flex: 1 },
+  band: { backgroundColor: c.bg },
   dock: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
     zIndex: 1,
-    paddingHorizontal: gutter.group,
     backgroundColor: c.bg,
   },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.alert },
@@ -307,8 +337,16 @@ const sheet = themedStyles((c) => ({
   },
   tagProblem: { borderColor: c.alert },
   tagText: { ...type.labelSmall, color: c.fg },
-  line: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36 },
-  lineRule: { borderBottomWidth: 1, borderBottomColor: c.line },
+  line: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 36,
+    paddingHorizontal: gutter.group,
+    backgroundColor: c.bg,
+    borderBottomWidth: 1,
+    borderBottomColor: c.line,
+  },
   lineText: {
     flex: 1,
     minWidth: 0,

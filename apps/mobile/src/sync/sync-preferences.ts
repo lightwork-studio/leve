@@ -70,3 +70,18 @@ export function readLastSynced(): number | null {
 export function writeLastSynced(time: number | null): void {
   writeDevicePreference(LAST_SYNCED, time === null ? "" : new Date(time).toISOString());
 }
+
+const CONSENT_RECORDED = "sync.consentRecorded";
+
+/**
+ * Whether the build's own server recorded the consent of `account` from this phone. Clerk's copy
+ * of that record tells every phone, but it can be missing (the server couldn't make it), and the
+ * question shouldn't come back on this phone at every start. The server still has the final say.
+ */
+export function consentRecordedFor(account: string | null): boolean {
+  return account !== null && readDevicePreference(CONSENT_RECORDED) === account;
+}
+
+export function setConsentRecorded(account: string): void {
+  writeDevicePreference(CONSENT_RECORDED, account);
+}

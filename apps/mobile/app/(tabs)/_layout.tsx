@@ -1,4 +1,4 @@
-import { Tabs, useSegments } from "expo-router";
+import { router, Tabs, useSegments } from "expo-router";
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Easing, type Animated as RNAnimated, StyleSheet, Text, View } from "react-native";
 import Animated, {
@@ -21,7 +21,7 @@ import { MainActionHeight } from "../../src/ui/screen.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useToday } from "../../src/ui/use-now.ts";
-import { WeekBar, type WeekBarMode } from "../../src/ui/week-bar.tsx";
+import { useShownWeek, WeekBar, type WeekBarMode } from "../../src/ui/week-bar.tsx";
 import {
   createFoldStore,
   type FoldStore,
@@ -150,7 +150,10 @@ const BAR_ESTIMATE = 102;
 /** And roughly what is left of it folded. */
 const FOLDED_ESTIMATE = 54;
 
-/** The week bar, with the marks and the action of the tab on show. */
+/**
+ * The week bar, with the marks and the action of the tab on show. The week it shows is the same
+ * on every tab, and back to this week on a new day.
+ */
 function TabsWeekBar({
   tab,
   folding,
@@ -161,16 +164,21 @@ function TabsWeekBar({
   onHeight: (height: number, covered: number) => void;
 }) {
   const mode = BAR_MODES[tab] ?? "train";
-  const week = useWeekBar(useToday(), mode);
+  const today = useToday();
+  const weeks = useWeekBar(today, mode);
+  const [back, setBack] = useShownWeek(today);
   const folded = useFolded(folding);
   return (
     <WeekBar
-      week={week}
+      weeks={weeks}
+      back={back}
+      onBack={setBack}
       mode={mode}
       action={useBarAction()}
       status={<SyncTag />}
       folded={folded}
       onHeight={onHeight}
+      onExercise={(id) => router.push({ pathname: "/exercise/[id]", params: { id } })}
     />
   );
 }

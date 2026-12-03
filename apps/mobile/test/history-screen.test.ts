@@ -1,8 +1,8 @@
 /// <reference lib="dom" />
 import { Link, useLocalSearchParams } from "expo-router";
 import { act, createElement, type ReactElement } from "react";
-import { FlatList, SectionList, Text, TextInput, View } from "react-native";
-import { create, type ReactTestRenderer } from "react-test-renderer";
+import { FlatList, SectionList, StyleSheet, Text, TextInput, View } from "react-native";
+import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 import HistoryScreen, { savedSettleMs } from "../app/(tabs)/history.tsx";
 import type { useHistory } from "../src/data/queries.ts";
@@ -10,6 +10,9 @@ import type { WorkoutSummary } from "../src/model/past-workouts.ts";
 import type { WorkoutRecord } from "../src/model/progress.ts";
 import { palettes } from "../src/theme.ts";
 import { flashDuration } from "../src/ui/flash.tsx";
+import { dayLabel, readoutWeight, timeLabel, workoutMinutesLabel } from "../src/ui/format.ts";
+import { RecordMark } from "../src/ui/record-mark.tsx";
+import { MainActionHeight } from "../src/ui/screen.tsx";
 
 /** The palette on screen while the system is in dark mode, as these tests set it. */
 const dark = palettes.dark;
@@ -17,25 +20,53 @@ const dark = palettes.dark;
 let historyMonths: ReturnType<typeof useHistory>["months"] = [];
 let fixtureRecords = new Map<string, WorkoutRecord[]>();
 let fixtureToday = new Date(2026, 10, 10).getTime();
+let screenHeight = 2000;
 
 // The History tab's navigation (its route params, and the stack it sits in), and its list.
-const { navigation, stackEvents, sessionList } = vi.hoisted(() => {
-  const stackEvents: { type: string; listener: (event: unknown) => void }[] = [];
-  return {
-    stackEvents,
-    navigation: {
-      setParams: vi.fn(),
-      getParent: () => ({
+const { navigation, stackEvents, screenEvents, sessionList, listProps, keyboard } = vi.hoisted(
+  () => {
+    const stackEvents: { type: string; listener: (event: unknown) => void }[] = [];
+    const screenEvents: { type: string; listener: (event: unknown) => void }[] = [];
+    return {
+      stackEvents,
+      screenEvents,
+      navigation: {
+        setParams: vi.fn(),
         addListener: (type: string, listener: (event: unknown) => void) => {
           const entry = { type, listener };
-          stackEvents.push(entry);
-          return () => stackEvents.splice(stackEvents.indexOf(entry), 1);
+          screenEvents.push(entry);
+          return () => screenEvents.splice(screenEvents.indexOf(entry), 1);
         },
-      }),
-    },
-    sessionList: { scrollToLocation: vi.fn(), getScrollResponder: vi.fn() },
-  };
-});
+        getParent: () => ({
+          addListener: (type: string, listener: (event: unknown) => void) => {
+            const entry = { type, listener };
+            stackEvents.push(entry);
+            return () => stackEvents.splice(stackEvents.indexOf(entry), 1);
+          },
+        }),
+      },
+      sessionList: { scrollToLocation: vi.fn(), getScrollResponder: vi.fn() },
+      keyboard: { dismiss: vi.fn() },
+      listProps: {
+        current: null as {
+          onScrollBeginDrag?: () => void;
+          onScroll?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+          onLayout?: (event: { nativeEvent: { layout: { height: number } } }) => void;
+          onContentSizeChange?: (width: number, height: number) => void;
+          onMomentumScrollEnd?: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+          ListEmptyComponent?: ReactElement<{ hidden?: boolean }>;
+          renderItem?: (info: {
+            item: unknown;
+            index: number;
+            section: unknown;
+          }) => ReactElement<{ hidden?: boolean }>;
+          renderSectionHeader?: (info: { section: unknown }) => ReactElement<{ hidden?: boolean }>;
+          extraData?: unknown;
+        } | null,
+      },
+    };
+  },
+);
 
 vi.mock("expo-router", () => ({
   Link: "Link",
@@ -47,17 +78,18 @@ vi.mock("react-native-reanimated", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
 vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
-  SectionList: ({
-    ListHeaderComponent,
-    ref,
-  }: {
+  SectionList: (props: {
     ListHeaderComponent: ReactElement;
     ref?: { current: unknown } | null;
   }) => {
-    if (ref) ref.current = sessionList;
-    return ListHeaderComponent;
+    listProps.current = props as typeof listProps.current;
+    if (props.ref) props.ref.current = sessionList;
+    return props.ListHeaderComponent;
   },
   FlatList: "Pages",
+  ScrollView: "Scroll",
+  Keyboard: keyboard,
+  useWindowDimensions: () => ({ width: 390, height: screenHeight }),
   Platform: { OS: "web" },
   View: "View",
   Text: "Text",
@@ -75,9 +107,13 @@ vi.mock("../src/ui/icons.tsx", () => ({
 // The week bar draws what History offers; here the offer stays in the tree to be pressed.
 vi.mock("../src/ui/main-action.tsx", () => ({ BarAction: "BarAction" }));
 vi.mock("../src/ui/flash.tsx", () => ({ Flash: "Flash", flashDuration: 2400 }));
+// The day's popover drops into place; here it is simply there.
+vi.mock("../src/ui/enter.tsx", () => ({ Enter: "Enter" }));
 // The list starts under the week bar and folds it as it scrolls.
 const foldScroll = vi.fn();
-vi.mock("../src/ui/screen.tsx", () => ({
+vi.mock("../src/ui/screen.tsx", async () => ({
+  // How much the tabs and main action cover, given by the tabs' layout.
+  MainActionHeight: (await import("react")).createContext(0),
   BarButton: "BarButton",
   BackButton: "BackButton",
   tabContentStyle: {},
@@ -86,6 +122,15 @@ vi.mock("../src/ui/screen.tsx", () => ({
     paddingTop: 128,
     scrollProps: { onScroll: foldScroll, scrollEventThrottle: 16 },
   }),
+}));
+// Where focus is sent, such as back to a date when its popover closes.
+const focusMoves = vi.fn();
+vi.mock("../src/ui/focus.ts", async (load) => ({
+  ...(await load<typeof import("../src/ui/focus.ts")>()),
+  moveFocus: (target: unknown) => {
+    focusMoves(target);
+    return () => {};
+  },
 }));
 vi.mock("../src/ui/workout-sync-review.tsx", () => ({ WorkoutSyncReview: "WorkoutSyncReview" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
@@ -142,11 +187,16 @@ const longDate = (y: number, m: number, d: number) =>
     year: "numeric",
   });
 
-async function mountHistory(options?: Parameters<typeof create>[1]) {
+async function mountHistory(options?: Parameters<typeof create>[1], bars = 0) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let screen: ReactTestRenderer | undefined;
   await act(() => {
-    screen = create(createElement(HistoryScreen), options);
+    // Wrapped only when the bars cover something, so updates with HistoryScreen keep its state.
+    const history = createElement(HistoryScreen);
+    screen = create(
+      bars ? createElement(MainActionHeight.Provider, { value: bars }, history) : history,
+      options,
+    );
   });
   if (!screen) throw Error("Missing History");
   const root = screen.root;
@@ -370,56 +420,157 @@ it("stays on an earlier month across a new month, and falls back to the newest o
   }
 });
 
-it("opens only the sessions for a trained date and collapses the list on a second tap", async () => {
+/** Where the month card is on the screen in the popover tests, and a cell's size. */
+const CARD = { x: 16, y: 100, width: 360, height: 420 };
+const CELL = 44;
+/** Answers measureInWindow for the pager's frame, as the card at CARD. */
+const measuredCard = (node: { type: unknown; props: unknown }) =>
+  node.type === View && (node.props as { onLayout?: unknown }).onLayout
+    ? { measureInWindow: (then: (...box: number[]) => void) => then(...Object.values(CARD)) }
+    : null;
+/** Answers measureInWindow for the date cells labelled in `cells`, at those window positions. */
+const measuredCells =
+  (cells: Record<string, { x: number; y: number }>) =>
+  (node: { type: unknown; props: unknown }) => {
+    const cell = cells[(node.props as { accessibilityLabel?: string }).accessibilityLabel ?? ""];
+    if (node.type !== "Tap" || !cell) return null;
+    return {
+      measureInWindow: (then: (...box: number[]) => void) => then(cell.x, cell.y, CELL, CELL),
+    };
+  };
+/** The day's popover (a menu), and how many there are. */
+const menus = (root: ReactTestInstance) =>
+  root.findAll((n) => n.type === View && n.props.role === "menu");
+const menu = (root: ReactTestInstance) => {
+  const [found] = menus(root);
+  if (!found) throw Error("Missing popover");
+  return found;
+};
+/** The popover reports its height, as it does once drawn, and is placed. */
+const measurePopover = (root: ReactTestInstance, height: number) =>
+  act(() =>
+    menu(root).props.onLayout({ nativeEvent: { layout: { x: 10, y: 0, width: 340, height } } }),
+  );
+const placedTop = (root: ReactTestInstance) => StyleSheet.flatten(menu(root).props.style).top;
+
+it("opens a trained date's sessions in a popover under it, moves it to another date and closes it on a second tap", async () => {
   const month = (workouts: WorkoutSummary[]) => [monthOf(2026, 10, workouts)];
   historyMonths = month([
-    session("Evening", [2026, 10, 9, 18]),
+    session("Evening", [2026, 10, 9, 18], { volumeKg: 3100, durationMinutes: 48 }),
     session("Morning", [2026, 10, 9, 8]),
     session("Other day", [2026, 10, 10, 8]),
   ]);
-  const { screen, root, layout } = await mountHistory();
-  let card: ReactTestRenderer | undefined;
+  fixtureRecords = new Map([["Evening", [record("s1")]]]);
+  // Monday the 9th is the first cell of its third week and Tuesday the 10th the one beside it.
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard });
+  let page: ReactTestRenderer | undefined;
   try {
-    await layout(360);
-    // Mount the actual card from the horizontal list's renderer.
+    await layout(CARD.width);
     const pager = () => root.findByType(FlatList);
+    const renderPage = () => pager().props.renderItem({ item: pager().props.data[0], index: 0 });
     await act(() => {
-      card = create(pager().props.renderItem({ item: pager().props.data[0], index: 0 }));
+      page = create(renderPage(), {
+        createNodeMock: measuredCells({
+          [`${longDate(2026, 10, 9)}, 2 workouts, with a record`]: { x: 33, y: 380 },
+          [`${longDate(2026, 10, 10)}, today, 1 workout`]: { x: 82, y: 380 },
+        }),
+      });
     });
-    if (!card) throw Error("Missing month card");
-    const days = card.root;
+    if (!page) throw Error("Missing month card");
+    const days = page.root;
     const monday = () =>
-      days.findByProps({ accessibilityLabel: `${longDate(2026, 10, 9)}, 2 workouts` });
+      days.findByProps({
+        accessibilityLabel: `${longDate(2026, 10, 9)}, 2 workouts, with a record`,
+      });
+    const tuesday = () =>
+      days.findByProps({ accessibilityLabel: `${longDate(2026, 10, 10)}, today, 1 workout` });
+    // Taps reach the card's cells as they are drawn now: the pager redraws the page as it changes.
+    const tap = async (cell: () => ReactTestInstance) => {
+      await act(() => cell().props.onPress());
+      await act(() => page?.update(renderPage()));
+    };
     const links = () =>
       root
         .findAllByType(Link)
         .map((link) => link.props.href)
         .filter((href) => href.pathname === "/workout/[id]")
         .map((href) => href.params.id);
+    const texts = (node: ReactTestInstance) =>
+      node.findAllByType(Text).map((n) => n.children.join(""));
+    expect(menus(root)).toHaveLength(0);
     expect(links()).toEqual([]);
-    await act(() => monday().props.onPress());
+
+    // Opening it puts the keyboard away, should the search field have it.
+    keyboard.dismiss.mockClear();
+    await tap(monday);
+    expect(keyboard.dismiss).toHaveBeenCalledOnce();
+    expect(monday().props.accessibilityState.expanded).toBe(true);
+    const date = dayLabel(new Date(2026, 10, 9).toISOString(), undefined, fixtureToday);
+    expect(menu(root).props).toMatchObject({ role: "menu", "aria-label": `${date}, 2 workouts` });
+    // Measured out of sight first, then shown under the cell (its bottom is 324 pt down the card),
+    // its arrow at the cell's middle.
+    expect(StyleSheet.flatten(menu(root).props.style).opacity).toBe(0);
+    expect(menu(root).props["aria-hidden"]).toBe(true);
+    expect(menu(root).props.pointerEvents).toBe("none");
+    await measurePopover(root, 150);
+    expect(menu(root).props.pointerEvents).toBe("auto");
+    expect(StyleSheet.flatten(menu(root).props.style)).toMatchObject({ position: "absolute" });
+    expect(StyleSheet.flatten(menu(root).props.style).opacity).toBeUndefined();
+    expect(placedTop(root)).toBe(333);
+    const arrow = () => {
+      const [first] = menu(root).findAll((n) => n.type === View && n.props["aria-hidden"]);
+      if (!first) throw Error("Missing arrow");
+      return first;
+    };
+    expect(StyleSheet.flatten(arrow().props.style).left).toBe(17 + 22 - 10 - 6);
+    expect(texts(menu(root)).slice(0, 2)).toEqual([date, "2 workouts"]);
+    // A row per workout, opening it, with its time, length and volume and a diamond for its record.
+    expect(
+      menu(root)
+        .findAllByType(Link)
+        .map((link) => link.props.href),
+    ).toEqual(["Evening", "Morning"].map((id) => ({ pathname: "/workout/[id]", params: { id } })));
+    const evening = menu(root).findAllByType(Link)[0];
+    if (!evening) throw Error("Missing Evening");
+    const detail = `${timeLabel(new Date(2026, 10, 9, 18).toISOString())} · ${workoutMinutesLabel(48)} · ${readoutWeight(3100, "kg")} kg`;
+    expect(texts(evening)).toEqual(["Evening", detail]);
+    expect(evening.findAllByType(RecordMark)).toHaveLength(1);
+    expect(evening.findByType("Tap" as never).props).toMatchObject({
+      accessibilityRole: "menuitem",
+      accessibilityLabel: `Evening, 1 record, ${detail.split(" · ").join(", ")}`,
+    });
+    expect(menu(root).findAllByType(Link)[1]?.findAllByType(RecordMark)).toHaveLength(0);
+    // The old list under the card is gone: every workout link is in the popover.
     expect(links()).toEqual(["Evening", "Morning"]);
-    await act(() =>
-      days
-        .findByProps({ accessibilityLabel: `${longDate(2026, 10, 10)}, today, 1 workout` })
-        .props.onPress(),
-    );
+
+    // Another trained date moves it there, measured afresh.
+    await tap(tuesday);
+    expect(menus(root)).toHaveLength(1);
     expect(links()).toEqual(["Other day"]);
-    await act(() => monday().props.onPress());
-    await act(() => monday().props.onPress());
+    expect(StyleSheet.flatten(menu(root).props.style).opacity).toBe(0);
+    await measurePopover(root, 90);
+    expect(StyleSheet.flatten(arrow().props.style).left).toBe(66 + 22 - 10 - 6);
+    expect(monday().props.accessibilityState.expanded).toBe(false);
+    expect(tuesday().props.accessibilityState.expanded).toBe(true);
+
+    // The same date again closes it.
+    await tap(tuesday);
+    expect(menus(root)).toHaveLength(0);
     expect(links()).toEqual([]);
+    expect(tuesday().props.accessibilityState.expanded).toBe(false);
     const wednesday = days.findByProps({ children: 11 });
     expect(wednesday.props.accessibilityLabel).toBe(longDate(2026, 10, 11));
     expect(wednesday.parent?.props.onPress).toBeUndefined();
 
-    // Once Monday's sessions are gone, its date is like any other and nothing stays open.
-    await act(() => monday().props.onPress());
-    historyMonths = month([session("Other day", [2026, 10, 10, 8])]);
+    // Opened again, it is measured again rather than shown where it last was.
+    await tap(tuesday);
+    expect(StyleSheet.flatten(menu(root).props.style).opacity).toBe(0);
+
+    // Once Tuesday's and Monday's sessions are gone, nothing stays open.
+    historyMonths = month([session("Later", [2026, 10, 12, 8])]);
     await act(() => screen.update(createElement(HistoryScreen)));
-    await act(() =>
-      card?.update(pager().props.renderItem({ item: pager().props.data[0], index: 0 })),
-    );
-    expect(links()).toEqual([]);
+    await act(() => page?.update(renderPage()));
+    expect(menus(root)).toHaveLength(0);
     const refreshed = days.findByProps({ children: 9 });
     expect(refreshed.props.accessibilityLabel).toBe(longDate(2026, 10, 9));
     // Like Sunday the 8th, an earlier date without a workout.
@@ -430,20 +581,476 @@ it("opens only the sessions for a trained date and collapses the list on a secon
     // A session added to that date later, say by sync, leaves it closed until it is picked.
     historyMonths = month([
       session("Synced", [2026, 10, 9, 7]),
-      session("Other day", [2026, 10, 10, 8]),
+      session("Later", [2026, 10, 12, 8]),
     ]);
     await act(() => screen.update(createElement(HistoryScreen)));
-    await act(() =>
-      card?.update(pager().props.renderItem({ item: pager().props.data[0], index: 0 })),
-    );
-    expect(links()).toEqual([]);
+    await act(() => page?.update(renderPage()));
+    expect(menus(root)).toHaveLength(0);
     const synced = days.findByProps({ accessibilityLabel: `${longDate(2026, 10, 9)}, 1 workout` });
     expect(synced.props.accessibilityState.expanded).toBe(false);
     await act(() => synced.props.onPress());
     expect(links()).toEqual(["Synced"]);
   } finally {
     await act(() => {
-      card?.unmount();
+      page?.unmount();
+      screen.unmount();
+    });
+    historyMonths = [];
+    fixtureRecords = new Map();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("closes the day's popover on a touch outside it, on scrolling or paging, and on Escape", async () => {
+  historyMonths = [
+    monthOf(2026, 10, [session("Push", [2026, 10, 9, 18])]),
+    monthOf(2026, 9, [session("Legs", [2026, 9, 14, 18])]),
+  ];
+  const { screen, root, layout } = await mountHistory({
+    createNodeMock: (node) =>
+      node.type === FlatList ? { scrollToOffset: () => {} } : measuredCard(node),
+  });
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    const pager = () => root.findByType(FlatList);
+    const label = `${longDate(2026, 10, 9)}, 1 workout`;
+    const cells = measuredCells({ [label]: { x: 33, y: 380 } });
+    let cellNode: unknown = null;
+    await act(() => {
+      page = create(pager().props.renderItem({ item: pager().props.data[1], index: 1 }), {
+        createNodeMock: (node) => {
+          const found = cells(node);
+          if (found) cellNode = found;
+          return found;
+        },
+      });
+    });
+    if (!page) throw Error("Missing month card");
+    const day = page.root.findByProps({ accessibilityLabel: label });
+    // Opened and measured: under the cell, 433 to 533 pt down the screen.
+    const open = async () => {
+      await act(() => day.props.onPress());
+      await measurePopover(root, 100);
+    };
+    const touchStart = (pageX: number, pageY: number) =>
+      root
+        .find((n) => n.type === View && n.props.onStartShouldSetResponderCapture)
+        .props.onStartShouldSetResponderCapture({ nativeEvent: { pageX, pageY } });
+    const grant = () =>
+      act(() =>
+        root.find((n) => n.type === View && n.props.onResponderGrant).props.onResponderGrant(),
+      );
+
+    // Closed, the screen leaves every touch alone.
+    expect(touchStart(30, 700)).toBe(false);
+    await open();
+    expect(menus(root)).toHaveLength(1);
+    // Touches on the card go to its dates; touches on the popover stay in it.
+    expect(touchStart(30, 200)).toBe(false);
+    expect(menu(root).props.onStartShouldSetResponder()).toBe(true);
+    // Below the card, the popover from its last weeks still counts as inside.
+    expect(touchStart(40, 528)).toBe(false);
+    // Anywhere else, the touch is taken and only closes it.
+    expect(touchStart(40, 650)).toBe(true);
+    await grant();
+    expect(menus(root)).toHaveLength(0);
+    expect(touchStart(40, 650)).toBe(false);
+
+    // The card moving down the list, say a review card arriving above it.
+    const frame = root.find((n) => n.type === View && n.props.onResponderRelease);
+    const frameAt = (y: number) =>
+      act(() => frame.props.onLayout({ nativeEvent: { layout: { width: CARD.width, y } } }));
+    await frameAt(0);
+    await open();
+    await frameAt(0);
+    expect(menus(root)).toHaveLength(1);
+    await frameAt(64);
+    expect(menus(root)).toHaveLength(0);
+
+    // A tap on the card away from its trained dates.
+    await open();
+    expect(frame.props.onStartShouldSetResponder()).toBe(true);
+    await act(() => frame.props.onResponderRelease());
+    expect(menus(root)).toHaveLength(0);
+    expect(frame.props.onStartShouldSetResponder()).toBe(false);
+
+    // Dragging the page.
+    await open();
+    await act(() => listProps.current?.onScrollBeginDrag?.());
+    expect(menus(root)).toHaveLength(0);
+
+    // The page moving without a drag, say a tap on the status bar: the popover's place is stale.
+    await open();
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 40 } } }));
+    expect(foldScroll).toHaveBeenCalled();
+    expect(menus(root)).toHaveLength(0);
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 0 } } }));
+
+    // Swiping to another month, or going there by button.
+    await open();
+    await act(() => pager().props.onScrollBeginDrag());
+    expect(menus(root)).toHaveLength(0);
+    await open();
+    await act(() => root.findByProps({ accessibilityLabel: "Show older month" }).props.onPress());
+    expect(menus(root)).toHaveLength(0);
+    await act(() => root.findByProps({ accessibilityLabel: "Show newer month" }).props.onPress());
+
+    // Opening one of its workouts, or leaving History for another tab.
+    await open();
+    await act(() => menu(root).findByType(Link).props.onPress());
+    expect(menus(root)).toHaveLength(0);
+    await open();
+    await act(() => {
+      for (const { type, listener } of [...screenEvents]) if (type === "blur") listener({});
+    });
+    expect(menus(root)).toHaveLength(0);
+
+    // The week bar's search, which scrolls back up to the field.
+    await open();
+    await act(() =>
+      root
+        .findByType("BarAction" as never)
+        .findByType("BarButton" as never)
+        .props.onPress(),
+    );
+    expect(menus(root)).toHaveLength(0);
+
+    // A screen reader's Escape, or its Close action, which go back to the date.
+    await open();
+    focusMoves.mockClear();
+    await act(() => menu(root).props.onAccessibilityEscape());
+    expect(menus(root)).toHaveLength(0);
+    expect(focusMoves).toHaveBeenLastCalledWith(cellNode);
+    await open();
+    expect(menu(root).props.accessibilityActions).toEqual([{ name: "escape", label: "Close" }]);
+    focusMoves.mockClear();
+    await act(() =>
+      menu(root).props.onAccessibilityAction({ nativeEvent: { actionName: "escape" } }),
+    );
+    expect(menus(root)).toHaveLength(0);
+    expect(focusMoves).toHaveBeenLastCalledWith(cellNode);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("closes the popover when a newer month takes the pager's place, so touches aren't swallowed", async () => {
+  historyMonths = [monthOf(2026, 10, [session("Push", [2026, 10, 9, 18])])];
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard });
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    const pager = () => root.findByType(FlatList);
+    const label = `${longDate(2026, 10, 9)}, 1 workout`;
+    await act(() => {
+      page = create(pager().props.renderItem({ item: pager().props.data[0], index: 0 }), {
+        createNodeMock: measuredCells({ [label]: { x: 33, y: 380 } }),
+      });
+    });
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    await measurePopover(root, 100);
+    expect(menus(root)).toHaveLength(1);
+    // Midnight into December: the pager now shows December, newest, without the 9th.
+    fixtureToday = new Date(2026, 11, 1, 0, 5).getTime();
+    await act(() => screen.update(createElement(HistoryScreen)));
+    expect(pager().props.data.map((m: { key: string }) => m.key)).toEqual(["2026-11", "2026-12"]);
+    expect(menus(root)).toHaveLength(0);
+    const capture = root.find((n) => n.type === View && n.props.onStartShouldSetResponderCapture)
+      .props.onStartShouldSetResponderCapture;
+    expect(capture({ nativeEvent: { pageX: 40, pageY: 650 } })).toBe(false);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    fixtureToday = new Date(2026, 10, 10).getTime();
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("scrolls the list up to make room for a popover that would run under the tabs", async () => {
+  historyMonths = [monthOf(2026, 10, [session("Push", [2026, 10, 30, 18])])];
+  // An iPhone SE with a workout running: the tabs and the mini player cover its bottom 140 pt.
+  screenHeight = 667;
+  const scrollTo = vi.fn();
+  sessionList.getScrollResponder.mockReturnValue({ scrollTo });
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard }, 140);
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    await act(() => {
+      listProps.current?.onLayout?.({ nativeEvent: { layout: { height: 667 } } });
+      listProps.current?.onContentSizeChange?.(390, 2000);
+    });
+    const pager = () => root.findByType(FlatList);
+    // Monday the 30th, alone in the last week, 480 to 524 pt down the screen.
+    const label = `${longDate(2026, 10, 30)}, 1 workout`;
+    await act(() => {
+      page = create(pager().props.renderItem({ item: pager().props.data[0], index: 0 }), {
+        createNodeMock: measuredCells({ [label]: { x: 33, y: 480 } }),
+      });
+    });
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    // 160 pt tall from 533 pt down, it would end 174 pt past the 519 pt it can reach (667 less
+    // the bars' 140 and an 8 pt margin).
+    await measurePopover(root, 160);
+    expect(scrollTo).toHaveBeenCalledWith({ y: 174, animated: true });
+    // It stays under the date, which moves up with the list.
+    expect(placedTop(root)).toBe(424 + 9);
+    // That scroll doesn't close it, nor do the touches on its new place.
+    for (const y of [60, 174]) {
+      await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y } } }));
+    }
+    expect(menus(root)).toHaveLength(1);
+    const capture = root.find((n) => n.type === View && n.props.onStartShouldSetResponderCapture)
+      .props.onStartShouldSetResponderCapture;
+    // Now 359 to 519 pt down the screen, under the card that ends at 346.
+    expect(capture({ nativeEvent: { pageX: 40, pageY: 500 } })).toBe(false);
+    expect(capture({ nativeEvent: { pageX: 40, pageY: 530 } })).toBe(true);
+    // Grown by a synced workout to 220 pt, it would run 60 pt under the tabs again: placed afresh,
+    // the list scrolls on to make room.
+    await measurePopover(root, 220);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 234, animated: true });
+    expect(menus(root)).toHaveLength(1);
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 234 } } }));
+    // Its taller self, now 299 to 519 pt down the screen, is all inside.
+    expect(capture({ nativeEvent: { pageX: 40, pageY: 510 } })).toBe(false);
+    // Moving on from there closes it.
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 250 } } }));
+    expect(menus(root)).toHaveLength(0);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    screenHeight = 2000;
+    sessionList.getScrollResponder.mockReset();
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("places the popover again when a synced workout makes it taller, so its new row counts as inside", async () => {
+  historyMonths = [monthOf(2026, 10, [session("Push", [2026, 10, 9, 18])])];
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard });
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    const pager = () => root.findByType(FlatList);
+    const label = `${longDate(2026, 10, 9)}, 1 workout`;
+    await act(() => {
+      page = create(pager().props.renderItem({ item: pager().props.data[0], index: 0 }), {
+        createNodeMock: measuredCells({ [label]: { x: 33, y: 380 } }),
+      });
+    });
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    // 433 to 533 pt down the screen.
+    await measurePopover(root, 100);
+    const capture = () =>
+      root
+        .find((n) => n.type === View && n.props.onStartShouldSetResponderCapture)
+        .props.onStartShouldSetResponderCapture({ nativeEvent: { pageX: 40, pageY: 570 } });
+    expect(capture()).toBe(true);
+    historyMonths = [
+      monthOf(2026, 10, [session("Push", [2026, 10, 9, 18]), session("Synced", [2026, 10, 9, 7])]),
+    ];
+    await act(() => screen.update(createElement(HistoryScreen)));
+    expect(menu(root).findAllByType(Link)).toHaveLength(2);
+    await measurePopover(root, 158);
+    expect(placedTop(root)).toBe(333);
+    expect(capture()).toBe(false);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("moves the popover to a date tapped while the list scrolls to make room, rather than closing it", async () => {
+  historyMonths = [
+    monthOf(2026, 10, [session("Wed", [2026, 10, 25, 18]), session("Fri", [2026, 10, 27, 18])]),
+  ];
+  screenHeight = 667;
+  const scrollTo = vi.fn();
+  sessionList.getScrollResponder.mockReturnValue({ scrollTo });
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard }, 140);
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    await act(() => {
+      listProps.current?.onLayout?.({ nativeEvent: { layout: { height: 667 } } });
+      listProps.current?.onContentSizeChange?.(390, 2000);
+    });
+    const pager = () => root.findByType(FlatList);
+    const renderPage = () => pager().props.renderItem({ item: pager().props.data[0], index: 0 });
+    const wednesday = `${longDate(2026, 10, 25)}, 1 workout`;
+    const friday = `${longDate(2026, 10, 27)}, 1 workout`;
+    await act(() => {
+      page = create(renderPage(), {
+        createNodeMock: measuredCells({
+          [wednesday]: { x: 131, y: 480 },
+          [friday]: { x: 229, y: 480 },
+        }),
+      });
+    });
+    const tap = async (label: string) => {
+      await act(() => page?.update(renderPage()));
+      await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    };
+    await tap(wednesday);
+    await measurePopover(root, 160);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 174, animated: true });
+    // Part way there, Friday: the scroll stops where it is and Friday's popover takes over.
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 60 } } }));
+    await tap(friday);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 60, animated: false });
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 60 } } }));
+    expect(menu(root).findByType(Link).props.href.params.id).toBe("Fri");
+    // Friday's own room is made from there; its scroll ending without a last onScroll still
+    // settles where the popover's place was worked out.
+    await measurePopover(root, 160);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 234, animated: true });
+    await act(() =>
+      listProps.current?.onMomentumScrollEnd?.({ nativeEvent: { contentOffset: { y: 234 } } }),
+    );
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 234 } } }));
+    expect(menus(root)).toHaveLength(1);
+    await act(() => listProps.current?.onScroll?.({ nativeEvent: { contentOffset: { y: 200 } } }));
+    expect(menus(root)).toHaveLength(0);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    screenHeight = 2000;
+    sessionList.getScrollResponder.mockReset();
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens the popover above its date when the list can't scroll, its rows scrolling when it's too tall", async () => {
+  historyMonths = [
+    monthOf(2026, 10, [
+      session("Push", [2026, 10, 30, 18]),
+      ...[1, 2, 3, 4, 5, 6].map((n) => session(`Walk ${n}`, [2026, 10, 30, n])),
+    ]),
+  ];
+  screenHeight = 667;
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard }, 140);
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    // A short history: nothing below the card to scroll up.
+    await act(() => {
+      listProps.current?.onLayout?.({ nativeEvent: { layout: { height: 667 } } });
+      listProps.current?.onContentSizeChange?.(390, 667);
+    });
+    const pager = () => root.findByType(FlatList);
+    const renderPage = () => pager().props.renderItem({ item: pager().props.data[0], index: 0 });
+    const label = `${longDate(2026, 10, 30)}, 7 workouts`;
+    await act(() => {
+      page = create(renderPage(), {
+        createNodeMock: measuredCells({ [label]: { x: 33, y: 480 } }),
+      });
+    });
+    // Taps reach the card's cells as they are drawn now.
+    const open = async (height: number) => {
+      await act(() => page?.update(renderPage()));
+      await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+      await measurePopover(root, height);
+    };
+    const arrowStyle = () => {
+      const [first] = menu(root).findAll((n) => n.type === View && n.props["aria-hidden"]);
+      return StyleSheet.flatten(first?.props.style);
+    };
+    // 160 pt fits in the 335 pt over the date (its top 380 pt down the card), arrow pointing down.
+    await open(160);
+    expect(placedTop(root)).toBe(380 - 9 - 160);
+    expect(arrowStyle()).toMatchObject({ bottom: -7, borderBottomWidth: 1, borderTopWidth: 0 });
+    expect(root.findAllByType("Scroll" as never)).toHaveLength(0);
+    await act(() => page?.update(renderPage()));
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    // 450 pt doesn't fit either side: it takes the 335 over the date and its rows scroll.
+    await open(450);
+    expect(placedTop(root)).toBe(380 - 9 - 335);
+    expect(root.findByType("Scroll" as never).findAllByType(Link)).toHaveLength(7);
+    expect(StyleSheet.flatten(root.findByType("Enter" as never).props.style).maxHeight).toBe(335);
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    screenHeight = 2000;
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps what an open popover covers out of reach: the search field and the rows", async () => {
+  historyMonths = [monthOf(2026, 10, [session("Push", [2026, 10, 9, 18])])];
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard });
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    const pager = () => root.findByType(FlatList);
+    const label = `${longDate(2026, 10, 9)}, 1 workout`;
+    await act(() => {
+      page = create(pager().props.renderItem({ item: pager().props.data[0], index: 0 }));
+    });
+    const field = () =>
+      root.find(
+        (n) =>
+          n.type === View && "pointerEvents" in n.props && n.findAllByType(TextInput).length > 0,
+      );
+    const row = () => {
+      const section = { month: historyMonths[0] };
+      return listProps.current?.renderItem?.({
+        item: historyMonths[0]?.workouts[0],
+        index: 0,
+        section,
+      }).props;
+    };
+    const header = () =>
+      listProps.current?.renderSectionHeader?.({ section: { month: historyMonths[0] } }).props;
+    // A search that finds nothing, under the field.
+    await act(() => root.findByType(TextInput).props.onChangeText("zzz"));
+    expect(listProps.current?.ListEmptyComponent?.props.hidden).toBe(false);
+    expect(field()?.props.pointerEvents).toBe("auto");
+    expect(field()?.props["aria-hidden"]).toBeUndefined();
+    expect(row()?.hidden).toBe(false);
+    expect(header()?.hidden).toBe(false);
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    // A first tap on the field only closes the popover: it takes no touches meanwhile.
+    expect(field()?.props).toMatchObject({
+      pointerEvents: "none",
+      "aria-hidden": true,
+      accessibilityElementsHidden: true,
+      importantForAccessibility: "no-hide-descendants",
+    });
+    expect(row()?.hidden).toBe(true);
+    expect(header()?.hidden).toBe(true);
+    expect(listProps.current?.ListEmptyComponent?.props.hidden).toBe(true);
+    expect(listProps.current?.extraData).toBe(true);
+    await act(() =>
+      page?.update(pager().props.renderItem({ item: pager().props.data[0], index: 0 })),
+    );
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    expect(field()?.props.pointerEvents).toBe("auto");
+    expect(row()?.hidden).toBe(false);
+  } finally {
+    await act(() => {
+      page?.unmount();
       screen.unmount();
     });
     historyMonths = [];
@@ -477,7 +1084,9 @@ it("draws each session's sets as a barcode with its record set in brass", async 
   try {
     const list = root.findByType(SectionList);
     // The list scrolls under the week bar, from below it, and folds it as it goes.
-    expect(list.props.onScroll).toBe(foldScroll);
+    const scrolled = { nativeEvent: { contentOffset: { y: 12 } } };
+    list.props.onScroll(scrolled);
+    expect(foldScroll).toHaveBeenLastCalledWith(scrolled);
     expect(list.props.contentContainerStyle[1]).toEqual({ paddingTop: 128, paddingBottom: 0 });
     await act(() => {
       row = create(

@@ -32,7 +32,7 @@ export function restAlertPlan(
 /**
  * Keeps the scheduled alert equal to the latest plan. Native calls run in order, and a plan that
  * a newer one replaced before its turn is skipped. Creating it clears any alert left by an earlier
- * process: the rest timer doesn't survive a restart, so its alert mustn't either.
+ * process: a rest the timer carried over from it is scheduled again with the next plan.
  */
 export function restAlerts(native: RestAlertNative) {
   native.cancel(REST_ALERT_ID);
