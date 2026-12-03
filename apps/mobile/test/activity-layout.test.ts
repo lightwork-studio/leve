@@ -478,3 +478,26 @@ it("doesn't promise a next set during the rest after the last one", () => {
     clock.mockRestore();
   }
 });
+
+it.each([
+  [0, "dark"],
+  [120_000, "dark"],
+] as const)("keeps the island's lines on its leading edge (rest end %s, %s)", (end, scheme) => {
+  const view = render(end, scheme);
+  const pinned = (node: unknown) =>
+    (node as Node).props.modifiers?.some(
+      (m) =>
+        m.$type === "frame" &&
+        (m.args[0] as { maxWidth?: number }).maxWidth === Number.POSITIVE_INFINITY &&
+        (m.args[0] as { alignment?: string }).alignment === "leading",
+    );
+  // A title too long for the leading region shrinks a little, then truncates at its end.
+  expect((view.expandedLeading as Node).props.children).toBe("Push");
+  expect(pinned(view.expandedLeading)).toBe(true);
+  expect(modifier(view.expandedLeading, "minimumScaleFactor")).toBe(0.8);
+  // The details column beside the buttons, in both states.
+  const [column] = ((view.expandedBottom as Node).props.children as unknown[]).filter(
+    (child) => isValidElement(child) && child.type === "VStack",
+  );
+  expect(pinned(column)).toBe(true);
+});
