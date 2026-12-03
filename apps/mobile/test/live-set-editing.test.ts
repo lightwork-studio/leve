@@ -1766,9 +1766,23 @@ describe("records while training", () => {
     await ui.pressText("Remove set");
     // While it is removed, set 2 is set 1: unlogged, it holds nothing.
     expect(ui.has("Set 1: personal record")).toBe(false);
+    // Removing it ends the pop-up, and Undo doesn't bring it back.
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
     await ui.press("Undo: Set 1 removed");
     expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
     expect(announced).toHaveLength(1);
+  });
+
+  it("marks a record set logged before the workout opened without popping up for it", async () => {
+    earlierBench(57.5, 8);
+    const { sets } = benchWorkout();
+    // Logged seconds ago from the Lock Screen, say, with the workout closed.
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
+    expect(announced).toHaveLength(0);
   });
 
   it("marks nothing for an exercise's first session", async () => {

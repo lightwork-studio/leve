@@ -17,6 +17,7 @@ import {
   lastTime,
   liveData,
   liveWorkoutRecords,
+  type ProgressData,
   readAllWorkoutTrees,
   readSettings,
   sharedProgress,
@@ -126,14 +127,18 @@ export function useWorkoutRecords(workoutId: string, ended = true): HeldRecords 
 
 /**
  * The records the workout in progress holds so far, worked out again as each set is logged. They
- * are judged against the shared progress index, which logging a set leaves current; when it is
- * cold (the workout just opened), it is read at idle and this is null until then, so the screen
- * can tell "not known yet" from "no records".
+ * are judged against the shared progress index, which logging a set leaves current. When it goes
+ * cold (a sync pull, say) the last index read stays in use while it is read again at idle, so the
+ * marks don't drop out; only before the first read (the workout just opened) is this null, so the
+ * screen can tell "not known yet" from "no records".
  */
 export function useLiveRecords(tree: WorkoutTree | undefined): readonly WorkoutRecord[] | null {
   const { store, historyVersion } = useAppData();
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const cached = cachedProgress(store, historyVersion);
+  const last = useRef<{ store: DeviceStore; progress: ProgressData } | null>(null);
+  if (cached) last.current = { store, progress: cached };
+  const progress = last.current?.store === store ? last.current.progress : null;
   const open = !!tree;
   useEffect(() => {
     if (cached || !open) return;
@@ -143,8 +148,8 @@ export function useLiveRecords(tree: WorkoutTree | undefined): readonly WorkoutR
     });
   }, [store, historyVersion, cached, open]);
   return useMemo(
-    () => (cached && tree ? liveWorkoutRecords(store, cached, tree) : null),
-    [store, cached, tree],
+    () => (progress && tree ? liveWorkoutRecords(store, progress, tree) : null),
+    [store, progress, tree],
   );
 }
 

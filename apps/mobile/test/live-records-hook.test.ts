@@ -2,12 +2,14 @@ import { act, createElement as h } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 
-// The progress index read so far, and the live workout's records judged against it.
-const historyVersion = 1;
-let built: { index: string } | null = null;
+// The progress index read for each history version, and the live workout's records judged
+// against it.
+let historyVersion = 1;
+const built = new Map<number, { index: string }>();
 const sharedProgress = vi.fn(() => {
-  built = { index: "finished workouts" };
-  return built;
+  const data = { index: `finished workouts v${historyVersion}` };
+  built.set(historyVersion, data);
+  return data;
 });
 const idle: (() => void)[] = [];
 
@@ -30,7 +32,7 @@ const liveWorkoutRecords = vi.fn(
   ],
 );
 vi.mock("../src/data/read.ts", () => ({
-  cachedProgress: () => built,
+  cachedProgress: (_store: unknown, version: number) => built.get(version) ?? null,
   sharedProgress: () => sharedProgress(),
   liveWorkoutRecords: (store: unknown, progress: { index: string }, tree: { id: string }) =>
     liveWorkoutRecords(store, progress, tree),
@@ -63,23 +65,31 @@ it("waits for idle to read a cold history, and judges each logged set without re
   expect(idle).toHaveLength(1);
   await act(() => idle.shift()?.());
   expect(sharedProgress).toHaveBeenCalledTimes(1);
-  expect(shown).toEqual([{ judged: "finished workouts", tree: "one set logged" }]);
+  expect(shown).toEqual([{ judged: "finished workouts v1", tree: "one set logged" }]);
 
   // Logging another set changes the tree, not the history: judged again from the same index.
   const second = { id: "two sets logged" };
   await act(() => renderer?.update(h(Records, { tree: second })));
-  expect(shown).toEqual([{ judged: "finished workouts", tree: "two sets logged" }]);
+  expect(shown).toEqual([{ judged: "finished workouts v1", tree: "two sets logged" }]);
   expect(sharedProgress).toHaveBeenCalledTimes(1);
   expect(idle).toHaveLength(0);
   // The same tree isn't judged twice.
   const calls = liveWorkoutRecords.mock.calls.length;
   await act(() => renderer?.update(h(Records, { tree: second })));
   expect(liveWorkoutRecords.mock.calls.length).toBe(calls);
+  // A sync pull changes the history: the last index stays in use, so the records never drop out,
+  // until the idle read catches up.
+  historyVersion = 2;
+  await act(() => renderer?.update(h(Records, { tree: second })));
+  expect(shown).toEqual([{ judged: "finished workouts v1", tree: "two sets logged" }]);
+  expect(idle).toHaveLength(1);
+  await act(() => idle.shift()?.());
+  expect(shown).toEqual([{ judged: "finished workouts v2", tree: "two sets logged" }]);
 });
 
 it("reads nothing without a workout in progress", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  built = null;
+  historyVersion = 3;
   sharedProgress.mockClear();
   await act(() => {
     renderer = create(h(Records, { tree: undefined }));
