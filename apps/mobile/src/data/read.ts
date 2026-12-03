@@ -3,11 +3,16 @@
 import { defaultSettings, type Exercise } from "@leve/core";
 import type { DeviceRecord, DeviceStore } from "@leve/storage";
 import { workoutAsSaved } from "../model/finish-preview.ts";
-import { type TargetLookup, workoutMuscleSets } from "../model/muscle-map.ts";
+import {
+  type TargetLookup,
+  workoutMuscleActivity,
+  workoutMuscleSets,
+} from "../model/muscle-map.ts";
 import { groupByMonth, summarize, type WorkoutTree } from "../model/past-workouts.ts";
 import {
   buildProgress,
   type ExerciseHistory,
+  liveRecords,
   recordsByWorkout,
   workoutRecords,
 } from "../model/progress.ts";
@@ -23,11 +28,12 @@ import type {
   WorkoutNote,
   WorkoutSet,
 } from "../model/types.ts";
-import { weekBar } from "../model/week-bar.ts";
+import { weekBarWeeks } from "../model/week-bar.ts";
 import { bestSet, loggedExercises } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
+import { customExerciseNames } from "./custom-exercises.ts";
 import { commentsByNote } from "./exercise-notes.ts";
-import { builtInExercise, builtInTargets } from "./exercises.ts";
+import { builtInExercise, builtInTargets, exerciseCatalog } from "./exercises.ts";
 import { withoutHeldSet } from "./set-removal.ts";
 import { trainReviews } from "./train-review.ts";
 
@@ -158,7 +164,7 @@ export function refreshedJournal(
 }
 
 /** Older sets can omit the timestamp. Screens use null for an unfinished set. */
-function displayedSet(record: DeviceRecord): WorkoutTree["entries"][number]["sets"][number] {
+export function displayedSet(record: DeviceRecord): WorkoutTree["entries"][number]["sets"][number] {
   const content = record.content as unknown as WorkoutSet;
   return {
     id: record.id,
@@ -257,7 +263,7 @@ export function trainData(store: DeviceStore, now: number) {
   const folders = records<Folder>(store, "routine_folder");
   return {
     settings,
-    groups: routineGroups(routines, folders, workouts, now),
+    groups: routineGroups(routines, folders, workouts, now, customExerciseNames(store)),
     upNext: upNextRoutine(routines, folders, workouts),
     active: store.activeWorkout(),
     reviews: trainReviews(store),
@@ -265,20 +271,29 @@ export function trainData(store: DeviceStore, now: number) {
 }
 
 /**
- * The week bar over the tabs. Records and exercise estimates come from the shared progress index
- * when needed, so this read does not open workout trees.
+ * The week bar over the tabs, this week and those before it, each worked out when shown. Records
+ * and exercise estimates come from the shared progress index when needed, so this read does not
+ * open workout trees.
  */
 export function weekBarData(
   store: DeviceStore,
   now: number,
-  held: ReadonlyMap<string, readonly unknown[]> | null,
+  held: ReadonlyMap<string, readonly { exerciseId: string }[]> | null,
   exercises?: readonly ExerciseHistory[],
 ) {
   const settings = readSettings(store);
   const workouts = records<Workout>(store, "workout");
   const routines = records<Routine>(store, "routine");
-  return weekBar(
-    { workouts, routines, now, firstWeekday: settings.firstWeekday, exercises },
+  return weekBarWeeks(
+    {
+      workouts,
+      routines,
+      now,
+      firstWeekday: settings.firstWeekday,
+      exercises,
+      isRecord: (workoutId, exerciseId) =>
+        held?.get(workoutId)?.some((record) => record.exerciseId === exerciseId) ?? false,
+    },
     (id) => held?.get(id)?.length ?? 0,
   );
 }
@@ -304,7 +319,7 @@ export function historyData(store: DeviceStore) {
   };
 }
 
-function muscleLookup(
+export function muscleLookup(
   store: DeviceStore,
   exercises = records<Exercise>(store, "custom_exercise"),
 ): TargetLookup {
@@ -326,11 +341,14 @@ export function workoutDetail(store: DeviceStore, workoutId: string) {
     bodyweightKg: bodyweightLookup(store)(Date.parse(tree.workout.content.startedAt)),
     usesBodyweight: bodyweightFlags(store),
   });
+  const muscles = workoutMuscleActivity(tree, settings.countWarmups, muscleLookup(store));
   return {
     tree,
     needsDetailReview: workoutDetailProblems(store, tree.workout.id).length > 0,
     settings,
-    muscleSets: workoutMuscleSets(tree, settings.countWarmups, muscleLookup(store)),
+    muscleSets: muscles.amounts,
+    /** The exercises behind each muscle's sets, most first. */
+    muscleExercises: muscles.byGroup,
     excludedWarmups: summary.excludedWarmups,
     routineTitle: tree.workout.content.initialPlan?.title ?? null,
     summary,
@@ -396,12 +414,24 @@ export function progressData(store: DeviceStore) {
     usesBodyweight: bodyweightFlags(store),
   });
   const custom = records<Exercise>(store, "custom_exercise");
-  const equipment = new Map(custom.map(({ id, content }) => [id, content.equipment]));
+  // An exercise of the user's own goes by its current name, so a rename shows in every list of
+  // exercises. Each workout keeps the name it was logged under on its own entry.
+  for (const { id, content } of custom) {
+    const history = index.byExercise.get(id);
+    if (history && typeof content.name === "string" && !builtInExercise(id))
+      history.name = content.name;
+  }
+  const muscleTargets = muscleLookup(store, custom);
   return {
     settings,
     index,
-    equipmentFor: (id: string) => equipment.get(id) ?? builtInExercise(id)?.equipment.toLowerCase(),
-    muscleTargets: muscleLookup(store, custom),
+    /** Every exercise logged, plus the user's own not logged yet, for the Exercises list. */
+    catalog: exerciseCatalog(
+      index.exercises,
+      custom.map(({ id, content }) => ({ id, name: content.name, archived: content.archived })),
+      muscleTargets,
+    ),
+    muscleTargets,
     latestBodyweightKg: measurements.at(-1)?.kg ?? null,
     measurements,
   };
@@ -435,6 +465,18 @@ export function sharedProgress(store: DeviceStore, version: number): ProgressDat
   const data = progressData(store);
   progressCache.set(store, { version, data });
   return data;
+}
+
+/**
+ * The records the workout in progress holds so far (see `liveRecords`), judged against the finished
+ * workouts in an already-read progress index, so logging a set never reads the whole history.
+ */
+export function liveWorkoutRecords(store: DeviceStore, progress: ProgressData, tree: WorkoutTree) {
+  const start = Date.parse(tree.workout.content.startedAt);
+  return liveRecords(progress.index, tree, {
+    countWarmups: progress.settings.countWarmups,
+    bodyweightKg: bodyweightLookup(store, progress.measurements)(start),
+  });
 }
 
 /**

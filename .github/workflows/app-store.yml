@@ -113,12 +113,12 @@ jobs:
         id: credentials
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           ready="$(bash .github/scripts/release-credentials.sh \
             CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
           if [ "$ready" = false ]; then
-            echo "::warning::Production sync Worker secrets are not configured. Skipping the sync deploy."
+            echo "::warning::Production sync Worker credentials are not configured. Skipping the sync deploy."
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - name: Check that production only moves forward
@@ -153,10 +153,23 @@ jobs:
         working-directory: apps/sync-cloudflare
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
           RELEASE_COMMIT: ${{ needs.verify.outputs.tag_commit }}
-        run: pnpm run deploy:prod --message="$RELEASE_TAG $RELEASE_COMMIT"
+          # The Worker's settings and secrets go up with each version (see apps/sync-cloudflare/README.md).
+          CLERK_ISSUER: ${{ vars.CLERK_ISSUER }}
+          MCP_RESOURCE_URL: ${{ vars.MCP_RESOURCE_URL }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CLIENT_ID: ${{ vars.APPLE_CLIENT_ID }}
+          CLERK_SECRET_KEY: ${{ secrets.CLERK_SECRET_KEY }}
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          APPLE_KEY_ID: ${{ secrets.APPLE_KEY_ID }}
+          APPLE_PRIVATE_KEY: ${{ secrets.APPLE_PRIVATE_KEY }}
+        run: |
+          secrets="$RUNNER_TEMP/sync-secrets.json"
+          trap 'rm -f "$secrets"' EXIT
+          node scripts/secrets-file.ts "$secrets"
+          pnpm run deploy:prod --message="$RELEASE_TAG $RELEASE_COMMIT" --secrets-file="$secrets"
   # The production Hevy import Worker (`leve-hevy-import-prod`) serves App Store builds, on the
   # production sync Worker's Cloudflare account. It deploys the release tag's revision like
   # deploy-sync, but publishing doesn't wait for it: importing Hevy links is a convenience, and an
@@ -178,12 +191,12 @@ jobs:
         id: credentials
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           ready="$(bash .github/scripts/release-credentials.sh \
             CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
           if [ "$ready" = false ]; then
-            echo "::warning::Production Cloudflare secrets are not configured. Skipping the Hevy import deploy."
+            echo "::warning::Production Cloudflare credentials are not configured. Skipping the Hevy import deploy."
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - name: Check that production only moves forward
@@ -215,7 +228,7 @@ jobs:
         working-directory: apps/hevy-import
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           # The Worker's own secrets go up with each version (see apps/hevy-import/README.md).
           HEVY_WEB_KEY: ${{ secrets.HEVY_WEB_KEY }}
           HEVY_CANARY_ROUTINE: ${{ secrets.HEVY_CANARY_ROUTINE }}

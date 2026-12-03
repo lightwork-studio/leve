@@ -1,5 +1,6 @@
-import { type ComponentRef, type ReactNode, type RefObject, useEffect } from "react";
+import { type ComponentRef, type ReactNode, type Ref, type RefObject, useEffect } from "react";
 import {
+  type HostInstance,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -65,7 +66,6 @@ export function BottomSheet({
   onDismiss?: () => void;
 }) {
   const styles = useStyles(sheet);
-  const c = useColors();
   const insets = useSafeAreaInsets();
   const drag = useSheetDrag(onClose);
   // A sheet with pages goes back a page when dragged down, and stays open: a new title means the
@@ -104,45 +104,14 @@ export function BottomSheet({
           <Animated.View style={[size === "fit" ? styles.fit : styles.fill, drag.style]}>
             <View {...drag.handlers} style={styles.head}>
               <View style={styles.grabber} />
-              <View style={styles.bar}>
-                <View style={styles.side}>
-                  {close === "cancel" ? (
-                    <Tap
-                      accessibilityRole="button"
-                      accessibilityLabel={closeLabel ?? "Cancel"}
-                      onPress={onClose}
-                      scaleTo={0.96}
-                      style={styles.cancel}
-                    >
-                      <ChevronIcon direction="left" color={c.fg2} size={18} strokeWidth={2} />
-                      <Text style={styles.cancelLabel} numberOfLines={1}>
-                        {closeLabel ?? "Cancel"}
-                      </Text>
-                    </Tap>
-                  ) : (
-                    <Tap
-                      accessibilityRole="button"
-                      accessibilityLabel={closeLabel ?? "Close"}
-                      onPress={onClose}
-                      scaleTo={0.92}
-                      style={styles.x}
-                    >
-                      <CloseIcon color={c.fg2} size={16} />
-                    </Tap>
-                  )}
-                </View>
-                <View style={styles.titles}>
-                  {eyebrow ? (
-                    <Text style={styles.eyebrow} numberOfLines={1}>
-                      {eyebrow}
-                    </Text>
-                  ) : null}
-                  <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
-                    {title}
-                  </Text>
-                </View>
-                <View style={[styles.side, styles.sideEnd]}>{action}</View>
-              </View>
+              <SheetBar
+                title={title}
+                {...(eyebrow ? { eyebrow } : {})}
+                close={close}
+                {...(closeLabel ? { closeLabel } : {})}
+                action={action}
+                onClose={onClose}
+              />
             </View>
             {scroll ? (
               <ScrollView
@@ -167,6 +136,75 @@ export function BottomSheet({
         </Enter>
       </KeyboardAvoidingView>
     </Modal>
+  );
+}
+
+/**
+ * A sheet's bar: the way out on the left (Cancel or a named place to go back to, or ✕ when nothing
+ * is lost by leaving), the title in the middle and an optional action on the right.
+ */
+export function SheetBar({
+  title,
+  eyebrow,
+  close = "cancel",
+  closeLabel,
+  action,
+  onClose,
+  closeRef,
+}: {
+  title: string;
+  eyebrow?: string;
+  close?: "cancel" | "x";
+  closeLabel?: string;
+  action?: ReactNode;
+  onClose: () => void;
+  /** The way out, for focus to start on. */
+  closeRef?: Ref<HostInstance>;
+}) {
+  const styles = useStyles(sheet);
+  const c = useColors();
+  return (
+    <View style={styles.bar}>
+      <View style={styles.side}>
+        {close === "cancel" ? (
+          <Tap
+            ref={closeRef}
+            accessibilityRole="button"
+            accessibilityLabel={closeLabel ?? "Cancel"}
+            onPress={onClose}
+            scaleTo={0.96}
+            style={styles.cancel}
+          >
+            <ChevronIcon direction="left" color={c.fg2} size={18} strokeWidth={2} />
+            <Text style={styles.cancelLabel} numberOfLines={1}>
+              {closeLabel ?? "Cancel"}
+            </Text>
+          </Tap>
+        ) : (
+          <Tap
+            ref={closeRef}
+            accessibilityRole="button"
+            accessibilityLabel={closeLabel ?? "Close"}
+            onPress={onClose}
+            scaleTo={0.92}
+            style={styles.x}
+          >
+            <CloseIcon color={c.fg2} size={16} />
+          </Tap>
+        )}
+      </View>
+      <View style={styles.titles}>
+        {eyebrow ? (
+          <Text style={styles.eyebrow} numberOfLines={1}>
+            {eyebrow}
+          </Text>
+        ) : null}
+        <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+          {title}
+        </Text>
+      </View>
+      <View style={[styles.side, styles.sideEnd]}>{action}</View>
+    </View>
   );
 }
 

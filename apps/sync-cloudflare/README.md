@@ -10,6 +10,8 @@ account.
   Clerk user: a request can't name any other account. Only session tokens of an active session
   count: JWT templates and access tokens signed by the same instance, a session with steps left to
   finish, and a web origin not listed in `CLERK_AUTHORIZED_PARTIES` are refused.
+- **Consent** (`POST /account/consent`) needs a Clerk session token like sync, and records the
+  signed-in user's own agreement to keep their data here (see [Consent](#consent)).
 - **Account deletion** (`POST /account/delete`) needs a Clerk session token like sync, and
   deletes only the signed-in user's own account (see [Account deletion](#account-deletion)).
 - **Admin** (`/admin/*`) needs the operator token (`ADMIN_TOKEN`, at least 32 characters) and names
@@ -23,30 +25,39 @@ A missing setting, or a key that can't be read, makes sync answer 503 rather tha
 A valid key from the wrong instance, an issuer with a trailing `/`, or a token version other than 2
 (`v`) refuses every client with 401 instead: if all sign-ins fail, check these first.
 
-**Turning it off:** `npx wrangler@4.158.0 secret delete CLERK_JWT_KEY` stops all sync (503), and
-`secret delete ADMIN_TOKEN` closes the admin endpoints. `npx wrangler@4.158.0 rollback` returns to
+Wrangler commands in this README run from `apps/sync-cloudflare`, after `pnpm install` at the
+repository root.
+
+**Turning it off:** `pnpm exec wrangler secret delete CLERK_JWT_KEY` stops all sync (503), and
+`secret delete ADMIN_TOKEN` closes the admin endpoints. `pnpm exec wrangler rollback` returns to
 an earlier version; never deploy a build from before Clerk sign-in, which let the client name its
 account. Each version keeps the secrets it was deployed with, so rolling back past a
-`secret delete` brings the deleted secret back. Clerk can rotate the instance key: then put the
-new PEM in `CLERK_JWT_KEY`. Add `--env=production` to any of these commands to act on the
-production Worker.
+`secret delete` brings the deleted secret back. So does the next CI deploy (see
+[Workers](#workers)): to keep sync off, also remove the `CLERK_ISSUER` variable from the Worker's
+GitHub environment, which stops deploys from deriving `CLERK_JWT_KEY` again, and to keep the
+admin endpoints closed, remove its `ADMIN_TOKEN` secret. Clerk can rotate the instance key: the
+next deploy reads the new one from the issuer's JWKS. Add `--env=production` to any of these
+commands to act on the production Worker.
 
 ### Enable MCP in development
 
 1. In the Clerk development instance, [register the full HTTPS MCP URL][clerk-mcp], including
    `/mcp`. Enable JWT access tokens and Include Audience. Allow public clients to connect using
    Client ID Metadata Documents, or register an OAuth client with its own redirect URI and PKCE.
-2. Create the `leve:read` custom OAuth scope and grant it to the OAuth clients you want to test.
+2. Create the `leve:read` custom OAuth scope with Advertise ticked (the deploy checks the
+   issuer's discovery document for it) and grant it to the OAuth clients you want to test.
    For clients that omit a scope request, configure `leve:read` as a default for dynamic clients.
    Keep Clerk's consent screen enabled and describe the synced data this scope reveals, including
    workout notes and body measurements.
-3. From this directory, run `npx wrangler@4.158.0 secret put MCP_RESOURCE_URL` on the development
-   Worker and enter the same HTTPS URL. Connect a Streamable HTTP MCP client to that URL and sign
-   in with a test account that has synced data.
+3. Set the `sync-development` environment's `MCP_RESOURCE_URL` variable to the same HTTPS URL
+   and deploy, or run `pnpm exec wrangler secret put MCP_RESOURCE_URL` on a Worker you deploy by
+   hand. Connect a Streamable HTTP MCP client to that URL and sign in with a test account that has
+   synced data.
 
 The Worker publishes OAuth discovery at `/.well-known/oauth-protected-resource/mcp`. Issued JWTs
 are accepted until expiry. Delete `MCP_RESOURCE_URL` to turn off MCP immediately while phone sync
-continues. Reauthorizing the client may be needed when its audience or scopes change.
+continues, and remove it from the Worker's GitHub environment so the next deploy doesn't restore
+it. Reauthorizing the client may be needed when its audience or scopes change.
 For weekly progress, pass the lifter's IANA time zone to `get_progress` to match the phone's local
 week boundaries. The tool uses UTC when no time zone is supplied.
 
@@ -66,7 +77,63 @@ names. Unlisted clients are attributed by their verified OAuth client ID.
 
 Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
 
+### Verify the domain for ChatGPT
+
+OpenAI's plugin portal asks whoever submits the MCP server to prove they control its domain. Copy
+the token the portal shows, then run
+`pnpm exec wrangler secret put OPENAI_APPS_CHALLENGE --env=production` and paste it. The Worker
+serves it as plain text at `/.well-known/openai-apps-challenge`, and answers 404 there while the
+secret is unset.
+
 [clerk-mcp]: https://clerk.com/docs/guides/ai/mcp/build-mcp-server
+
+## Consent
+
+Workouts and body measurements are health data under Article 9 GDPR, so this server keeps them
+only for an account whose owner explicitly agreed. The server, not the phone, is the authority:
+
+- **Recording.** When the person agrees in the app, the phone sends `POST /account/consent` with
+  `{ "version": 1, "app": "<build>" }`. The account's marker object records the wording version,
+  the time by the server's clock, the build and the Clerk session it came from. Agreeing again
+  keeps the first record. The marker lives outside the account's database, so a point-in-time
+  restore doesn't undo it, and deleting the account removes it. The Worker also copies the record
+  to the Clerk user's `public_metadata.healthDataConsent` through the Backend API, which only the
+  server can write and every phone signed in to the account can read, so they don't ask again.
+  If that copy fails, the record still counts and the copy is made again when the person next
+  agrees.
+- **Enforcement.** Without a current record, `/sync/hello`, `/sync/push` and `/sync/pull` create
+  nothing. A client that sends `leve-consent: ask` (the app from this version on) gets
+  `consent_required` (403) and asks the consent question. Earlier builds don't know that code, so
+  they get `update_required` (426, `update: "client"`) instead, which they show as the update
+  question with pausing sync as the way out. MCP write tools answer `consent_required` too:
+  approving an agent's access consents to handing it the data, not to storing new data here. MCP
+  reads need only the approved access, so data an account synced before Leve asked for consent
+  stays readable by agents it approved until the account is deleted.
+- **Earlier agreements.** Before the server recorded consent, the app kept the answer in the Clerk
+  user's own `unsafe_metadata`. For an account without a record, the Worker reads the Clerk user,
+  at most once a minute per account object for the app, and on every request from an earlier build
+  (which sends no `leve-consent` header and may just have agreed). It takes on a copy in
+  `public_metadata` as it is, and an agreement in `unsafe_metadata` as a new record dated by the server, keeping the phone's time
+  apart as `reportedGivenAt`. Any client signed in as the user can write `unsafe_metadata`, so such
+  a record is weaker evidence than one from the endpoint. Remove this path once no build that
+  writes it is in use. While Clerk can't be reached, sync answers `unavailable` (503), not
+  `consent_required`; when Clerk refuses the Worker's key, the Worker treats the account as having
+  no record and the app asks.
+- **Wording.** Only agreements to `CONSENT_VERSION` (`src/consent.ts`, with the app's) count.
+  Raising it makes every account agree again, and replaces each record when they do. The endpoint
+  answers `update_required` to a phone that shows other wording: `update: "client"` for older
+  wording, `update: "server"` for wording this server doesn't know.
+
+It uses `CLERK_SECRET_KEY` (see below) and needs no Clerk dashboard setting. Without the key,
+consent is still recorded and enforced in the marker, but earlier agreements aren't taken on and
+the copy at Clerk isn't made: each phone asks once more, then remembers the answer.
+
+**Turning it off:** there is no switch; consent is the condition for keeping health data here.
+Rolling the Worker back to a version without consent (`pnpm exec wrangler rollback`) stops the
+checks, and the records in the markers stay unused until it is rolled forward. While rolled back,
+`POST /account/consent` answers 400, so a phone that hasn't recorded consent can't get past the
+question (pausing sync is its way out). Phones whose consent is in Clerk's copy or remembered on the
+phone keep syncing.
 
 ## Account deletion
 
@@ -98,26 +165,29 @@ code, or it is another app's or another Apple ID's: sign in with Apple again) an
 (Apple or Clerk couldn't be reached: retry). After it, `sign_in`: the data is deleted, but
 revoking or deleting the user didn't finish, so retry.
 
-It needs these secrets on each Worker. Until all of them are set, deletion answers 503 and deletes
-nothing:
+It needs these on each Worker. CI deploys pass them from the Worker's GitHub environment (see
+[Workers](#workers)); on a Worker you deploy by hand, set them yourself. Until all of them are set,
+deletion answers 503 and deletes nothing:
 
 ```sh
-npx wrangler@4.158.0 secret put CLERK_SECRET_KEY   # Clerk API keys → Secret keys (sk_…), same instance as CLERK_ISSUER
-npx wrangler@4.158.0 secret put APPLE_TEAM_ID      # Apple developer team id
-npx wrangler@4.158.0 secret put APPLE_KEY_ID       # id of a key with Sign in with Apple enabled
-npx wrangler@4.158.0 secret put APPLE_PRIVATE_KEY  # that key's .p8 file, as is
-npx wrangler@4.158.0 secret put APPLE_CLIENT_ID    # bundle ids, comma-separated: app.leve.dev,app.leve.preview here; app.leve.production with --env=production
+pnpm exec wrangler secret put CLERK_SECRET_KEY   # Clerk API keys → Secret keys (sk_…), same instance as CLERK_ISSUER
+pnpm exec wrangler secret put APPLE_TEAM_ID      # Apple developer team id
+pnpm exec wrangler secret put APPLE_KEY_ID       # id of a key with Sign in with Apple enabled
+pnpm exec wrangler secret put APPLE_PRIVATE_KEY  # that key's .p8 file, as is
+pnpm exec wrangler secret put APPLE_CLIENT_ID    # bundle ids, comma-separated: app.leve.dev,app.leve.preview here; app.leve.production with --env=production
 ```
 
-`CLERK_SECRET_KEY` can manage every user of its Clerk instance. Keep it on this Worker only. The
+`CLERK_SECRET_KEY` can manage every user of its Clerk instance. Keep it out of every other Worker
+and app. The
 marker object keeps only the time of each deletion, under an id derived from the Clerk user id.
 Durable Objects offer point-in-time recovery for the past 30 days, and Cloudflare doesn't say
 whether that covers storage removed with `deleteAll`. So count deleted data as recoverable by the
 operator for up to 30 days; Leve never restores a deleted account. Workers logs keep the
 failing step for their retention period, but no account data.
 
-**Turning it off:** delete `CLERK_SECRET_KEY` (`secret delete`). Deletion then answers 503 and
-deletes nothing, and sync is unaffected.
+**Turning it off:** delete `CLERK_SECRET_KEY` (`secret delete`), and remove it from the Worker's
+GitHub environment so the next deploy doesn't bring it back. Deletion then answers 503 and
+deletes nothing. Sync goes on for accounts whose consent is on record (see [Consent](#consent)).
 
 ## Workers
 
@@ -137,9 +207,21 @@ Both run the same code from `wrangler.jsonc`, each with its own secrets and acco
 development Worker is the place to try a server change with the preview app before a release tag
 carries it to production.
 
-A CI deploy publishes code only. Secrets are set by hand (below) and carried into every new
-version. Each deploy job skips with a warning while its GitHub environment (`sync-development`,
-`sync-production`) has no `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+A CI deploy brings the Worker's settings and secrets with each version, so nobody sets them by
+hand: `scripts/secrets-file.ts` writes them from the job's GitHub environment for
+`wrangler deploy --secrets-file`. It takes the variables `CLERK_ISSUER`, `MCP_RESOURCE_URL`,
+`APPLE_TEAM_ID` and `APPLE_CLIENT_ID` and the secrets `CLERK_SECRET_KEY`, `ADMIN_TOKEN`,
+`APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and reads `CLERK_JWT_KEY` from the issuer's JWKS. If that
+read fails, the deploy stops rather than sign everyone out. When the deploy turns MCP on
+(`MCP_RESOURCE_URL`), it also stops unless the issuer's OAuth discovery document advertises
+`leve:read`: Clerk has no API to create the scope, and without it MCP clients could sign in but
+never get a token the Worker accepts. A production deploy that stops this way also holds back the
+App Store publish. A missing `leve:write` only warns. A value the environment doesn't hold
+is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
+key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
+Each deploy job skips with a warning while its GitHub environment (`sync-development`,
+`sync-production`) has neither the `CLOUDFLARE_API_TOKEN` secret nor the `CLOUDFLARE_ACCOUNT_ID`
+variable, and fails if it has only one of them.
 
 Once `sync-production` holds credentials, the App Store publish waits for the production deploy,
 so a release never reaches users before its server. Without them the deploy is skipped and the app
@@ -151,7 +233,8 @@ fix ships with a new release tag.
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest
 release's App Store run is re-run; re-running it also queues another store build unless the
-`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` instead.
+`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` and remove
+`CLERK_ISSUER` from its GitHub environment, so the next deploy can't derive the key again.
 
 ### Setting up CI deploys
 
@@ -162,10 +245,13 @@ release's App Store run is re-run; re-running it also queues another store build
 2. **Protect both GitHub environments before adding secrets.** A workflow run creates a missing
    environment without any protection, so check them even if they already exist. Restrict both to
    the `main` branch. Give `sync-production` the same protection as `app-store`: a separate
-   required reviewer and no administrator bypass. Keep Cloudflare secrets out of repository-level
-   secrets, which every environment would inherit.
-3. **Set a Worker's secrets before its environment's credentials.** Deploy and set the secrets by
-   hand once (below); until then the Worker answers 503.
+   required reviewer and no administrator bypass. Keep every one of the Worker's values, and the
+   Cloudflare secrets, out of repository-level secrets and variables: every environment would
+   inherit them, and an environment that lacks one would quietly take the other instance's.
+   `CLOUDFLARE_ACCOUNT_ID` is an environment variable, not a secret; `CLOUDFLARE_API_TOKEN` is a
+   secret.
+3. **Put the Worker's values in its environment before its credentials.** The deploy passes them
+   (see above); a Worker without them answers 503.
 
 ## Layout
 
@@ -189,9 +275,9 @@ CI normally deploys. To deploy or set up a Worker yourself, from `apps/sync-clou
 ```sh
 export CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=…   # token from the "Edit Cloudflare Workers" template
 pnpm run deploy:dev                                # or deploy:prod
-npx wrangler@4.158.0 secret put CLERK_ISSUER   # Frontend API URL, e.g. https://x.clerk.accounts.dev (no trailing /)
-npx wrangler@4.158.0 secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM
-npx wrangler@4.158.0 secret put ADMIN_TOKEN    # any long random value, for the operator
+pnpm exec wrangler secret put CLERK_ISSUER   # Frontend API URL, e.g. https://x.clerk.accounts.dev (no trailing /)
+pnpm exec wrangler secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM
+pnpm exec wrangler secret put ADMIN_TOKEN    # any long random value, for the operator
 ```
 
 For production, use the production Cloudflare account's credentials, add `--env=production` to
@@ -214,6 +300,7 @@ node load/run.ts fanout fan 40      # 40 new accounts sync at once
 node load/run.ts stats heavy1       # also: export, bookmark, restore <bookmark>, delete
 ```
 
-Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. On the free
+Each test user agrees to keep data here through `POST /account/consent` before its first sync, as
+the app does. Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. On the free
 plan the whole Cloudflare account may write 100,000 rows a day, about a year of history; past
 that, requests fail until midnight UTC instead of costing money.

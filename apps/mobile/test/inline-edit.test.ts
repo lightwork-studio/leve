@@ -101,7 +101,11 @@ describe("changing a running rest's length", () => {
     });
   });
 
-  it("ends now when the new length has already passed", () => {
-    expect(retimeRest({ endsAt: 60_000, totalSeconds: 60 }, 15, 20_000).endsAt).toBe(20_000);
+  it("leaves the rest as it is when the new length has already passed", () => {
+    // 20 s in, a 15 s or 20 s rest is already over, so the 60 s rest keeps running.
+    const rest = { endsAt: 60_000, totalSeconds: 60 };
+    expect(retimeRest(rest, 15, 20_000)).toBe(rest);
+    expect(retimeRest(rest, 20, 20_000)).toBe(rest);
+    expect(retimeRest(rest, 21, 20_000)).toEqual({ endsAt: 21_000, totalSeconds: 21 });
   });
 });

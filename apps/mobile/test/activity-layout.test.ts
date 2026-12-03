@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import type { LiveActivityEnvironment, LiveActivityLayout } from "expo-widgets";
 import { isValidElement } from "react";
 import { expect, it, vi } from "vitest";
@@ -7,23 +10,29 @@ import type { WorkoutContent } from "../src/activity/session.ts";
 vi.mock("expo-widgets", () => ({ createLiveActivity: (_name: string, render: unknown) => render }));
 vi.mock("@expo/ui/swift-ui", () =>
   Object.fromEntries(
-    ["Button", "HStack", "Link", "ProgressView", "Spacer", "Text", "VStack"].map((k) => [k, k]),
+    ["Button", "HStack", "Link", "ProgressView", "Spacer", "Text", "VStack", "ZStack"].map((k) => [
+      k,
+      k,
+    ]),
   ),
 );
 vi.mock("@expo/ui/swift-ui/modifiers", () =>
   Object.fromEntries(
     [
+      "accessibilityElement",
       "accessibilityLabel",
       "activityBackgroundTint",
       "background",
       "buttonStyle",
       "contentTransition",
+      "fixedSize",
       "font",
       "foregroundStyle",
       "frame",
       "lineLimit",
       "minimumScaleFactor",
       "monospacedDigit",
+      "multilineTextAlignment",
       "padding",
       "privacySensitive",
       "progressViewStyle",
@@ -40,7 +49,7 @@ const content: WorkoutContent = {
   openUrl: "leve-dev:///workout/active",
   title: "Push",
   exercise: "Press",
-  set: "Set 2",
+  set: "set 2",
   measurements: "50 kg × 8 reps",
   compact: "50 kg × 8",
   previous: "",
@@ -162,13 +171,49 @@ it("shows the sets done and the set's values in the island between rests", () =>
 it("counts the rest down once in the island, in a ring that fits its countdown", () => {
   const view = render(120_000, "dark");
   for (const slot of [view.compactLeading, view.minimal] as Node[]) {
-    expect(slot.type).toBe("ProgressView");
-    expect(modifier(slot, "progressViewStyle")).toBe("circular");
-    expect(modifier(slot, "minimumScaleFactor")).toBeLessThan(1);
+    expect(slot.type).toBe("ZStack");
+    // One VoiceOver element for the ring and its countdown.
+    expect(modifier(slot, "accessibilityElement")).toBe("combine");
+    expect(modifier(slot, "accessibilityLabel")).toBe("Rest remaining");
+    const [ring, countdown] = slot.props.children as [
+      Node & { props: { leveHidesValueLabel?: boolean; timerInterval?: unknown } },
+      Node & { props: { timerInterval?: unknown } },
+    ];
+    // iOS prints the ring's own countdown too large for the island (it ran over the ring), so
+    // the ring has to hide it and leave the countdown to a text sized to fit inside.
+    expect(ring.type).toBe("ProgressView");
+    expect(modifier(ring, "progressViewStyle")).toBe("circular");
+    expect(ring.props.leveHidesValueLabel).toBe(true);
+    const diameter = (modifier(ring, "frame") as { width: number }).width;
+    expect(countdown.type).toBe("Text");
+    expect(countdown.props.timerInterval).toEqual(ring.props.timerInterval);
+    expect(modifier(countdown, "multilineTextAlignment")).toBe("center");
+    const width = (modifier(countdown, "frame") as { width: number }).width;
+    const size = (modifier(countdown, "font") as { size: number }).size;
+    // "0:00" in tabular figures is about 2.2 ems wide; keep it clear of the ring's stroke.
+    expect(width).toBeLessThanOrEqual(diameter - 6);
+    expect(size * 2.2).toBeLessThanOrEqual(width);
   }
   const trailing = view.compactTrailing as Node & { props: { timerInterval?: unknown } };
   expect(trailing.props.timerInterval).toBeUndefined();
   expect(trailing.props.children).toBe("50 kg × 8");
+});
+
+it("hides the ring's own countdown through the flag the patched renderer reads", () => {
+  const view = render(120_000, "dark");
+  const [ring] = (view.minimal as Node).props.children as [Node];
+  const flags = Object.keys(ring.props).filter((key) => key.startsWith("leve"));
+  expect(flags).toEqual(["leveHidesValueLabel"]);
+  // The installed, patched expo-widgets, as `pod install` will build it.
+  const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+  const renderer = readFileSync(join(widgets, "ios", "Widgets", "ViewRenderer.swift"), "utf8");
+  expect(renderer).toMatch(
+    new RegExp(
+      `\\["${flags[0]}"\\] as\\? Bool == true \\{\\s*return renderWithModifiers\\(LeveTimerRingView\\.self`,
+    ),
+  );
+  const ringView = readFileSync(join(widgets, "ios", "Widgets", "LeveTimerRing.swift"), "utf8");
+  expect(ringView).toContain("currentValueLabel: { EmptyView() }");
 });
 
 it("prints the wordmark's full stop in vermilion on the banner", () => {
@@ -242,6 +287,194 @@ it("disables content fades for the countdown and its progress views", () => {
     }
   };
   [view.banner, view.expandedBottom, view.compactLeading, view.minimal].forEach(visit);
-  expect(timers).toHaveLength(5);
+  // The banner's countdown, the expanded countdown, and each island slot's ring and countdown.
+  expect(timers).toHaveLength(6);
   for (const timer of timers) expect(modifier(timer, "contentTransition")).toBe("identity");
+});
+
+function buttons(node: unknown): Node[] {
+  if (Array.isArray(node)) return node.flatMap(buttons);
+  if (!isValidElement(node)) return [];
+  if (node.type === "Button") return [node as unknown as Node];
+  return buttons((node.props as Node["props"]).children);
+}
+// WCAG's contrast ratio between two #RRGGBB colours.
+function contrast(a: string, b: string) {
+  const luminance = (hex: string) => {
+    const linear = (i: number) => {
+      const c = Number.parseInt(hex.slice(1 + i, 3 + i), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * linear(0) + 0.7152 * linear(2) + 0.0722 * linear(4);
+  };
+  const [x, y] = [luminance(a), luminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+it.each([
+  ["dark", 120_000],
+  ["light", 120_000],
+  ["dark", 0],
+  ["light", 0],
+] as const)(
+  "labels each control legibly on its own fill in the %s appearance (rest end %s)",
+  (scheme, restEnd) => {
+    const view = render(restEnd, scheme, scheme);
+    for (const slot of [view.banner, view.expandedBottom]) {
+      const found = buttons(slot);
+      expect(found.length).toBeGreaterThan(0);
+      for (const button of found) {
+        const fill = modifier(button, "tint") as string;
+        const label = modifier(button, "foregroundStyle") as string;
+        // Set on the button, so the banner's own ink can't reach the label.
+        expect(label).toMatch(/^#[0-9A-F]{6}$/i);
+        expect(contrast(fill, label)).toBeGreaterThanOrEqual(4.5);
+        // Held at its own size, so "Skip" can't shorten to "S…".
+        expect(button.props.modifiers?.some((m) => m.$type === "fixedSize")).toBe(true);
+      }
+    }
+  },
+);
+
+it("sets the rest buttons apart from the bone ground of the dark appearance", () => {
+  const view = render(120_000, "dark", "dark");
+  // −15 and +15 are graphite at 13% over bone, as in the app; Skip is solid graphite.
+  expect(buttons(view.banner).map((b) => modifier(b, "tint"))).toEqual([
+    "#D6D5D1",
+    "#D6D5D1",
+    graphite,
+  ]);
+  // The island is black whatever the appearance, so its Skip isn't graphite.
+  const skip = buttons(view.expandedBottom).find(
+    (b) => (b.props as { label?: string }).label === "Skip",
+  );
+  expect(modifier(skip, "tint")).toBe(bone);
+});
+
+function collect(node: unknown, keep: (node: Node) => boolean): Node[] {
+  if (Array.isArray(node)) return node.flatMap((child) => collect(child, keep));
+  if (!isValidElement(node)) return [];
+  const own = keep(node as unknown as Node) ? [node as unknown as Node] : [];
+  return [...own, ...collect((node.props as Node["props"]).children, keep)];
+}
+const textOf = (node: Node): string => {
+  const { children } = node.props;
+  if (typeof children === "string") return children;
+  if (Array.isArray(children))
+    return children.map((c) => (isValidElement(c) ? textOf(c as Node) : String(c))).join("");
+  return "";
+};
+const texts = (node: unknown) =>
+  collect(node, (n) => n.type === "Text")
+    .map(textOf)
+    .filter(Boolean);
+
+it("counts the rest down once, large, with no bar while resting", () => {
+  const { banner } = render(120_000, "dark");
+  const timers = collect(banner, (n) => "timerInterval" in n.props || "date" in n.props);
+  // The countdown and the workout's elapsed time; no bar prints the rest a second time.
+  expect(timers.map((t) => t.type)).toEqual(["Text", "Text"]);
+  const fonts = (timers[1]?.props.modifiers ?? []).filter((m) => m.$type === "font");
+  // One font only: SwiftUI would ignore any font after the first.
+  expect(fonts.map((m) => m.args[0])).toEqual([{ size: 44, weight: "light" }]);
+  expect(collect(banner, (n) => n.type === "ProgressView")).toEqual([]);
+  // Between rests the bar shows the sets done.
+  const bars = collect(render(0, "dark").banner, (n) => n.type === "ProgressView");
+  expect(bars.map((b) => (b.props as { value?: number }).value)).toEqual([1 / 3]);
+});
+
+it("leads with the countdown while resting and with the exercise between sets", () => {
+  // The row under the header tells the states apart at a glance.
+  const second = (end: number) =>
+    ((render(end, "dark").banner as Node).props.children as Node[])[1];
+  const restRow = second(120_000) as Node;
+  expect(restRow.type).toBe("HStack");
+  expect("timerInterval" in ((restRow.props.children as Node[])[0] as Node).props).toBe(true);
+  const setRow = second(0) as Node;
+  expect(setRow.type).toBe("Text");
+  expect(textOf(setRow)).toBe("Press");
+});
+
+it.each([
+  [0, "dark"],
+  [120_000, "dark"],
+  [120_000, "light"],
+] as const)("leaves the word rest off the banner and island (rest end %s, %s)", (end, scheme) => {
+  const view = render(end, scheme);
+  for (const slot of [view.banner, view.expandedBottom])
+    for (const line of texts(slot)) expect(line).not.toMatch(/rest/i);
+});
+
+it("says what comes next under the countdown while resting", () => {
+  const view = render(120_000, "dark");
+  for (const slot of [view.banner, view.expandedBottom]) {
+    const lines = texts(slot);
+    expect(lines).toEqual(
+      expect.arrayContaining(["next", "Press", "set 2 · 50 kg × 8 reps · 1/3 sets"]),
+    );
+  }
+  // A warm-up says so in place of a set number.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const warmUp = layout(
+      { ...content, set: "warm-up", restEnd: 120_000 },
+      { colorScheme: "dark", isStale: false },
+    );
+    expect(texts(warmUp.banner)).toContain("warm-up · 50 kg × 8 reps · 1/3 sets");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("shows the set's values large between rests, with the set and last time's values below", () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const view = layout(
+      { ...content, previous: "47.5 kg × 8" },
+      { colorScheme: "light", isStale: false },
+    );
+    const lines = texts(view.banner);
+    expect(lines).toContain("Press");
+    expect(lines).toContain("50 kg × 8 reps");
+    expect(lines).toContain("set 2 · last 47.5 kg × 8");
+    // The exercise isn't repeated as the big figure when there are no values to show.
+    const empty = texts(
+      layout({ ...content, measurements: "" }, { colorScheme: "light", isStale: false }).banner,
+    );
+    expect(empty.filter((line) => line === "Press")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("prints secondary lines in the app's secondary ink for the ground", () => {
+  for (const [scheme, end, muted] of [
+    ["dark", 0, "#A9AEB8"],
+    ["light", 0, "#484D57"],
+    ["dark", 120_000, "#484D57"],
+    ["light", 120_000, "#A9AEB8"],
+  ] as const) {
+    const title = collect(
+      render(end, scheme).banner,
+      (n) => n.type === "Text" && textOf(n) === "Push",
+    );
+    expect(modifier(title[0], "foregroundStyle")).toBe(muted);
+  }
+});
+
+it("doesn't promise a next set during the rest after the last one", () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const last = { ...content, exercise: "All sets logged", set: "", measurements: "", done: 3 };
+    const view = layout(
+      { ...last, finish: true, restEnd: 120_000 },
+      { colorScheme: "dark", isStale: false },
+    );
+    for (const slot of [view.banner, view.expandedBottom]) {
+      const lines = texts(slot);
+      expect(lines).toContain("All sets logged");
+      expect(lines).not.toContain("next");
+    }
+  } finally {
+    clock.mockRestore();
+  }
 });

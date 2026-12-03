@@ -4,6 +4,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -16,6 +17,7 @@ import { Button } from "./buttons.tsx";
 import { Enter } from "./enter.tsx";
 import { HelperLine } from "./field.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
+import { popupCard } from "./popup.tsx";
 import { Shake } from "./shake.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -36,6 +38,7 @@ export function Dialog({
   confirm,
   footer,
   bottom = false,
+  scroll = false,
   children,
 }: {
   /** Small caps at the top: "New folder", "Rest timer · Bench Press". */
@@ -53,12 +56,32 @@ export function Dialog({
   footer?: ReactNode;
   /** Keep a choice sheet within reach at the bottom of the screen. */
   bottom?: boolean;
+  /** Let longer content and its actions scroll together in the available safe area. */
+  scroll?: boolean;
   children: ReactNode;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
   const insets = useSafeAreaInsets();
   const name = label ?? eyebrow;
+  const content = (
+    <>
+      {children}
+      {confirm ? (
+        <Button
+          rank="primary"
+          label={confirm.label}
+          {...(confirm.accessibilityLabel
+            ? { accessibilityLabel: confirm.accessibilityLabel }
+            : {})}
+          icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
+          onPress={confirm.onPress}
+          style={styles.confirm}
+        />
+      ) : null}
+      {footer ? <View style={styles.footer}>{footer}</View> : null}
+    </>
+  );
   return (
     <Modal
       transparent
@@ -89,7 +112,11 @@ export function Dialog({
           aria-modal
           aria-label={name}
           accessibilityViewIsModal
-          style={styles.card}
+          // A margin, since on iOS the keyboard view sets the overlay's bottom padding itself.
+          style={[
+            styles.card,
+            scroll && [styles.scrollableCard, { marginBottom: insets.bottom + 12 }],
+          ]}
         >
           <View style={styles.top}>
             <Text style={styles.eyebrow} numberOfLines={2}>
@@ -108,20 +135,13 @@ export function Dialog({
               </Tap>
             ) : null}
           </View>
-          {children}
-          {confirm ? (
-            <Button
-              rank="primary"
-              label={confirm.label}
-              {...(confirm.accessibilityLabel
-                ? { accessibilityLabel: confirm.accessibilityLabel }
-                : {})}
-              icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
-              onPress={confirm.onPress}
-              style={styles.confirm}
-            />
-          ) : null}
-          {footer ? <View style={styles.footer}>{footer}</View> : null}
+          {scroll ? (
+            <ScrollView style={styles.scroller} keyboardShouldPersistTaps="handled">
+              {content}
+            </ScrollView>
+          ) : (
+            content
+          )}
         </Enter>
       </KeyboardAvoidingView>
     </Modal>
@@ -182,14 +202,12 @@ const sheet = themedStyles((c) => ({
     paddingRight: 14,
     paddingBottom: 14,
     paddingLeft: 18,
-    backgroundColor: c.s1,
-    borderWidth: 1,
-    borderColor: c.line2,
-    borderRadius: 26,
+    ...popupCard(c),
     overflow: "hidden",
-    boxShadow: c.shadow,
   },
   top: { flexDirection: "row", alignItems: "center", gap: 10 },
+  scrollableCard: { flexShrink: 1 },
+  scroller: { flexGrow: 0, flexShrink: 1 },
   eyebrow: { ...type.label, color: c.fg3, flex: 1, minWidth: 0 },
   close: {
     width: touch,

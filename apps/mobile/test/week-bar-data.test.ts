@@ -26,7 +26,8 @@ it("reads each day's strength and records from the shared progress index", {
   const { index } = progressData(store);
   const held = recordsByWorkout(index);
   const list = vi.spyOn(store, "list");
-  const bar = weekBarData(store, now.getTime(), held, index.exercises);
+  const weeks = weekBarData(store, now.getTime(), held, index.exercises);
+  const bar = weeks.week(0);
   expect(list.mock.calls.map(([kind]) => kind)).toEqual(["workout", "routine"]);
   list.mockRestore();
   const shown = bar.days.flatMap((day) => day.workouts);
@@ -37,8 +38,23 @@ it("reads each day's strength and records from the shared progress index", {
   for (const w of shown) {
     expect(w.records).toBe(held.get(w.id)?.length ?? 0);
   }
+  // Earlier weeks come from the same read, back to the first workout's week, each worked out
+  // when asked for without reading the store again.
+  const again = vi.spyOn(store, "list");
+  const last = weeks.week(1);
+  expect(again).not.toHaveBeenCalled();
+  again.mockRestore();
+  const first = new Date(bar.start);
+  expect(last.start).toBe(
+    new Date(first.getFullYear(), first.getMonth(), first.getDate() - 7).getTime(),
+  );
+  expect(last.days.every((day) => !day.today && !day.future)).toBe(true);
+  expect(last.days.flatMap((day) => day.workouts).length).toBeGreaterThan(1);
+  // The seed goes back twelve weeks.
+  expect(weeks.earliest).toBeGreaterThanOrEqual(11);
+  expect(weeks.week(weeks.earliest).days.some((day) => day.workouts.length > 0)).toBe(true);
   // Without the index read yet, the bar shows no records rather than waiting for it.
-  const cold = weekBarData(store, now.getTime(), null);
+  const cold = weekBarData(store, now.getTime(), null).week(0);
   expect(cold.days.flatMap((d) => d.workouts.map((w) => w.records))).toEqual(shown.map(() => 0));
   expect(cold.days.every((day) => day.strength === null)).toBe(true);
 
@@ -49,6 +65,7 @@ it("reads each day's strength and records from the shared progress index", {
   const routineId = (store.get("workout", pull?.id ?? "")?.content as Workout | null)?.routineId;
   store.delete("routine", routineId as string);
   const after = weekBarData(store, now.getTime(), held)
+    .week(0)
     .days.flatMap((day) => day.workouts)
     .find((w) => w.id === pull?.id);
   expect(after?.monogram).toBe(monogram("Pull day"));

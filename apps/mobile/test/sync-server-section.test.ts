@@ -3,15 +3,27 @@
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  accountDeletionState,
+  forgetAccountDeletionStates,
+  setAccountDeletionState,
+} from "../src/account/account-deletion.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import {
+  chooseBuiltInServer,
   chooseOwnServer,
   forgetServerChoice,
   ownServer,
   previousServer,
   readServerChoice,
 } from "../src/sync/own-server-store.ts";
-import { syncPaused } from "../src/sync/sync-preferences.ts";
+import { SyncHost } from "../src/sync/sync-host.tsx";
+import {
+  setAccountBeingDeleted,
+  setSyncPaused,
+  signedOutOnPurpose,
+  syncPaused,
+} from "../src/sync/sync-preferences.ts";
 import { SyncServerSection } from "../src/sync/sync-server-section.tsx";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
@@ -25,19 +37,40 @@ const bound = vi.hoisted(() => ({
   server: null as string | null,
   account: null as string | null,
   waiting: 0,
+  workout: false,
+  /** Times the phone's data was made its own again, after its account was deleted. */
+  forgotten: 0,
 }));
 vi.mock("../src/sync/sync-config.ts", () => ({
   syncServerUrl: "https://sync.leve.example",
   builtInServerConfigured: () => offered.builtIn,
   leveSyncAvailable: () => offered.builtIn,
   ownServerAvailable: () => offered.own,
+  syncEnabled: () => true,
 }));
 vi.mock("react-native", () => vi.importActual("react-native-web"));
 vi.mock("expo-constants", () => ({ default: { deviceName: "Alice's iPhone" } }));
+vi.mock("expo-router", () => ({ router: {}, usePathname: () => "/settings" }));
 vi.mock("../src/data/app-data.tsx", () => ({
-  useAppData: () => ({ store: { syncState: () => bound } }),
+  useAppData: () => ({ store, change: (fn: (s: typeof store) => unknown) => fn(store) }),
 }));
-vi.mock("../src/sync/sync-session.ts", () => ({ unsyncedChanges: () => bound.waiting }));
+const store = {
+  syncState: () => bound,
+  activeWorkout: () => (bound.workout ? { id: "workout-here" } : null),
+  forgetAccount: () => {
+    bound.forgotten += 1;
+    Object.assign(bound, { server: null, account: null });
+  },
+};
+vi.mock("../src/data/conflicts.ts", () => ({ conflicts: () => [] }));
+vi.mock("../src/sync/sync-session.ts", () => ({
+  unsyncedChanges: () => bound.waiting,
+  SyncSession: class {
+    start() {}
+    stop() {}
+    setForeground() {}
+  },
+}));
 vi.mock("../src/ui/haptics.ts", () => ({
   haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
 }));
@@ -88,7 +121,9 @@ beforeEach(() => {
   files.clear();
   forgetDevicePreferences();
   clerk.reset();
-  Object.assign(bound, { server: null, account: null, waiting: 0 });
+  forgetAccountDeletionStates();
+  setAccountBeingDeleted(null);
+  Object.assign(bound, { server: null, account: null, waiting: 0, workout: false, forgotten: 0 });
   offered.own = true;
   offered.builtIn = true;
   requests = [];
@@ -116,7 +151,7 @@ afterEach(async () => {
 });
 
 const render = (link?: { server: string; code: string }) =>
-  act(() => root.render(h(SyncServerSection, link ? { link } : {})));
+  act(() => root.render(h("div", null, h(SyncHost), h(SyncServerSection, link ? { link } : {}))));
 const screen = () => document.body.textContent ?? "";
 async function tap(label: string) {
   const buttons = [...document.querySelectorAll<HTMLElement>("button, [role=button]")];
@@ -147,6 +182,7 @@ it("starts with local workouts and offers both sync destinations", async () => {
   expect(screen()).toContain("Use your own server");
   expect(screen()).toContain("Sync with Leve");
   expect(screen()).not.toContain("Pause sync");
+  expect(screen()).not.toContain("Delete account");
 });
 
 it("pairs with a pasted link, naming the server before it connects", async () => {
@@ -244,17 +280,22 @@ it("keeps the previous destination when turning sync off cannot be saved", async
   expect(syncPaused()).toBe(false);
 });
 
-it("keeps Leve signed in but off across a restart until the user chooses it again", async () => {
+it("automatically signs out in local mode and asks for Apple sign-in when switching back", async () => {
   clerk.signedIn = true;
   clerk.email = "alice@example.net";
+  Object.assign(bound, { server: "https://sync.leve.example", account: clerk.userId, waiting: 1 });
   await render();
   await tap("Change destination");
   await tap("On this iPhone");
   await tap("Pause instead");
   expect(readServerChoice()).toBeNull();
   expect(syncPaused()).toBe(true);
+  expect(clerk.calls).toEqual([]);
   await tap("Change destination");
   await tap("On this iPhone");
+  expect(screen()).toContain(
+    "1 change hasn't synced. It stays on this phone and waits for this Leve account.",
+  );
   await tap("Turn sync off");
   forgetServerChoice();
   forgetDevicePreferences();
@@ -262,13 +303,92 @@ it("keeps Leve signed in but off across a restart until the user chooses it agai
   expect(readServerChoice()).toBe("local");
   expect(syncPaused()).toBe(true);
   expect(screen()).toContain("On this iPhone");
-  expect(screen()).toContain("Idle");
+  expect(screen()).not.toContain("Idle");
+  expect(screen()).not.toContain("alice@example.net");
   expect(screen()).not.toContain("Resume sync");
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(signedOutOnPurpose()).toBe(true);
   await tap("Sync with Leve");
-  await tap("Switch to Leve");
+  expect(screen()).toContain("Back up with Apple");
+  await tap("Sign in with Apple");
   expect(readServerChoice()).toBe("leve");
   expect(syncPaused()).toBe(false);
-  expect(clerk.calls).toEqual([]);
+  expect(signedOutOnPurpose()).toBe(false);
+  expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+});
+
+it("keeps local sync off when automatic sign-out fails and lets the person retry", async () => {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  await render();
+  await tap("Change destination");
+  await tap("On this iPhone");
+  await tap("Turn sync off");
+  expect(readServerChoice()).toBe("local");
+  expect(syncPaused()).toBe(true);
+  expect(screen()).toContain("Signing out didn't work");
+  expect(screen()).not.toContain("Idle");
+  expect(clerk.calls).toEqual(["signOut"]);
+
+  clerk.signOutFails = false;
+  await tap("Retry Leve sign-out");
+  await render();
+  expect(readServerChoice()).toBe("local");
+  expect(screen()).toContain("Sync with Leve");
+  expect(screen()).not.toContain("Retry Leve sign-out");
+  expect(clerk.calls).toEqual(["signOut", "signOut"]);
+});
+
+it("requires Apple sign-in after a failed local sign-out even through a paired server", async () => {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  await render();
+  await tap("Change destination");
+  await tap("On this iPhone");
+  await tap("Turn sync off");
+  expect(screen()).toContain("Retry Leve sign-out");
+
+  await tap("Use your own server");
+  await type(`https://sync.home.example/connect#code=${CODE}`);
+  await tap("Review server");
+  await tap("Connect to sync.home.example");
+  expect(ownServer()?.server).toBe("https://sync.home.example");
+  forgetServerChoice();
+  await render();
+
+  await tap("Change destination");
+  await tap("Leve");
+  expect(screen()).toContain("Back up with Apple");
+  await tap("Sign in with Apple");
+  expect(screen()).toContain("Signing out didn't work");
+  expect(ownServer()?.server).toBe("https://sync.home.example");
+  expect(clerk.calls).toEqual(["signOut", "signOut"]);
+
+  clerk.signOutFails = false;
+  await tap("Sign in with Apple");
+  expect(readServerChoice()).toBe("leve");
+  expect(clerk.calls).toEqual(["signOut", "signOut", "signOut", "apple", "setActive sess_1"]);
+});
+
+it("shows consent is needed in Settings while a local workout defers the question", async () => {
+  clerk.signedIn = true;
+  clerk.metadata = {};
+  bound.workout = true;
+  await render();
+  expect(screen()).toContain("Consent needed");
+  expect(screen()).not.toContain("Sync on");
+  expect(screen()).not.toContain("Agree and sync");
+});
+
+it("shows a deleted account as off while Clerk still has the session", async () => {
+  clerk.signedIn = true;
+  await render();
+  expect(screen()).toContain("Sync on");
+  await act(async () => setAccountDeletionState(clerk.userId, "deleted"));
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("Sync on");
+  expect(screen()).not.toContain("Pause sync");
 });
 
 it("keeps the destination visible after a legacy Leve sign-in runs out", async () => {
@@ -309,7 +429,28 @@ it("keeps a paired server selected when Apple sign-in is cancelled", async () =>
   expect(screen()).toContain("Back up with Apple");
 });
 
-it("keeps a first-time Apple sign-in idle when saving the new destination fails", async () => {
+it("does not sign out the Apple session while Settings finishes connecting Leve", async () => {
+  let finishActivation: () => void = () => {};
+  const activation = new Promise<void>((resolve) => {
+    finishActivation = resolve;
+  });
+  clerk.afterActivate = () => activation;
+  await render();
+  await tap("Sync with Leve");
+  await tap("Sign in with Apple");
+  await render();
+  expect(clerk.signedIn).toBe(true);
+  expect(readServerChoice()).toBe("local");
+  expect(syncPaused()).toBe(true);
+  expect(clerk.calls).toEqual(["apple", "setActive sess_1"]);
+
+  await act(async () => finishActivation());
+  expect(readServerChoice()).toBe("leve");
+  expect(syncPaused()).toBe(false);
+  expect(clerk.calls).toEqual(["apple", "setActive sess_1"]);
+});
+
+it("keeps sync off and signs out when saving the new destination fails", async () => {
   clerk.appleFlow = async () => {
     keychain.failWrites = true;
     return { createdSessionId: "sess_1" };
@@ -318,12 +459,13 @@ it("keeps a first-time Apple sign-in idle when saving the new destination fails"
   await tap("Sync with Leve");
   await tap("Sign in with Apple");
   await render();
-  expect(clerk.signedIn).toBe(true);
+  expect(clerk.signedIn).toBe(false);
   expect(readServerChoice()).toBe("local");
   expect(syncPaused()).toBe(true);
   expect(screen()).toContain("This phone couldn't save the change");
-  expect(screen()).toContain("Idle");
+  expect(screen()).not.toContain("Idle");
   expect(screen()).toContain("Sync off");
+  expect(clerk.calls).toEqual(["apple", "setActive sess_1", "signOut"]);
 });
 
 it("asks for a new link when the pairing worked but the phone couldn't keep it", async () => {
@@ -332,4 +474,133 @@ it("asks for a new link when the pairing worked but the phone couldn't keep it",
   await tap("Connect to sync.home.example");
   expect(screen()).toContain("Ask for a new pairing link");
   expect(ownServer()).toBeNull();
+});
+
+/** The warning's own Delete account button, not the row that opened it. */
+async function confirmDeletion() {
+  const dialog = document.querySelector<HTMLElement>("[role=dialog]");
+  const button = [...(dialog?.querySelectorAll<HTMLElement>("[role=button]") ?? [])].find(
+    (element) => element.textContent?.includes("Delete account"),
+  );
+  if (!button) throw Error("Missing the deletion warning");
+  await act(async () => {
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  await render();
+}
+
+it("deletes the Leve account the phone syncs with, keeping the phone's data", async () => {
+  clerk.signedIn = true;
+  clerk.email = "alice@example.net";
+  chooseBuiltInServer();
+  Object.assign(bound, { server: "https://sync.leve.example", account: clerk.userId });
+  setSyncPaused(true);
+  answer = () => Response.json({ deleted: true });
+  await render();
+  expect(screen()).toContain("alice@example.net");
+  await tap("Delete account");
+  // Nothing happens before the person confirms.
+  expect(requests).toEqual([]);
+  expect(clerk.calls).toEqual([]);
+  expect(screen()).toContain("It can't be undone.");
+
+  await confirmDeletion();
+  expect(clerk.calls).toEqual(["apple sheet", "signOut"]);
+  expect(requests).toEqual([
+    {
+      url: "https://sync.leve.example/account/delete",
+      body: { appleAuthorizationCode: "apple-code", appleClientId: "app.leve.dev" },
+    },
+  ]);
+  expect(bound.forgotten).toBe(1);
+  expect(accountDeletionState("user_1")).toBe("deleted");
+  // The pause was Leve's: signing in again syncs.
+  expect(syncPaused()).toBe(false);
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(screen()).toContain("Your Leve account is deleted.");
+  expect(screen()).toContain("nothing syncs until you sign in again");
+  expect(screen()).not.toContain("Delete account");
+});
+
+it("deletes the retained Leve account while a paired server syncs, leaving that server alone", async () => {
+  const home = { server: "https://sync.home.example", account: "a", device: "d", token: "t" };
+  chooseOwnServer(home);
+  clerk.signedIn = true;
+  Object.assign(bound, { server: "https://sync.home.example", account: "a" });
+  setSyncPaused(true);
+  answer = () => Response.json({ deleted: true });
+  await render();
+  expect(screen()).toContain("Idle");
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual(["apple sheet", "signOut"]);
+  expect(requests.map((request) => request.url)).toEqual([
+    "https://sync.leve.example/account/delete",
+  ]);
+  // The paired server's data, connection and pause are its own.
+  expect(bound.forgotten).toBe(0);
+  expect(ownServer()).toEqual(home);
+  expect(syncPaused()).toBe(true);
+  expect(screen()).toContain("Your Leve account is deleted. Your workouts stay on this phone.");
+  expect(screen()).not.toContain("nothing syncs");
+  expect(screen()).not.toContain("Sign out of Leve");
+  expect(screen()).not.toContain("Delete account");
+});
+
+it("says why deleting the Leve account didn't work and keeps offering it", async () => {
+  clerk.signedIn = true;
+  chooseBuiltInServer();
+  answer = () => Response.json({ step: "unavailable" }, { status: 503 });
+  await render();
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual(["apple sheet"]);
+  expect(accountDeletionState("user_1")).toBeNull();
+  expect(screen()).toContain("Leve couldn't delete your account.");
+  expect(screen()).toContain("Delete account");
+  expect(screen()).not.toContain("Your Leve account is deleted.");
+});
+
+it("offers signing out of a deleted Leve account when signing out failed offline", async () => {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  chooseBuiltInServer();
+  answer = () => Response.json({ deleted: true });
+  await render();
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(accountDeletionState("user_1")).toBe("deleted");
+  expect(clerk.signedIn).toBe(true);
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("Delete account");
+
+  clerk.signOutFails = false;
+  await tap("Sign out of Leve");
+  await render();
+  expect(clerk.calls).toEqual(["apple sheet", "signOut", "signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("Sign out of Leve");
+});
+
+it("keeps a Leve account's data deleted when a retry to finish the deletion fails", async () => {
+  clerk.signedIn = true;
+  chooseBuiltInServer();
+  Object.assign(bound, { server: "https://sync.leve.example", account: clerk.userId });
+  // The server deleted the synced data, but not the sign-in.
+  answer = () => Response.json({ step: "sign_in" }, { status: 503 });
+  await render();
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(bound.forgotten).toBe(1);
+  expect(accountDeletionState("user_1")).toBe("deleted");
+  expect(screen()).toContain("Try again to finish it.");
+
+  // Retrying gets nowhere: the data is still gone, so sync must not start again.
+  answer = () => Response.json({}, { status: 401 });
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(screen()).toContain("Sign in again, then delete your account.");
+  expect(accountDeletionState("user_1")).toBe("deleted");
 });

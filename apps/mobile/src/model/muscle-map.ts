@@ -57,25 +57,23 @@ export function stripNames<T>(rows: readonly T[], expanded = false): { shown: T[
   return { shown: rows.slice(0, STRIP_SHOWN), more: rows.length - STRIP_SHOWN };
 }
 
-function credit(amounts: MuscleAmounts, targets: MuscleTargets | undefined, value: number) {
+function credit(
+  amounts: MuscleAmounts,
+  targets: MuscleTargets | undefined,
+  value: number,
+  secondaries = true,
+) {
   if (value <= 0) return;
   const primary = new Set(targets?.primaryMuscles ?? (["other"] as const));
   for (const group of primary) amounts[group] = (amounts[group] ?? 0) + value;
+  if (!secondaries) return;
   for (const secondary of new Set(targets?.secondaryMuscles)) {
     if (!primary.has(secondary)) amounts[secondary] = (amounts[secondary] ?? 0) + value / 2;
   }
 }
 
 export function workoutMuscleSets(tree: WorkoutTree, countWarmups: boolean, lookup: TargetLookup) {
-  const amounts: MuscleAmounts = {};
-  for (const { entry, sets } of tree.entries) {
-    credit(
-      amounts,
-      lookup(entry.content.exerciseId),
-      sets.filter((set) => countsTowardTotals(set.content, countWarmups)).length,
-    );
-  }
-  return amounts;
+  return workoutMuscleActivity(tree, countWarmups, lookup).amounts;
 }
 
 export interface MuscleContribution {
@@ -86,39 +84,43 @@ export interface MuscleContribution {
   credit: number;
 }
 
-/** What a muscle total counts: counted sets, or the kilograms those sets lifted. */
-export type MuscleMeasure = "sets" | "volume";
-
 /**
- * Each muscle's share of a period's training. Every counted set (or its volume) adds in full to
- * each primary muscle of its exercise and half to each secondary one. `total` is the period's own
- * count, each set once, for shares of the whole.
+ * A workout's sets per muscle, and the exercises behind each muscle's count. Each counted set adds
+ * one to its exercise's primary muscles and half to its secondary ones. An exercise logged twice
+ * counts once, with its sets together.
  */
-export function periodMuscleActivity(
-  exercises: ExerciseHistory[],
-  start: number,
-  end: number,
+export function workoutMuscleActivity(
+  tree: WorkoutTree,
+  countWarmups: boolean,
   lookup: TargetLookup,
-  measure: MuscleMeasure = "sets",
+) {
+  const counted = new Map<string, { exerciseId: string; name: string; sets: number }>();
+  for (const { entry, sets } of tree.entries) {
+    const { exerciseId, exerciseName } = entry.content;
+    const n = sets.filter((set) => countsTowardTotals(set.content, countWarmups)).length;
+    const known = counted.get(exerciseId);
+    if (known) known.sets += n;
+    else counted.set(exerciseId, { exerciseId, name: exerciseName, sets: n });
+  }
+  return muscleActivity([...counted.values()], lookup, true);
+}
+
+/** Credits each exercise's amount to its muscles, keeping which exercises made up each total. */
+function muscleActivity(
+  counted: readonly { exerciseId: string; name: string; sets: number }[],
+  lookup: TargetLookup,
+  secondaries: boolean,
 ) {
   const amounts: MuscleAmounts = {};
   const byGroup = new Map<string, MuscleContribution[]>();
-  let total = 0;
-  for (const exercise of exercises) {
-    let sets = 0;
-    for (const session of exercise.sessions) {
-      if (session.time >= start && session.time < end) {
-        sets += measure === "sets" ? session.counted : (session.best.volumeKg ?? 0);
-      }
-    }
+  for (const { exerciseId, name, sets } of counted) {
     if (!sets) continue;
-    total += sets;
     const contributed: MuscleAmounts = {};
-    credit(contributed, lookup(exercise.exerciseId), sets);
+    credit(contributed, lookup(exerciseId), sets, secondaries);
     for (const group of Object.keys(contributed) as MuscleGroup[]) {
       const value = contributed[group] ?? 0;
       amounts[group] = (amounts[group] ?? 0) + value;
-      const row = { exerciseId: exercise.exerciseId, name: exercise.name, sets, credit: value };
+      const row = { exerciseId, name, sets, credit: value };
       const rows = byGroup.get(group);
       if (rows) rows.push(row);
       else byGroup.set(group, [row]);
@@ -132,7 +134,39 @@ export function periodMuscleActivity(
         a.exerciseId.localeCompare(b.exerciseId),
     );
   }
-  return { amounts, byGroup, total };
+  return { amounts, byGroup };
+}
+
+/** What a muscle total counts: counted sets, or the kilograms those sets lifted. */
+export type MuscleMeasure = "sets" | "volume";
+
+/**
+ * Each muscle's share of a period's training. Every counted set (or its volume) adds in full to
+ * each primary muscle of its exercise and, unless `secondaries` is off, half to each secondary one.
+ * `total` is the period's own count, each set once, for shares of the whole.
+ */
+export function periodMuscleActivity(
+  exercises: ExerciseHistory[],
+  start: number,
+  end: number,
+  lookup: TargetLookup,
+  measure: MuscleMeasure = "sets",
+  secondaries = true,
+) {
+  const counted: { exerciseId: string; name: string; sets: number }[] = [];
+  let total = 0;
+  for (const exercise of exercises) {
+    let sets = 0;
+    for (const session of exercise.sessions) {
+      if (session.time >= start && session.time < end) {
+        sets += measure === "sets" ? session.counted : (session.best.volumeKg ?? 0);
+      }
+    }
+    if (!sets) continue;
+    total += sets;
+    counted.push({ exerciseId: exercise.exerciseId, name: exercise.name, sets });
+  }
+  return { ...muscleActivity(counted, lookup, secondaries), total };
 }
 
 export function periodMuscleSets(
@@ -175,6 +209,42 @@ export function muscleSections<T>(
   return [
     { key: "primary", title: `${label} · primary`, data: primary },
     { key: "also", title: `Also works ${label.toLowerCase()}`, data: also },
+  ].filter((section) => section.data.length > 0);
+}
+
+/** How many of the exercises done most often lead the list when replacing one. */
+export const USUAL_LIMIT = 5;
+
+/**
+ * The list for replacing an exercise: first, up to `limit` of the exercises done before that share
+ * a primary muscle with it, done in the most workouts first (the most recently done first among
+ * equals); then every other item, in its order. `done` is the history, most recently done first.
+ * The exercise being replaced isn't one of the first: choosing it changes nothing.
+ */
+export function usualSections<T extends { id: string } & MuscleTargets>(
+  items: readonly T[],
+  replaced: { id: string; targets: MuscleTargets | undefined },
+  done: readonly { exerciseId: string; sessions: readonly unknown[] }[],
+  name: (muscle: string) => string,
+  limit = USUAL_LIMIT,
+): ExerciseSection<T>[] {
+  const muscles: readonly string[] = replaced.targets?.primaryMuscles ?? [];
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const usual: T[] = [];
+  // A stable sort keeps the history's most-recent-first order among equal counts.
+  const often = [...done].sort((a, b) => b.sessions.length - a.sessions.length);
+  for (const { exerciseId, sessions } of often) {
+    if (usual.length >= limit) break;
+    const item = byId.get(exerciseId);
+    if (!item || !sessions.length || exerciseId === replaced.id) continue;
+    if (item.primaryMuscles.some((group) => muscles.includes(group))) usual.push(item);
+  }
+  if (!usual.length) return [{ key: "all", title: "", data: [...items] }];
+  const first = new Set(usual);
+  const label = muscles.map((group, i) => (i ? name(group).toLowerCase() : name(group)));
+  return [
+    { key: "usual", title: `Most done · ${label.join(", ")}`, data: usual },
+    { key: "all", title: "All exercises", data: items.filter((item) => !first.has(item)) },
   ].filter((section) => section.data.length > 0);
 }
 

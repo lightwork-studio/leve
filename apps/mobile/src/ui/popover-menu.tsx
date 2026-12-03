@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from "react";
+import { Fragment, type ReactNode, useRef, useState } from "react";
 import {
   type HostInstance,
   Modal,
@@ -14,6 +14,7 @@ import { radius, touch, type } from "../theme.ts";
 import { Enter } from "./enter.tsx";
 import { haptic } from "./haptics.ts";
 import { CheckIcon, MoreIcon } from "./icons.tsx";
+import { popupCard } from "./popup.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -38,16 +39,22 @@ export interface MenuItem {
   /** Red text, and listed last: it should lead to an action sheet, never act on its own. */
   destructive?: boolean;
   disabled?: boolean;
+  /** Said by screen readers after the label, such as why it is disabled. */
+  hint?: string;
+  /** Set off from the rows above by a band, as a group of its own. */
+  apart?: boolean;
 }
 
 const MENU_WIDTH = 290;
 const ROW_HEIGHT = 50;
 const HEAD_HEIGHT = 62;
+const BAND_HEIGHT = 6;
 const EDGE = 12;
 
 /**
  * Where a menu sits: under its anchor, right edges aligned, or above it when it would run off the
- * bottom of the screen. Kept on screen either way.
+ * bottom of the screen. Kept on screen either way, and moved right when an anchor near the left
+ * edge would push it off.
  */
 export function menuPlacement(
   anchor: Anchor,
@@ -64,7 +71,10 @@ export function menuPlacement(
 } {
   const width = Math.min(MENU_WIDTH, screen.width - EDGE * 2);
   const maxHeight = screen.height - EDGE * 2 - HEAD_HEIGHT;
-  const right = Math.max(EDGE, screen.width - (anchor.x + anchor.width));
+  const right = Math.min(
+    Math.max(EDGE, screen.width - (anchor.x + anchor.width)),
+    screen.width - EDGE - width,
+  );
   const below = anchor.y + anchor.height + 6;
   const fitsBelow = below + menuHeight <= screen.height - EDGE;
   const fitsAbove = anchor.y - 6 - menuHeight >= EDGE;
@@ -118,7 +128,8 @@ export function PopoverMenu({
   const c = useColors();
   const screen = useWindowDimensions();
   const ordered = [...items.filter((i) => !i.destructive), ...items.filter((i) => i.destructive)];
-  const height = (title ? HEAD_HEIGHT : 0) + ordered.length * ROW_HEIGHT;
+  const bands = ordered.filter((item, i) => item.apart && i > 0).length;
+  const height = (title ? HEAD_HEIGHT : 0) + ordered.length * ROW_HEIGHT + bands * BAND_HEIGHT;
   const place = menuPlacement(anchor, screen, height);
   const choosing = ordered.some((item) => item.checked !== undefined);
   return (
@@ -159,40 +170,45 @@ export function PopoverMenu({
           <ScrollView style={{ maxHeight: place.maxHeight }} bounces={false}>
             {ordered.map((item, i) => {
               const ink = item.destructive ? c.danger : c.fg;
+              const band = !!item.apart && i > 0;
               return (
-                <Tap
-                  key={item.label}
-                  accessibilityRole={choosing ? "radio" : "menuitem"}
-                  accessibilityState={{
-                    disabled: !!item.disabled,
-                    ...(choosing ? { checked: !!item.checked } : {}),
-                  }}
-                  {...(choosing ? { "aria-checked": !!item.checked } : {})}
-                  accessibilityLabel={[item.label, item.value].filter(Boolean).join(", ")}
-                  disabled={item.disabled}
-                  onPress={() => {
-                    haptic.select();
-                    onClose();
-                    // iOS can't show another sheet while this one is still closing.
-                    if (Platform.OS === "ios") setTimeout(item.onPress, 320);
-                    else item.onPress();
-                  }}
-                  scaleTo={0.99}
-                  style={[
-                    styles.item,
-                    (i > 0 || title) && styles.divider,
-                    item.disabled && styles.off,
-                  ]}
-                >
-                  <Text style={[styles.itemLabel, { color: ink }]} numberOfLines={1}>
-                    {item.label}
-                  </Text>
-                  <View style={styles.end}>
-                    {item.value ? <Text style={styles.value}>{item.value}</Text> : null}
-                    {item.icon?.(item.destructive ? c.danger : c.fg2)}
-                    {item.checked ? <CheckIcon color={c.fg} size={18} strokeWidth={2.4} /> : null}
-                  </View>
-                </Tap>
+                // biome-ignore lint/suspicious/noArrayIndexKey: two rows can share a label.
+                <Fragment key={`${i}:${item.label}`}>
+                  {band && <View style={styles.band} />}
+                  <Tap
+                    accessibilityRole={choosing ? "radio" : "menuitem"}
+                    accessibilityState={{
+                      disabled: !!item.disabled,
+                      ...(choosing ? { checked: !!item.checked } : {}),
+                    }}
+                    {...(choosing ? { "aria-checked": !!item.checked } : {})}
+                    accessibilityLabel={[item.label, item.value].filter(Boolean).join(", ")}
+                    {...(item.hint ? { accessibilityHint: item.hint } : {})}
+                    disabled={item.disabled}
+                    onPress={() => {
+                      haptic.select();
+                      onClose();
+                      // iOS can't show another sheet while this one is still closing.
+                      if (Platform.OS === "ios") setTimeout(item.onPress, 320);
+                      else item.onPress();
+                    }}
+                    scaleTo={0.99}
+                    style={[
+                      styles.item,
+                      (i > 0 || title) && !band && styles.divider,
+                      item.disabled && styles.off,
+                    ]}
+                  >
+                    <Text style={[styles.itemLabel, { color: ink }]} numberOfLines={1}>
+                      {item.label}
+                    </Text>
+                    <View style={styles.end}>
+                      {item.value ? <Text style={styles.value}>{item.value}</Text> : null}
+                      {item.icon?.(item.destructive ? c.danger : c.fg2)}
+                      {item.checked ? <CheckIcon color={c.fg} size={18} strokeWidth={2.4} /> : null}
+                    </View>
+                  </Tap>
+                </Fragment>
               );
             })}
           </ScrollView>
@@ -261,12 +277,8 @@ const sheet = themedStyles((c) => ({
   overlay: { flex: 1, backgroundColor: `${c.bg}59` },
   menu: {
     position: "absolute",
-    backgroundColor: c.s1,
-    borderWidth: 1,
-    borderColor: c.line2,
-    borderRadius: 20,
+    ...popupCard(c),
     overflow: "hidden",
-    boxShadow: c.shadow,
   },
   head: { paddingTop: 13, paddingBottom: 11, paddingHorizontal: 16, gap: 5 },
   title: { ...type.rowTitle, fontSize: 15.5, color: c.fg },
@@ -280,6 +292,13 @@ const sheet = themedStyles((c) => ({
     paddingRight: 14,
   },
   divider: { borderTopWidth: 1, borderTopColor: c.line },
+  band: {
+    height: BAND_HEIGHT,
+    backgroundColor: c.bg,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: c.line,
+  },
   off: { opacity: 0.35 },
   itemLabel: { ...type.body, flex: 1, minWidth: 0 },
   end: { flexDirection: "row", alignItems: "center", gap: 8 },
