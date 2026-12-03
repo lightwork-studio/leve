@@ -75,8 +75,9 @@ export function ExerciseCardNotes({
               pinnedHint: `Shows on every ${exerciseName}`,
               alwaysPinned: pinnedOnly,
               unpinnedHint: `Shows next time you do ${exerciseName}`,
-              onSave: (text: string, pinned: boolean) => {
-                onInteract?.();
+              onSave: (text: string, pinned: boolean, left: boolean) => {
+                // Left for somewhere else, such as another exercise: that one is being used now.
+                if (!left) onInteract?.();
                 const write = (db: DeviceStore) =>
                   addExerciseNote(db, { exerciseId, workoutId, text, pinned });
                 if (live) change(write, "active-workout");

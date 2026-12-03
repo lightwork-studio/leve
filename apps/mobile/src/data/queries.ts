@@ -1,7 +1,13 @@
 import type { DeviceStore } from "@leve/storage";
 import { useNavigation } from "expo-router";
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { type HeldRecords, heldRecords, recordsByWorkout } from "../model/progress.ts";
+import type { WorkoutTree } from "../model/past-workouts.ts";
+import {
+  type HeldRecords,
+  heldRecords,
+  recordsByWorkout,
+  type WorkoutRecord,
+} from "../model/progress.ts";
 import type { WeekBarMode } from "../model/week-bar.ts";
 import { whenIdle } from "../ui/when-idle.ts";
 import { useAppData } from "./app-data.tsx";
@@ -10,6 +16,8 @@ import {
   historyData,
   lastTime,
   liveData,
+  liveWorkoutRecords,
+  type ProgressData,
   readAllWorkoutTrees,
   readSettings,
   sharedProgress,
@@ -115,6 +123,34 @@ export function useWorkoutRecords(workoutId: string, ended = true): HeldRecords 
     });
   }, [store, historyVersion, cached, ended]);
   return ended && held.current?.workoutId === workoutId ? held.current.held : NO_RECORDS;
+}
+
+/**
+ * The records the workout in progress holds so far, worked out again as each set is logged. They
+ * are judged against the shared progress index, which logging a set leaves current. When it goes
+ * cold (a sync pull, say) the last index read stays in use while it is read again at idle, so the
+ * marks don't drop out; only before the first read (the workout just opened) is this null, so the
+ * screen can tell "not known yet" from "no records".
+ */
+export function useLiveRecords(tree: WorkoutTree | undefined): readonly WorkoutRecord[] | null {
+  const { store, historyVersion } = useAppData();
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  const cached = cachedProgress(store, historyVersion);
+  const last = useRef<{ store: DeviceStore; progress: ProgressData } | null>(null);
+  if (cached) last.current = { store, progress: cached };
+  const progress = last.current?.store === store ? last.current.progress : null;
+  const open = !!tree;
+  useEffect(() => {
+    if (cached || !open) return;
+    return whenIdle(() => {
+      sharedProgress(store, historyVersion);
+      refresh();
+    });
+  }, [store, historyVersion, cached, open]);
+  return useMemo(
+    () => (progress && tree ? liveWorkoutRecords(store, progress, tree) : null),
+    [store, progress, tree],
+  );
 }
 
 // The full workout, mini-player and Live Activity can hand off the same snapshot.

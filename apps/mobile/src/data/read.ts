@@ -12,6 +12,7 @@ import { groupByMonth, summarize, type WorkoutTree } from "../model/past-workout
 import {
   buildProgress,
   type ExerciseHistory,
+  liveRecords,
   recordsByWorkout,
   workoutRecords,
 } from "../model/progress.ts";
@@ -318,7 +319,7 @@ export function historyData(store: DeviceStore) {
   };
 }
 
-function muscleLookup(
+export function muscleLookup(
   store: DeviceStore,
   exercises = records<Exercise>(store, "custom_exercise"),
 ): TargetLookup {
@@ -473,6 +474,18 @@ export function sharedProgress(store: DeviceStore, version: number): ProgressDat
   const data = progressData(store);
   progressCache.set(store, { version, data });
   return data;
+}
+
+/**
+ * The records the workout in progress holds so far (see `liveRecords`), judged against the finished
+ * workouts in an already-read progress index, so logging a set never reads the whole history.
+ */
+export function liveWorkoutRecords(store: DeviceStore, progress: ProgressData, tree: WorkoutTree) {
+  const start = Date.parse(tree.workout.content.startedAt);
+  return liveRecords(progress.index, tree, {
+    countWarmups: progress.settings.countWarmups,
+    bodyweightKg: bodyweightLookup(store, progress.measurements)(start),
+  });
 }
 
 /**

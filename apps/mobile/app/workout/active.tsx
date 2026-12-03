@@ -13,6 +13,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,7 +32,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { liveWorkoutNotes } from "../../src/data/live-workout-notes.ts";
 import { hasUnread, useSeenComments } from "../../src/data/note-seen.ts";
-import { useLive, usePastWorkouts } from "../../src/data/queries.ts";
+import { useLive, useLiveRecords, usePastWorkouts } from "../../src/data/queries.ts";
 import { displayedSet } from "../../src/data/read.ts";
 import { restProgress, restTimer, useRest } from "../../src/data/rest-timer.ts";
 import {
@@ -84,6 +85,14 @@ import {
   topOfRepRanges,
 } from "../../src/model/live.ts";
 import { correctionValues, parseTyped, previousValue } from "../../src/model/log-values.ts";
+import type { WorkoutRecord } from "../../src/model/progress.ts";
+import {
+  justReached,
+  loggedSets,
+  type ReachedRecords,
+  type RecordsSeen,
+  recordsBySet,
+} from "../../src/model/record-pop.ts";
 import {
   asksRir,
   countsReps,
@@ -107,8 +116,8 @@ import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
 import { ExerciseThumb } from "../../src/ui/exercise-image.tsx";
 import { useExerciseMove } from "../../src/ui/exercise-move.ts";
 import { ExercisePicker } from "../../src/ui/exercise-picker.tsx";
-import { lastFocusMove, moveFocus, outOfReach } from "../../src/ui/focus.ts";
-import { foldedFigure, foldedSets } from "../../src/ui/folded-exercise.ts";
+import { announce, lastFocusMove, moveFocus, outOfReach } from "../../src/ui/focus.ts";
+import { foldedFigure, foldedSets, foldScroll } from "../../src/ui/folded-exercise.ts";
 import {
   type DistancePreferences,
   distanceSuffix,
@@ -138,6 +147,7 @@ import {
 } from "../../src/ui/live/dock.tsx";
 import { EditingRest, RestCompletion } from "../../src/ui/live/editing-rest.tsx";
 import { WorkoutNotesTile } from "../../src/ui/live/notes-tile.tsx";
+import { RECORD_POP_MS, RecordPop, recordPopMessage } from "../../src/ui/live/record-pop.tsx";
 import { RestDialog } from "../../src/ui/live/rest-dialog.tsx";
 import { RirPicks, RirQuestion } from "../../src/ui/live/rir.tsx";
 import { SetEditorDock } from "../../src/ui/live/set-editor-dock.tsx";
@@ -172,9 +182,11 @@ import { WorkoutMuscleSummary } from "../../src/ui/muscle-map.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
 import { showToast } from "../../src/ui/notice.tsx";
 import { type Anchor, PopoverMenu, useAnchor } from "../../src/ui/popover-menu.tsx";
+import { RecordMark } from "../../src/ui/record-mark.tsx";
 import { revealInList } from "../../src/ui/reveal.ts";
 import { SetChip, setNumbers } from "../../src/ui/set-chip.tsx";
 import { SetSyncReview } from "../../src/ui/set-sync-review.tsx";
+import { recordColumn } from "../../src/ui/set-table.tsx";
 import { inputValue } from "../../src/ui/set-values.ts";
 import { SheetOutline, sheetBorderWidth } from "../../src/ui/sheet-outline.tsx";
 import { SheetPageHost } from "../../src/ui/sheet-page.tsx";
@@ -334,6 +346,19 @@ export default function ActiveWorkoutScreen() {
     focusIndex > 0 ? (data?.tree.entries[focusIndex]?.entry.id ?? null) : null,
   );
   const cardPositions = useRef(new Map<string, number>());
+  const cardHeights = useRef(new Map<string, number>());
+  /** Cards that have just folded, waiting for their new height to scroll the list by. */
+  const folding = useRef(new Set<string>());
+  /** Whether each card was finished when the list last showed. */
+  const wasFinished = useRef(new Map<string, boolean>());
+  // After every showing (no deps), for the next one to tell which cards have just changed.
+  useEffect(() => {
+    for (const { entry, sets } of data?.tree.entries ?? [])
+      wasFinished.current.set(
+        entry.id,
+        sets.length > 0 && sets.every((set) => set.content.completedAt !== null),
+      );
+  });
   const revealPendingCard = useCallback(() => {
     const id = revealCard.current;
     const y = id ? cardPositions.current.get(id) : undefined;
@@ -421,6 +446,40 @@ export default function ActiveWorkoutScreen() {
     );
   const rest = useRest(store, workoutId, version);
   useRestEnd(rest);
+
+  // Personal records, worked out again as each set is logged: a brass mark on the set holding
+  // one, and a short pop-up when a set just logged takes one.
+  const liveRecords = useLiveRecords(data?.tree);
+  const recordSets = useMemo(() => recordsBySet(liveRecords ?? []), [liveRecords]);
+  const [recordPop, setRecordPop] = useState<ReachedRecords | null>(null);
+  /** The records held and sets logged when last looked at, so only a newly taken one pops up. */
+  const recordsSeen = useRef<{ workoutId: string; seen: RecordsSeen } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: records change with every logged set.
+  useEffect(() => {
+    if (!liveRecords || !data) return;
+    const id = data.tree.workout.id;
+    const before = recordsSeen.current?.workoutId === id ? recordsSeen.current.seen : null;
+    recordsSeen.current = {
+      workoutId: id,
+      seen: { records: liveRecords, logged: loggedSets(data.tree, before?.logged) },
+    };
+    // The records already held when the workout opens (or the history is first read) don't pop.
+    if (!before) return;
+    const reached = justReached(before, liveRecords, data.tree, Date.now());
+    if (!reached) return;
+    setRecordPop(reached);
+    haptic.success();
+    announce(recordPopMessage(reached, data.settings.weightUnit, data.settings));
+  }, [liveRecords]);
+  useEffect(() => {
+    if (!recordPop) return;
+    const timer = setTimeout(() => setRecordPop(null), RECORD_POP_MS);
+    return () => clearTimeout(timer);
+  }, [recordPop]);
+  // Removing a set ends the pop-up, so Undo doesn't bring it back to play again.
+  useEffect(() => {
+    if (removed) setRecordPop(null);
+  }, [removed]);
 
   // A field the minimised workout couldn't log without opens for typing.
   // biome-ignore lint/correctness/useExhaustiveDependencies: taken once, when the workout opens.
@@ -645,6 +704,22 @@ export default function ActiveWorkoutScreen() {
   const effort = workoutEffort(summary, unit, plannedTimedSession);
   const groups = supersetMemberships(tree.entries.map(({ entry }) => entry.content.supersetId));
   const progress = setProgress(tree);
+  const finished = (entry: (typeof tree.entries)[number]) =>
+    entry.sets.length > 0 && entry.sets.every((set) => set.content.completedAt !== null);
+  // A card that folds or opens wholly above the view changes size out of sight: then nothing
+  // animates, and the list keeps what is in view where it is (see onLayout).
+  const still = tree.entries.some((entry) => {
+    const top = cardPositions.current.get(entry.entry.id);
+    const height = cardHeights.current.get(entry.entry.id);
+    const was = wasFinished.current.get(entry.entry.id);
+    return (
+      top !== undefined &&
+      height !== undefined &&
+      was !== undefined &&
+      was !== finished(entry) &&
+      top + height <= scrollY.current
+    );
+  });
   const countedSets = tree.entries.reduce(
     (sum, { sets }) =>
       sum + sets.filter((set) => countsTowardTotals(set.content, settings.countWarmups)).length,
@@ -1756,16 +1831,36 @@ export default function ActiveWorkoutScreen() {
                     <Animated.View
                       key={entry.entry.id}
                       // Moves with a card above as it folds or opens, rather than jumping.
-                      layout={layout}
+                      layout={still ? undefined : layout}
                       onLayout={({ nativeEvent }) => {
-                        cardPositions.current.set(entry.entry.id, nativeEvent.layout.y);
-                        if (!picking && revealCard.current === entry.entry.id) revealPendingCard();
+                        const id = entry.entry.id;
+                        const top = cardPositions.current.get(id);
+                        const height = cardHeights.current.get(id);
+                        cardPositions.current.set(id, nativeEvent.layout.y);
+                        cardHeights.current.set(id, nativeEvent.layout.height);
+                        if (
+                          folding.current.delete(id) &&
+                          top !== undefined &&
+                          height !== undefined
+                        ) {
+                          const to = foldScroll(
+                            { top, height },
+                            nativeEvent.layout.height,
+                            scrollY.current,
+                          );
+                          if (to)
+                            scroll.current?.scrollTo({ y: to.y, animated: !to.still && !reduced });
+                        }
+                        if (!picking && revealCard.current === id) revealPendingCard();
                       }}
                     >
                       <EntryCard
+                        recordSets={recordSets}
                         volumeKg={volumes.get(entry.entry.id) ?? 0}
                         countWarmups={settings.countWarmups}
                         distancePrefs={settings}
+                        animate={!still}
+                        onFold={() => folding.current.add(entry.entry.id)}
                         notes={notes?.exerciseNotes.byExercise.get(entry.entry.content.exerciseId)}
                         noteComments={notes?.exerciseNotes.comments}
                         scroll={scroll}
@@ -1929,13 +2024,6 @@ export default function ActiveWorkoutScreen() {
                             restTimer.skip(store, tree.workout.id);
                           }
                         }}
-                        onFold={() => {
-                          // A card folds in place, so one whose top is above the view would take
-                          // the exercises after it up out of sight: the view goes back to its line.
-                          const y = cardPositions.current.get(entry.entry.id);
-                          if (y !== undefined && y < scrollY.current)
-                            scroll.current?.scrollTo({ y, animated: !reduced });
-                        }}
                         onSyncResolved={(set) => {
                           clearSetStopwatch(store, tree.workout.id, set.id);
                           setDrafts((d) => {
@@ -2016,6 +2104,9 @@ export default function ActiveWorkoutScreen() {
               { paddingBottom: Math.max(insets.bottom, space.md) + space.sm },
             ]}
           >
+            {recordPop && !removed && recordSets.has(recordPop.setId) && (
+              <RecordPop key={recordPop.setId} reached={recordPop} unit={unit} prefs={settings} />
+            )}
             {removed && (
               <UndoToast
                 key={removed.setId}
@@ -2099,6 +2190,7 @@ export default function ActiveWorkoutScreen() {
                     backLabel="Workout"
                     title="Replace exercise"
                     pickVerb="Replace with"
+                    replacing={replacing.exerciseId}
                     // Choosing the exercise being replaced changes nothing, so it isn't marked added.
                     included={tree.entries
                       .filter((e) => e.entry.id !== replacing.entryId)
@@ -2241,6 +2333,7 @@ function Subline({ startedAt, sets, effort }: { startedAt: string; sets: string;
 }
 
 function EntryCard({
+  recordSets,
   notes,
   noteComments,
   headingRef,
@@ -2296,11 +2389,14 @@ function EntryCard({
   onAddSet,
   onTimer,
   onSyncResolved,
-  onFold,
   volumeKg,
   countWarmups,
   distancePrefs,
+  animate,
+  onFold,
 }: {
+  /** The personal records each set holds so far, by set id. */
+  recordSets: ReadonlyMap<string, readonly WorkoutRecord[]>;
   notes: CardNotes | undefined;
   noteComments: ReadonlyMap<string, NoteComment[]> | undefined;
   headingRef: RefCallback<ComponentRef<typeof View>>;
@@ -2369,12 +2465,14 @@ function EntryCard({
   onAddSet: () => void;
   onTimer: (set: LiveSet) => void;
   onSyncResolved: (set: LiveSet) => void;
-  /** Called as the card folds while it is shown. */
-  onFold: () => void;
   /** The volume of the exercise's counted sets, for its folded card. */
   volumeKg: number;
   countWarmups: boolean;
   distancePrefs: DistancePreferences;
+  /** Whether a change of size animates (not for a card out of sight above the view). */
+  animate: boolean;
+  /** Called as the card folds while it is shown, before its new size is laid out. */
+  onFold: () => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -2442,18 +2540,33 @@ function EntryCard({
         id === swipedId,
     );
   const folded = complete && !opened && !inUse;
-  // Opening or folding it by hand takes the screen reader's focus along, to what took its place.
+  // Focus goes along to what takes the place of the control used: the line after a fold that
+  // follows a press on the card (opening or folding it, logging or removing its last open set,
+  // saving a note), its title after opening it. A fold from the dock leaves focus there.
   const line = useRef<ComponentRef<typeof View>>(null);
   const title = useRef<ComponentRef<typeof View>>(null);
   const refocus = useRef(false);
+  const pressedAt = useRef(0);
+  const pressed = () => {
+    pressedAt.current = Date.now();
+  };
+  const notesWereBusy = useRef(false);
+  const onNotesBusy = useCallback((busy: boolean) => {
+    if (notesWereBusy.current && !busy) pressedAt.current = Date.now();
+    notesWereBusy.current = busy;
+    setNotesBusy(busy);
+  }, []);
   useEffect(() => {
-    if (!refocus.current) return;
+    const followsPress = folded && Date.now() - pressedAt.current < PRESS_FOLLOW_MS;
+    if (!refocus.current && !followsPress) return;
     refocus.current = false;
+    pressedAt.current = 0;
     return moveFocus(folded ? line.current : title.current);
   }, [folded]);
-  // Each fold while it is shown, by itself or by hand, is told to the list (not opening folded).
+  // Each fold while it is shown is told to the list before its new size is laid out (not
+  // opening folded).
   const wasFolded = useRef(folded);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const before = wasFolded.current;
     wasFolded.current = folded;
     if (folded && !before) onFold();
@@ -2471,7 +2584,7 @@ function EntryCard({
   return (
     // A different exercise slides in; its rows start in place and move only as sets change. Its
     // height changes in step with the cards after it as it folds and opens.
-    <Enter style={styles.card} layout={layout}>
+    <Enter style={styles.card} layout={animate ? layout : undefined}>
       {folded && (
         <Enter>
           <Tap
@@ -2658,7 +2771,7 @@ function EntryCard({
             commentsById={noteComments}
             live
             onInteract={onInteract}
-            onBusy={setNotesBusy}
+            onBusy={onNotesBusy}
           />
           <View style={styles.sets}>
             <View style={styles.headRow}>
@@ -2727,6 +2840,7 @@ function EntryCard({
                   rowRef={(node) => rowRef(set.id, node)}
                   controlRef={(node) => controlRef(set.id, node)}
                   set={set}
+                  records={recordSets.get(set.id)}
                   label={labelOf(entry, i)}
                   number={numbers[i] ?? 0}
                   isCurrent={set.id === currentSetId}
@@ -2753,11 +2867,17 @@ function EntryCard({
                   swiped={swipedId === set.id}
                   canSwipe={canSwipe}
                   onSwipe={(open) => onSwipe(set, open)}
-                  onRemove={() => onRemoveSet(set)}
+                  onRemove={() => {
+                    pressed();
+                    onRemoveSet(set);
+                  }}
                   onPick={() => onPick(set)}
                   onCell={(metric) => onCell(set, metric)}
                   onRirCell={() => onRirCell(set)}
-                  onLog={() => onLog(set, i)}
+                  onLog={() => {
+                    pressed();
+                    onLog(set, i);
+                  }}
                   onUnlog={() => onUnlog(set)}
                   onEdit={() => onEditSet(set)}
                   onTimer={() => {
@@ -2809,6 +2929,9 @@ function EntryCard({
   );
 }
 
+/** How soon after a press on a card its fold counts as following that press. */
+const PRESS_FOLLOW_MS = 1500;
+
 /**
  * How wide a value column is: weights a little wider than reps, one field wider still, and all a
  * little narrower to make room for reps in reserve.
@@ -2824,6 +2947,7 @@ function SetRow({
   rowRef,
   controlRef,
   set,
+  records,
   label,
   number,
   isCurrent,
@@ -2863,6 +2987,8 @@ function SetRow({
   /** The set's own control, its number. */
   controlRef: (node: ComponentRef<typeof View> | null) => void;
   set: LiveSet;
+  /** The personal records this set holds so far. */
+  records: readonly WorkoutRecord[] | undefined;
   label: string;
   number: number;
   isCurrent: boolean;
@@ -2905,6 +3031,9 @@ function SetRow({
   const styles = useStyles(sheet);
   const c = useColors();
   const isDone = set.content.completedAt !== null;
+  const held = isDone && !!records?.length;
+  // The values that set a record are in brass.
+  const recordIn = new Set(held ? records.map((record) => recordColumn(record.metric)) : []);
   // Paint the check on contact. Only a completed tap can log a set or start its rest.
   const [checking, setChecking] = useState(false);
   const showCheck = isDone || checking;
@@ -2978,6 +3107,17 @@ function SetRow({
               >
                 <SetChip type={set.content.type} number={number} highlighted={highlighted} />
               </Tap>
+              {held && (
+                <View
+                  accessible
+                  accessibilityLabel={`Set ${label}: personal record`}
+                  // Beside the chip, without narrowing its tap area or taking the touch.
+                  pointerEvents="none"
+                  style={styles.recordMark}
+                >
+                  <RecordMark small />
+                </View>
+              )}
             </View>
             <Text style={[styles.prev, styles.prevCol]} numberOfLines={1}>
               {previous}
@@ -3010,6 +3150,7 @@ function SetRow({
                         styles.value,
                         view.firm && !view.missing && styles.valueFirm,
                         isDone && styles.valueFirm,
+                        recordIn.has(metric) && !on && styles.valueRecord,
                         view.missing && styles.missing,
                         on && editing.fresh && !view.firm && styles.valueHint,
                       ]}
@@ -3386,6 +3527,9 @@ const sheet = themedStyles((c) => ({
   cellRuleWithTarget: { bottom: 16 },
   value: { ...numeral(24, "300"), color: c.fg3 },
   valueFirm: { color: c.fg },
+  valueRecord: { color: c.record },
+  // A badge on the chip's corner, clear of the previous values beside it.
+  recordMark: { position: "absolute", left: 35, top: 9 },
   valueHint: { color: c.fg2 },
   missing: { ...font.bodySemi, fontSize: 12, color: c.alert, textDecorationLine: "underline" },
   caret: { width: 2, height: 24, marginLeft: 2, backgroundColor: c.fg },

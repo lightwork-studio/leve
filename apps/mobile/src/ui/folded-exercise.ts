@@ -25,24 +25,49 @@ export function foldedSets(
   const shown = working.length ? working : sets;
   const warmups = working.length ? sets.length - working.length : 0;
   const line = isRepBased(type as ExerciseType)
-    ? repsLine(type, shown, unit)
+    ? repsLine(type, shown, unit, prefs)
     : sameOrListed(shown.map((set) => sessionSetLabel(type, set, unit, prefs)));
   return warmups ? `${line} · ${warmups} warm-up${warmups === 1 ? "" : "s"}` : line;
 }
 
-function repsLine(type: string, sets: readonly WorkoutSet[], unit: WeightUnit): string {
+function repsLine(
+  type: string,
+  sets: readonly WorkoutSet[],
+  unit: WeightUnit,
+  prefs: DistancePreferences,
+): string {
   const reps = sameOrListed(sets.map((set) => (set.reps === null ? "—" : String(set.reps))));
   const weights = sets.flatMap((set) => (set.weightKg === null ? [] : [set.weightKg]));
   if (!METRICS_BY_TYPE[type as ExerciseType]?.includes("weight") || !weights.length)
     return `${reps} reps`;
-  // Added load and assistance keep their sign, as in the table's heading.
+  // Some sets without a weight: one weight for all would misstate them, so each set says its own.
+  if (weights.length < sets.length)
+    return sameOrListed(sets.map((set) => sessionSetLabel(type, set, unit, prefs)));
+  const low = weightValue(Math.min(...weights), unit);
+  const high = weightValue(Math.max(...weights), unit);
+  const range = low === high ? low : `${low}–${high}`;
+  // Added load and assistance keep their sign, as in the table's heading (none on nothing).
   const heading = setColumns(type, unit).find(({ metric }) => metric === "weight")?.heading ?? "";
-  const sign = heading.slice(0, -unit.length);
-  const low = Math.min(...weights);
-  const high = Math.max(...weights);
-  const range =
-    low === high ? weightValue(low, unit) : `${weightValue(low, unit)}–${weightValue(high, unit)}`;
+  const sign = range === weightValue(0, unit) ? "" : heading.slice(0, -unit.length);
   return `${reps} · ${sign}${range} ${unit}`;
+}
+
+/**
+ * Where the list scrolls once a card has folded, given the card's place before (`top` and
+ * `height`), its height now and the list's scroll offset. A card whose top was above the view
+ * brings its line back to the top, so the exercises after it don't go up out of sight. A card
+ * wholly above the view keeps what is in view still (`still`: without animating). Null when
+ * nothing needs to move.
+ */
+export function foldScroll(
+  before: { top: number; height: number },
+  height: number,
+  offset: number,
+): { y: number; still: boolean } | null {
+  const lost = before.height - height;
+  if (lost <= 0 || before.top >= offset) return null;
+  if (before.top + before.height <= offset) return { y: Math.max(0, offset - lost), still: true };
+  return { y: before.top, still: false };
 }
 
 /** "3 × 8" when every set is the same, or each in turn: "8, 8, 7". */

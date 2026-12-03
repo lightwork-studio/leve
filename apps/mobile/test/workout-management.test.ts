@@ -24,7 +24,7 @@ import {
   writeDevicePreference,
 } from "../src/data/device-preference-store.ts";
 import { addExerciseNote, workoutExerciseNotes } from "../src/data/exercise-notes.ts";
-import { type BuiltInExercise, EXERCISES } from "../src/data/exercises.ts";
+import { type BuiltInExercise, builtInExercise, EXERCISES } from "../src/data/exercises.ts";
 import { newId } from "../src/data/ids.ts";
 import { readLiveActivityRest } from "../src/data/live-activity-rest";
 import {
@@ -35,6 +35,7 @@ import {
   readAllWorkoutTrees,
   readSettings,
   readWorkoutTree,
+  sharedProgress,
   workoutDetail,
 } from "../src/data/read.ts";
 import { restTimer } from "../src/data/rest-timer.ts";
@@ -60,6 +61,7 @@ import { writeWorkoutNote } from "../src/data/workout-notes.ts";
 import { currentEntryIndex, emptyWorkoutSet } from "../src/model/live.ts";
 import { heldRecords } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
+import { ExerciseCardNotes } from "../src/ui/exercise-card-notes.tsx";
 import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
 import { buildWorkoutPlayer, useWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
@@ -347,7 +349,9 @@ vi.mock("react-native", () => {
       accessible,
       accessibilityLabel,
       style,
+      ref,
     }: {
+      ref?: React.Ref<HTMLDivElement>;
       children: ReactNode;
       onMouseDown?: React.MouseEventHandler<HTMLDivElement>;
       dataSet?: { keyboardAccessory?: boolean };
@@ -358,6 +362,7 @@ vi.mock("react-native", () => {
       h(
         "div",
         {
+          ref,
           onMouseDown,
           "data-keyboard-accessory": dataSet?.keyboardAccessory,
           "data-accessible": accessible,
@@ -380,17 +385,23 @@ vi.mock("react-native", () => {
       placeholder,
       accessibilityLabel,
       onChangeText,
+      onBlur,
+      ref,
     }: {
       value: string;
       placeholder?: string;
       accessibilityLabel?: string;
       onChangeText: (text: string) => void;
+      onBlur?: () => void;
+      ref?: React.Ref<HTMLInputElement>;
     }) =>
       h("input", {
+        ref,
         value,
         placeholder,
         "aria-label": accessibilityLabel,
         onInput: (e) => onChangeText(e.currentTarget.value),
+        onBlur,
       }),
     KeyboardAvoidingView: container,
     StyleSheet: {
@@ -1311,6 +1322,64 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
   expect(fieldText("kg for set 1")).toBe("–");
 });
 
+it("opens Replace with the exercises done most often for the same muscle", async () => {
+  // Finished workouts: the incline press twice, the crossover once, and other muscles more often.
+  const crossover = builtInExercise("builtin:cable-crossover");
+  if (!crossover) throw Error("Missing cable crossover");
+  const done = (...exercises: BuiltInExercise[]) => {
+    const id = beginWorkout(store);
+    for (const exercise of exercises) {
+      const entry = addExercise(store, id, exercise, 0);
+      const [set] = store.list("workout_set", { parentId: entry });
+      if (!set) throw Error("Missing set");
+      logSet(store, set.id, { weightKg: 20, reps: 8 });
+    }
+    finishWorkout(store, id, { countForRoutine: false });
+  };
+  done(EXERCISES.ohp, EXERCISES.bench, EXERCISES.incline);
+  done(EXERCISES.ohp, EXERCISES.incline, crossover);
+  done(EXERCISES.ohp, EXERCISES.bench);
+  beginWorkout(store);
+  const workout = store.activeWorkout()?.id;
+  if (!workout) throw Error("Missing workout");
+  addExercise(store, workout, EXERCISES.bench, 0);
+  // The history is read before the picker opens, as the tabs under the workout read it.
+  sharedProgress(store, historyVersion);
+  await act(() => root.render(h(ActiveWorkoutScreen)));
+  await press("Manage Bench Press");
+  await press("Replace");
+  const choices = () =>
+    Array.from(host.querySelectorAll('[aria-label^="Replace with "]')).map((row) =>
+      row.getAttribute("aria-label")?.replace(/^Replace with (.*?),.*$/, "$1"),
+    );
+  // Bench press itself and the shoulder press are left out of the top; the rest follow.
+  expect(choices().slice(0, 3)).toEqual([
+    "Incline Dumbbell Press",
+    "Cable Crossover",
+    "Bench Press",
+  ]);
+  expect(host.textContent).toContain("Most done · Chest");
+  expect(host.textContent).toContain("All exercises");
+  expect(choices().filter((name) => name === "Incline Dumbbell Press")).toHaveLength(1);
+  // Searching shows matches in their usual order, without the top group.
+  const search = host.querySelector<HTMLInputElement>('input[aria-label="Search exercises"]');
+  if (!search) throw Error("Missing exercise search");
+  await act(() => {
+    search.value = "Press";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.textContent).not.toContain("Most done");
+  expect(choices()).toContain("Incline Dumbbell Press");
+  await act(() => {
+    search.value = "";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Replace with Cable Crossover, Weight and reps");
+  expect(store.list("workout_exercise", { parentId: workout })[0]?.content?.exerciseId).toBe(
+    crossover.id,
+  );
+});
+
 it("shows a refused set deletion on its card and uses up the tap, and an Add set error by its button", async () => {
   const workout = beginWorkout(store);
   const entry = addExercise(store, workout, EXERCISES.bench, 90);
@@ -1762,6 +1831,43 @@ it("folds a finished exercise to one line, opens it again, and folds it once it 
   await render();
   expect(button("Bench Press, done")).toBeNull();
   expect(shown("Log set 3")).toBe(true);
+});
+
+it("takes focus to the folded line after a press on the card, not after the dock", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  const other = addExercise(store, workout, EXERCISES.squat, 90);
+  const [squat] = store.list("workout_set", { parentId: other });
+  if (!squat) throw Error("Missing set");
+  updateSet(store, squat.id, { reps: 5, weightKg: 60 });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const line = (name: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.getAttribute("aria-label") === `${name}, done`,
+    );
+  await render();
+  // Logged from its row, the row's control goes under the line: focus moves to the line.
+  await press("Log set 1");
+  await render();
+  expect(line("Bench Press")).toBeDefined();
+  expect(document.activeElement).toBe(line("Bench Press"));
+  // Opened, focus goes to its title; folded, back to the line.
+  await press("Bench Press, done");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Bench Press");
+  await press("Fold Bench Press");
+  expect(document.activeElement).toBe(line("Bench Press"));
+  // Logged from the dock, the card folds and focus stays where it was.
+  (document.activeElement as HTMLElement | null)?.blur();
+  // The dock shows only the rest after a set is logged.
+  await press("Skip");
+  await render();
+  await press("Log set 1 of Squat");
+  await render();
+  expect(line("Squat")).toBeDefined();
+  expect(document.activeElement).not.toBe(line("Squat"));
 });
 
 it("keeps a finished exercise open while a note on it is being written, then folds it", async () => {
@@ -6159,6 +6265,160 @@ describe("notes where they apply", () => {
       "Warm-up felt heavy",
     ]);
     expect(store.list("exercise_note")).toHaveLength(4);
+  });
+
+  it("saves a new note when its field loses focus, without a press on Save", async () => {
+    const { workout } = benchWithNotes();
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Note for Bench Press"]');
+    if (!field) throw Error("Missing note field");
+    // Leaving a field with only spaces in it saves nothing and says nothing.
+    await act(() => field.focus());
+    await typeIn("Note for Bench Press", "   ");
+    await act(() => field.blur());
+    expect(store.list("exercise_note")).toHaveLength(3);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    vi.setSystemTime(new Date("2026-03-02T09:20:00.000Z"));
+    await act(() => field.focus());
+    await typeIn("Note for Bench Press", " Seat on 4 ");
+    await act(() => field.blur());
+    expect(field.value).toBe("");
+    expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
+    expect(
+      store
+        .list("exercise_note")
+        .filter((note) => note.content?.text === "Seat on 4")
+        .map((note) => note.content),
+    ).toEqual([
+      {
+        exerciseId: EXERCISES.bench.id,
+        workoutId: workout,
+        pinned: false,
+        text: "Seat on 4",
+        createdAt: "2026-03-02T09:20:00.000Z",
+        agent: null,
+      },
+    ]);
+    // Coming back to the empty field and leaving again writes nothing more.
+    await act(() => field.focus());
+    await act(() => field.blur());
+    expect(store.list("exercise_note")).toHaveLength(4);
+  });
+
+  it("keeps the caret in a new note's field through a mouse press on its Pin or Save", async () => {
+    const routine = createRoutine(
+      store,
+      "Strength",
+      null,
+      [{ id: "press", exercise: EXERCISES.bench, sets: [{ id: "a", values: { reps: "8" } }] }],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await press("Workout notes, 0");
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Workout note"]');
+    if (!field) throw Error("Missing workout note field");
+    await act(() => field.focus());
+    await typeIn("Workout note", "Bring chalk");
+    // A browser moves the focus as a mouse button goes down unless that is prevented, and the
+    // field would then save before the press lands.
+    const mouseDown = (label: string) => {
+      const button = host.querySelector(`[aria-label="${label}"]`);
+      if (!button) throw Error(`Missing ${label}`);
+      const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(mouseDown("Pin to Strength")).toBe(true);
+    expect(mouseDown("Save workout note")).toBe(true);
+    await press("Pin to Strength");
+    expect(store.list("workout_note")).toEqual([]);
+    // Leaving the field then saves the note, pinned.
+    await act(() => field.blur());
+    expect(field.value).toBe("");
+    expect(store.list("workout_note").map((row) => row.content)).toEqual([
+      {
+        workoutId: workout,
+        pinned: true,
+        text: "Bring chalk",
+        createdAt: "2026-03-02T09:00:00.000Z",
+        agent: null,
+      },
+    ]);
+  });
+
+  it("saves a new note once Tab takes the focus past its Pin and Save", async () => {
+    const routine = createRoutine(
+      store,
+      "Strength",
+      null,
+      [{ id: "press", exercise: EXERCISES.bench, sets: [{ id: "a", values: { reps: "8" } }] }],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await press("Workout notes, 0");
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Workout note"]');
+    if (!field) throw Error("Missing workout note field");
+    await act(() => field.focus());
+    await typeIn("Workout note", "Bring chalk");
+    const pin = host.querySelector<HTMLButtonElement>(
+      '[role="switch"][aria-label="Pin to Strength"]',
+    );
+    if (!pin) throw Error("Missing pin");
+    // Tab moves from the field to Pin, and Enter presses it.
+    await act(() => pin.focus());
+    expect(store.list("workout_note")).toEqual([]);
+    await act(() => pin.click());
+    expect(pin.getAttribute("aria-checked")).toBe("true");
+    // Back to the field to go on writing, and then away from both.
+    await act(() => field.focus());
+    await typeIn("Workout note", "Bring chalk and straps");
+    await act(() => pin.focus());
+    expect(store.list("workout_note")).toEqual([]);
+    await act(() => pin.blur());
+    expect(field.value).toBe("");
+    expect(store.list("workout_note").map((row) => row.content)).toEqual([
+      {
+        workoutId: workout,
+        pinned: true,
+        text: "Bring chalk and straps",
+        createdAt: "2026-03-02T09:00:00.000Z",
+        agent: null,
+      },
+    ]);
+  });
+
+  it("leaves the exercise being used alone when a note saves because its field was left", async () => {
+    const { workout } = benchWithNotes();
+    const onInteract = vi.fn();
+    const render = () =>
+      act(() =>
+        root.render(
+          h(ExerciseCardNotes, {
+            exerciseId: EXERCISES.bench.id,
+            exerciseName: "Bench Press",
+            workoutId: workout,
+            notes: [],
+            onInteract,
+          }),
+        ),
+      );
+    await render();
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Note for Bench Press"]');
+    if (!field) throw Error("Missing note field");
+    // Left for another exercise: that one is the one in use now.
+    await act(() => field.focus());
+    await typeIn("Note for Bench Press", "Seat on 4");
+    await act(() => field.blur());
+    expect(store.list("exercise_note").map((note) => note.content?.text)).toContain("Seat on 4");
+    expect(onInteract).not.toHaveBeenCalled();
+    // Saved with its button, the note's exercise is the one in use.
+    await typeIn("Note for Bench Press", "Elbows in");
+    await press("Save note for bench press");
+    expect(store.list("exercise_note").map((note) => note.content?.text)).toContain("Elbows in");
+    expect(onInteract).toHaveBeenCalled();
   });
 
   it("edits the lifter's own note where it is, and refuses text that is only spaces", async () => {

@@ -15,6 +15,7 @@ import {
   background,
   buttonStyle,
   contentTransition,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
@@ -35,6 +36,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const bone = "#F3F1EC";
   const graphite = "#171A20";
   const orange = "#FF5A32";
+  // Text on vermilion, as in the app: near-black in either appearance.
+  const commitInk = "#1B0A03";
   const resting = p.restEnd > Date.now() && !env.isStale;
   // Leve's Appearance setting decides, as in the app; "system" follows the system's scheme, as
   // does an activity started before the setting was sent. The rest timer is inverted, as the
@@ -49,13 +52,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const timerTransition = contentTransition("identity");
   const interval = { lower: new Date(p.restStart), upper: new Date(p.restEnd) };
   const small = [font({ size: 12, design: "monospaced" }), lineLimit(1), privacySensitive()];
-  const big = [
-    font({ size: 29, weight: "light" }),
-    monospacedDigit(),
-    lineLimit(1),
-    minimumScaleFactor(0.6),
-    privacySensitive(),
-  ];
+  // Each figure takes exactly one font: SwiftUI uses the one nearest the text, so a second font
+  // added after the first would be ignored.
+  const figure = [monospacedDigit(), lineLimit(1), minimumScaleFactor(0.6), privacySensitive()];
+  const big = [font({ size: 32, weight: "light" }), ...figure];
   const count = `${p.done}/${p.total}`;
   // Read by Leve's expo-widgets patch, which then draws the ring without its countdown.
   const ringWithoutCountdown = { leveHidesValueLabel: true };
@@ -113,13 +113,21 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const metric = resting ? (
     <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
   ) : (
-    <Text modifiers={big}>{p.measurements || p.exercise}</Text>
+    <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
   );
-  const control = (label: string, target: string, color: string) => (
+  // Held at their own size, so the details beside them shorten before a label does.
+  const control = (label: string, target: string, fill: string, text: string) => (
     <Button
       label={label}
       target={target}
-      modifiers={[buttonStyle("borderedProminent"), tint(color)]}
+      modifiers={[
+        buttonStyle("borderedProminent"),
+        tint(fill),
+        foregroundStyle(text),
+        font({ size: 15, weight: "semibold", design: "monospaced" }),
+        lineLimit(1),
+        fixedSize(),
+      ]}
     />
   );
   const open = (
@@ -136,31 +144,89 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // Native timer actions can change the deadline without changing the set's ticket.
   const logTicket = p.token.split(".");
   if (logTicket.length === 5 && logTicket[0] === "leve1") logTicket[3] = String(p.restEnd);
-  const controls = !p.interactive ? (
-    open
-  ) : resting ? (
-    <HStack spacing={5}>
-      {control("−15", `${restTicket}:less`, "#565C66")}
-      {control("+15", `${restTicket}:more`, "#565C66")}
-      {control("Skip", `${restTicket}:skip`, "#383D46")}
+  // The rest buttons as in the app: −15 and +15 are the ink at 13% over the ground, labelled in
+  // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
+  // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
+  // appearance; the island's is always black, so its buttons take the dark ground's colours.
+  const controlsOn = (onBone: boolean) => {
+    const fg = onBone ? graphite : bone;
+    const bg = onBone ? bone : graphite;
+    const nudge = onBone ? "#D6D5D1" : "#34363B";
+    return !p.interactive ? (
+      open
+    ) : resting ? (
+      <HStack spacing={5}>
+        {control("−15", `${restTicket}:less`, nudge, fg)}
+        {control("+15", `${restTicket}:more`, nudge, fg)}
+        {control("Skip", `${restTicket}:skip`, fg, bg)}
+      </HStack>
+    ) : p.canLog ? (
+      control("Log", `${logTicket.join(".")}:log`, orange, commitInk)
+    ) : (
+      open
+    );
+  };
+  // Between sets the exercise leads, with its values beside Log. While resting the countdown
+  // leads, large, with what comes next under it, and the sets bar steps aside. The two shapes and
+  // the inverted ground tell the states apart at a glance, so no label says it's a rest.
+  const caption = resting
+    ? [p.set, p.measurements, `${count} sets`].filter(Boolean).join(" · ")
+    : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
+  const name = (
+    <Text
+      modifiers={[
+        font({ size: 15, weight: "semibold" }),
+        lineLimit(1),
+        minimumScaleFactor(0.8),
+        privacySensitive(),
+      ]}
+    >
+      {p.exercise}
+    </Text>
+  );
+  // Secondary text takes the app's fg2 for the ground it sits on. The island is always black.
+  const quiet = (color: string) => [...small, foregroundStyle(color)];
+  const muted = paper ? "#484D57" : "#A9AEB8";
+  const islandMuted = "#A9AEB8";
+  const countdown = (
+    <Text
+      timerInterval={interval}
+      modifiers={[font({ size: 44, weight: "light" }), ...figure, timerTransition]}
+    />
+  );
+  // After the last set there's nothing next, only "All sets logged".
+  const next = (color: string) =>
+    p.set ? (
+      <HStack spacing={6} alignment="firstTextBaseline">
+        <Text modifiers={quiet(color)}>next</Text>
+        {name}
+      </HStack>
+    ) : (
+      name
+    );
+  const header = (
+    <HStack spacing={6}>
+      {/* The wordmark's full stop is vermilion, as in the logo. */}
+      <Text modifiers={[font({ weight: "bold", size: 14 })]}>
+        Leve
+        <Text modifiers={[foregroundStyle(orange)]}>.</Text>
+      </Text>
+      <Text modifiers={quiet(muted)}>{p.title}</Text>
+      <Spacer />
+      {elapsed}
     </HStack>
-  ) : p.canLog ? (
-    control("Log", `${logTicket.join(".")}:log`, orange)
-  ) : (
-    open
   );
-  const caption = resting ? `Up next · ${p.exercise}` : p.previous ? `Last ${p.previous}` : p.set;
-  const details = (
-    <VStack alignment="leading" spacing={3}>
-      <Text modifiers={small}>{resting ? "REST" : p.exercise + (p.set ? ` · ${p.set}` : "")}</Text>
-      {metric}
-      <Text modifiers={small}>{caption}</Text>
-    </VStack>
-  );
-  const progress = resting ? (
-    <ProgressView timerInterval={interval} modifiers={[tint(ink), timerTransition]} />
-  ) : (
-    <ProgressView value={fraction} modifiers={[tint(ink)]} />
+  const card = [
+    padding({ all: 14 }),
+    // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
+    // khaki), so paint the ground too. The tint stays for the system's own controls.
+    background(ground),
+    activityBackgroundTint(ground),
+    foregroundStyle(ink),
+    privacySensitive(),
+  ];
+  const captionLine = (color: string) => (
+    <Text modifiers={[...quiet(color), minimumScaleFactor(0.75)]}>{caption}</Text>
   );
   return {
     compactLeading: disc,
@@ -171,45 +237,51 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     expandedTrailing: elapsed,
     expandedBottom: (
       <HStack>
-        {details}
+        {resting ? (
+          <VStack alignment="leading" spacing={2}>
+            {metric}
+            {next(islandMuted)}
+            {captionLine(islandMuted)}
+          </VStack>
+        ) : (
+          <VStack alignment="leading" spacing={2}>
+            {name}
+            {metric}
+            {captionLine(islandMuted)}
+          </VStack>
+        )}
         <Spacer />
-        {controls}
+        {controlsOn(false)}
       </HStack>
     ),
-    banner: (
-      <VStack
-        alignment="leading"
-        spacing={6}
-        modifiers={[
-          padding({ all: 14 }),
-          // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
-          // khaki), so paint the ground too. The tint stays for the system's own controls.
-          background(ground),
-          activityBackgroundTint(ground),
-          foregroundStyle(ink),
-          privacySensitive(),
-        ]}
-      >
+    banner: resting ? (
+      <VStack alignment="leading" spacing={5} modifiers={card}>
+        {header}
         <HStack>
-          {/* The wordmark's full stop is vermilion, as in the logo. */}
-          <Text modifiers={[font({ weight: "bold", size: 14 })]}>
-            Leve
-            <Text modifiers={[foregroundStyle(orange)]}>.</Text>
+          {countdown}
+          <Spacer />
+          {controlsOn(paper)}
+        </HStack>
+        {next(muted)}
+        {captionLine(muted)}
+      </VStack>
+    ) : (
+      <VStack alignment="leading" spacing={5} modifiers={card}>
+        {header}
+        {name}
+        <HStack>
+          {metric}
+          <Spacer />
+          {controlsOn(paper)}
+        </HStack>
+        {captionLine(muted)}
+        {/* The workout's progress in sets. A rest has no bar: its countdown is its only timer. */}
+        <HStack spacing={8}>
+          <Text modifiers={[...quiet(muted), accessibilityLabel(`${p.done} of ${p.total} sets`)]}>
+            {count}
           </Text>
-          <Text modifiers={small}>{p.title}</Text>
-          <Spacer />
-          {elapsed}
-        </HStack>
-        <HStack>
-          {details}
-          <Spacer />
-          {controls}
-        </HStack>
-        {progress}
-        <HStack>
-          <Text modifiers={small}>{`${count} sets`}</Text>
-          <Spacer />
-          <Text modifiers={small}>{p.volume}</Text>
+          <ProgressView value={fraction} modifiers={[tint(ink)]} />
+          <Text modifiers={quiet(muted)}>{p.volume}</Text>
         </HStack>
       </VStack>
     ),
