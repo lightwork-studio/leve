@@ -28,6 +28,7 @@ import {
   updateSet,
 } from "../src/data/workout-actions.ts";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
+import type { WorkoutRecord } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
 import {
@@ -1771,6 +1772,38 @@ describe("records while training", () => {
     await ui.press("Undo: Set 1 removed");
     expect(ui.has("Set 1: personal record")).toBe(true);
     expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
+    expect(announced).toHaveLength(1);
+  });
+
+  it("keeps the pop-up to what its set holds after a quick correction", async () => {
+    earlierBench(57.5, 8);
+    const { sets } = benchWorkout();
+    const ui = await mount();
+    const pops = () => ui.root.findAllByType(RecordPop);
+    const heaviest = () =>
+      pops()[0]?.props.reached.records.find((r: WorkoutRecord) => r.metric === "heaviest");
+    await ui.press("Log set 1");
+    expect(heaviest()).toMatchObject({ value: 60, before: 57.5 });
+    // Corrected up to 62.5 while the pop-up shows: it says 62.5, without popping up again.
+    await ui.press("kg for set 1");
+    await ui.press("Step up 2.5");
+    await ui.press("Done typing");
+    expect(sets()[0]?.weightKg).toBe(62.5);
+    expect(heaviest()).toMatchObject({ value: 62.5, before: 57.5 });
+    expect(announced).toHaveLength(1);
+    // Corrected down to 55, the set holds no record and the pop-up goes.
+    await ui.press("kg for set 1");
+    for (let step = 0; step < 3; step++) await ui.press("Step down 2.5");
+    await ui.press("Done typing");
+    expect(sets()[0]?.weightKg).toBe(55);
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    expect(pops()).toHaveLength(0);
+    // Corrected back up, the set holds the record again, but the pop-up doesn't come back.
+    await ui.press("kg for set 1");
+    for (let step = 0; step < 3; step++) await ui.press("Step up 2.5");
+    await ui.press("Done typing");
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(pops()).toHaveLength(0);
     expect(announced).toHaveLength(1);
   });
 
