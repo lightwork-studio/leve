@@ -6166,7 +6166,7 @@ describe("notes where they apply", () => {
       '[role="switch"][aria-label="Pin to Strength"]',
     );
     if (!pin) throw Error("Missing pin");
-    // Tab moves from the field to Pin, and Space presses it.
+    // Tab moves from the field to Pin, and Enter presses it.
     await act(() => pin.focus());
     expect(store.list("workout_note")).toEqual([]);
     await act(() => pin.click());
