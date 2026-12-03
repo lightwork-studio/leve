@@ -29,7 +29,6 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "font",
       "foregroundStyle",
       "frame",
-      "labelsHidden",
       "lineLimit",
       "minimumScaleFactor",
       "monospacedDigit",
@@ -50,7 +49,7 @@ const content: WorkoutContent = {
   openUrl: "leve-dev:///workout/active",
   title: "Push",
   exercise: "Press",
-  set: "Set 2",
+  set: "set 2",
   measurements: "50 kg × 8 reps",
   compact: "50 kg × 8",
   previous: "",
@@ -288,9 +287,8 @@ it("disables content fades for the countdown and its progress views", () => {
     }
   };
   [view.banner, view.expandedBottom, view.compactLeading, view.minimal].forEach(visit);
-  // The banner's countdown and bar, the expanded countdown, and each island slot's ring and
-  // countdown.
-  expect(timers).toHaveLength(7);
+  // The banner's countdown, the expanded countdown, and each island slot's ring and countdown.
+  expect(timers).toHaveLength(6);
   for (const timer of timers) expect(modifier(timer, "contentTransition")).toBe("identity");
 });
 
@@ -352,15 +350,131 @@ it("sets the rest buttons apart from the bone ground of the dark appearance", ()
   expect(modifier(skip, "tint")).toBe(bone);
 });
 
-it("prints the rest countdown once on the banner, not again under its bar", () => {
-  const bars: Node[] = [];
-  const walk = (node: unknown) => {
-    if (Array.isArray(node)) return node.forEach(walk);
-    if (!isValidElement(node)) return;
-    if (node.type === "ProgressView") bars.push(node as unknown as Node);
-    walk((node.props as Node["props"]).children);
-  };
-  walk(render(120_000, "dark").banner);
-  expect(bars).toHaveLength(1);
-  expect(bars[0]?.props.modifiers?.some((m) => m.$type === "labelsHidden")).toBe(true);
+function collect(node: unknown, keep: (node: Node) => boolean): Node[] {
+  if (Array.isArray(node)) return node.flatMap((child) => collect(child, keep));
+  if (!isValidElement(node)) return [];
+  const own = keep(node as unknown as Node) ? [node as unknown as Node] : [];
+  return [...own, ...collect((node.props as Node["props"]).children, keep)];
+}
+const textOf = (node: Node): string => {
+  const { children } = node.props;
+  if (typeof children === "string") return children;
+  if (Array.isArray(children))
+    return children.map((c) => (isValidElement(c) ? textOf(c as Node) : String(c))).join("");
+  return "";
+};
+const texts = (node: unknown) =>
+  collect(node, (n) => n.type === "Text")
+    .map(textOf)
+    .filter(Boolean);
+
+it("counts the rest down once, large, with no bar while resting", () => {
+  const { banner } = render(120_000, "dark");
+  const timers = collect(banner, (n) => "timerInterval" in n.props || "date" in n.props);
+  // The countdown and the workout's elapsed time; no bar prints the rest a second time.
+  expect(timers.map((t) => t.type)).toEqual(["Text", "Text"]);
+  const fonts = (timers[1]?.props.modifiers ?? []).filter((m) => m.$type === "font");
+  // One font only: SwiftUI would ignore any font after the first.
+  expect(fonts.map((m) => m.args[0])).toEqual([{ size: 44, weight: "light" }]);
+  expect(collect(banner, (n) => n.type === "ProgressView")).toEqual([]);
+  // Between rests the bar shows the sets done.
+  const bars = collect(render(0, "dark").banner, (n) => n.type === "ProgressView");
+  expect(bars.map((b) => (b.props as { value?: number }).value)).toEqual([1 / 3]);
+});
+
+it("leads with the countdown while resting and with the exercise between sets", () => {
+  // The row under the header tells the states apart at a glance.
+  const second = (end: number) =>
+    ((render(end, "dark").banner as Node).props.children as Node[])[1];
+  const restRow = second(120_000) as Node;
+  expect(restRow.type).toBe("HStack");
+  expect("timerInterval" in ((restRow.props.children as Node[])[0] as Node).props).toBe(true);
+  const setRow = second(0) as Node;
+  expect(setRow.type).toBe("Text");
+  expect(textOf(setRow)).toBe("Press");
+});
+
+it.each([
+  [0, "dark"],
+  [120_000, "dark"],
+  [120_000, "light"],
+] as const)("leaves the word rest off the banner and island (rest end %s, %s)", (end, scheme) => {
+  const view = render(end, scheme);
+  for (const slot of [view.banner, view.expandedBottom])
+    for (const line of texts(slot)) expect(line).not.toMatch(/rest/i);
+});
+
+it("says what comes next under the countdown while resting", () => {
+  const view = render(120_000, "dark");
+  for (const slot of [view.banner, view.expandedBottom]) {
+    const lines = texts(slot);
+    expect(lines).toEqual(
+      expect.arrayContaining(["next", "Press", "set 2 · 50 kg × 8 reps · 1/3 sets"]),
+    );
+  }
+  // A warm-up says so in place of a set number.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const warmUp = layout(
+      { ...content, set: "warm-up", restEnd: 120_000 },
+      { colorScheme: "dark", isStale: false },
+    );
+    expect(texts(warmUp.banner)).toContain("warm-up · 50 kg × 8 reps · 1/3 sets");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("shows the set's values large between rests, with the set and last time's values below", () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const view = layout(
+      { ...content, previous: "47.5 kg × 8" },
+      { colorScheme: "light", isStale: false },
+    );
+    const lines = texts(view.banner);
+    expect(lines).toContain("Press");
+    expect(lines).toContain("50 kg × 8 reps");
+    expect(lines).toContain("set 2 · last 47.5 kg × 8");
+    // The exercise isn't repeated as the big figure when there are no values to show.
+    const empty = texts(
+      layout({ ...content, measurements: "" }, { colorScheme: "light", isStale: false }).banner,
+    );
+    expect(empty.filter((line) => line === "Press")).toHaveLength(1);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("prints secondary lines in the app's secondary ink for the ground", () => {
+  for (const [scheme, end, muted] of [
+    ["dark", 0, "#A9AEB8"],
+    ["light", 0, "#484D57"],
+    ["dark", 120_000, "#484D57"],
+    ["light", 120_000, "#A9AEB8"],
+  ] as const) {
+    const title = collect(
+      render(end, scheme).banner,
+      (n) => n.type === "Text" && textOf(n) === "Push",
+    );
+    expect(modifier(title[0], "foregroundStyle")).toBe(muted);
+  }
+});
+
+it("doesn't promise a next set during the rest after the last one", () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const last = { ...content, exercise: "All sets logged", set: "", measurements: "", done: 3 };
+    const view = layout(
+      { ...last, finish: true, restEnd: 120_000 },
+      { colorScheme: "dark", isStale: false },
+    );
+    for (const slot of [view.banner, view.expandedBottom]) {
+      const lines = texts(slot);
+      expect(lines).toContain("All sets logged");
+      expect(lines).not.toContain("next");
+    }
+  } finally {
+    clock.mockRestore();
+  }
 });
