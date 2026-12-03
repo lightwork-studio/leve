@@ -1,6 +1,6 @@
 import { LIMITS } from "@leve/core";
 import { type ComponentRef, type Ref, useEffect, useRef, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Platform, Text, TextInput, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
 import { hasUnread, isUnread, markSeen, useSeenComments } from "../data/note-seen.ts";
@@ -59,11 +59,13 @@ function problemText(cause: unknown, fallback: string) {
 }
 
 /**
- * Starts a press as the button goes down. react-native-web waits 50 ms by default, by when the
- * field has already lost focus; React Native's own types don't list the prop, and a phone starts
- * at once anyway.
+ * On the web, a mouse press on a field's own controls leaves the caret in the field, so pressing
+ * them isn't leaving it. Keyboard focus still moves to them.
  */
-const pressAtOnce = { delayPressIn: 0 } as object;
+const keepFieldFocused =
+  Platform.OS === "web"
+    ? { onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() }
+    : {};
 
 /**
  * Whether a blur hands the focus to one of these elements. Only the web says where the focus
@@ -622,9 +624,6 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
   const pin = add.alwaysPinned || pinned;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const actions = useRef<ComponentRef<typeof View>>(null);
-  // A press on Pin that has started. A browser that doesn't focus buttons, such as Safari, blurs
-  // the field as the press starts, and that must not save the note before the pin applies to it.
-  const pinning = useRef<"held" | "blurred" | null>(null);
   const change = (next: string) => {
     setText(next);
     setError("");
@@ -640,14 +639,13 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
       setError(problemText(cause, "Couldn't save the note."));
     }
   };
-  // Leaving the field saves what was written, so a note needs no press on Save. Moving between
-  // the field and its Pin and Save, as a click or Tab does on the web, isn't leaving it.
+  // Leaving the field saves what was written, so a note needs no press on Save. Tabbing between
+  // the field and its Pin and Save on the web isn't leaving it.
   const blurField = (event: unknown) => {
-    if (pinning.current) pinning.current = "blurred";
-    else if (!focusMovesInto(event, actions.current)) save(true);
+    if (!focusMovesInto(event, actions.current)) save(true);
   };
   const blurAction = (event: unknown) => {
-    if (!pinning.current && !focusMovesInto(event, input.current, actions.current)) save(true);
+    if (!focusMovesInto(event, input.current, actions.current)) save(true);
   };
   return (
     <View>
@@ -665,21 +663,12 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
         />
       </View>
       {writing && (
-        <View ref={actions} style={styles.actions}>
+        <View ref={actions} {...keepFieldFocused} style={styles.actions}>
           {add.pinTo !== null && !add.alwaysPinned && (
             <Tap
               accessibilityRole="switch"
               accessibilityLabel={`Pin to ${add.pinTo}`}
               accessibilityState={{ checked: pinned }}
-              {...pressAtOnce}
-              onPressIn={() => {
-                pinning.current = "held";
-              }}
-              onPressOut={() => {
-                // The field lost focus to the press: give it back, so leaving it later saves.
-                if (pinning.current === "blurred") input.current?.focus();
-                pinning.current = null;
-              }}
               onPress={() => setPinned(!pinned)}
               onBlur={blurAction}
               style={[styles.pin, pinned && styles.pinOn]}

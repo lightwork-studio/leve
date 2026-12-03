@@ -409,9 +409,6 @@ vi.mock("../src/ui/tap.tsx", () => ({
     accessibilityState,
     children,
     onPress,
-    onPressIn,
-    onPressOut,
-    delayPressIn,
     onFocus,
     onBlur,
     accessibilityLabel,
@@ -424,9 +421,6 @@ vi.mock("../src/ui/tap.tsx", () => ({
     accessibilityState?: { checked?: boolean; expanded?: boolean };
     children: ReactNode;
     onPress: () => void;
-    onPressIn?: () => void;
-    onPressOut?: () => void;
-    delayPressIn?: number;
     onFocus?: () => void;
     onBlur?: () => void;
     accessibilityLabel?: string;
@@ -439,13 +433,6 @@ vi.mock("../src/ui/tap.tsx", () => ({
         ref,
         role: accessibilityRole,
         onClick: onPress,
-        // As react-native-web: a press starts 50 ms after the button goes down unless it is told
-        // not to wait, so a quick click starts it only as the button comes up.
-        onMouseDown: delayPressIn === 0 ? onPressIn : undefined,
-        onMouseUp: () => {
-          if (delayPressIn !== 0) onPressIn?.();
-          onPressOut?.();
-        },
         onFocus,
         onBlur,
         disabled,
@@ -6118,7 +6105,7 @@ describe("notes where they apply", () => {
     expect(store.list("exercise_note")).toHaveLength(4);
   });
 
-  it("keeps writing a new note through a press on Pin that blurs the field, as in Safari", async () => {
+  it("keeps the caret in a new note's field through a mouse press on its Pin or Save", async () => {
     const routine = createRoutine(
       store,
       "Strength",
@@ -6133,18 +6120,18 @@ describe("notes where they apply", () => {
     if (!field) throw Error("Missing workout note field");
     await act(() => field.focus());
     await typeIn("Workout note", "Bring chalk");
-    const pin = host.querySelector<HTMLButtonElement>(
-      '[role="switch"][aria-label="Pin to Strength"]',
-    );
-    if (!pin) throw Error("Missing pin");
-    // Safari blurs the field as the button goes down, without focusing the button.
-    await act(() => pin.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
-    await act(() => field.blur());
-    expect(store.list("workout_note")).toEqual([]);
-    await act(() => pin.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })));
-    expect(document.activeElement).toBe(field);
-    await act(() => pin.click());
-    expect(pin.getAttribute("aria-checked")).toBe("true");
+    // A browser moves the focus as a mouse button goes down unless that is prevented, and the
+    // field would then save before the press lands.
+    const mouseDown = (label: string) => {
+      const button = host.querySelector(`[aria-label="${label}"]`);
+      if (!button) throw Error(`Missing ${label}`);
+      const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+      button.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(mouseDown("Pin to Strength")).toBe(true);
+    expect(mouseDown("Save workout note")).toBe(true);
+    await press("Pin to Strength");
     expect(store.list("workout_note")).toEqual([]);
     // Leaving the field then saves the note, pinned.
     await act(() => field.blur());
@@ -6160,7 +6147,7 @@ describe("notes where they apply", () => {
     ]);
   });
 
-  it("saves a new note once the focus leaves the field and its Pin, as a click or Tab moves it", async () => {
+  it("saves a new note once Tab takes the focus past its Pin and Save", async () => {
     const routine = createRoutine(
       store,
       "Strength",
@@ -6179,7 +6166,7 @@ describe("notes where they apply", () => {
       '[role="switch"][aria-label="Pin to Strength"]',
     );
     if (!pin) throw Error("Missing pin");
-    // Chrome focuses the button as it goes down, as Tab does; the press itself starts later.
+    // Tab moves from the field to Pin, and Space presses it.
     await act(() => pin.focus());
     expect(store.list("workout_note")).toEqual([]);
     await act(() => pin.click());
