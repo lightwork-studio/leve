@@ -1,5 +1,5 @@
 import type { WorkoutTree } from "./past-workouts.ts";
-import { SET_RECORD_METRICS, type WorkoutRecord } from "./progress.ts";
+import { beats, SET_RECORD_METRICS, type WorkoutRecord } from "./progress.ts";
 
 /** Which set holds a record, and in what. */
 export const recordKey = (record: WorkoutRecord) => `${record.setId}:${record.metric}`;
@@ -29,27 +29,38 @@ export interface ReachedRecords {
   records: WorkoutRecord[];
 }
 
-/** The sets of a workout that are logged. */
-export function loggedSets(tree: WorkoutTree): ReadonlySet<string> {
-  return new Set(
-    tree.entries.flatMap(({ sets }) =>
-      sets.flatMap((set) => (set.content.completedAt === null ? [] : [set.id])),
-    ),
-  );
+/**
+ * Every set of a workout seen logged so far, with when it was logged: `before` with the sets
+ * logged in `tree` added. A set that goes out of sight (removed, while Undo can still bring it
+ * back) stays, so it isn't news when it comes back; one logged again gets its new time.
+ */
+export function loggedSets(
+  tree: WorkoutTree,
+  before: ReadonlyMap<string, string> = new Map(),
+): ReadonlyMap<string, string> {
+  const logged = new Map(before);
+  for (const { sets } of tree.entries) {
+    for (const set of sets) {
+      if (set.content.completedAt !== null) logged.set(set.id, set.content.completedAt);
+    }
+  }
+  return logged;
 }
 
-/** A workout's records and logged sets when last looked at. */
+/** A workout's records when last looked at, and every set seen logged (see `loggedSets`). */
 export interface RecordsSeen {
   records: readonly WorkoutRecord[];
-  logged: ReadonlySet<string>;
+  logged: ReadonlyMap<string, string>;
 }
 
 /**
  * The records to pop up for, now that a workout went from `seen` to `records`: the ones a set has
  * just taken by being logged, on the set logged last. Each says what it beat: the best so far,
- * counting an earlier set of this workout that held it. A record passing to a set that was already
- * logged (the set before it undone or removed, a value corrected) shows by its mark alone, and so
- * does a set logged over a minute ago. Null when there is nothing new.
+ * counting an earlier set of this workout that held it. Only a record that set beats pops up: one
+ * that passes to it on a tie (it comes earlier in the list than the set holding it), or to a set
+ * seen logged before (the set holding it undone, a removed set brought back, a value corrected),
+ * shows by its mark alone, and so does a set logged over a minute ago. Null when there is nothing
+ * new.
  */
 export function justReached(
   seen: RecordsSeen,
@@ -60,18 +71,23 @@ export function justReached(
   const held = seen.records;
   const heldKeys = new Set(held.flatMap((record) => (record.setId ? [recordKey(record)] : [])));
   const heldValue = new Map(
-    held.map((record) => [`${record.exerciseId}:${record.metric}`, record]),
+    held.map((record) => [`${record.exerciseId}:${record.metric}`, record.value]),
   );
   let found: { at: number; reached: ReachedRecords } | null = null;
   for (const [setId, list] of recordsBySet(records)) {
-    if (seen.logged.has(setId)) continue;
-    const fresh = list.filter((record) => !heldKeys.has(recordKey(record)));
+    const fresh = list.flatMap((record) => {
+      if (heldKeys.has(recordKey(record))) return [];
+      const was = heldValue.get(`${record.exerciseId}:${record.metric}`);
+      if (was === undefined) return [record];
+      return beats(record.value, was) ? [{ ...record, before: was }] : [];
+    });
     if (!fresh.length) continue;
     for (const { entry, sets } of tree.entries) {
       const set = sets.find(({ id }) => id === setId);
       if (!set) continue;
-      const at =
-        set.content.completedAt === null ? Number.NaN : Date.parse(set.content.completedAt);
+      const { completedAt } = set.content;
+      if (completedAt === null || seen.logged.get(setId) === completedAt) break;
+      const at = Date.parse(completedAt);
       if (!(now - at <= FRESH_SET_MS && at - now <= FRESH_SET_MS)) break;
       if (found && found.at >= at) break;
       found = {
@@ -80,10 +96,7 @@ export function justReached(
           setId,
           exerciseName: entry.content.exerciseName,
           exerciseType: entry.content.exerciseType,
-          records: fresh.map((record) => {
-            const was = heldValue.get(`${record.exerciseId}:${record.metric}`);
-            return was && was.value < record.value ? { ...record, before: was.value } : record;
-          }),
+          records: fresh,
         },
       };
       break;

@@ -1756,6 +1756,21 @@ describe("records while training", () => {
     expect(announced).toHaveLength(1);
   });
 
+  it("doesn't pop up again when a removed record set comes back with Undo", async () => {
+    earlierBench(57.5, 8);
+    benchWorkout();
+    const ui = await mount();
+    await ui.press("Log set 1");
+    expect(announced).toHaveLength(1);
+    await ui.press("Edit set 1");
+    await ui.pressText("Remove set");
+    // While it is removed, set 2 is set 1: unlogged, it holds nothing.
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    await ui.press("Undo: Set 1 removed");
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(announced).toHaveLength(1);
+  });
+
   it("marks nothing for an exercise's first session", async () => {
     benchWorkout();
     const ui = await mount();

@@ -191,7 +191,7 @@ describe("which records pop up", () => {
     liveRecords(index, t, { countWarmups: false, bodyweightKg: 80 });
   /** The workout as last looked at. */
   const seen = (t: WorkoutTree) => ({ records: recordsOf(t), logged: loggedSets(t) });
-  const nothing = { records: [], logged: new Set<string>() };
+  const nothing = { records: [], logged: new Map<string, string>() };
 
   it("pops up for a record the set just logged takes, naming the set and what it beat", () => {
     const before = live([{ kg: 100, reps: 5, at: NOW - 120_000 }]);
@@ -250,6 +250,37 @@ describe("which records pop up", () => {
     ]);
     expect(recordsOf(undone).map((r) => r.setId)).toContain("live-e0-s1");
     expect(justReached(seen(both), recordsOf(undone), undone, NOW)).toBeNull();
+  });
+
+  it("stays quiet when a removed set that took a record is brought back with Undo", () => {
+    const logged = live([{ kg: 105, reps: 3, at: NOW - 3000 }]);
+    // Removed, it is out of the workout until Undo brings it back, with the same id and time.
+    const removed = live([]);
+    const before = seen(logged);
+    const whileRemoved = {
+      records: recordsOf(removed),
+      logged: loggedSets(removed, before.logged),
+    };
+    expect(justReached(before, recordsOf(removed), removed, NOW)).toBeNull();
+    expect(justReached(whileRemoved, recordsOf(logged), logged, NOW)).toBeNull();
+    // Undone and logged again, it is logged anew and pops up.
+    const relogged = live([{ kg: 105, reps: 3, at: NOW }]);
+    expect(justReached(whileRemoved, recordsOf(relogged), relogged, NOW)?.setId).toBe("live-e0-s0");
+  });
+
+  it("stays quiet for a set that only ties this workout's record", () => {
+    // Set 2 is logged first at 105 and takes the record; set 1 is then logged at 105 too. The
+    // record passes to set 1, the first set reaching it, as it will once the workout is saved.
+    const two = live([
+      { kg: 90, reps: 3 },
+      { kg: 105, reps: 3, at: NOW - 30_000 },
+    ]);
+    const both = live([
+      { kg: 105, reps: 3, at: NOW },
+      { kg: 105, reps: 3, at: NOW - 30_000 },
+    ]);
+    expect(recordsOf(both).find((r) => r.metric === "heaviest")?.setId).toBe("live-e0-s0");
+    expect(justReached(seen(two), recordsOf(both), both, NOW)).toBeNull();
   });
 
   it("names the set logged last when two take records at once", () => {

@@ -441,7 +441,7 @@ export default function ActiveWorkoutScreen() {
     const before = recordsSeen.current?.workoutId === id ? recordsSeen.current.seen : null;
     recordsSeen.current = {
       workoutId: id,
-      seen: { records: liveRecords, logged: loggedSets(data.tree) },
+      seen: { records: liveRecords, logged: loggedSets(data.tree, before?.logged) },
     };
     // The records already held when the workout opens (or the history is first read) don't pop.
     if (!before) return;
