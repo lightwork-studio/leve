@@ -292,7 +292,7 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
       ["Row", "+4.4%", null, false],
       ["Bench", "−0.5%", null, false],
       ["Curl", "New", "First time", true],
-      ["Plank", "–", "No earlier weight to compare with", false],
+      ["Plank", "–", "Nothing to compare with", false],
     ]);
     await act(() => menu.props.items[4].onPress());
     expect(onExercise).toHaveBeenCalledWith("plank");
@@ -753,6 +753,64 @@ it("settles the week on the web where a scroll reaches a page edge", async () =>
   } finally {
     await act(() => tree?.unmount());
     platform.OS = "ios";
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a busy day's column to six ticks, its biggest drops among them, and lists every lift", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tree: ReactTestRenderer | undefined;
+  // Monday: five gains, three drops and a lift that stayed level.
+  const busy: Week = {
+    ...week,
+    days: week.days.map((d, i) =>
+      i === 0
+        ? {
+            ...d,
+            strength: lifts(
+              2,
+              ["A", 9],
+              ["B", 8],
+              ["C", 7],
+              ["D", 6],
+              ["E", 5],
+              ["F", 0],
+              ["G", -1],
+              ["H", -1.5],
+              ["I", -3],
+            ),
+            uncompared: [],
+          }
+        : d,
+    ),
+  };
+  try {
+    await act(() => {
+      tree = create(
+        h(WeekBar, { weeks: { ...weeks, week: () => busy }, mode: "progress", action: null }),
+      );
+    });
+    const root = (tree as ReactTestRenderer).root;
+    const monday = () =>
+      root.find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"));
+    // Each tick's top and height: three full gains (from 3%), then the three drops.
+    const ticks = monday()
+      .findAll((n) => isType(n, "View") && n.props.style?.position === "absolute")
+      .filter((n) => n.props.style.left === 0)
+      .map(({ props: { style } }) => [style.top, style.height]);
+    expect(ticks).toEqual([
+      [0, 7],
+      [0, 7],
+      [0, 7],
+      [7, 2.5],
+      [7, 3.5],
+      [7, 7],
+    ]);
+    await act(() => monday().props.onPress());
+    const menu = root.find((n) => isType(n, "PopoverMenu"));
+    expect(menu.props.items.map((i: { label: string }) => i.label)).toEqual([..."ABCDEFGHI"]);
+  } finally {
+    await act(() => tree?.unmount());
     vi.unstubAllGlobals();
   }
 });

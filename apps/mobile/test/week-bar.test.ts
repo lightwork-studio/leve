@@ -396,10 +396,12 @@ describe("Progress lifts with nothing to compare", () => {
         [local(2026, 11, 12), null],
         [local(2026, 11, 5), null],
       ]),
-      // Its first time, twice on Thursday: listed once.
+      // Its first time with sets that count, twice on Thursday: listed once. The week before it
+      // was skipped.
       history("curl", "Curl", [
         [local(2026, 11, 12, 19), 32],
         [local(2026, 11, 12, 7), 30],
+        [local(2026, 11, 4), null, 0],
       ]),
       // Added on Thursday without a set that counts.
       history("lunge", "Lunge", [

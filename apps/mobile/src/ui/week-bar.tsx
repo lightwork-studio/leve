@@ -353,7 +353,9 @@ export function WeekBar({
             ...liftsDay.uncompared.map((lift, i) => ({
               label: lift.name,
               value: lift.first ? "New" : "–",
-              hint: lift.first ? "First time" : "No earlier weight to compare with",
+              hint: lift.first ? "First time" : "Nothing to compare with",
+              // As wide as a compared row's tick, so the values line up.
+              icon: () => <View style={{ width: TICK_STEP / 2 }} />,
               apart: i === 0,
               onPress: () => onExercise?.(lift.exerciseId),
             })),

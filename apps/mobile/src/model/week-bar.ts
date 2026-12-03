@@ -100,7 +100,7 @@ export interface DayStrength {
 export interface UncomparedLift {
   exerciseId: string;
   name: string;
-  /** Whether the day was its first session ever (otherwise no earlier session had an estimate). */
+  /** Whether the day was the first it had sets that count. */
   first: boolean;
 }
 
@@ -123,7 +123,7 @@ export interface WeekBarDay {
   future: boolean;
   workouts: WeekBarWorkout[];
   strength: DayStrength | null;
-  /** The day's other lifts, with no earlier estimate to compare with, by name. */
+  /** The day's other lifts, with no estimate to compare, by name. */
   uncompared: UncomparedLift[];
   /** Whether this weekday was trained in each of the four weeks before, oldest first. */
   habit: boolean[];
@@ -215,7 +215,7 @@ function strengthOf(
 
 /**
  * The lifts done on each day (a session with sets that count) that the day's strength change
- * leaves out, because no earlier session of theirs had an estimate.
+ * leaves out, for want of an estimate that day or in an earlier session.
  */
 function uncomparedOf(
   exercises: readonly ExerciseHistory[],
@@ -225,7 +225,8 @@ function uncomparedOf(
 ): Map<string, UncomparedLift[]> {
   const days = new Map<string, UncomparedLift[]>();
   for (const { exerciseId, name, sessions } of exercises) {
-    const oldest = sessions.at(-1);
+    // A session without sets that count (skipped, or warm-ups only) doesn't make a later one old.
+    const oldest = sessions.findLast((session) => session.counted > 0);
     const seen = new Set<string>();
     for (const session of sessions) {
       if (session.time >= end) continue;
