@@ -25,9 +25,11 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "background",
       "buttonStyle",
       "contentTransition",
+      "fixedSize",
       "font",
       "foregroundStyle",
       "frame",
+      "labelsHidden",
       "lineLimit",
       "minimumScaleFactor",
       "monospacedDigit",
@@ -290,4 +292,75 @@ it("disables content fades for the countdown and its progress views", () => {
   // countdown.
   expect(timers).toHaveLength(7);
   for (const timer of timers) expect(modifier(timer, "contentTransition")).toBe("identity");
+});
+
+function buttons(node: unknown): Node[] {
+  if (Array.isArray(node)) return node.flatMap(buttons);
+  if (!isValidElement(node)) return [];
+  if (node.type === "Button") return [node as unknown as Node];
+  return buttons((node.props as Node["props"]).children);
+}
+// WCAG's contrast ratio between two #RRGGBB colours.
+function contrast(a: string, b: string) {
+  const luminance = (hex: string) => {
+    const linear = (i: number) => {
+      const c = Number.parseInt(hex.slice(1 + i, 3 + i), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * linear(0) + 0.7152 * linear(2) + 0.0722 * linear(4);
+  };
+  const [x, y] = [luminance(a), luminance(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+it.each([
+  ["dark", 120_000],
+  ["light", 120_000],
+  ["dark", 0],
+  ["light", 0],
+] as const)(
+  "labels each control legibly on its own fill in the %s appearance (rest end %s)",
+  (scheme, restEnd) => {
+    const view = render(restEnd, scheme, scheme);
+    for (const slot of [view.banner, view.expandedBottom]) {
+      const found = buttons(slot);
+      expect(found.length).toBeGreaterThan(0);
+      for (const button of found) {
+        const fill = modifier(button, "tint") as string;
+        const label = modifier(button, "foregroundStyle") as string;
+        // Set on the button, so the banner's own ink can't reach the label.
+        expect(label).toMatch(/^#[0-9A-F]{6}$/i);
+        expect(contrast(fill, label)).toBeGreaterThanOrEqual(4.5);
+        // Held at its own size, so "Skip" can't shorten to "S…".
+        expect(button.props.modifiers?.some((m) => m.$type === "fixedSize")).toBe(true);
+      }
+    }
+  },
+);
+
+it("sets the rest buttons apart from the bone ground of the dark appearance", () => {
+  const view = render(120_000, "dark", "dark");
+  // −15 and +15 are graphite at 13% over bone, as in the app; Skip is solid graphite.
+  expect(buttons(view.banner).map((b) => modifier(b, "tint"))).toEqual([
+    "#D6D5D1",
+    "#D6D5D1",
+    graphite,
+  ]);
+  // The island is black whatever the appearance, so its Skip isn't graphite.
+  const skip = buttons(view.expandedBottom).find(
+    (b) => (b.props as { label?: string }).label === "Skip",
+  );
+  expect(modifier(skip, "tint")).toBe(bone);
+});
+
+it("prints the rest countdown once on the banner, not again under its bar", () => {
+  const bars: Node[] = [];
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!isValidElement(node)) return;
+    if (node.type === "ProgressView") bars.push(node as unknown as Node);
+    walk((node.props as Node["props"]).children);
+  };
+  walk(render(120_000, "dark").banner);
+  expect(bars).toHaveLength(1);
+  expect(bars[0]?.props.modifiers?.some((m) => m.$type === "labelsHidden")).toBe(true);
 });

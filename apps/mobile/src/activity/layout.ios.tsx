@@ -15,9 +15,11 @@ import {
   background,
   buttonStyle,
   contentTransition,
+  fixedSize,
   font,
   foregroundStyle,
   frame,
+  labelsHidden,
   lineLimit,
   minimumScaleFactor,
   monospacedDigit,
@@ -35,6 +37,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const bone = "#F3F1EC";
   const graphite = "#171A20";
   const orange = "#FF5A32";
+  // Text on vermilion, as in the app: near-black in either appearance.
+  const commitInk = "#1B0A03";
   const resting = p.restEnd > Date.now() && !env.isStale;
   // Leve's Appearance setting decides, as in the app; "system" follows the system's scheme, as
   // does an activity started before the setting was sent. The rest timer is inverted, as the
@@ -115,11 +119,19 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   ) : (
     <Text modifiers={big}>{p.measurements || p.exercise}</Text>
   );
-  const control = (label: string, target: string, color: string) => (
+  // Held at their own size, so the details beside them shorten before a label does.
+  const control = (label: string, target: string, fill: string, text: string) => (
     <Button
       label={label}
       target={target}
-      modifiers={[buttonStyle("borderedProminent"), tint(color)]}
+      modifiers={[
+        buttonStyle("borderedProminent"),
+        tint(fill),
+        foregroundStyle(text),
+        font({ size: 15, weight: "semibold", design: "monospaced" }),
+        lineLimit(1),
+        fixedSize(),
+      ]}
     />
   );
   const open = (
@@ -136,19 +148,28 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // Native timer actions can change the deadline without changing the set's ticket.
   const logTicket = p.token.split(".");
   if (logTicket.length === 5 && logTicket[0] === "leve1") logTicket[3] = String(p.restEnd);
-  const controls = !p.interactive ? (
-    open
-  ) : resting ? (
-    <HStack spacing={5}>
-      {control("−15", `${restTicket}:less`, "#565C66")}
-      {control("+15", `${restTicket}:more`, "#565C66")}
-      {control("Skip", `${restTicket}:skip`, "#383D46")}
-    </HStack>
-  ) : p.canLog ? (
-    control("Log", `${logTicket.join(".")}:log`, orange)
-  ) : (
-    open
-  );
+  // The rest buttons as in the app: −15 and +15 are the ink at 13% over the ground, labelled in
+  // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
+  // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
+  // appearance; the island's is always black, so its buttons take the dark ground's colours.
+  const controlsOn = (onBone: boolean) => {
+    const fg = onBone ? graphite : bone;
+    const bg = onBone ? bone : graphite;
+    const nudge = onBone ? "#D6D5D1" : "#34363B";
+    return !p.interactive ? (
+      open
+    ) : resting ? (
+      <HStack spacing={5}>
+        {control("−15", `${restTicket}:less`, nudge, fg)}
+        {control("+15", `${restTicket}:more`, nudge, fg)}
+        {control("Skip", `${restTicket}:skip`, fg, bg)}
+      </HStack>
+    ) : p.canLog ? (
+      control("Log", `${logTicket.join(".")}:log`, orange, commitInk)
+    ) : (
+      open
+    );
+  };
   const caption = resting ? `Up next · ${p.exercise}` : p.previous ? `Last ${p.previous}` : p.set;
   const details = (
     <VStack alignment="leading" spacing={3}>
@@ -157,8 +178,12 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       <Text modifiers={small}>{caption}</Text>
     </VStack>
   );
+  // The banner already shows the countdown large, so the bar doesn't print it a second time.
   const progress = resting ? (
-    <ProgressView timerInterval={interval} modifiers={[tint(ink), timerTransition]} />
+    <ProgressView
+      timerInterval={interval}
+      modifiers={[tint(ink), labelsHidden(), timerTransition]}
+    />
   ) : (
     <ProgressView value={fraction} modifiers={[tint(ink)]} />
   );
@@ -173,7 +198,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       <HStack>
         {details}
         <Spacer />
-        {controls}
+        {controlsOn(false)}
       </HStack>
     ),
     banner: (
@@ -203,7 +228,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         <HStack>
           {details}
           <Spacer />
-          {controls}
+          {controlsOn(paper)}
         </HStack>
         {progress}
         <HStack>
