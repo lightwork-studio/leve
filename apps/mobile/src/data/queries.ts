@@ -1,7 +1,7 @@
 import type { DeviceStore } from "@leve/storage";
 import { useNavigation } from "expo-router";
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { recordsByWorkout } from "../model/progress.ts";
+import { type HeldRecords, heldRecords, recordsByWorkout } from "../model/progress.ts";
 import type { WeekBarMode } from "../model/week-bar.ts";
 import { whenIdle } from "../ui/when-idle.ts";
 import { useAppData } from "./app-data.tsx";
@@ -79,6 +79,42 @@ export function useWorkoutDetail(workoutId: string) {
   const { store, version } = useAppData();
   // biome-ignore lint/correctness/useExhaustiveDependencies: version marks every data change.
   return useMemo(() => workoutDetail(store, workoutId), [store, version, workoutId]);
+}
+
+const NO_RECORDS: HeldRecords = { records: [], firsts: new Set() };
+
+/**
+ * The records a finished workout set, judged against every workout before it. They come from the
+ * shared progress index: when it is current they show at once, and when it is cold (just after an
+ * edit, say) the last known records stay up while the index is read again at idle, so an edit
+ * never waits for a whole-history read. `firsts` names the exercises with no session before this
+ * one, whose records are all firsts. A workout still in progress (`ended` false) holds none, and
+ * reads nothing.
+ */
+export function useWorkoutRecords(workoutId: string, ended = true): HeldRecords {
+  const { store, historyVersion } = useAppData();
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  const cached = cachedProgress(store, historyVersion);
+  const held = useRef<{ workoutId: string; version: number; held: HeldRecords } | null>(null);
+  if (
+    cached &&
+    (held.current?.workoutId !== workoutId || held.current.version !== historyVersion)
+  ) {
+    const found = heldRecords(cached.index, workoutId);
+    held.current = {
+      workoutId,
+      version: historyVersion,
+      held: found.records.length ? found : NO_RECORDS,
+    };
+  }
+  useEffect(() => {
+    if (cached || !ended) return;
+    return whenIdle(() => {
+      sharedProgress(store, historyVersion);
+      refresh();
+    });
+  }, [store, historyVersion, cached, ended]);
+  return ended && held.current?.workoutId === workoutId ? held.current.held : NO_RECORDS;
 }
 
 // The full workout, mini-player and Live Activity can hand off the same snapshot.
