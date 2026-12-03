@@ -6,6 +6,7 @@ import { type } from "../../theme.ts";
 import { Enter } from "../enter.tsx";
 import { metricParts, recordName } from "../exercise-metrics.ts";
 import type { DistancePreferences } from "../format.ts";
+import { popupCard } from "../popup.tsx";
 import { RecordMark } from "../record-mark.tsx";
 import { themedStyles, useStyles } from "../themed.ts";
 
@@ -35,9 +36,10 @@ export function recordPopMessage(
 }
 
 /**
- * A small brass-edged note floating just above the dock when a logged set beats a personal
- * record: the exercise, the record (the first, when the set took several) and what it beat. It
- * doesn't take touches, so the list and the dock work through it, and it goes by itself.
+ * A small note floating just above the dock, on the card every pop-up sits on, when a logged set
+ * beats a personal record: the exercise, the record (the first, when the set took several) and
+ * what it beat. It doesn't take touches, so the list and the dock work through it, and it goes by
+ * itself.
  */
 export function RecordPop({
   reached,
@@ -82,20 +84,17 @@ export function RecordPop({
 
 const sheet = themedStyles((c) => ({
   dock: { position: "absolute", left: 0, right: 0, bottom: "100%", alignItems: "center" },
+  // The card every pop-up sits on; the record shows in brass by its mark and label.
   pop: {
+    ...popupCard(c),
     marginBottom: 10,
     maxWidth: 320,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    paddingVertical: 7,
-    paddingLeft: 13,
-    paddingRight: 15,
-    borderRadius: 14,
-    backgroundColor: c.s2,
-    borderWidth: 1,
-    borderColor: c.record,
-    boxShadow: c.shadow,
+    paddingVertical: 8,
+    paddingLeft: 14,
+    paddingRight: 16,
   },
   text: { flexShrink: 1, minWidth: 0, gap: 1 },
   label: { ...type.labelSmall, color: c.record },
