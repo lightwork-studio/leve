@@ -86,6 +86,7 @@ import {
 import { correctionValues, parseTyped, previousValue } from "../../src/model/log-values.ts";
 import type { WorkoutRecord } from "../../src/model/progress.ts";
 import {
+  currentPop,
   justReached,
   loggedSets,
   type ReachedRecords,
@@ -432,6 +433,10 @@ export default function ActiveWorkoutScreen() {
   const liveRecords = useLiveRecords(data?.tree);
   const recordSets = useMemo(() => recordsBySet(liveRecords ?? []), [liveRecords]);
   const [recordPop, setRecordPop] = useState<ReachedRecords | null>(null);
+  const shownPop = useMemo(
+    () => recordPop && currentPop(recordPop, recordSets.get(recordPop.setId)),
+    [recordPop, recordSets],
+  );
   /** The records held and sets logged when last looked at, so only a newly taken one pops up. */
   const recordsSeen = useRef<{ workoutId: string; seen: RecordsSeen } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: records change with every logged set.
@@ -456,10 +461,11 @@ export default function ActiveWorkoutScreen() {
     const timer = setTimeout(() => setRecordPop(null), RECORD_POP_MS);
     return () => clearTimeout(timer);
   }, [recordPop]);
-  // Removing a set ends the pop-up, so Undo doesn't bring it back to play again.
+  // Removing a set ends the pop-up, so Undo doesn't bring it back to play again; so does a
+  // correction that takes its records away, so correcting back doesn't either.
   useEffect(() => {
-    if (removed) setRecordPop(null);
-  }, [removed]);
+    if (removed || (recordPop && !shownPop)) setRecordPop(null);
+  }, [removed, recordPop, shownPop]);
 
   // A field the minimised workout couldn't log without opens for typing.
   // biome-ignore lint/correctness/useExhaustiveDependencies: taken once, when the workout opens.
@@ -2044,8 +2050,8 @@ export default function ActiveWorkoutScreen() {
               { paddingBottom: Math.max(insets.bottom, space.md) + space.sm },
             ]}
           >
-            {recordPop && !removed && recordSets.has(recordPop.setId) && (
-              <RecordPop key={recordPop.setId} reached={recordPop} unit={unit} prefs={settings} />
+            {shownPop && !removed && (
+              <RecordPop key={shownPop.setId} reached={shownPop} unit={unit} prefs={settings} />
             )}
             {removed && (
               <UndoToast
