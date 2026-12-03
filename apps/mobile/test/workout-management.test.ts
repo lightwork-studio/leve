@@ -369,17 +369,23 @@ vi.mock("react-native", () => {
       placeholder,
       accessibilityLabel,
       onChangeText,
+      onBlur,
+      ref,
     }: {
       value: string;
       placeholder?: string;
       accessibilityLabel?: string;
       onChangeText: (text: string) => void;
+      onBlur?: () => void;
+      ref?: React.Ref<HTMLInputElement>;
     }) =>
       h("input", {
+        ref,
         value,
         placeholder,
         "aria-label": accessibilityLabel,
         onInput: (e) => onChangeText(e.currentTarget.value),
+        onBlur,
       }),
     KeyboardAvoidingView: container,
     StyleSheet: {
@@ -399,6 +405,8 @@ vi.mock("../src/ui/tap.tsx", () => ({
     accessibilityState,
     children,
     onPress,
+    onPressIn,
+    onPressOut,
     onFocus,
     onBlur,
     accessibilityLabel,
@@ -411,6 +419,8 @@ vi.mock("../src/ui/tap.tsx", () => ({
     accessibilityState?: { checked?: boolean; expanded?: boolean };
     children: ReactNode;
     onPress: () => void;
+    onPressIn?: () => void;
+    onPressOut?: () => void;
     onFocus?: () => void;
     onBlur?: () => void;
     accessibilityLabel?: string;
@@ -423,6 +433,8 @@ vi.mock("../src/ui/tap.tsx", () => ({
         ref,
         role: accessibilityRole,
         onClick: onPress,
+        onMouseDown: onPressIn,
+        onMouseUp: onPressOut,
         onFocus,
         onBlur,
         disabled,
@@ -6054,6 +6066,87 @@ describe("notes where they apply", () => {
       "Warm-up felt heavy",
     ]);
     expect(store.list("exercise_note")).toHaveLength(4);
+  });
+
+  it("saves a new note when its field loses focus, without a press on Save", async () => {
+    const { workout } = benchWithNotes();
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Note for Bench Press"]');
+    if (!field) throw Error("Missing note field");
+    // Leaving a field with only spaces in it saves nothing and says nothing.
+    await act(() => field.focus());
+    await typeIn("Note for Bench Press", "   ");
+    await act(() => field.blur());
+    expect(store.list("exercise_note")).toHaveLength(3);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    vi.setSystemTime(new Date("2026-03-02T09:20:00.000Z"));
+    await act(() => field.focus());
+    await typeIn("Note for Bench Press", " Seat on 4 ");
+    await act(() => field.blur());
+    expect(field.value).toBe("");
+    expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
+    expect(
+      store
+        .list("exercise_note")
+        .filter((note) => note.content?.text === "Seat on 4")
+        .map((note) => note.content),
+    ).toEqual([
+      {
+        exerciseId: EXERCISES.bench.id,
+        workoutId: workout,
+        pinned: false,
+        text: "Seat on 4",
+        createdAt: "2026-03-02T09:20:00.000Z",
+        agent: null,
+      },
+    ]);
+    // Coming back to the empty field and leaving again writes nothing more.
+    await act(() => field.focus());
+    await act(() => field.blur());
+    expect(store.list("exercise_note")).toHaveLength(4);
+  });
+
+  it("keeps writing a new note through a press on Pin that takes the focus, as on the web", async () => {
+    const routine = createRoutine(
+      store,
+      "Strength",
+      null,
+      [{ id: "press", exercise: EXERCISES.bench, sets: [{ id: "a", values: { reps: "8" } }] }],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await press("Workout notes, 0");
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Workout note"]');
+    if (!field) throw Error("Missing workout note field");
+    await act(() => field.focus());
+    await typeIn("Workout note", "Bring chalk");
+    const pin = host.querySelector<HTMLButtonElement>(
+      '[role="switch"][aria-label="Pin to Strength"]',
+    );
+    if (!pin) throw Error("Missing pin");
+    // A browser moves the focus to the button as it is pressed, before the press ends.
+    await act(() => pin.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
+    await act(() => field.blur());
+    expect(store.list("workout_note")).toEqual([]);
+    await act(() => pin.dispatchEvent(new MouseEvent("mouseup", { bubbles: true })));
+    expect(document.activeElement).toBe(field);
+    await act(() => pin.click());
+    expect(pin.getAttribute("aria-checked")).toBe("true");
+    expect(store.list("workout_note")).toEqual([]);
+    // Leaving the field then saves the note, pinned.
+    await act(() => field.blur());
+    expect(field.value).toBe("");
+    expect(store.list("workout_note").map((row) => row.content)).toEqual([
+      {
+        workoutId: workout,
+        pinned: true,
+        text: "Bring chalk",
+        createdAt: "2026-03-02T09:00:00.000Z",
+        agent: null,
+      },
+    ]);
   });
 
   it("edits the lifter's own note where it is, and refuses text that is only spaces", async () => {

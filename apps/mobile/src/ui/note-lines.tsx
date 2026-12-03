@@ -1,5 +1,5 @@
 import { LIMITS } from "@leve/core";
-import { useEffect, useRef, useState } from "react";
+import { type ComponentRef, type Ref, useEffect, useRef, useState } from "react";
 import { Text, TextInput, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
@@ -46,7 +46,10 @@ export interface NoteAdd {
   unpinnedHint: string;
   /** Every note written here is pinned, as on an exercise's own screen. */
   alwaysPinned?: boolean;
-  /** Saves the note; a thrown error shows under the field and keeps the text. */
+  /**
+   * Saves the note, when the field loses focus or Save is pressed; a thrown error shows under the
+   * field and keeps the text.
+   */
   onSave: (text: string, pinned: boolean) => void;
 }
 
@@ -543,12 +546,16 @@ function GrowingInput({
   autoFocus = false,
   value,
   onChange,
+  onBlur,
+  ref,
 }: {
   label: string;
   placeholder?: string;
   autoFocus?: boolean;
   value: string;
   onChange: (value: string) => void;
+  onBlur?: () => void;
+  ref?: Ref<ComponentRef<typeof TextInput>>;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -559,6 +566,7 @@ function GrowingInput({
   );
   return (
     <TextInput
+      ref={ref}
       accessibilityLabel={label}
       {...(placeholder ? { placeholder, placeholderTextColor: c.fg3 } : {})}
       autoFocus={autoFocus}
@@ -575,6 +583,7 @@ function GrowingInput({
       }
       value={value}
       onChangeText={onChange}
+      {...(onBlur ? { onBlur } : {})}
       style={[styles.input, { height }]}
     />
   );
@@ -588,6 +597,10 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
   const [error, setError] = useState("");
   const writing = text.trim() !== "";
   const pin = add.alwaysPinned || pinned;
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  // A press on Pin that has started. On the web the field loses focus before the press ends, and
+  // that must not save the note before the pin applies to it.
+  const pinning = useRef<"held" | "blurred" | null>(null);
   const change = (next: string) => {
     setText(next);
     setError("");
@@ -603,6 +616,11 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
       setError(problemText(cause, "Couldn't save the note."));
     }
   };
+  // Leaving the field saves what was written, so a note needs no press on Save.
+  const blur = () => {
+    if (pinning.current) pinning.current = "blurred";
+    else save();
+  };
   return (
     <View>
       <View style={styles.row}>
@@ -614,6 +632,8 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           placeholder={add.alwaysPinned ? "Add a pinned note" : "Add a note"}
           value={text}
           onChange={change}
+          onBlur={blur}
+          ref={input}
         />
       </View>
       {writing && (
@@ -623,6 +643,14 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
               accessibilityRole="switch"
               accessibilityLabel={`Pin to ${add.pinTo}`}
               accessibilityState={{ checked: pinned }}
+              onPressIn={() => {
+                pinning.current = "held";
+              }}
+              onPressOut={() => {
+                // The field lost focus to the press: give it back, so leaving it later saves.
+                if (pinning.current === "blurred") input.current?.focus();
+                pinning.current = null;
+              }}
               onPress={() => setPinned(!pinned)}
               style={[styles.pin, pinned && styles.pinOn]}
             >
