@@ -142,7 +142,6 @@ export function SetEditor({
     <View style={[styles.overlay, { paddingTop: insets.top + space.md }]}>
       <Pressable accessible={false} onPress={onClose} style={StyleSheet.absoluteFill} />
       <View style={styles.page}>
-        <SheetOutline />
         <ScrollView
           keyboardShouldPersistTaps="handled"
           style={styles.scroll}
@@ -240,6 +239,7 @@ export function SetEditor({
             />
           )}
         </ScrollView>
+        <SheetOutline />
       </View>
     </View>
   );

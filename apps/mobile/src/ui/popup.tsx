@@ -1,6 +1,6 @@
 import type { ComponentRef, ReactNode, Ref } from "react";
 import { type GestureResponderEvent, Text, View } from "react-native";
-import { type Palette, radius, type } from "../theme.ts";
+import { type Palette, radius, touch, type } from "../theme.ts";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useStyles } from "./themed.ts";
 
@@ -25,8 +25,9 @@ export function popupMessage(c: Palette) {
 }
 
 /**
- * The one small outlined button a toast or banner carries (Undo, OK, Resume). It is 36 pt tall and
- * still takes a 44 pt tap.
+ * The one small outlined button a toast or banner carries (Undo, OK, Resume). Its outline is 36 pt
+ * tall inside a 44 pt tap that reaches past the card's padding, so it takes a full tap on the web
+ * too, where `hitSlop` does nothing.
  */
 export function PopupAction({
   label,
@@ -56,10 +57,12 @@ export function PopupAction({
       {...(onBlur ? { onBlur } : {})}
       onPress={onPress}
       scaleTo={0.94}
-      hitSlop={4}
-      style={styles.action}
+      hitSlop={{ left: 4, right: 4 }}
+      style={styles.tap}
     >
-      <Text style={styles.label}>{label}</Text>
+      <View style={styles.action}>
+        <Text style={styles.label}>{label}</Text>
+      </View>
     </Tap>
   );
 }
@@ -96,6 +99,7 @@ const sheet = themedStyles((c) => ({
   },
   toastBare: { paddingRight: 16 },
   message: { ...popupMessage(c), flexShrink: 1 },
+  tap: { minHeight: touch, marginVertical: (36 - touch) / 2, justifyContent: "center" },
   action: {
     minWidth: 52,
     height: 36,

@@ -617,6 +617,7 @@ describe("fields, search and notices", () => {
     expect(dismiss).toHaveBeenCalledTimes(1);
     expect(document.body.textContent).toContain("No notes on this workout");
   });
+
   it("draws the toast, the Undo toast and a banner on one pop-up card", async () => {
     vi.useFakeTimers();
     try {
@@ -661,9 +662,12 @@ describe("fields, search and notices", () => {
       expect(look(card("Storage is full."))).toEqual(toast);
 
       const button = (label: string) => {
-        const el = byLabel(label);
-        if (!el) throw Error(`Missing ${label}`);
-        const style = getComputedStyle(el);
+        const tap = byLabel(label);
+        const outline = tap?.firstElementChild;
+        if (!tap || !(outline instanceof HTMLElement)) throw Error(`Missing ${label}`);
+        // A full 44 pt tap, with the outline drawn inside it.
+        expect(getComputedStyle(tap).minHeight).toBe("44px");
+        const style = getComputedStyle(outline);
         return [
           style.height,
           style.borderTopLeftRadius,
@@ -672,6 +676,7 @@ describe("fields, search and notices", () => {
         ];
       };
       expect(button("Undo: Set 4 removed")).toEqual(button("OK"));
+      await act(async () => vi.advanceTimersByTime(TOAST_MS));
     } finally {
       vi.useRealTimers();
     }
