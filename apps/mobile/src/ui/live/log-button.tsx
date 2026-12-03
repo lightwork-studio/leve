@@ -52,6 +52,8 @@ export function LogButton({
     y: 0,
     delta: 0,
     cancelled: false,
+    /** Whether this press opened the dial, so letting go of it is never also a tap. */
+    opened: false,
   });
   const latest = useRef({ reps: dialReps, onLog });
   latest.current = { reps: dialReps, onLog };
@@ -146,8 +148,13 @@ export function LogButton({
           const action = actions.find((a) => a.name === nativeEvent.actionName);
           if (action) onLog(action.delta);
         }}
-        onPress={() => onLog(0)}
+        onPress={() => {
+          // iOS reads `onLongPress` again when the finger lifts: if the set stopped counting reps
+          // while the dial was open, it would report the hold as a tap. A held press never logs.
+          if (!gesture.current.opened) onLog(0);
+        }}
         onPressIn={(event) => {
+          gesture.current.opened = false;
           gesture.current.x = event.nativeEvent.pageX;
           gesture.current.y = event.nativeEvent.pageY;
         }}
@@ -158,6 +165,7 @@ export function LogButton({
             : () => {
                 const g = gesture.current;
                 g.phase = "held";
+                g.opened = true;
                 g.delta = 0;
                 g.cancelled = false;
                 haptic.tap();
