@@ -57,6 +57,7 @@ import { ChevronIcon, CloseIcon, SearchIcon } from "../../src/ui/icons.tsx";
 import { BarAction } from "../../src/ui/main-action.tsx";
 import { MonthCard } from "../../src/ui/month-odometer.tsx";
 import { dayPopoverPlacement } from "../../src/ui/popover-placement.ts";
+import { popupCard } from "../../src/ui/popup.tsx";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
 import {
   BarButton,
@@ -715,7 +716,7 @@ interface Spot {
 const POPOVER_INSET = 10;
 const ARROW = 12;
 const POPOVER_GAP = ARROW / 2 + 3;
-const POPOVER_RADIUS = 18;
+const POPOVER_RADIUS = radius.popup;
 /** The least a popover shows, its heading and a row, however little room there is. */
 const POPOVER_MIN = 100;
 
@@ -1012,20 +1013,14 @@ const sheet = themedStyles((c) => ({
   },
   disabled: { opacity: 0.3 },
   over: { zIndex: 1 },
-  popover: {
-    backgroundColor: c.s2,
-    borderWidth: 1,
-    borderColor: c.line2,
-    borderRadius: POPOVER_RADIUS,
-    boxShadow: c.shadow,
-  },
+  popover: popupCard(c),
   popoverFrame: { position: "absolute", left: POPOVER_INSET, right: POPOVER_INSET },
   arrow: {
     position: "absolute",
     top: -ARROW / 2 - 1,
     width: ARROW,
     height: ARROW,
-    backgroundColor: c.s2,
+    backgroundColor: c.s1,
     borderLeftWidth: 1,
     borderTopWidth: 1,
     borderColor: c.line2,
