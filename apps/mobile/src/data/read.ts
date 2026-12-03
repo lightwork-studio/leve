@@ -3,7 +3,11 @@
 import { defaultSettings, type Exercise } from "@leve/core";
 import type { DeviceRecord, DeviceStore } from "@leve/storage";
 import { workoutAsSaved } from "../model/finish-preview.ts";
-import { type TargetLookup, workoutMuscleSets } from "../model/muscle-map.ts";
+import {
+  type TargetLookup,
+  workoutMuscleActivity,
+  workoutMuscleSets,
+} from "../model/muscle-map.ts";
 import { groupByMonth, summarize, type WorkoutTree } from "../model/past-workouts.ts";
 import {
   buildProgress,
@@ -336,11 +340,14 @@ export function workoutDetail(store: DeviceStore, workoutId: string) {
     bodyweightKg: bodyweightLookup(store)(Date.parse(tree.workout.content.startedAt)),
     usesBodyweight: bodyweightFlags(store),
   });
+  const muscles = workoutMuscleActivity(tree, settings.countWarmups, muscleLookup(store));
   return {
     tree,
     needsDetailReview: workoutDetailProblems(store, tree.workout.id).length > 0,
     settings,
-    muscleSets: workoutMuscleSets(tree, settings.countWarmups, muscleLookup(store)),
+    muscleSets: muscles.amounts,
+    /** The exercises behind each muscle's sets, most first. */
+    muscleExercises: muscles.byGroup,
     excludedWarmups: summary.excludedWarmups,
     routineTitle: tree.workout.content.initialPlan?.title ?? null,
     summary,

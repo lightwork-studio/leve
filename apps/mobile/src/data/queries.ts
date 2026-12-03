@@ -1,7 +1,7 @@
 import type { DeviceStore } from "@leve/storage";
 import { useNavigation } from "expo-router";
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { recordsByWorkout } from "../model/progress.ts";
+import { recordsByWorkout, type WorkoutRecord } from "../model/progress.ts";
 import type { WeekBarMode } from "../model/week-bar.ts";
 import { whenIdle } from "../ui/when-idle.ts";
 import { useAppData } from "./app-data.tsx";
@@ -79,6 +79,35 @@ export function useWorkoutDetail(workoutId: string) {
   const { store, version } = useAppData();
   // biome-ignore lint/correctness/useExhaustiveDependencies: version marks every data change.
   return useMemo(() => workoutDetail(store, workoutId), [store, version, workoutId]);
+}
+
+const NO_RECORDS: readonly WorkoutRecord[] = [];
+
+/**
+ * The records a finished workout set, judged against every workout before it. They come from the
+ * shared progress index: when it is current they show at once, and when it is cold (just after an
+ * edit, say) the last known records stay up while the index is read again at idle, so an edit
+ * never waits for a whole-history read.
+ */
+export function useWorkoutRecords(workoutId: string): readonly WorkoutRecord[] {
+  const { store, historyVersion } = useAppData();
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  const cached = cachedProgress(store, historyVersion);
+  const held = useRef<{ workoutId: string; records: readonly WorkoutRecord[] } | null>(null);
+  if (cached) {
+    held.current = {
+      workoutId,
+      records: recordsByWorkout(cached.index).get(workoutId) ?? NO_RECORDS,
+    };
+  }
+  useEffect(() => {
+    if (cached) return;
+    return whenIdle(() => {
+      sharedProgress(store, historyVersion);
+      refresh();
+    });
+  }, [store, historyVersion, cached]);
+  return held.current?.workoutId === workoutId ? held.current.records : NO_RECORDS;
 }
 
 // The full workout, mini-player and Live Activity can hand off the same snapshot.
