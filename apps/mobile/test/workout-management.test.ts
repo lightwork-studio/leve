@@ -58,6 +58,7 @@ import {
 } from "../src/data/workout-actions.ts";
 import { writeWorkoutNote } from "../src/data/workout-notes.ts";
 import { currentEntryIndex, emptyWorkoutSet } from "../src/model/live.ts";
+import { heldRecords } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
@@ -144,6 +145,9 @@ vi.mock("../src/data/queries.ts", async (load) => ({
   useWorkoutDetail: (id: string) => workoutDetail(store, id),
   useHistory: () => historyData(store),
   useProgress: () => progressData(store),
+  // Read at once here; the hook's idle read has its own test.
+  useWorkoutRecords: (id: string, ended = true) =>
+    ended ? heldRecords(progressData(store).index, id) : { records: [], firsts: new Set() },
 }));
 vi.mock("../src/ui/line-chart.tsx", () => ({ LineChart: () => null }));
 const toasts: string[] = [];
@@ -4447,6 +4451,37 @@ describe("the logging dock and the number pad", () => {
     expect(host.querySelector('[aria-label="Set rest to 2:00"]')).toBeNull();
   });
 
+  it("keeps the running rest when the new length has already passed", async () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 90);
+    addSet(store, bench);
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    onTestFinished(() => now.mockRestore());
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await typeInto("reps for set 1", "5");
+    await press("Log set 1");
+    await press("Rest, 1:30 left of 1:30. Change the rest time");
+    // A minute in, the rest is shortened to 45 seconds: that applies from the next rest.
+    now.mockReturnValue(1_060_000);
+    await press("0:45");
+    await press("Set rest to 0:45");
+    expect(store.get("workout_exercise", bench)?.content?.restSeconds).toBe(45);
+    // Still the 1:30 rest. (The clock in its label moves on the next tick.)
+    const running = host.querySelector<HTMLElement>(
+      '[aria-label^="Rest, "][aria-label$=" left of 1:30. Change the rest time"]',
+    );
+    expect(running).not.toBeNull();
+    // The next set rests for the new length.
+    await typeInto("reps for set 2", "5");
+    await press("Log set 2");
+    await press("Rest, 0:45 left of 0:45. Change the rest time");
+    // Off still ends a running rest.
+    await press("Off");
+    await press("Set rest to Off");
+    expect(store.get("workout_exercise", bench)?.content?.restSeconds).toBe(0);
+    expect(host.querySelector('[aria-label^="Rest, "]')).toBeNull();
+  });
+
   it("closes the rest dialog before the workout is left in any way", async () => {
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 90);
@@ -5061,7 +5096,7 @@ describe("the minimised workout", () => {
   });
 });
 
-it("shows a past session's title and date in its bar, then its time, volume, sets and reps, and no records", async () => {
+it("shows a past session's title and date in its bar, then its time, volume, sets and reps, and its first time", async () => {
   detailId = beginWorkout(store);
   const bench = addExercise(store, detailId, EXERCISES.bench, 0);
   const row = store.list("workout_set", { parentId: bench })[0];
@@ -5079,12 +5114,14 @@ it("shows a past session's title and date in its bar, then its time, volume, set
       month: "short",
     }),
   );
-  // 50 kg × 8 is 400 kg over one set of 8 reps. The first session sets records, but looking back
-  // shows none.
+  // 50 kg × 8 is 400 kg over one set of 8 reps. The first session reaches every record, which one
+  // mark sums up instead of a list of firsts.
   expect(text).toContain("Volume400 kg");
   expect(text).toContain("Sets1");
   expect(text).toContain("Reps8");
-  expect(text).not.toMatch(/record/i);
+  expect(text).toContain("First time logged");
+  expect(text).not.toContain("Heaviest weight");
+  expect(host.querySelector('[aria-label="First time logged, 5 records"]')).not.toBeNull();
   expect(host.querySelector('[aria-label="Workout options"]')).not.toBeNull();
   // Each set shows its estimated one-rep max: 50 × (1 + 8/30) is 63.3 kg.
   expect(text).toContain("E1RM");
@@ -7112,4 +7149,103 @@ describe("editing a custom exercise from its page", () => {
     expect(host.textContent).not.toContain("Archived");
     expect(pickerLibrary(store).some((item) => item.id === exercise.id)).toBe(true);
   });
+});
+
+it("marks the records a past workout set and opens its sets per muscle", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const session = (day: number, sets: { weightKg: number; reps: number }[]) => {
+    vi.setSystemTime(new Date(`2026-03-0${day}T09:00:00.000Z`));
+    const id = beginWorkout(store);
+    const bench = addExercise(store, id, EXERCISES.bench, 0);
+    sets.forEach((values, i) => {
+      const set =
+        i === 0 ? store.list("workout_set", { parentId: bench })[0]?.id : addSet(store, bench);
+      if (!set) throw Error("Missing workout set");
+      logSet(store, set, values);
+    });
+    const pushdown = addExercise(store, id, EXERCISES.pushdown, 0);
+    const set = store.list("workout_set", { parentId: pushdown })[0];
+    if (!set) throw Error("Missing workout set");
+    logSet(store, set.id, { weightKg: 20, reps: 12 });
+    vi.setSystemTime(new Date(`2026-03-0${day}T10:00:00.000Z`));
+    finishWorkout(store, id, { countForRoutine: false });
+    return id;
+  };
+  session(2, [{ weightKg: 40, reps: 8 }]);
+  // Heavier than before on the second set, but no more reps than last time.
+  const better = session(3, [
+    { weightKg: 40, reps: 8 },
+    { weightKg: 50, reps: 5 },
+  ]);
+  const lighter = session(4, [{ weightKg: 30, reps: 8 }]);
+
+  detailId = better;
+  await act(() => root.render(h(WorkoutDetailScreen)));
+  const labels = () =>
+    [...host.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"));
+  expect(labels()).toContain("Heaviest weight record, 50 kg, was 40 kg");
+  expect(labels()).toContain("Best estimated 1RM record, 58.3 kg, was 50.7 kg");
+  expect(labels().some((label) => label?.startsWith("Most reps"))).toBe(false);
+  // Only the set that reached them is marked, and the pushdown, unchanged, has no record.
+  expect(labels().filter((label) => label?.endsWith(": personal record"))).toEqual([
+    "Set 2: personal record",
+  ]);
+  const pushdownCard = [...host.querySelectorAll("[data-destination]")].find(
+    (link) => link.textContent === "Triceps PushdownTrend ›",
+  )?.parentElement;
+  expect(pushdownCard?.querySelector('[aria-label*="record"]')).toBeNull();
+
+  // The muscle strip opens into every muscle with its sets and where they came from.
+  const strip = host.querySelector<HTMLButtonElement>('button[aria-label^="Muscles worked:"]');
+  expect(strip?.getAttribute("aria-expanded")).toBe("false");
+  expect(labels()).not.toContain("Triceps, 2 sets, from Bench Press 1 set, Triceps Pushdown 1 set");
+  await act(() => strip?.click());
+  expect(strip?.getAttribute("aria-expanded")).toBe("true");
+  expect(labels()).toContain("Chest, 2 sets, from Bench Press 2 sets");
+  expect(labels()).toContain("Triceps, 2 sets, from Bench Press 1 set, Triceps Pushdown 1 set");
+  expect(labels()).toContain("Shoulders, 1 set, from Bench Press 1 set");
+  expect(host.textContent).toContain("0.5 to the ones it also works");
+  await act(() => strip?.click());
+  expect(labels()).not.toContain("Chest, 2 sets, from Bench Press 2 sets");
+
+  // A session that beat nothing shows no records.
+  detailId = lighter;
+  await act(() => root.render(h(WorkoutDetailScreen)));
+  expect(labels().some((label) => label?.includes("record"))).toBe(false);
+});
+
+it("lists records an exercise reached for the first time after earlier sessions without them", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const session = (day: number, values: { weightKg: number; reps: number }) => {
+    vi.setSystemTime(new Date(`2026-03-0${day}T09:00:00.000Z`));
+    const id = beginWorkout(store);
+    const bench = addExercise(store, id, EXERCISES.bench, 0);
+    const set = store.list("workout_set", { parentId: bench })[0];
+    if (!set) throw Error("Missing workout set");
+    logSet(store, set.id, values);
+    vi.setSystemTime(new Date(`2026-03-0${day}T10:00:00.000Z`));
+    finishWorkout(store, id, { countForRoutine: false });
+    return id;
+  };
+  // An empty bar first: no weight, so nothing to beat when weight comes in.
+  const empty = session(2, { weightKg: 0, reps: 10 });
+  detailId = session(3, { weightKg: 40, reps: 5 });
+  await act(() => root.render(h(WorkoutDetailScreen)));
+  const labels = () =>
+    [...host.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"));
+  expect(host.textContent).not.toContain("First time logged");
+  expect(labels()).toContain("Heaviest weight record, 40 kg, first time");
+  expect(labels()).toContain("Set 1: personal record");
+
+  // The real first session still sums up its firsts.
+  detailId = empty;
+  await act(() => root.render(h(WorkoutDetailScreen)));
+  expect(host.textContent).toContain("First time logged");
+  expect(labels().some((label) => label?.startsWith("Heaviest weight"))).toBe(false);
 });
