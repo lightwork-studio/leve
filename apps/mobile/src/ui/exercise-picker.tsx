@@ -2,8 +2,10 @@ import { type ReactNode, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import { choiceLabel, createCustomExercise, pickerLibrary } from "../data/custom-exercises.ts";
+import { useDoneExercises } from "../data/done-exercises.ts";
 import { type BuiltInExercise, findExercises, type PickerExercise } from "../data/exercises.ts";
-import { muscleSections } from "../model/muscle-map.ts";
+import { muscleLookup } from "../data/read.ts";
+import { muscleSections, usualSections } from "../model/muscle-map.ts";
 import { radius, space, touch, type } from "../theme.ts";
 import { BottomSheet } from "./bottom-sheet.tsx";
 import { Button } from "./buttons.tsx";
@@ -49,6 +51,11 @@ type PickerProps = {
   /** What choosing an exercise does, for screen readers when choosing one acts at once. */
   pickVerb?: string;
   /**
+   * The exercise being replaced: the list then opens with those done most often that share a
+   * primary muscle with it.
+   */
+  replacing?: string;
+  /**
    * A sheet of its own (the default), or a page inside the sheet it was opened from (see
    * SheetPage), so a sheet never opens over another.
    */
@@ -78,6 +85,7 @@ export function ExercisePicker({
   eyebrow,
   title: browseTitle = PAGE_TITLES.browse,
   pickVerb = "Add",
+  replacing,
   presentation = "sheet",
   backLabel,
   onClose,
@@ -112,10 +120,21 @@ export function ExercisePicker({
     [library, equipment],
   );
   const matches = useMemo(() => findExercises(query, "", available), [query, available]);
+  const done = useDoneExercises(!!replacing);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version marks changes to device records.
+  const replaced = useMemo(
+    () => (replacing ? { id: replacing, targets: muscleLookup(store)(replacing) } : null),
+    [store, version, replacing],
+  );
+  const browsing = !muscle && !query.trim();
   // With a muscle chosen, the exercises that target it come first, then those that also work it.
+  // Replacing one, the list opens with the user's usual exercises for its muscles.
   const sections = useMemo(
-    () => muscleSections(matches, muscle, (item) => item, choiceLabel),
-    [matches, muscle],
+    () =>
+      replaced && browsing
+        ? usualSections(matches, replaced, done, choiceLabel)
+        : muscleSections(matches, muscle, (item) => item, choiceLabel),
+    [matches, muscle, replaced, browsing, done],
   );
   const resultCount = sections.reduce((total, section) => total + section.data.length, 0);
   const choose = (item: PickerExercise) => {

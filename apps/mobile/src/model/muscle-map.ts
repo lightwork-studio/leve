@@ -212,6 +212,42 @@ export function muscleSections<T>(
   ].filter((section) => section.data.length > 0);
 }
 
+/** How many of the exercises done most often lead the list when replacing one. */
+export const USUAL_LIMIT = 5;
+
+/**
+ * The list for replacing an exercise: first, up to `limit` of the exercises done before that share
+ * a primary muscle with it, done in the most workouts first (the most recently done first among
+ * equals); then every other item, in its order. `done` is the history, most recently done first.
+ * The exercise being replaced isn't one of the first: choosing it changes nothing.
+ */
+export function usualSections<T extends { id: string } & MuscleTargets>(
+  items: readonly T[],
+  replaced: { id: string; targets: MuscleTargets | undefined },
+  done: readonly { exerciseId: string; sessions: readonly unknown[] }[],
+  name: (muscle: string) => string,
+  limit = USUAL_LIMIT,
+): ExerciseSection<T>[] {
+  const muscles: readonly string[] = replaced.targets?.primaryMuscles ?? [];
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const usual: T[] = [];
+  // A stable sort keeps the history's most-recent-first order among equal counts.
+  const often = [...done].sort((a, b) => b.sessions.length - a.sessions.length);
+  for (const { exerciseId, sessions } of often) {
+    if (usual.length >= limit) break;
+    const item = byId.get(exerciseId);
+    if (!item || !sessions.length || exerciseId === replaced.id) continue;
+    if (item.primaryMuscles.some((group) => muscles.includes(group))) usual.push(item);
+  }
+  if (!usual.length) return [{ key: "all", title: "", data: [...items] }];
+  const first = new Set(usual);
+  const label = muscles.map((group, i) => (i ? name(group).toLowerCase() : name(group)));
+  return [
+    { key: "usual", title: `Most done · ${label.join(", ")}`, data: usual },
+    { key: "all", title: "All exercises", data: items.filter((item) => !first.has(item)) },
+  ].filter((section) => section.data.length > 0);
+}
+
 /** How far back the muscle breakdown looks. */
 export type MusclePeriod = "7d" | "30d" | "3m";
 export const MUSCLE_PERIODS: readonly { value: MusclePeriod; label: string }[] = [
