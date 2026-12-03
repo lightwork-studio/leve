@@ -222,6 +222,15 @@ async function mount(nodeMock: (element: ReactElement) => object = nativeView) {
     root.findAll((node) => typeof node.type === "string" && node.props.accessibilityLabel === label)
       .length > 0;
   const press = (label: string) => act(() => control(label).props.onPress());
+  /**
+   * Taps that reach the screen together, before it renders again, as a quick burst does on a phone
+   * whose JS thread is still busy with the render after the previous tap.
+   */
+  const pressTogether = (...labels: string[]) =>
+    act(() => {
+      const handlers = labels.map((label) => control(label).props.onPress);
+      for (const handler of handlers) handler();
+    });
   /** The control whose text reads `text`. */
   const byText = (text: string) =>
     root.find(
@@ -231,7 +240,7 @@ async function mount(nodeMock: (element: ReactElement) => object = nativeView) {
     );
   const pressText = (text: string) => act(() => byText(text).props.onPress());
   const rerender = () => act(() => screen?.update(createElement(ActiveWorkoutScreen)));
-  return { root, all, control, has, press, byText, pressText, rerender };
+  return { root, all, control, has, press, pressTogether, byText, pressText, rerender };
 }
 
 /** What the list's cell shows. */
@@ -885,6 +894,137 @@ describe("correcting a logged set", () => {
     await ui.press("Minimise workout");
     expect(sets()[0]?.weightKg).toBe(300);
     expect(back).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a quick burst of keys", () => {
+  it("keeps every key typed before the screen catches up, and logs them", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await ui.pressTogether("1", "0", "2", "Decimal point", "5");
+    expect(cell(ui, "kg for set 1")).toBe("102.5");
+    await ui.pressTogether("Next: reps", "1", "2", "Log set 1");
+    expect(sets()[0]).toMatchObject({ weightKg: 102.5, reps: 12, completedAt: expect.any(String) });
+  });
+
+  it("saves every key of a correction to a logged set", async () => {
+    const { sets } = benchWorkout(2);
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await ui.press("reps for set 1");
+    await ui.pressTogether("1", "2", "Done typing");
+    expect(sets()[0]).toMatchObject({ weightKg: 60, reps: 12, completedAt: expect.any(String) });
+    expect(ui.has("Done typing")).toBe(false);
+  });
+
+  it("takes every step of quick − and + taps", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await ui.pressTogether("Step up 2.5", "Step up 2.5", "Step up 2.5");
+    expect(cell(ui, "kg for set 1")).toBe("67.5");
+    await ui.press("Log set 1");
+    expect(sets()[0]?.weightKg).toBe(67.5);
+  });
+
+  it("logs a set once when Log is tapped twice in a burst, with what was typed", async () => {
+    const { sets } = benchWorkout(2);
+    const logged = vi.spyOn(restTimer, "start");
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.pressTogether("Log set 1", "Log set 1");
+    expect(sets()[0]).toMatchObject({ weightKg: 100, reps: 8, completedAt: expect.any(String) });
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a set once when the dock's Log is tapped twice in a burst", async () => {
+    const { sets } = benchWorkout(2);
+    const logged = vi.spyOn(restTimer, "start");
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["9", "0"]) await ui.press(key);
+    await ui.press("Done typing");
+    await ui.pressTogether("Log set 1 of Bench Press", "Log set 1 of Bench Press");
+    expect(sets()[0]).toMatchObject({ weightKg: 90, reps: 8, completedAt: expect.any(String) });
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries a set logged earlier in a burst into the next set's values", async () => {
+    const { sets } = benchWorkout(2);
+    updateSet(store, sets()[1]?.id ?? "", { weightKg: null, reps: null });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.press("Next: reps");
+    await ui.press("5");
+    await ui.pressTogether("Log set 1", "Log set 2");
+    expect(sets().map((set) => [set.weightKg, set.reps, set.completedAt !== null])).toEqual([
+      [100, 5, true],
+      [100, 5, true],
+    ]);
+  });
+
+  it("carries a correction saved earlier in a burst into the next set's values", async () => {
+    const { sets } = benchWorkout(2);
+    updateSet(store, sets()[1]?.id ?? "", { weightKg: null, reps: null });
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.pressTogether("Done typing", "Log set 2");
+    expect(sets()[1]).toMatchObject({ weightKg: 100, reps: 8, completedAt: expect.any(String) });
+  });
+
+  it("steps the field Next moved to when − or + follows it in a burst", async () => {
+    const { sets } = benchWorkout(2);
+    logSet(store, sets()[1]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    // The pad still shows the weight's step: the screen hasn't caught up with Next.
+    await ui.pressTogether("Next: reps", "Step up 2.5");
+    expect(cell(ui, "kg for set 1")).toBe("60");
+    expect(cell(ui, "reps for set 1")).toBe("9");
+    // Correcting a logged set.
+    await ui.press("kg for set 2");
+    await ui.pressTogether("Next: reps", "Step up 2.5", "Done typing");
+    expect(sets()[1]).toMatchObject({ weightKg: 60, reps: 9 });
+  });
+
+  it("keeps Delete and − in a burst", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await ui.pressTogether("1", "0", "5", "Delete", "Delete", "7");
+    expect(cell(ui, "kg for set 1")).toBe("17");
+    await ui.press("Log set 1");
+    expect(sets()[0]?.weightKg).toBe(17);
+    await ui.press("kg for set 2");
+    await ui.pressTogether("Step down 2.5", "Step down 2.5");
+    expect(cell(ui, "kg for set 2")).toBe("55");
+    await ui.press("Log set 2");
+    expect(sets()[1]?.weightKg).toBe(55);
+  });
+
+  it("takes every − and + on the effort pad", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("5 or more: opens the number pad");
+    await ui.pressTogether("Step up 1", "Step up 1", "Step up 1", "Step down 1", "Done");
+    expect(sets()[0]?.repsInReserve).toBe(7);
+  });
+
+  it("keeps every key on the effort pad", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("5 or more: opens the number pad");
+    await ui.pressTogether("1", "0", "Done");
+    expect(sets()[0]?.repsInReserve).toBe(10);
   });
 });
 

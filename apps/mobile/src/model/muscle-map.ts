@@ -73,15 +73,7 @@ function credit(
 }
 
 export function workoutMuscleSets(tree: WorkoutTree, countWarmups: boolean, lookup: TargetLookup) {
-  const amounts: MuscleAmounts = {};
-  for (const { entry, sets } of tree.entries) {
-    credit(
-      amounts,
-      lookup(entry.content.exerciseId),
-      sets.filter((set) => countsTowardTotals(set.content, countWarmups)).length,
-    );
-  }
-  return amounts;
+  return workoutMuscleActivity(tree, countWarmups, lookup).amounts;
 }
 
 export interface MuscleContribution {
@@ -90,6 +82,59 @@ export interface MuscleContribution {
   /** Counted sets, or kilograms lifted when measuring volume. */
   sets: number;
   credit: number;
+}
+
+/**
+ * A workout's sets per muscle, and the exercises behind each muscle's count. Each counted set adds
+ * one to its exercise's primary muscles and half to its secondary ones. An exercise logged twice
+ * counts once, with its sets together.
+ */
+export function workoutMuscleActivity(
+  tree: WorkoutTree,
+  countWarmups: boolean,
+  lookup: TargetLookup,
+) {
+  const counted = new Map<string, { exerciseId: string; name: string; sets: number }>();
+  for (const { entry, sets } of tree.entries) {
+    const { exerciseId, exerciseName } = entry.content;
+    const n = sets.filter((set) => countsTowardTotals(set.content, countWarmups)).length;
+    const known = counted.get(exerciseId);
+    if (known) known.sets += n;
+    else counted.set(exerciseId, { exerciseId, name: exerciseName, sets: n });
+  }
+  return muscleActivity([...counted.values()], lookup, true);
+}
+
+/** Credits each exercise's amount to its muscles, keeping which exercises made up each total. */
+function muscleActivity(
+  counted: readonly { exerciseId: string; name: string; sets: number }[],
+  lookup: TargetLookup,
+  secondaries: boolean,
+) {
+  const amounts: MuscleAmounts = {};
+  const byGroup = new Map<string, MuscleContribution[]>();
+  for (const { exerciseId, name, sets } of counted) {
+    if (!sets) continue;
+    const contributed: MuscleAmounts = {};
+    credit(contributed, lookup(exerciseId), sets, secondaries);
+    for (const group of Object.keys(contributed) as MuscleGroup[]) {
+      const value = contributed[group] ?? 0;
+      amounts[group] = (amounts[group] ?? 0) + value;
+      const row = { exerciseId, name, sets, credit: value };
+      const rows = byGroup.get(group);
+      if (rows) rows.push(row);
+      else byGroup.set(group, [row]);
+    }
+  }
+  for (const rows of byGroup.values()) {
+    rows.sort(
+      (a, b) =>
+        b.credit - a.credit ||
+        a.name.localeCompare(b.name) ||
+        a.exerciseId.localeCompare(b.exerciseId),
+    );
+  }
+  return { amounts, byGroup };
 }
 
 /** What a muscle total counts: counted sets, or the kilograms those sets lifted. */
@@ -108,8 +153,7 @@ export function periodMuscleActivity(
   measure: MuscleMeasure = "sets",
   secondaries = true,
 ) {
-  const amounts: MuscleAmounts = {};
-  const byGroup = new Map<string, MuscleContribution[]>();
+  const counted: { exerciseId: string; name: string; sets: number }[] = [];
   let total = 0;
   for (const exercise of exercises) {
     let sets = 0;
@@ -120,26 +164,9 @@ export function periodMuscleActivity(
     }
     if (!sets) continue;
     total += sets;
-    const contributed: MuscleAmounts = {};
-    credit(contributed, lookup(exercise.exerciseId), sets, secondaries);
-    for (const group of Object.keys(contributed) as MuscleGroup[]) {
-      const value = contributed[group] ?? 0;
-      amounts[group] = (amounts[group] ?? 0) + value;
-      const row = { exerciseId: exercise.exerciseId, name: exercise.name, sets, credit: value };
-      const rows = byGroup.get(group);
-      if (rows) rows.push(row);
-      else byGroup.set(group, [row]);
-    }
+    counted.push({ exerciseId: exercise.exerciseId, name: exercise.name, sets });
   }
-  for (const rows of byGroup.values()) {
-    rows.sort(
-      (a, b) =>
-        b.credit - a.credit ||
-        a.name.localeCompare(b.name) ||
-        a.exerciseId.localeCompare(b.exerciseId),
-    );
-  }
-  return { amounts, byGroup, total };
+  return { ...muscleActivity(counted, lookup, secondaries), total };
 }
 
 export function periodMuscleSets(

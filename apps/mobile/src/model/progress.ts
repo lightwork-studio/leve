@@ -300,6 +300,29 @@ export function recordsByWorkout(index: ProgressIndex): Map<string, WorkoutRecor
   return byWorkout;
 }
 
+/** A workout's records, and the exercises it was the first session of. */
+export interface HeldRecords {
+  records: readonly WorkoutRecord[];
+  /** Exercises with no session before this workout: every record they hold is a first. */
+  firsts: ReadonlySet<string>;
+}
+
+/**
+ * The records one workout holds (see `recordsByWorkout`), and which of its exercises had no
+ * earlier session. A record with nothing before it isn't enough to tell: an earlier session may
+ * simply have had no value for that metric (bodyweight-only dips, then the first with weight).
+ */
+export function heldRecords(index: ProgressIndex, workoutId: string): HeldRecords {
+  const records = recordsByWorkout(index).get(workoutId) ?? [];
+  const firsts = new Set<string>();
+  for (const { exerciseId } of records) {
+    // Sessions are newest first, so the last is the exercise's first.
+    if (index.byExercise.get(exerciseId)?.sessions.at(-1)?.workoutId === workoutId)
+      firsts.add(exerciseId);
+  }
+  return { records, firsts };
+}
+
 /**
  * The first of each month between two moments, for names under a chart over time. Over more than
  * fifteen months only Januaries are named (by their year), so the names don't crowd.

@@ -73,11 +73,14 @@ export function activityDelivery(
 export function activityUpdates({
   isActive,
   refreshRest,
+  saveRest,
   refreshActivity,
   drain,
 }: {
   isActive(): boolean;
   refreshRest(): void;
+  /** Keeps a background rest tap for the next launch without showing it. */
+  saveRest(): void;
   refreshActivity(): void;
   drain(): void;
 }) {
@@ -91,6 +94,7 @@ export function activityUpdates({
     interacted(event: { target?: string }) {
       if (event.target === "LeveRestChanged") {
         if (isActive()) refreshRest();
+        else saveRest();
       } else {
         drain();
       }

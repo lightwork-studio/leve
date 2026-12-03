@@ -61,5 +61,7 @@ export function useWorkoutInputs(store: DeviceStore, workoutId: string | undefin
       ...inputs,
       distanceUnits: { ...inputs.distanceUnits, [entryId]: unit },
     }));
-  return { ...values, setDrafts, chooseDistanceUnit };
+  /** The drafts as of the last change, for a handler that runs before the render showing it. */
+  const latestDrafts = () => snapshot().drafts;
+  return { ...values, latestDrafts, setDrafts, chooseDistanceUnit };
 }
