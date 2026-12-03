@@ -32,7 +32,7 @@ export function weeklyNote(history: number, secondaries: boolean): string {
     history === 0
       ? "Averages start once your first week of training is over."
       : history < WEEKS_KEPT
-        ? `You have ${history} full ${history === 1 ? "week" : "weeks"} of history, so longer averages use ${history === 1 ? "that week" : `those ${history}`}.`
+        ? `You have ${history} full ${history === 1 ? "week" : "weeks"} of history, so averages over more weeks use${history === 1 ? "that week" : `those ${history}`}.`
         : "";
   const credit = secondaries
     ? "Each set counts in full toward its exercise's primary muscles and half toward its secondary ones."
@@ -41,7 +41,7 @@ export function weeklyNote(history: number, secondaries: boolean): string {
     "Averages are per full calendar week, without this one. Weeks without training count as zero.",
     span,
     credit,
-    "Cardio, full-body exercises and exercises without muscle data are left out.",
+    "Cardio, full body and unknown muscles aren't counted.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -65,6 +65,8 @@ export function WeeklySets({ data, secondaries }: { data: MuscleWeeks; secondari
   const c = useColors();
   const rows = weeklyRows(data);
   const used = (window: number) => averagedWeeks(window, data.history);
+  // Like Records and Main lifts, the group waits until there is something to show.
+  if (rows.length === 0) return null;
   return (
     <Group
       label="Weekly sets"
@@ -72,76 +74,71 @@ export function WeeklySets({ data, secondaries }: { data: MuscleWeeks; secondari
       footnote={weeklyNote(data.history, secondaries)}
       style={styles.group}
     >
-      {rows.length === 0 ? (
-        <Text style={styles.empty}>No counted sets in the last year.</Text>
-      ) : (
-        <View accessibilityRole="list">
-          <View style={styles.head} aria-hidden importantForAccessibility="no-hide-descendants">
-            <Text style={[styles.headText, styles.name]}>Muscle</Text>
-            {COLUMNS.map((column) => (
-              <Text key={column.key} style={[styles.headText, styles.cell]}>
-                {column.label}
-              </Text>
-            ))}
-            <View style={styles.chevron} />
-          </View>
-          {rows.map((row) => {
-            const values = [row.current, ...AVERAGE_WINDOWS.map((w) => row.averages[w])];
-            const spoken = COLUMNS.map((column, i) => {
-              const value = values[i];
-              if (value === null || value === undefined) return `${column.spoken} not yet`;
-              const window = Number(column.key);
-              const short = i > 0 && used(window) < window ? ` over ${used(window)} weeks` : "";
-              return `${column.spoken} ${spokenWeekly(value)}${short}`;
-            }).join(", ");
-            return (
-              <Link
-                key={row.group}
-                href={{
-                  pathname: "/muscle/[group]",
-                  params: { group: row.group, secondaries: secondaries ? "1" : "0" },
-                }}
-                asChild
-              >
-                <Tap
-                  accessibilityRole="link"
-                  accessibilityLabel={`${choiceLabel(row.group)}: ${spoken}`}
-                  accessibilityHint="Opens its sets week by week"
-                  scaleTo={0.98}
-                  style={StyleSheet.flatten([styles.row, styles.divider])}
-                >
-                  <Text style={[styles.rowName, styles.name]} numberOfLines={1}>
-                    {choiceLabel(row.group)}
-                  </Text>
-                  {values.map((value, i) => (
-                    <Text
-                      key={COLUMNS[i]?.key}
-                      style={[
-                        styles.value,
-                        styles.cell,
-                        i === 0 && styles.current,
-                        !value && styles.dim,
-                      ]}
-                    >
-                      {value ? weeklyFigure(value) : "–"}
-                    </Text>
-                  ))}
-                  <View style={styles.chevron}>
-                    <ChevronIcon color={c.fg3} size={14} strokeWidth={2} />
-                  </View>
-                </Tap>
-              </Link>
-            );
-          })}
+      <View accessibilityRole="list">
+        <View style={styles.head} aria-hidden importantForAccessibility="no-hide-descendants">
+          <Text style={[styles.headText, styles.name]}>Muscle</Text>
+          {COLUMNS.map((column) => (
+            <Text key={column.key} style={[styles.headText, styles.cell]}>
+              {column.label}
+            </Text>
+          ))}
+          <View style={styles.chevron} />
         </View>
-      )}
+        {rows.map((row) => {
+          const values = [row.current, ...AVERAGE_WINDOWS.map((w) => row.averages[w])];
+          const spoken = COLUMNS.map((column, i) => {
+            const value = values[i];
+            if (value === null || value === undefined) return `${column.spoken} not yet`;
+            const window = Number(column.key);
+            const short = i > 0 && used(window) < window ? ` over ${used(window)} weeks` : "";
+            return `${column.spoken} ${spokenWeekly(value)}${short}`;
+          }).join(", ");
+          return (
+            <Link
+              key={row.group}
+              href={{
+                pathname: "/muscle/[group]",
+                params: { group: row.group, secondaries: secondaries ? "1" : "0" },
+              }}
+              asChild
+            >
+              <Tap
+                accessibilityRole="link"
+                accessibilityLabel={`${choiceLabel(row.group)}: ${spoken}`}
+                accessibilityHint="Opens its sets week by week"
+                scaleTo={0.98}
+                style={StyleSheet.flatten([styles.row, styles.divider])}
+              >
+                <Text style={[styles.rowName, styles.name]} numberOfLines={1}>
+                  {choiceLabel(row.group)}
+                </Text>
+                {values.map((value, i) => (
+                  <Text
+                    key={COLUMNS[i]?.key}
+                    style={[
+                      styles.value,
+                      styles.cell,
+                      i === 0 && styles.current,
+                      !value && styles.dim,
+                    ]}
+                  >
+                    {value ? weeklyFigure(value) : "–"}
+                  </Text>
+                ))}
+                <View style={styles.chevron}>
+                  <ChevronIcon color={c.fg3} size={14} strokeWidth={2} />
+                </View>
+              </Tap>
+            </Link>
+          );
+        })}
+      </View>
     </Group>
   );
 }
 
 const sheet = themedStyles((c) => ({
   group: { marginHorizontal: -2, marginBottom: 0 },
-  empty: { ...type.body, color: c.fg2, padding: space.lg },
   head: {
     flexDirection: "row",
     alignItems: "center",
