@@ -1798,6 +1798,13 @@ describe("records while training", () => {
     expect(sets()[0]?.weightKg).toBe(55);
     expect(ui.has("Set 1: personal record")).toBe(false);
     expect(pops()).toHaveLength(0);
+    // Corrected back up, the set holds the record again, but the pop-up doesn't come back.
+    await ui.press("kg for set 1");
+    for (let step = 0; step < 3; step++) await ui.press("Step up 2.5");
+    await ui.press("Done typing");
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(pops()).toHaveLength(0);
+    expect(announced).toHaveLength(1);
   });
 
   it("marks a record set logged before the workout opened without popping up for it", async () => {

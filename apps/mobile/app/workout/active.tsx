@@ -461,10 +461,11 @@ export default function ActiveWorkoutScreen() {
     const timer = setTimeout(() => setRecordPop(null), RECORD_POP_MS);
     return () => clearTimeout(timer);
   }, [recordPop]);
-  // Removing a set ends the pop-up, so Undo doesn't bring it back to play again.
+  // Removing a set ends the pop-up, so Undo doesn't bring it back to play again; so does a
+  // correction that takes its records away, so correcting back doesn't either.
   useEffect(() => {
-    if (removed) setRecordPop(null);
-  }, [removed]);
+    if (removed || (recordPop && !shownPop)) setRecordPop(null);
+  }, [removed, recordPop, shownPop]);
 
   // A field the minimised workout couldn't log without opens for typing.
   // biome-ignore lint/correctness/useExhaustiveDependencies: taken once, when the workout opens.
