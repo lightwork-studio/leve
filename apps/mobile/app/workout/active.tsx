@@ -2415,8 +2415,10 @@ function EntryCard({
   useEffect(() => {
     if (!complete) setOpened(false);
   }, [complete]);
+  const [notesBusy, setNotesBusy] = useState(false);
   // Anything open on the card, or a problem shown on it, keeps it unfolded until it is done with.
   const inUse =
+    notesBusy ||
     problem !== null ||
     menu !== null ||
     removal.asking ||
@@ -2430,6 +2432,15 @@ function EntryCard({
         id === swipedId,
     );
   const folded = complete && !opened && !inUse;
+  // Opening or folding it by hand takes the screen reader's focus along, to what took its place.
+  const line = useRef<ComponentRef<typeof View>>(null);
+  const title = useRef<ComponentRef<typeof View>>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    return moveFocus(folded ? line.current : title.current);
+  }, [folded]);
   const topOfRange = topOfRepRanges(entry, plan);
   const rangeCount = topOfRange ?? previousTopOfRange;
   const labelLegacyEffort =
@@ -2447,7 +2458,10 @@ function EntryCard({
       {folded && (
         <Enter>
           <Tap
-            ref={headingRef}
+            ref={(node) => {
+              line.current = node;
+              headingRef(node);
+            }}
             accessibilityRole="button"
             accessibilityLabel={`${name}, done`}
             accessibilityValue={{
@@ -2456,7 +2470,9 @@ function EntryCard({
             accessibilityHint="Shows its sets"
             accessibilityState={{ expanded: false }}
             onPress={() => {
-              if (!onGate()) setOpened(true);
+              if (onGate()) return;
+              refocus.current = true;
+              setOpened(true);
             }}
             scaleTo={1}
             style={styles.fold}
@@ -2502,7 +2518,10 @@ function EntryCard({
               which don't take touches, so the rest button on that line stays its own target.
             */}
               <Tap
-                ref={folded ? undefined : headingRef}
+                ref={(node) => {
+                  title.current = node;
+                  if (!folded) headingRef(node);
+                }}
                 accessibilityRole="link"
                 accessibilityLabel={name}
                 accessibilityHint="Opens the exercise"
@@ -2622,6 +2641,7 @@ function EntryCard({
             commentsById={noteComments}
             live
             onInteract={onInteract}
+            onBusy={setNotesBusy}
           />
           <View style={styles.sets}>
             <View style={styles.headRow}>
@@ -2748,12 +2768,16 @@ function EntryCard({
                 <Text style={styles.addSetLabel}>Add set</Text>
               </Tap>
               {/* A finished exercise opened again folds back from its foot. */}
-              {complete && opened && (
+              {complete && opened && !inUse && (
                 <Tap
                   accessibilityRole="button"
                   accessibilityLabel={`Fold ${name}`}
                   accessibilityState={{ expanded: true }}
-                  onPress={() => setOpened(false)}
+                  onPress={() => {
+                    if (onGate()) return;
+                    refocus.current = true;
+                    setOpened(false);
+                  }}
                   style={[styles.addSet, styles.foldButton]}
                 >
                   <ChevronIcon direction="up" color={c.fg2} size={15} strokeWidth={2.2} />

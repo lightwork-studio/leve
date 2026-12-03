@@ -365,7 +365,12 @@ vi.mock("react-native", () => {
           // What a view hides with `display: none` is hidden here too.
           hidden: [style]
             .flat(Number.POSITIVE_INFINITY)
-            .some((part) => (part as { display?: string } | null | false)?.display === "none"),
+            .some(
+              (part) =>
+                typeof part === "object" &&
+                part !== null &&
+                (part as { display?: unknown }).display === "none",
+            ),
         },
         children,
       ),
@@ -1750,6 +1755,45 @@ it("folds a finished exercise to one line, opens it again, and folds it once it 
   await render();
   expect(shown("Bench Press, done")).toBe(true);
   expect(shown("Undo logged set 2")).toBe(false);
+
+  // Adding a set opens it for that set.
+  await press("Bench Press, done");
+  await press("Add set");
+  await render();
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Log set 3")).toBe(true);
+});
+
+it("keeps a finished exercise open while a note on it is being written, then folds it", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  await render();
+  const note = host.querySelector<HTMLInputElement>('input[aria-label="Note for Bench Press"]');
+  if (!note) throw Error("Missing note field");
+  await act(() => {
+    note.value = "Left elbow twinged";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Log set 1");
+  await render();
+  // The unsaved note stays in sight, with its Save, instead of folding away under the line.
+  const folded = () =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.getAttribute("aria-label") === "Bench Press, done",
+    );
+  expect(folded()).toBeUndefined();
+  expect(note.closest("[hidden]")).toBeNull();
+  await press("Save note for bench press");
+  await render();
+  expect(folded()).toBeDefined();
+  expect(store.list("exercise_note").map(({ content }) => content?.text)).toEqual([
+    "Left elbow twinged",
+  ]);
 });
 
 it("ignores a queued Skip from the previous set after a new rest has started", async () => {
