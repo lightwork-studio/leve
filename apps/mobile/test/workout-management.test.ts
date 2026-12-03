@@ -4703,6 +4703,71 @@ describe("the minimised workout", () => {
     expect(host.querySelector('[aria-label="Log set 2 of Bench Press"]')).not.toBeNull();
   });
 
+  it("logs a few reps fewer or more than the target, and refuses a nudge too far", () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    const plank = addExercise(store, workout, EXERCISES.plank, 0);
+    const [first, second] = store.list("workout_set", { parentId: bench });
+    const [hold] = store.list("workout_set", { parentId: plank });
+    if (!first || !second || !hold) throw Error("Missing sets");
+    for (const set of [first, second]) updateSet(store, set.id, { weightKg: 60, reps: 10 });
+    updateSet(store, hold.id, { durationSeconds: 45 });
+    const resume = vi.fn();
+    const feedback = { tap: vi.fn(), warning: vi.fn() };
+    const player = () => {
+      const live = liveData(store);
+      return buildWorkoutPlayer({
+        store,
+        change,
+        live,
+        history: readAllWorkoutTrees(store),
+        rest: null,
+        target: live ? dockTarget(live.tree, currentEntryIndex(live.tree)) : null,
+        drafts: {},
+        setDrafts: () => {},
+        distanceUnits: {},
+        focusExercise: () => {},
+        resume,
+        feedback,
+      });
+    };
+
+    // Held and slid two to the left: 8 of the 10.
+    const before = player();
+    expect(before?.logReps).toBe(10);
+    expect(before?.log(undefined, { repsDelta: -2 })).toBe(true);
+    expect(store.get("workout_set", first.id)?.content).toMatchObject({
+      weightKg: 60,
+      reps: 8,
+      completedAt: expect.any(String),
+    });
+
+    // Six more than the target, or below one rep, is refused: nothing is logged and the set opens.
+    const next = player();
+    expect(next?.target?.set.id).toBe(second.id);
+    const saved = store.get("workout_set", second.id)?.content;
+    const savedVersion = store.editVersion("workout_set", second.id);
+    expect(next?.log(undefined, { repsDelta: 6 })).toBeUndefined();
+    expect(next?.log(undefined, { repsDelta: -10 })).toBeUndefined();
+    expect(store.get("workout_set", second.id)?.content).toEqual(saved);
+    expect(store.editVersion("workout_set", second.id)).toEqual(savedVersion);
+    expect(resume).toHaveBeenCalledTimes(2);
+    expect(feedback.warning).toHaveBeenCalledTimes(2);
+
+    // A nudge within reach logs the adjusted reps, keeping the weight.
+    expect(next?.log(undefined, { repsDelta: 3 })).toBe(true);
+    expect(store.get("workout_set", second.id)?.content).toMatchObject({ weightKg: 60, reps: 13 });
+
+    // A timed set has no reps to dial, and a reps nudge never logs it.
+    const timed = player();
+    expect(timed?.target?.set.id).toBe(hold.id);
+    expect(timed?.canLog).toBe(true);
+    expect(timed?.logReps).toBeNull();
+    expect(timed?.log(undefined, { repsDelta: 1 })).toBeUndefined();
+    expect(store.get("workout_set", hold.id)?.content.completedAt).toBeNull();
+  });
+
   it("resumes with notes, logged values, and previous-set suggestions before the transition ends", async () => {
     const past = beginWorkout(store);
     const pastBench = addExercise(store, past, EXERCISES.bench, 0);
