@@ -352,6 +352,8 @@ export default function ActiveWorkoutScreen() {
   const folding = useRef(new Set<string>());
   /** Whether each card was finished when the list last showed. */
   const wasFinished = useRef(new Map<string, boolean>());
+  /** Whether each card is folded, as it last said. */
+  const foldedCards = useRef(new Map<string, boolean>());
   // After every showing (no deps), for the next one to tell which cards have just changed.
   useEffect(() => {
     for (const { entry, sets } of data?.tree.entries ?? [])
@@ -712,18 +714,18 @@ export default function ActiveWorkoutScreen() {
   const progress = setProgress(tree);
   const finished = (entry: (typeof tree.entries)[number]) =>
     entry.sets.length > 0 && entry.sets.every((set) => set.content.completedAt !== null);
-  // A card that folds or opens wholly above the view changes size out of sight: then nothing
-  // animates, and the list keeps what is in view where it is (see onLayout).
+  // A card wholly above the view that may change size now, out of sight: one whose finish just
+  // changed, or a finished one that is open, which folds once whatever keeps it open ends. Then
+  // nothing animates, so the list can keep what is in view where it is as it folds (onLayout).
   const still = tree.entries.some((entry) => {
-    const top = cardPositions.current.get(entry.entry.id);
-    const height = cardHeights.current.get(entry.entry.id);
-    const was = wasFinished.current.get(entry.entry.id);
+    const id = entry.entry.id;
+    const top = cardPositions.current.get(id);
+    const height = cardHeights.current.get(id);
+    if (top === undefined || height === undefined || top + height > scrollY.current) return false;
+    const was = wasFinished.current.get(id);
     return (
-      top !== undefined &&
-      height !== undefined &&
-      was !== undefined &&
-      was !== finished(entry) &&
-      top + height <= scrollY.current
+      (was !== undefined && was !== finished(entry)) ||
+      (finished(entry) && foldedCards.current.get(id) === false)
     );
   });
   const countedSets = tree.entries.reduce(
@@ -1866,7 +1868,12 @@ export default function ActiveWorkoutScreen() {
                         countWarmups={settings.countWarmups}
                         distancePrefs={settings}
                         animate={!still}
-                        onFold={() => folding.current.add(entry.entry.id)}
+                        onFolded={(nowFolded) => {
+                          const id = entry.entry.id;
+                          if (nowFolded && foldedCards.current.get(id) === false)
+                            folding.current.add(id);
+                          foldedCards.current.set(id, nowFolded);
+                        }}
                         notes={notes?.exerciseNotes.byExercise.get(entry.entry.content.exerciseId)}
                         noteComments={notes?.exerciseNotes.comments}
                         scroll={scroll}
@@ -2399,7 +2406,7 @@ function EntryCard({
   countWarmups,
   distancePrefs,
   animate,
-  onFold,
+  onFolded,
 }: {
   /** The personal records each set holds so far, by set id. */
   recordSets: ReadonlyMap<string, readonly WorkoutRecord[]>;
@@ -2477,8 +2484,8 @@ function EntryCard({
   distancePrefs: DistancePreferences;
   /** Whether a change of size animates (not for a card out of sight above the view). */
   animate: boolean;
-  /** Called as the card folds while it is shown, before its new size is laid out. */
-  onFold: () => void;
+  /** Told whether the card is folded as it shows, before a new size is laid out. */
+  onFolded: (folded: boolean) => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -2556,9 +2563,13 @@ function EntryCard({
   const pressed = () => {
     pressedAt.current = Date.now();
   };
+  const openSets = entry.sets.filter(({ content }) => content.completedAt === null).length;
+  const isComplete = useRef(complete);
+  isComplete.current = complete;
   const notesWereBusy = useRef(false);
   const onNotesBusy = useCallback((busy: boolean) => {
-    if (notesWereBusy.current && !busy) pressedAt.current = Date.now();
+    // A note finished on a finished card lets it fold; one saved as the dock logs doesn't count.
+    if (notesWereBusy.current && !busy && isComplete.current) pressedAt.current = Date.now();
     notesWereBusy.current = busy;
     setNotesBusy(busy);
   }, []);
@@ -2569,14 +2580,10 @@ function EntryCard({
     pressedAt.current = 0;
     return moveFocus(folded ? line.current : title.current);
   }, [folded]);
-  // Each fold while it is shown is told to the list before its new size is laid out (not
-  // opening folded).
-  const wasFolded = useRef(folded);
+  // The list hears of each fold before the new size is laid out.
   useLayoutEffect(() => {
-    const before = wasFolded.current;
-    wasFolded.current = folded;
-    if (folded && !before) onFold();
-  }, [folded, onFold]);
+    onFolded(folded);
+  }, [folded, onFolded]);
   const topOfRange = topOfRepRanges(entry, plan);
   const rangeCount = topOfRange ?? previousTopOfRange;
   const labelLegacyEffort =
@@ -2874,14 +2881,14 @@ function EntryCard({
                   canSwipe={canSwipe}
                   onSwipe={(open) => onSwipe(set, open)}
                   onRemove={() => {
-                    pressed();
+                    if (set.content.completedAt === null && openSets === 1) pressed();
                     onRemoveSet(set);
                   }}
                   onPick={() => onPick(set)}
                   onCell={(metric) => onCell(set, metric)}
                   onRirCell={() => onRirCell(set)}
                   onLog={() => {
-                    pressed();
+                    if (openSets === 1) pressed();
                     onLog(set, i);
                   }}
                   onUnlog={() => onUnlog(set)}

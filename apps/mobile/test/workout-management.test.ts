@@ -1840,9 +1840,9 @@ it("takes focus to the folded line after a press on the card, not after the dock
   if (!set) throw Error("Missing set");
   updateSet(store, set.id, { reps: 8, weightKg: 40 });
   const other = addExercise(store, workout, EXERCISES.squat, 90);
-  const [squat] = store.list("workout_set", { parentId: other });
-  if (!squat) throw Error("Missing set");
-  updateSet(store, squat.id, { reps: 5, weightKg: 60 });
+  addSet(store, other);
+  for (const squat of store.list("workout_set", { parentId: other }))
+    updateSet(store, squat.id, { reps: 5, weightKg: 60 });
   const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
   const line = (name: string) =>
     Array.from(host.querySelectorAll("button")).find(
@@ -1859,12 +1859,17 @@ it("takes focus to the folded line after a press on the card, not after the dock
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Bench Press");
   await press("Fold Bench Press");
   expect(document.activeElement).toBe(line("Bench Press"));
-  // Logged from the dock, the card folds and focus stays where it was.
-  (document.activeElement as HTMLElement | null)?.blur();
+  // A set logged from its row that leaves one open, then the last from the dock: the card
+  // folds, and focus stays where it was.
   // The dock shows only the rest after a set is logged.
   await press("Skip");
   await render();
-  await press("Log set 1 of Squat");
+  await press("Log set 1");
+  await render();
+  await press("Skip");
+  await render();
+  (document.activeElement as HTMLElement | null)?.blur();
+  await press("Log set 2 of Squat");
   await render();
   expect(line("Squat")).toBeDefined();
   expect(document.activeElement).not.toBe(line("Squat"));
