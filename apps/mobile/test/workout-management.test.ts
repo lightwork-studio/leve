@@ -60,6 +60,7 @@ import { writeWorkoutNote } from "../src/data/workout-notes.ts";
 import { currentEntryIndex, emptyWorkoutSet } from "../src/model/live.ts";
 import { heldRecords } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
+import { ExerciseCardNotes } from "../src/ui/exercise-card-notes.tsx";
 import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
 import { buildWorkoutPlayer, useWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
@@ -346,7 +347,9 @@ vi.mock("react-native", () => {
       dataSet,
       accessible,
       accessibilityLabel,
+      ref,
     }: {
+      ref?: React.Ref<HTMLDivElement>;
       children: ReactNode;
       onMouseDown?: React.MouseEventHandler<HTMLDivElement>;
       dataSet?: { keyboardAccessory?: boolean };
@@ -356,6 +359,7 @@ vi.mock("react-native", () => {
       h(
         "div",
         {
+          ref,
           onMouseDown,
           "data-keyboard-accessory": dataSet?.keyboardAccessory,
           "data-accessible": accessible,
@@ -407,6 +411,7 @@ vi.mock("../src/ui/tap.tsx", () => ({
     onPress,
     onPressIn,
     onPressOut,
+    delayPressIn,
     onFocus,
     onBlur,
     accessibilityLabel,
@@ -421,6 +426,7 @@ vi.mock("../src/ui/tap.tsx", () => ({
     onPress: () => void;
     onPressIn?: () => void;
     onPressOut?: () => void;
+    delayPressIn?: number;
     onFocus?: () => void;
     onBlur?: () => void;
     accessibilityLabel?: string;
@@ -433,8 +439,13 @@ vi.mock("../src/ui/tap.tsx", () => ({
         ref,
         role: accessibilityRole,
         onClick: onPress,
-        onMouseDown: onPressIn,
-        onMouseUp: onPressOut,
+        // As react-native-web: a press starts 50 ms after the button goes down unless it is told
+        // not to wait, so a quick click starts it only as the button comes up.
+        onMouseDown: delayPressIn === 0 ? onPressIn : undefined,
+        onMouseUp: () => {
+          if (delayPressIn !== 0) onPressIn?.();
+          onPressOut?.();
+        },
         onFocus,
         onBlur,
         disabled,
@@ -6107,7 +6118,7 @@ describe("notes where they apply", () => {
     expect(store.list("exercise_note")).toHaveLength(4);
   });
 
-  it("keeps writing a new note through a press on Pin that takes the focus, as on the web", async () => {
+  it("keeps writing a new note through a press on Pin that blurs the field, as in Safari", async () => {
     const routine = createRoutine(
       store,
       "Strength",
@@ -6126,7 +6137,7 @@ describe("notes where they apply", () => {
       '[role="switch"][aria-label="Pin to Strength"]',
     );
     if (!pin) throw Error("Missing pin");
-    // A browser moves the focus to the button as it is pressed, before the press ends.
+    // Safari blurs the field as the button goes down, without focusing the button.
     await act(() => pin.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
     await act(() => field.blur());
     expect(store.list("workout_note")).toEqual([]);
@@ -6147,6 +6158,79 @@ describe("notes where they apply", () => {
         agent: null,
       },
     ]);
+  });
+
+  it("saves a new note once the focus leaves the field and its Pin, as a click or Tab moves it", async () => {
+    const routine = createRoutine(
+      store,
+      "Strength",
+      null,
+      [{ id: "press", exercise: EXERCISES.bench, sets: [{ id: "a", values: { reps: "8" } }] }],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await press("Workout notes, 0");
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Workout note"]');
+    if (!field) throw Error("Missing workout note field");
+    await act(() => field.focus());
+    await typeIn("Workout note", "Bring chalk");
+    const pin = host.querySelector<HTMLButtonElement>(
+      '[role="switch"][aria-label="Pin to Strength"]',
+    );
+    if (!pin) throw Error("Missing pin");
+    // Chrome focuses the button as it goes down, as Tab does; the press itself starts later.
+    await act(() => pin.focus());
+    expect(store.list("workout_note")).toEqual([]);
+    await act(() => pin.click());
+    expect(pin.getAttribute("aria-checked")).toBe("true");
+    // Back to the field to go on writing, and then away from both.
+    await act(() => field.focus());
+    await typeIn("Workout note", "Bring chalk and straps");
+    await act(() => pin.focus());
+    expect(store.list("workout_note")).toEqual([]);
+    await act(() => pin.blur());
+    expect(field.value).toBe("");
+    expect(store.list("workout_note").map((row) => row.content)).toEqual([
+      {
+        workoutId: workout,
+        pinned: true,
+        text: "Bring chalk and straps",
+        createdAt: "2026-03-02T09:00:00.000Z",
+        agent: null,
+      },
+    ]);
+  });
+
+  it("leaves the exercise being used alone when a note saves because its field was left", async () => {
+    const { workout } = benchWithNotes();
+    const onInteract = vi.fn();
+    const render = () =>
+      act(() =>
+        root.render(
+          h(ExerciseCardNotes, {
+            exerciseId: EXERCISES.bench.id,
+            exerciseName: "Bench Press",
+            workoutId: workout,
+            notes: [],
+            onInteract,
+          }),
+        ),
+      );
+    await render();
+    const field = host.querySelector<HTMLInputElement>('input[aria-label="Note for Bench Press"]');
+    if (!field) throw Error("Missing note field");
+    // Left for another exercise: that one is the one in use now.
+    await act(() => field.focus());
+    await typeIn("Note for Bench Press", "Seat on 4");
+    await act(() => field.blur());
+    expect(store.list("exercise_note").map((note) => note.content?.text)).toContain("Seat on 4");
+    expect(onInteract).not.toHaveBeenCalled();
+    // Saved with its button, the note's exercise is the one in use.
+    await typeIn("Note for Bench Press", "Elbows in");
+    await press("Save note for bench press");
+    expect(store.list("exercise_note").map((note) => note.content?.text)).toContain("Elbows in");
+    expect(onInteract).toHaveBeenCalled();
   });
 
   it("edits the lifter's own note where it is, and refuses text that is only spaces", async () => {

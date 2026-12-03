@@ -47,15 +47,38 @@ export interface NoteAdd {
   /** Every note written here is pinned, as on an exercise's own screen. */
   alwaysPinned?: boolean;
   /**
-   * Saves the note, when the field loses focus or Save is pressed; a thrown error shows under the
-   * field and keeps the text.
+   * Saves the note, when Save is pressed or when the lifter leaves the field (`left`), as by
+   * tapping elsewhere; a thrown error shows under the field and keeps the text.
    */
-  onSave: (text: string, pinned: boolean) => void;
+  onSave: (text: string, pinned: boolean, left: boolean) => void;
 }
 
 /** The message to show for something that couldn't be saved. */
 function problemText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
+}
+
+/**
+ * Starts a press as the button goes down. react-native-web waits 50 ms by default, by when the
+ * field has already lost focus; React Native's own types don't list the prop, and a phone starts
+ * at once anyway.
+ */
+const pressAtOnce = { delayPressIn: 0 } as object;
+
+/**
+ * Whether a blur hands the focus to one of these elements. Only the web says where the focus
+ * went; on a phone it is left for good.
+ */
+function focusMovesInto(event: unknown, ...within: unknown[]) {
+  const next = (event as { nativeEvent?: { relatedTarget?: unknown } } | undefined)?.nativeEvent
+    ?.relatedTarget;
+  if (!next) return false;
+  return within.some(
+    (element) =>
+      element === next ||
+      (typeof (element as Node | null)?.contains === "function" &&
+        (element as Node).contains(next as Node)),
+  );
 }
 
 /**
@@ -554,7 +577,7 @@ function GrowingInput({
   autoFocus?: boolean;
   value: string;
   onChange: (value: string) => void;
-  onBlur?: () => void;
+  onBlur?: (event: unknown) => void;
   ref?: Ref<ComponentRef<typeof TextInput>>;
 }) {
   const styles = useStyles(sheet);
@@ -598,28 +621,33 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
   const writing = text.trim() !== "";
   const pin = add.alwaysPinned || pinned;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  // A press on Pin that has started. On the web the field loses focus before the press ends, and
-  // that must not save the note before the pin applies to it.
+  const actions = useRef<ComponentRef<typeof View>>(null);
+  // A press on Pin that has started. A browser that doesn't focus buttons, such as Safari, blurs
+  // the field as the press starts, and that must not save the note before the pin applies to it.
   const pinning = useRef<"held" | "blurred" | null>(null);
   const change = (next: string) => {
     setText(next);
     setError("");
     onWriting(next.trim() !== "");
   };
-  const save = () => {
+  const save = (left: boolean) => {
     if (!writing) return;
     try {
-      add.onSave(text, pin);
+      add.onSave(text, pin, left);
       change("");
       setPinned(false);
     } catch (cause) {
       setError(problemText(cause, "Couldn't save the note."));
     }
   };
-  // Leaving the field saves what was written, so a note needs no press on Save.
-  const blur = () => {
+  // Leaving the field saves what was written, so a note needs no press on Save. Moving between
+  // the field and its Pin and Save, as a click or Tab does on the web, isn't leaving it.
+  const blurField = (event: unknown) => {
     if (pinning.current) pinning.current = "blurred";
-    else save();
+    else if (!focusMovesInto(event, actions.current)) save(true);
+  };
+  const blurAction = (event: unknown) => {
+    if (!pinning.current && !focusMovesInto(event, input.current, actions.current)) save(true);
   };
   return (
     <View>
@@ -632,17 +660,18 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           placeholder={add.alwaysPinned ? "Add a pinned note" : "Add a note"}
           value={text}
           onChange={change}
-          onBlur={blur}
+          onBlur={blurField}
           ref={input}
         />
       </View>
       {writing && (
-        <View style={styles.actions}>
+        <View ref={actions} style={styles.actions}>
           {add.pinTo !== null && !add.alwaysPinned && (
             <Tap
               accessibilityRole="switch"
               accessibilityLabel={`Pin to ${add.pinTo}`}
               accessibilityState={{ checked: pinned }}
+              {...pressAtOnce}
               onPressIn={() => {
                 pinning.current = "held";
               }}
@@ -652,6 +681,7 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
                 pinning.current = null;
               }}
               onPress={() => setPinned(!pinned)}
+              onBlur={blurAction}
               style={[styles.pin, pinned && styles.pinOn]}
             >
               <PinIcon color={pinned ? c.bg : c.fg2} size={12} />
@@ -664,7 +694,8 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           <Tap
             accessibilityRole="button"
             accessibilityLabel={`Save ${add.label.toLowerCase()}`}
-            onPress={save}
+            onPress={() => save(false)}
+            onBlur={blurAction}
             style={styles.save}
           >
             <Text style={styles.saveText}>Save</Text>
