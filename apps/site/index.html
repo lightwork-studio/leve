@@ -6,9 +6,10 @@
     <meta name="color-scheme" content="dark light" />
     <meta
       name="description"
-      content="Leve is a workout tracker for iPhone. Log sets, keep workout notes, and see your progress over time."
+      content="Leve is a workout tracker for iPhone. Log sets, rest from the Lock Screen, keep notes where they apply, and see your progress over time."
     />
     <title>Leve · A light app for heavy lifting</title>
+    <link rel="canonical" href="https://leve.timweb.app/" />
     <link rel="icon" href="./favicon.png" type="image/png" />
     <link rel="stylesheet" href="./theme.css" />
     <link rel="stylesheet" href="./style.css" />
@@ -25,10 +26,11 @@
         </picture>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="#notes">Workout notes</a>
+        <a href="#notes">Notes</a>
         <a href="#history">History</a>
+        <a href="#rest">Lock Screen</a>
         <a href="#switch">Switching</a>
-        <a href="#open">Source and hosting</a>
+        <a href="#sync">Sync and MCP</a>
       </nav>
     </header>
 
@@ -42,7 +44,8 @@
           </h1>
           <p class="lede">
             Leve (Portuguese for “light”) is a workout tracker that stays out of your way. Last session’s numbers
-            sit beside every set, the rest timer waits under your thumb, and pinned notes follow you to the next session.
+            sit beside every set, the rest timer waits under your thumb and on your Lock Screen, and your notes come
+            back on the exercise they’re about.
           </p>
           <div class="ctas">
             <a class="btn btn-commit" href="#notes">See workout notes <span aria-hidden="true">↓</span></a>
@@ -51,10 +54,11 @@
               Try the live demo
             </button>
           </div>
-          <ul class="facts" aria-label="Planned">
-            <li class="facts-label">Planned</li>
-            <li>Hevy CSV import</li>
-            <li>Free MCP access</li>
+          <ul class="facts" aria-label="Built in">
+            <li class="facts-label">Built in</li>
+            <li>Hevy import</li>
+            <li>Lock Screen rest timer</li>
+            <li>Sync and MCP</li>
           </ul>
         </div>
 
@@ -72,7 +76,7 @@
                   src="./screen-rest.png"
                   width="780"
                   height="1688"
-                  alt="A Push day workout in Leve: two bench press sets logged at 87.5 kg for 8, last session’s numbers beside each set, and the rest timer counting down from 2:00 in the dock."
+                  alt="A Push day workout in Leve: bench press with its illustration and last time’s note, two sets logged at 92.5 kg for 8, last session’s numbers beside each set, and the rest timer counting down from 2:00 in the dock."
                   fetchpriority="high"
                 />
                 <div id="hero-demo" hidden></div>
@@ -92,8 +96,8 @@
             <h2 id="notes-title">Remember what worked.</h2>
           </div>
           <p>
-            Write down what you noticed during a workout and pin anything you want to see again next time.
-            Leve keeps notes alongside the sets you logged.
+            Write down what you noticed during a workout and pin anything you want to see every time.
+            Leve brings each note back on the workout or exercise it belongs to.
           </p>
         </header>
 
@@ -103,39 +107,39 @@
               <span class="n">01</span>
               <div>
                 <h3>You jot it down</h3>
-                <p>Between sets, open the workout’s notes and type what you noticed. Pin a note to bring it back next time.</p>
+                <p>Between sets, add a note to the workout or to one exercise. Pin it to keep it in view.</p>
               </div>
             </li>
             <li>
               <span class="n">02</span>
               <div>
-                <h3>Keep the context</h3>
-                <p>Find your notes alongside the workout where you wrote them.</p>
+                <h3>It comes back where it applies</h3>
+                <p>Next session, last time’s note sits above that exercise’s sets, and pinned notes stay on the exercise.</p>
               </div>
             </li>
             <li>
               <span class="n">03</span>
               <div>
                 <h3>Pick up where you left off</h3>
-                <p>Review pinned notes at your next session and add a follow-up as you train.</p>
+                <p>Reply under a note to keep the thread, then log the sets that answer it.</p>
               </div>
             </li>
           </ol>
 
           <div class="loop-art">
-            <figure class="chat" aria-label="Example workout note and follow-up">
-              <div class="chat-bar"><span>Push day</span><span class="conn"><i class="conn-dot"></i>Pinned</span></div>
-              <p class="msg you">The narrower grip felt better during incline press.</p>
-              <p class="tool"><span class="tool-dot"></span>Monday · workout note</p>
-              <p class="msg bot">Kept the same grip and logged <b>3 × 8 at 34 kg</b>.</p>
-              <p class="tool"><span class="tool-dot"></span>Thursday · follow-up</p>
+            <figure class="chat" aria-label="Example exercise note and reply">
+              <div class="chat-bar"><span>Bench Press</span><span class="conn"><i class="conn-dot"></i>Last time</span></div>
+              <p class="msg you">Last rep of set 3 was slow off the chest.</p>
+              <p class="tool"><span class="tool-dot"></span>Monday · exercise note</p>
+              <p class="msg bot">Paused on the chest and it went up clean: <b>92.5 kg for 8, 8, 7</b>.</p>
+              <p class="tool"><span class="tool-dot"></span>Thursday · your reply</p>
             </figure>
             <div class="phone phone-notes">
               <img
                 src="./screen-notes.png"
                 width="780"
                 height="1688"
-                alt="Leve’s workout notes for the next Push day, showing a pinned note and a follow-up."
+                alt="A Push day workout with its notes open: a pinned warm-up note, last time’s note with one reply, and bench press with its own pinned note and last time’s note above the sets."
                 loading="lazy"
               />
             </div>
@@ -150,7 +154,7 @@
             <p class="kicker"><span>02</span> History</p>
             <h2 id="history-title">Everything you lifted, kept.</h2>
           </div>
-          <p>Every session, set and record, sorted by month and charted lift by lift.</p>
+          <p>This week in one line over every tab, and every session, set and record sorted by month and charted lift by lift.</p>
         </header>
 
         <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: on phones this row scrolls sideways, and keyboard users need to focus it to scroll. -->
@@ -161,13 +165,13 @@
                 src="./screen-history.png"
                 width="780"
                 height="1688"
-                alt="History for November 2026: 11 sessions, 98,162 kg and 114 records, with training days marked on a calendar."
+                alt="History for November 2026 under this week’s bar: 14 sessions, 126,044 kg and 115 records, with training days marked on a calendar."
                 loading="lazy"
               />
             </div>
             <figcaption>
               <h3>Your month at a glance</h3>
-              <p>Sessions, volume, time and records, with every training day on the calendar.</p>
+              <p>Sessions, volume, time and records, with every training day on the calendar and this week on top.</p>
             </figcaption>
           </figure>
           <figure>
@@ -176,13 +180,13 @@
                 src="./screen-records.png"
                 width="780"
                 height="1688"
-                alt="A list of November workouts, each with its duration, volume and sets, and brass diamonds counting personal records."
+                alt="A list of November workouts, each with its duration, volume and sets, a bar for every set, and brass diamonds counting personal records."
                 loading="lazy"
               />
             </div>
             <figcaption>
               <h3>Records, in brass</h3>
-              <p>A brass diamond marks each workout that set a personal record, with the count beside it.</p>
+              <p>A brass diamond marks each workout that set a personal record, and brass bars show which sets did it.</p>
             </figcaption>
           </figure>
           <figure>
@@ -191,44 +195,71 @@
                 src="./screen-exercise.png"
                 width="780"
                 height="1688"
-                alt="Overhead press detail: shoulders as the primary muscle and an estimated one-rep max of 72.8 kg, up 15.8 kg over three months."
+                alt="Bench press detail: an illustration with the chest highlighted, chest as the primary muscle, a pinned note, and an estimated one-rep max of 117.2 kg."
                 loading="lazy"
               />
             </div>
             <figcaption>
-              <h3>Every lift, charted</h3>
-              <p>Estimated one-rep max, heaviest weight and best set for each exercise over time.</p>
+              <h3>Your lifts, pictured and charted</h3>
+              <p>Common lifts show the muscles they work. Every exercise keeps its pinned notes and charts estimated one-rep max, heaviest weight and best set over time.</p>
             </figcaption>
           </figure>
         </section>
       </section>
 
-      <section class="section shell duo" aria-label="Switching and hosting">
-        <article id="switch" class="panel" tabindex="-1">
-          <p class="kicker"><span>03</span> Switching <em class="soon">Planned</em></p>
-          <h2>Bring your Hevy history.</h2>
-          <p class="panel-note">Hevy import is in the works. Once it lands, switching takes three steps.</p>
+      <section class="section shell duo" aria-label="Lock Screen and switching">
+        <article id="rest" class="panel" tabindex="-1">
+          <p class="kicker"><span>03</span> Lock Screen</p>
+          <h2>Rest without unlocking.</h2>
+          <p class="panel-note">Start a workout and it follows you out of the app as a Live Activity.</p>
           <ol class="list">
-            <li><span class="n">01</span><span><strong>Export</strong> your workouts from Hevy as a CSV file.</span></li>
-            <li><span class="n">02</span><span><strong>Import</strong> the file into Leve.</span></li>
+            <li><span class="n">01</span><span><strong>Watch the rest count down</strong> on the Lock Screen and in the Dynamic Island.</span></li>
+            <li><span class="n">02</span><span><strong>Skip, shorten or extend it, or log the next set</strong> right there, without opening Leve, on iOS 17 and later.</span></li>
             <li>
-              <span class="n">03</span><span><strong>Carry on</strong> with every past workout and set already in your history.</span>
+              <span class="n">03</span><span><strong>Get an alert</strong> when rest ends, on your iPhone or a paired Apple Watch, if you turn it on.</span>
             </li>
           </ol>
         </article>
+        <article id="switch" class="panel" tabindex="-1">
+          <p class="kicker"><span>04</span> Switching</p>
+          <h2>Bring your Hevy history.</h2>
+          <p class="panel-note">Switching takes three steps, and your workouts can leave just as easily.</p>
+          <ol class="list">
+            <li><span class="n">01</span><span><strong>Export</strong> your workouts from Hevy as a CSV file.</span></li>
+            <li><span class="n">02</span><span><strong>Import</strong> the file in Leve’s Settings, and paste a Hevy routine link to add that routine. Exercise names in English or German map to Leve’s library.</span></li>
+            <li>
+              <span class="n">03</span><span><strong>Take it with you:</strong> export every workout from Leve as a CSV in the same layout.</span>
+            </li>
+          </ol>
+        </article>
+      </section>
+
+      <section class="section shell duo" aria-label="Sync, MCP and source">
+        <article id="sync" class="panel" tabindex="-1">
+          <p class="kicker"><span>05</span> Sync and MCP</p>
+          <h2>Your data, your call.</h2>
+          <p class="panel-note">
+            Leve works without an account, and workouts are saved on your iPhone. Everything else is opt-in.
+            The <a href="./privacy.html">privacy policy</a> covers the details.
+          </p>
+          <dl class="specs">
+            <div><dt>Sync</dt><dd>Sign in with Apple to sync with Leve’s server. Pause or sign out any time, and delete your account in Settings. Sync is a preview until Leve’s first release, so keep a CSV export of anything you can’t lose.</dd></div>
+            <div><dt>Self-host</dt><dd>Or run the sync server yourself: one Node file, as a systemd service or a container. In preview on TestFlight builds.</dd></div>
+            <div><dt>MCP</dt><dd>Connect an AI assistant and it can read your synced workouts, progress and notes, once you approve it.</dd></div>
+          </dl>
+        </article>
         <article id="open" class="panel" tabindex="-1">
-          <p class="kicker"><span>04</span> Source and hosting</p>
+          <p class="kicker"><span>06</span> Source</p>
           <h2>Build from source.</h2>
           <p class="panel-note">
             The <a href="https://github.com/lightwork-studio/leve/tree/main">source for this build</a> includes
-            the iPhone app, this site, and sync prototypes. See the
+            the iPhone app, this site, and both sync servers. See the
             <a href="https://github.com/lightwork-studio/leve/blob/main/THIRD_PARTY_NOTICES.md">third-party notices</a>
             and the demo’s <a href="./sql.js-LICENSE.txt">SQLite engine license</a>.
           </p>
           <dl class="specs">
-            <div><dt>Development</dt><dd>Try a local web preview with sample workouts or run the app with Expo.</dd></div>
-            <div><dt>Data</dt><dd>Workouts are saved on your device.</dd></div>
-            <div><dt>Sync</dt><dd>The prototypes are for development with disposable data. Hosted and self-hosted sync are planned.</dd></div>
+            <div><dt>Try it</dt><dd>Run a local web preview with sample workouts.</dd></div>
+            <div><dt>Develop</dt><dd>Run the app on an iPhone or simulator with Expo.</dd></div>
           </dl>
         </article>
       </section>

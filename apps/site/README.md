@@ -17,6 +17,10 @@ The build copies the Leve brand assets and the app screens in `shots/`, and gene
 variables from the mobile app’s palette and browser font stacks. The screens were captured from
 the Expo web build with sample data, in a 390 × 844 viewport at 2× in dark appearance.
 
+The site lives at https://leve.timweb.app, a custom domain on the `leve` Cloudflare Pages project.
+Its `leve-dfa.pages.dev` address keeps working for links in older builds. Each page names its
+address on the custom domain as canonical, and the app links to the privacy policy there.
+
 When deployment is enabled, the Release workflow publishes the page to Cloudflare Pages on pushes
 to `main`. The deployed page links to the source and notices for that revision and includes the
 license shipped with sql.js. See [the Release workflow](../../.github/workflows/release.yml) for the environment

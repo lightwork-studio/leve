@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import { buildProgress, liveRecords, recordsByWorkout } from "../src/model/progress.ts";
-import { FRESH_SET_MS, justReached, loggedSets } from "../src/model/record-pop.ts";
+import {
+  currentPop,
+  FRESH_SET_MS,
+  justReached,
+  loggedSets,
+  recordsBySet,
+} from "../src/model/record-pop.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 
 // Expected values are worked out by hand from the sets, not with the app's own helpers.
@@ -129,6 +135,24 @@ describe("records in a workout still in progress", () => {
     for (const record of records(live)) {
       expect(held.map((r) => [r.metric, r.setId])).toContainEqual([record[1], record[4]]);
     }
+  });
+
+  it("credits the heaviest weight to a set with reps, not to a failed attempt before it", () => {
+    const sets = [
+      // A failed attempt: a weight lifted for no reps isn't a lift.
+      { kg: 120, reps: 0, at: NOW },
+      // 105 beats 100; 1RM 105 × (1 + 5/30) = 122.5 beats 120.
+      { kg: 105, reps: 5, at: NOW },
+    ];
+    const live = tree("live", 3, [{ exerciseId: "bench", sets }], true);
+    expect(records(live)).toEqual([
+      ["bench", "heaviest", 105, 100, "live-e0-s1"],
+      ["bench", "oneRepMax", 122.5, 120, "live-e0-s1"],
+    ]);
+    // Saved, the workout credits the same set.
+    const saved = tree("saved", 3, [{ exerciseId: "bench", sets }]);
+    const held = recordsByWorkout(buildProgress([day1, day2, saved], options)).get("saved") ?? [];
+    expect(held.find((r) => r.metric === "heaviest")?.setId).toBe("saved-e0-s1");
   });
 
   it("leaves out planned sets, warm-ups, new exercises and metrics with nothing to beat", () => {
@@ -281,6 +305,32 @@ describe("which records pop up", () => {
     ]);
     expect(recordsOf(both).find((r) => r.metric === "heaviest")?.setId).toBe("live-e0-s0");
     expect(justReached(seen(two), recordsOf(both), both, NOW)).toBeNull();
+  });
+
+  it("shows a pop-up with the value its set holds now, after a quick correction", () => {
+    const before = live([{ kg: 100, reps: 5, at: NOW - 120_000 }]);
+    const logged = live([
+      { kg: 100, reps: 5, at: NOW - 120_000 },
+      { kg: 105, reps: 3, at: NOW },
+    ]);
+    const reached = justReached(seen(before), recordsOf(logged), logged, NOW + 500);
+    if (!reached) throw new Error("expected a pop-up");
+    const now = (t: WorkoutTree) =>
+      currentPop(reached, recordsBySet(recordsOf(t)).get(reached.setId));
+    // Corrected up to 107.5: still a record, over the same 100.
+    const up = live([
+      { kg: 100, reps: 5, at: NOW - 120_000 },
+      { kg: 107.5, reps: 3, at: NOW },
+    ]);
+    expect(now(up)?.records.map((r) => [r.metric, r.value, r.before])).toEqual([
+      ["heaviest", 107.5, 100],
+    ]);
+    // Corrected down to 95: the set holds no record, so the pop-up goes.
+    const down = live([
+      { kg: 100, reps: 5, at: NOW - 120_000 },
+      { kg: 95, reps: 3, at: NOW },
+    ]);
+    expect(now(down)).toBeNull();
   });
 
   it("names the set logged last when two take records at once", () => {

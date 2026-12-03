@@ -7,6 +7,7 @@ import {
   estimatedOneRepMax,
   exerciseMetrics,
   exerciseRecords,
+  isRepBased,
   metricValue,
   type ProgressIndex,
   RECORD_METRICS,
@@ -234,11 +235,14 @@ export interface WorkoutRecord {
   setId: string | null;
 }
 
-/** What a set holds for a metric one set can reach on its own, or null. */
-function setValue(set: WorkoutSet, metric: ExerciseMetric): number | null {
+/**
+ * What a set holds for a metric one set can reach on its own, or null. It follows `sessionBest`,
+ * which sets the record itself: a weight lifted for no reps isn't a lift.
+ */
+function setValue(set: WorkoutSet, metric: ExerciseMetric, type: ExerciseType): number | null {
   switch (metric) {
     case "heaviest":
-      return set.weightKg;
+      return isRepBased(type) && (set.reps ?? 0) < 1 ? null : set.weightKg;
     case "oneRepMax":
       return estimatedOneRepMax(set.weightKg, set.reps);
     case "mostReps":
@@ -254,13 +258,14 @@ function setValue(set: WorkoutSet, metric: ExerciseMetric): number | null {
 
 /** The first logged set reaching `value`, preferring working sets over warm-ups. */
 function recordSet(
-  session: { sets: readonly WithId<WorkoutSet>[] },
+  sets: readonly WithId<WorkoutSet>[],
+  type: ExerciseType,
   metric: ExerciseMetric,
   value: number,
 ) {
-  const logged = session.sets.filter((set) => set.content.completedAt !== null);
+  const logged = sets.filter((set) => set.content.completedAt !== null);
   const reaches = (set: WithId<WorkoutSet>) => {
-    const own = setValue(set.content, metric);
+    const own = setValue(set.content, metric, type);
     return own !== null && !beats(value, own);
   };
   const found =
@@ -296,7 +301,7 @@ export function recordsByWorkout(index: ProgressIndex): Map<string, WorkoutRecor
           metric,
           value,
           before: before ?? null,
-          setId: recordSet(session, metric, value),
+          setId: recordSet(session.sets, session.exerciseType as ExerciseType, metric, value),
         });
         byWorkout.set(session.workoutId, list);
       }
@@ -383,7 +388,13 @@ export function liveRecords(
         if (was !== null && (before === null || was > before)) before = was;
       }
       if (before === null || !beats(value, before)) continue;
-      found.push({ exerciseId, metric, value, before, setId: recordSet(session, metric, value) });
+      found.push({
+        exerciseId,
+        metric,
+        value,
+        before,
+        setId: recordSet(session.sets, session.type, metric, value),
+      });
     }
   }
   return found;

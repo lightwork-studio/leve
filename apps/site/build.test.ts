@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
+import { PRIVACY_POLICY_URL } from "../mobile/src/account/health-data-consent.ts";
 import { buildSite, pages } from "./build.mts";
 
 it("packages the landing page and all its assets for a standalone static host", async () => {
@@ -73,6 +74,18 @@ it("packages the landing page and all its assets for a standalone static host", 
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
+});
+
+it("names each page's address on the site's own domain, the one the app links to", async () => {
+  const canonical = async (page: string) =>
+    (await readFile(join(import.meta.dirname, page), "utf8")).match(
+      /<link rel="canonical" href="([^"]+)"/,
+    )?.[1];
+  for (const page of pages) {
+    const path = page === "index.html" ? "" : page.replace(/\.html$/, "");
+    expect(await canonical(page)).toBe(`https://leve.timweb.app/${path}`);
+  }
+  expect(PRIVACY_POLICY_URL).toBe(await canonical("privacy.html"));
 });
 
 it.each([".pnpm", "node_modules"])(

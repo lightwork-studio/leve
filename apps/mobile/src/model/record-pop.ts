@@ -104,3 +104,18 @@ export function justReached(
   }
   return found?.reached ?? null;
 }
+
+/**
+ * A pop-up as its set stands now, so a value corrected while it shows doesn't linger: each record
+ * takes the value the set holds now and keeps what it beat. Null once the set holds none of them.
+ */
+export function currentPop(
+  reached: ReachedRecords,
+  held: readonly WorkoutRecord[] | undefined,
+): ReachedRecords | null {
+  const records = reached.records.flatMap((record) => {
+    const now = held?.find((one) => one.metric === record.metric);
+    return now ? [{ ...record, value: now.value }] : [];
+  });
+  return records.length ? { ...reached, records } : null;
+}
