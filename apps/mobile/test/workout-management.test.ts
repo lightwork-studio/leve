@@ -58,7 +58,7 @@ import {
 } from "../src/data/workout-actions.ts";
 import { writeWorkoutNote } from "../src/data/workout-notes.ts";
 import { currentEntryIndex, emptyWorkoutSet } from "../src/model/live.ts";
-import { recordsByWorkout } from "../src/model/progress.ts";
+import { heldRecords } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
@@ -146,7 +146,7 @@ vi.mock("../src/data/queries.ts", async (load) => ({
   useHistory: () => historyData(store),
   useProgress: () => progressData(store),
   // Read at once here; the hook's idle read has its own test.
-  useWorkoutRecords: (id: string) => recordsByWorkout(progressData(store).index).get(id) ?? [],
+  useWorkoutRecords: (id: string) => heldRecords(progressData(store).index, id),
 }));
 vi.mock("../src/ui/line-chart.tsx", () => ({ LineChart: () => null }));
 const toasts: string[] = [];
@@ -7214,4 +7214,37 @@ it("marks the records a past workout set and opens its sets per muscle", async (
   detailId = lighter;
   await act(() => root.render(h(WorkoutDetailScreen)));
   expect(labels().some((label) => label?.includes("record"))).toBe(false);
+});
+
+it("lists records an exercise reached for the first time after earlier sessions without them", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const session = (day: number, values: { weightKg: number; reps: number }) => {
+    vi.setSystemTime(new Date(`2026-03-0${day}T09:00:00.000Z`));
+    const id = beginWorkout(store);
+    const bench = addExercise(store, id, EXERCISES.bench, 0);
+    const set = store.list("workout_set", { parentId: bench })[0];
+    if (!set) throw Error("Missing workout set");
+    logSet(store, set.id, values);
+    vi.setSystemTime(new Date(`2026-03-0${day}T10:00:00.000Z`));
+    finishWorkout(store, id, { countForRoutine: false });
+    return id;
+  };
+  // An empty bar first: no weight, so nothing to beat when weight comes in.
+  const empty = session(2, { weightKg: 0, reps: 10 });
+  detailId = session(3, { weightKg: 40, reps: 5 });
+  await act(() => root.render(h(WorkoutDetailScreen)));
+  const labels = () =>
+    [...host.querySelectorAll("[aria-label]")].map((node) => node.getAttribute("aria-label"));
+  expect(host.textContent).not.toContain("First time logged");
+  expect(labels()).toContain("Heaviest weight record, 40 kg, first time");
+  expect(labels()).toContain("Set 1: personal record");
+
+  // The real first session still sums up its firsts.
+  detailId = empty;
+  await act(() => root.render(h(WorkoutDetailScreen)));
+  expect(host.textContent).toContain("First time logged");
+  expect(labels().some((label) => label?.startsWith("Heaviest weight"))).toBe(false);
 });

@@ -67,8 +67,8 @@ export default function WorkoutDetailScreen() {
   const styles = useStyles(sheet);
   const c = useColors();
   // Records are judged among finished workouts, so they show only once this one has ended.
-  const records = useWorkoutRecords(id);
-  const held = useMemo(() => heldRecords(records), [records]);
+  const { records, firsts } = useWorkoutRecords(id);
+  const held = useMemo(() => recordsBy(records), [records]);
 
   const backLabel = fromExercise
     ? backTo || "Exercise"
@@ -301,6 +301,7 @@ export default function WorkoutDetailScreen() {
                   : NO_RECORDS
               }
               recordSets={ended ? held.bySet : undefined}
+              first={firsts.has(entry.content.exerciseId)}
             />
           ))}
           {ended && (
@@ -348,7 +349,7 @@ export default function WorkoutDetailScreen() {
 const NO_RECORDS: readonly WorkoutRecord[] = [];
 
 /** A workout's records by exercise, and the records each set reached, by set id. */
-function heldRecords(records: readonly WorkoutRecord[]) {
+function recordsBy(records: readonly WorkoutRecord[]) {
   const byExercise = new Map<string, WorkoutRecord[]>();
   const bySet = new Map<string, ExerciseMetric[]>();
   for (const record of records) {
@@ -374,6 +375,7 @@ function ExerciseCard({
   prefs,
   records,
   recordSets,
+  first,
 }: {
   notes: readonly ExerciseNote[];
   group: string | undefined;
@@ -386,6 +388,8 @@ function ExerciseCard({
   prefs: DistancePreferences;
   records: readonly WorkoutRecord[];
   recordSets: ReadonlyMap<string, readonly ExerciseMetric[]> | undefined;
+  /** Whether this workout was the exercise's first session, so its records are all firsts. */
+  first: boolean;
 }) {
   const styles = useStyles(sheet);
   const { exerciseId, exerciseName, exerciseType } = entry.content;
@@ -420,8 +424,8 @@ function ExerciseCard({
         </Link>
         {records.length > 0 && (
           <View style={styles.records}>
-            {/* The first session of an exercise reaches every record at once: one mark says so. */}
-            {records.every((record) => record.before === null) ? (
+            {/* An exercise's first session reaches every record at once: one mark says so. */}
+            {first ? (
               <View
                 accessible
                 accessibilityLabel={`First time logged, ${records.length} ${records.length === 1 ? "record" : "records"}`}
@@ -433,7 +437,7 @@ function ExerciseCard({
                 </Text>
               </View>
             ) : null}
-            {records.some((record) => record.before !== null) &&
+            {!first &&
               records.map((record) => {
                 const name = recordName(record.metric, exerciseType as ExerciseType);
                 const value = metricParts(record.metric, record.value, unit, prefs)

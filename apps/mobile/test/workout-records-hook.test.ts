@@ -24,8 +24,11 @@ vi.mock("../src/ui/when-idle.ts", () => ({
 }));
 vi.mock("../src/model/progress.ts", () => ({
   // Workout "w" holds one record, marked with the version of the index it came from.
-  recordsByWorkout: (index: { version: number }) =>
-    new Map([["w", [{ exerciseId: "bench", version: index.version }]]]),
+  heldRecords: (index: { version: number }, id: string) => ({
+    records: id === "w" ? [{ exerciseId: "bench", version: index.version }] : [],
+    firsts: new Set(),
+  }),
+  recordsByWorkout: () => new Map(),
 }));
 vi.mock("../src/data/read.ts", () => ({
   cachedProgress: (_store: unknown, version: number) => built.get(version) ?? null,
@@ -36,7 +39,7 @@ const { useWorkoutRecords } = await import("../src/data/queries.ts");
 
 let shown: readonly unknown[] = [];
 function Records({ id }: { id: string }) {
-  shown = useWorkoutRecords(id);
+  shown = useWorkoutRecords(id).records;
   return null;
 }
 

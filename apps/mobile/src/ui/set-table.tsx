@@ -124,7 +124,7 @@ export function SetTable({
         const recordIn = new Set(held.map(recordColumn));
         return (
           <View key={set.id} style={[styles.row, styles.divider]}>
-            <View style={[styles.setCol, styles.setCell]}>
+            <View style={styles.setCol}>
               {editableExercise ? (
                 <Tap
                   accessibilityRole="button"
@@ -140,6 +140,9 @@ export function SetTable({
                 <View
                   accessible
                   accessibilityLabel={`Set ${setLabel(set.content.type, numbers[i] ?? 0)}: personal record`}
+                  // Beside the chip, without narrowing its tap area or taking the touch.
+                  pointerEvents="none"
+                  style={styles.recordMark}
                 >
                   <RecordMark small />
                 </View>
@@ -263,7 +266,7 @@ const sheet = themedStyles((c) => ({
   divider: { borderTopWidth: 1, borderTopColor: c.line },
   headCell: { ...type.labelSmall, fontWeight: "500", color: c.fg3 },
   setCol: { width: 64 },
-  setCell: { flexDirection: "row", alignItems: "center", gap: 9 },
+  recordMark: { position: "absolute", left: 41, top: 0, bottom: 0, justifyContent: "center" },
   record: { color: c.record },
   valueCol: { flex: 1, textAlign: "center" },
   value: { ...numeral(22), color: c.fg },

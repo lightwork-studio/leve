@@ -1,7 +1,7 @@
 import type { DeviceStore } from "@leve/storage";
 import { useNavigation } from "expo-router";
 import { useEffect, useMemo, useReducer, useRef } from "react";
-import { recordsByWorkout, type WorkoutRecord } from "../model/progress.ts";
+import { type HeldRecords, heldRecords, recordsByWorkout } from "../model/progress.ts";
 import type { WeekBarMode } from "../model/week-bar.ts";
 import { whenIdle } from "../ui/when-idle.ts";
 import { useAppData } from "./app-data.tsx";
@@ -81,23 +81,29 @@ export function useWorkoutDetail(workoutId: string) {
   return useMemo(() => workoutDetail(store, workoutId), [store, version, workoutId]);
 }
 
-const NO_RECORDS: readonly WorkoutRecord[] = [];
+const NO_RECORDS: HeldRecords = { records: [], firsts: new Set() };
 
 /**
  * The records a finished workout set, judged against every workout before it. They come from the
  * shared progress index: when it is current they show at once, and when it is cold (just after an
  * edit, say) the last known records stay up while the index is read again at idle, so an edit
- * never waits for a whole-history read.
+ * never waits for a whole-history read. `firsts` names the exercises with no session before this
+ * one, whose records are all firsts.
  */
-export function useWorkoutRecords(workoutId: string): readonly WorkoutRecord[] {
+export function useWorkoutRecords(workoutId: string): HeldRecords {
   const { store, historyVersion } = useAppData();
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const cached = cachedProgress(store, historyVersion);
-  const held = useRef<{ workoutId: string; records: readonly WorkoutRecord[] } | null>(null);
-  if (cached) {
+  const held = useRef<{ workoutId: string; version: number; held: HeldRecords } | null>(null);
+  if (
+    cached &&
+    (held.current?.workoutId !== workoutId || held.current.version !== historyVersion)
+  ) {
+    const found = heldRecords(cached.index, workoutId);
     held.current = {
       workoutId,
-      records: recordsByWorkout(cached.index).get(workoutId) ?? NO_RECORDS,
+      version: historyVersion,
+      held: found.records.length ? found : NO_RECORDS,
     };
   }
   useEffect(() => {
@@ -107,7 +113,7 @@ export function useWorkoutRecords(workoutId: string): readonly WorkoutRecord[] {
       refresh();
     });
   }, [store, historyVersion, cached]);
-  return held.current?.workoutId === workoutId ? held.current.records : NO_RECORDS;
+  return held.current?.workoutId === workoutId ? held.current.held : NO_RECORDS;
 }
 
 // The full workout, mini-player and Live Activity can hand off the same snapshot.
