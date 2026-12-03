@@ -1,4 +1,4 @@
-import { act, createElement } from "react";
+import { act, type ComponentProps, createElement } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { LogButton } from "../src/ui/live/log-button.tsx";
@@ -36,12 +36,9 @@ afterEach(async () => {
 });
 
 function button(reps: number | null, onLog: (delta: number) => void) {
-  return createElement(LogButton, {
-    accessibilityLabel: "Log set 1 of Bench Press",
-    reps,
-    onLog,
-    children: "✓",
-  });
+  // The children follow as createElement's own argument.
+  const props = { accessibilityLabel: "Log set 1 of Bench Press", reps, onLog };
+  return createElement(LogButton, props as ComponentProps<typeof LogButton>, "✓");
 }
 
 async function mount(reps: number | null) {
