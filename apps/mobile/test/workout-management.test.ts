@@ -346,12 +346,14 @@ vi.mock("react-native", () => {
       dataSet,
       accessible,
       accessibilityLabel,
+      style,
     }: {
       children: ReactNode;
       onMouseDown?: React.MouseEventHandler<HTMLDivElement>;
       dataSet?: { keyboardAccessory?: boolean };
       accessible?: boolean;
       accessibilityLabel?: string;
+      style?: unknown;
     }) =>
       h(
         "div",
@@ -360,6 +362,10 @@ vi.mock("react-native", () => {
           "data-keyboard-accessory": dataSet?.keyboardAccessory,
           "data-accessible": accessible,
           "aria-label": accessibilityLabel,
+          // What a view hides with `display: none` is hidden here too.
+          hidden: [style]
+            .flat(Number.POSITIVE_INFINITY)
+            .some((part) => (part as { display?: string } | null | false)?.display === "none"),
         },
         children,
       ),
@@ -1689,6 +1695,61 @@ it("cancels rest when undoing its set and keeps rest when undoing an earlier set
   await press("Undo logged set 2");
   await render();
   expect(host.textContent).not.toContain("Skip");
+});
+
+it("folds a finished exercise to one line, opens it again, and folds it once it is finished again", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  addSet(store, entry);
+  for (const set of store.list("workout_set", { parentId: entry }))
+    updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.textContent === label || el.getAttribute("aria-label") === label,
+    ) ?? null;
+  const shown = (label: string) => {
+    const found = button(label);
+    return !!found && !found.closest("[hidden]");
+  };
+  await render();
+  await press("Log set 1");
+  await render();
+  // Not yet finished: the card stays open.
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Undo logged set 1")).toBe(true);
+
+  await press("Log set 2");
+  await render();
+  // Finished: one line with the sets and the volume, and the rows out of sight under it.
+  const line = button("Bench Press, done");
+  expect(line?.getAttribute("aria-expanded")).toBe("false");
+  expect(line?.textContent).toContain("2 × 8 · 40 kg");
+  expect(line?.textContent).toContain("640KG");
+  expect(shown("Undo logged set 1")).toBe(false);
+  expect(shown("Undo logged set 2")).toBe(false);
+  // The next exercise stays as it was.
+  expect(shown("Log set 1")).toBe(true);
+
+  // Opened, it shows its sets until it is folded again.
+  await press("Bench Press, done");
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Undo logged set 2")).toBe(true);
+  await press("Fold Bench Press");
+  expect(shown("Bench Press, done")).toBe(true);
+
+  // A set undone unfolds it for good; finished again, it folds again.
+  await press("Bench Press, done");
+  await press("Undo logged set 2");
+  await render();
+  expect(button("Bench Press, done")).toBeNull();
+  expect(button("Fold Bench Press")).toBeNull();
+  expect(shown("Log set 2")).toBe(true);
+  await press("Log set 2");
+  await render();
+  expect(shown("Bench Press, done")).toBe(true);
+  expect(shown("Undo logged set 2")).toBe(false);
 });
 
 it("ignores a queued Skip from the previous set after a new rest has started", async () => {

@@ -383,11 +383,19 @@ export function liveData(store: DeviceStore) {
   const tree = withoutHeldSet(store, read);
   const settings = readSettings(store);
   const usesBodyweight = bodyweightFlags(store);
-  const summary = summarize(tree, {
+  const options = {
     countWarmups: settings.countWarmups,
     bodyweightKg: bodyweightLookup(store)(Date.parse(tree.workout.content.startedAt)),
     usesBodyweight,
-  });
+  };
+  const summary = summarize(tree, options);
+  // Each exercise's own volume, which its card shows once the exercise is finished.
+  const volumes = new Map(
+    tree.entries.map((entry) => [
+      entry.entry.id,
+      summarize({ workout: tree.workout, entries: [entry] }, options).volumeKg,
+    ]),
+  );
   // Past workouts (for previous values) are read separately: see usePastWorkouts.
   return {
     tree,
@@ -395,6 +403,7 @@ export function liveData(store: DeviceStore) {
     settings,
     initialPlan: tree.workout.content.initialPlan ?? null,
     summary,
+    volumes,
     muscleSets: workoutMuscleSets(tree, settings.countWarmups, muscleLookup(store)),
   };
 }
