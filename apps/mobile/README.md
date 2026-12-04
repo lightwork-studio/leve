@@ -80,6 +80,13 @@ data along, start from the new server's, or switch back.
 Sign in with Apple needs the capability on each bundle ID and each bundle ID registered as a native
 app on the Clerk instance; Leve Dev (`app.leve.dev`) needs both before it can sign in.
 
+**AI assistants (MCP).** While the phone syncs with Leve and is signed in, Settings shows an AI
+assistants group with the server's MCP connector URL and a share sheet to copy it. The app reads
+the URL from the server's `/.well-known/oauth-protected-resource/mcp`, so the group appears only
+on a server with MCP turned on (see [the Worker's README](../sync-cloudflare/README.md)) and only
+for an endpoint on the sync server's own HTTPS origin. Servers people run themselves don't offer
+MCP yet, so the group stays hidden while the phone syncs with one, or with nothing.
+
 **Deleting the account.** Settings, Leve account, Delete account (signed in, on a build with its own
 server, whichever destination the phone syncs with) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
 which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
