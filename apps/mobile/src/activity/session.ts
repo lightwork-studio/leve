@@ -188,7 +188,11 @@ export function framePublisher() {
         current.display.reps === null ? 0 : (readLiveActivityReps(currentDigest) ?? 0);
       if (delta !== shownDelta) return false;
       const success = current.act("log", delta) === true;
-      if (success) applied = currentDigest;
+      if (success) {
+        applied = currentDigest;
+        // Logged: the adjustment is spent, so opening Leve doesn't type it into the set again.
+        if (delta !== 0) clearLiveActivityReps(currentDigest);
+      }
       return success;
     },
     /**
@@ -197,6 +201,7 @@ export function framePublisher() {
      */
     keepReps() {
       if (!current || publishedGeneration !== generation || currentDigest === "-") return false;
+      if (applied === currentDigest) return false;
       const delta = readLiveActivityReps(currentDigest);
       if (!delta || current.keepReps?.(delta) !== true) return false;
       clearLiveActivityReps(currentDigest);

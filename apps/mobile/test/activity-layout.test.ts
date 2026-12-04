@@ -527,6 +527,9 @@ it("styles −1 and +1 as the rest's −15 and +15, and Log in vermilion", () =>
   }
   expect(modifier(islandFewer, "tint")).toBe(modifier(islandLess, "tint"));
   expect(modifier(log, "tint")).toBe("#FF5A32");
+  // VoiceOver says what −1 and +1 do rather than reading the figures.
+  expect(modifier(fewer, "accessibilityLabel")).toBe("One rep fewer");
+  expect(modifier(more, "accessibilityLabel")).toBe("One rep more");
 });
 
 function adjusted(change: Partial<WorkoutContent>) {

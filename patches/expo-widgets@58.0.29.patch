@@ -213,10 +213,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..366e49e09408677ef6e90f28807d714a89cd6dfe
+index 0000000000000000000000000000000000000000..cfc93598211f8a59e3781a59105ddce6933d9624
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,353 @@
 +import Foundation
 +
 +// LiveActivityIntent runs in the containing app process. Keep only the opaque button
@@ -437,6 +437,13 @@ index 0000000000000000000000000000000000000000..366e49e09408677ef6e90f28807d714a
 +}
 +
 +// The reps adjustment a Log action carries: "log" is none, "log+2" and "log-1" move the reps.
++/// The stale date for an activity −1 or +1 just changed: a rest's end still to come stays, and one
++/// already passed is dropped, so the activity no longer counts as stale once it shows the set.
++func leveRepsStaleDate(_ stale: Date?, now: Date) -> Date? {
++  guard let stale = stale, stale > now else { return nil }
++  return stale
++}
++
 +func leveLogDelta(_ action: Substring) -> Int? {
 +  guard action.hasPrefix("log") else { return nil }
 +  let adjustment = action.dropFirst(3)
@@ -565,10 +572,10 @@ index 0000000000000000000000000000000000000000..366e49e09408677ef6e90f28807d714a
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..5ed3dad32ae7ccf61e3686bde970aa03a3dbf375
+index 0000000000000000000000000000000000000000..05c48243a9ebe73c3298c525763e61eb7f7bad71
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,115 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -622,11 +629,12 @@ index 0000000000000000000000000000000000000000..5ed3dad32ae7ccf61e3686bde970aa03
 +  }
 +
 +  // −1 and +1 change the activity in place, as the rest buttons do. Leve reads the adjustment back
-+  // when Log reaches it or the app opens.
++  // when Log reaches it or the app opens. Once a rest runs out on the Lock Screen, iOS marks the
++  // activity stale (its stale date is the rest's end) and the buttons show, so they work then too.
 +  func interact(source: String, target: String, action: LeveRepsAction) async {
 +    await run {
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
-+            activity.activityState == .active,
++            activity.activityState == .active || activity.activityState == .stale,
 +            activity.content.state.name == "LeveWorkout",
 +            var props = Self.decode(activity.content.state.props) else { return }
 +      if let key = props["restKey"] as? String {
@@ -638,7 +646,8 @@ index 0000000000000000000000000000000000000000..5ed3dad32ae7ccf61e3686bde970aa03
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRepsOverride.shared.store(change)
 +      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
-+      await activity.update(ActivityContent(state: state, staleDate: activity.content.staleDate))
++      let stale = leveRepsStaleDate(activity.content.staleDate, now: Date())
++      await activity.update(ActivityContent(state: state, staleDate: stale))
 +    }
 +  }
 +

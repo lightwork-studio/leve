@@ -189,6 +189,18 @@ struct ActivityTapRecovery {
     precondition(LeveRepsAction.fewer.change(target: fewer, props: props, now: 100_000)?.delta == 4)
     props["repsDelta"] = -5
     precondition(LeveRepsAction.fewer.change(target: fewer, props: props, now: 100_000) == nil)
+
+    // After a rest ran out on the Lock Screen (no app to republish), the activity is stale and its
+    // rest is over: −1 and +1 still apply, and the passed stale date is dropped with them.
+    var ranOut = props
+    ranOut["repsDelta"] = 0
+    ranOut["restEnd"] = 90_000.0
+    precondition(LeveRepsAction.extra.change(target: extra, props: ranOut, now: 100_000)?.delta == 1)
+    let now = Date(timeIntervalSince1970: 100)
+    precondition(leveRepsStaleDate(Date(timeIntervalSince1970: 90), now: now) == nil)
+    precondition(leveRepsStaleDate(nil, now: now) == nil)
+    let ahead = Date(timeIntervalSince1970: 120)
+    precondition(leveRepsStaleDate(ahead, now: now) == ahead)
   }
 
   static func verifyRepsOverride() {

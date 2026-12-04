@@ -635,6 +635,17 @@ describe("reps adjusted on the Live Activity", () => {
     expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 2);
   });
 
+  it("spends the adjustment once Log records it, so opening Leve doesn't type it in again", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, handle, next, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 2);
+    expect(session.interact(handle.getId(), `${token}:log+2`)).toBe(true);
+    expect(clearLiveActivityReps).toHaveBeenCalledExactlyOnceWith(digestOf(token));
+    // Before the logged set's frame is replaced, the app comes to the foreground.
+    expect(session.keepReps()).toBe(false);
+    expect(keepReps).not.toHaveBeenCalled();
+  });
+
   it("still logs a Log tap made before −1 and +1 existed", async () => {
     const { session, handle, next, token } = await shown();
     expect(session.interact(handle.getId(), `${token}:log`)).toBe(true);
