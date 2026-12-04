@@ -623,7 +623,9 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)))
 
 it("shows the MCP connector URL while the phone syncs with a signed-in Leve account", async () => {
   const { Share } = await import("react-native");
-  const share = vi.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" });
+  const share = vi
+    .spyOn(Share, "share")
+    .mockResolvedValue({ action: "sharedAction", activityType: undefined });
   clerk.signedIn = true;
   await render();
   await settle();
