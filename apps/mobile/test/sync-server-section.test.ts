@@ -149,7 +149,7 @@ beforeEach(() => {
       discoveryAsked += 1;
       return discovery
         ? new Response(JSON.stringify(discovery))
-        : new Response("Not found", { status: 404 });
+        : new Response(JSON.stringify({ error: { code: "unavailable" } }), { status: 503 });
     }
     requests.push({ url, body: JSON.parse(String(init?.body)) });
     return answer();
@@ -694,4 +694,27 @@ it("removes the MCP section once the Leve account is deleted", async () => {
   await act(async () => setAccountDeletionState(clerk.userId, "deleted"));
   expect(screen()).toContain("Account deleted");
   expect(screen()).not.toContain("AI assistants");
+});
+
+it("asks again on the next visit when the server didn't offer MCP the last time", async () => {
+  clerk.signedIn = true;
+  discovery = null;
+  await render();
+  await settle();
+  expect(screen()).not.toContain("AI assistants");
+  // MCP comes back (or the outage ends): the next time Settings opens, it shows.
+  discovery = { resource: "https://sync.leve.example/mcp", scopes_supported: ["leve:read"] };
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await render();
+  await settle();
+  expect(discoveryAsked).toBe(2);
+  expect(screen()).toContain("AI assistants");
+  // An offer is kept for the launch.
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await render();
+  await settle();
+  expect(discoveryAsked).toBe(2);
+  expect(screen()).toContain("AI assistants");
 });

@@ -23,11 +23,18 @@ it("reads the connector URL and whether writes are offered from the server's dis
       answering(200, { resource: `${SERVER}/mcp`, scopes_supported: ["leve:read", "leve:write"] }),
     ),
   ).toEqual({ url: `${SERVER}/mcp`, writes: true });
+  // The URL is the one the server names, not one the app makes up.
+  expect(await mcpAccess(SERVER, answering(200, { resource: `${SERVER}/v2/mcp` }))).toEqual({
+    url: `${SERVER}/v2/mcp`,
+    writes: false,
+  });
 });
 
 it("offers nothing when the server has MCP off or names an endpoint it can't vouch for", async () => {
-  // MCP off: the Worker answers 404 there.
-  expect(await mcpAccess(SERVER, answering(404, { error: "not_found" }))).toBeNull();
+  // MCP off: the Worker answers 503 there.
+  const off = { error: { code: "unavailable", message: "MCP is not configured" } };
+  expect(await mcpAccess(SERVER, answering(503, off))).toBeNull();
+  expect(await mcpAccess(SERVER, answering(404, "Not found"))).toBeNull();
   expect(await mcpAccess(SERVER, answering(200, "<html>"))).toBeNull();
   expect(await mcpAccess(SERVER, answering(200, { scopes_supported: ["leve:read"] }))).toBeNull();
   expect(

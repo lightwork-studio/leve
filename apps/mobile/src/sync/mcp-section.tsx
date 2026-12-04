@@ -6,8 +6,12 @@ import { Group } from "../ui/group.tsx";
 import { themedStyles, useStyles } from "../ui/themed.ts";
 import { type McpAccess, mcpAccess } from "./mcp-access.ts";
 
-/** Answers per server for this launch. A failed request isn't kept, so the next visit asks again. */
-const known = new Map<string, McpAccess | null>();
+/**
+ * Servers that offered MCP during this launch. Only an offer is kept: a server that said no may have
+ * been failing for a moment (the Worker answers MCP off with a 503, like an outage), so the next
+ * visit asks again.
+ */
+const known = new Map<string, McpAccess>();
 
 /** Forgets the answers, for tests. */
 export function forgetMcpAccess(): void {
@@ -17,14 +21,15 @@ export function forgetMcpAccess(): void {
 function useMcpAccess(server: string): McpAccess | null {
   const [access, setAccess] = useState(() => known.get(server) ?? null);
   useEffect(() => {
-    if (known.has(server)) {
-      setAccess(known.get(server) ?? null);
+    const offered = known.get(server);
+    if (offered) {
+      setAccess(offered);
       return;
     }
     let live = true;
     mcpAccess(server).then(
       (answer) => {
-        known.set(server, answer);
+        if (answer) known.set(server, answer);
         if (live) setAccess(answer);
       },
       () => {
