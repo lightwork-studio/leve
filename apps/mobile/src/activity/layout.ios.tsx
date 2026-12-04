@@ -229,17 +229,17 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     <Text modifiers={[...quiet(color), minimumScaleFactor(0.75)]}>{caption}</Text>
   );
   // The island clips each region at its edges and centres a line that comes out wider than its
-  // region, so an overflowing line lost its first letter there.
-  // Pinned to the leading edge, any overflow goes to the trailing side, where the line truncates.
-  const leadingEdge = frame({ maxWidth: Infinity, alignment: "leading" });
+  // region, so an overflowing line lost its first letter there. A frame of exactly the offered
+  // width (a maximum alone would grow to fit the line) holds the line at its leading edge, so any
+  // overflow goes to the trailing side, where the line truncates. It comes last, so it frames the
+  // line as styled.
+  const leadingEdge = frame({ minWidth: 0, maxWidth: Infinity, alignment: "leading" });
   return {
     compactLeading: disc,
     minimal: disc,
     // The set's values, or the next set's while resting: the ring already counts down.
     compactTrailing: <Text modifiers={[...small, minimumScaleFactor(0.65)]}>{p.compact}</Text>,
-    expandedLeading: (
-      <Text modifiers={[...small, minimumScaleFactor(0.8), leadingEdge]}>{p.title}</Text>
-    ),
+    expandedLeading: <Text modifiers={[...small, leadingEdge]}>{p.title}</Text>,
     expandedTrailing: elapsed,
     expandedBottom: (
       <HStack>
@@ -256,7 +256,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
             {captionLine(islandMuted)}
           </VStack>
         )}
-        <Spacer />
+        {/* The column already takes the width the buttons leave: a Spacer would split it. */}
         {controlsOn(false)}
       </HStack>
     ),
