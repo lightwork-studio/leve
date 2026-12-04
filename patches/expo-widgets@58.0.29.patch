@@ -213,7 +213,7 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfc93598211f8a59e3781a59105ddce6933d9624
+index 0000000000000000000000000000000000000000..095b27668f44967267d4eb56540cfdcf90902954
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
 @@ -0,0 +1,353 @@
@@ -436,7 +436,6 @@ index 0000000000000000000000000000000000000000..cfc93598211f8a59e3781a59105ddce6
 +  return String(parts[4])
 +}
 +
-+// The reps adjustment a Log action carries: "log" is none, "log+2" and "log-1" move the reps.
 +/// The stale date for an activity −1 or +1 just changed: a rest's end still to come stays, and one
 +/// already passed is dropped, so the activity no longer counts as stale once it shows the set.
 +func leveRepsStaleDate(_ stale: Date?, now: Date) -> Date? {
@@ -444,6 +443,7 @@ index 0000000000000000000000000000000000000000..cfc93598211f8a59e3781a59105ddce6
 +  return stale
 +}
 +
++// The reps adjustment a Log action carries: "log" is none, "log+2" and "log-1" move the reps.
 +func leveLogDelta(_ action: Substring) -> Int? {
 +  guard action.hasPrefix("log") else { return nil }
 +  let adjustment = action.dropFirst(3)

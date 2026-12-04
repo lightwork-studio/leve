@@ -734,6 +734,22 @@ describe("reps adjusted on the Live Activity", () => {
     expect(next.act).not.toHaveBeenCalled();
   });
 
+  it("logs the set again once a later frame shows it, even with the same values", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, handle, next, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 2);
+    expect(session.keepReps()).toBe(true);
+    nativeDelta(token, null);
+    // The draft's frame shows, then the reps are typed back to the count the activity first had.
+    await session.publish({ ...next, binding: "set-A/v1 with 12 reps" });
+    await session.publish(next);
+    const fresh = handle.update.mock.calls.at(-1)?.[0].token;
+    if (!fresh) throw Error("Missing ticket");
+    expect(digestOf(fresh)).toBe(digestOf(token));
+    expect(session.interact(handle.getId(), `${fresh}:log`)).toBe(true);
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
+  });
+
   it.each([
     ["the adjustment it shows", 2, true],
     ["a different adjustment", 1, false],
