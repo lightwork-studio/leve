@@ -1,15 +1,24 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { activityDelivery } from "../src/activity/delivery.ts";
 import {
   type ActivityFrame,
   type ActivityMemory,
   framePublisher,
+  logActionDelta,
   type WorkoutContent,
   workoutSession,
 } from "../src/activity/session.ts";
-import { readLiveActivityRest } from "../src/data/live-activity-rest";
+import {
+  clearLiveActivityReps,
+  readLiveActivityReps,
+  readLiveActivityRest,
+} from "../src/data/live-activity-rest";
 
-vi.mock("../src/data/live-activity-rest", () => ({ readLiveActivityRest: vi.fn(() => null) }));
+vi.mock("../src/data/live-activity-rest", () => ({
+  readLiveActivityRest: vi.fn(() => null),
+  readLiveActivityReps: vi.fn(() => null),
+  clearLiveActivityReps: vi.fn(),
+}));
 
 function frame(): ActivityFrame {
   return {
@@ -32,6 +41,9 @@ function frame(): ActivityFrame {
       restEnd: 0,
       interactive: true,
       canLog: true,
+      reps: 8,
+      repsLead: "50 kg × ",
+      repsDelta: 0,
       finish: false,
       appearance: "system",
     },
@@ -123,7 +135,7 @@ describe("workout Live Activity", () => {
     expect(next.act).not.toHaveBeenCalled();
     session.interact("island-A", first);
     session.interact("island-A", first);
-    expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
     const second = { ...next, selection: "set-B", binding: "set-B/v1", act: vi.fn(() => true) };
     const updating = session.publish(second);
     session.interact("island-A", first);
@@ -131,7 +143,7 @@ describe("workout Live Activity", () => {
     session.interact("island-A", first);
     expect(second.act).not.toHaveBeenCalled();
     session.interact("island-A", `${handle.update.mock.calls[0]?.[0].token}:log`);
-    expect(second.act).toHaveBeenCalledExactlyOnceWith("log");
+    expect(second.act).toHaveBeenCalledExactlyOnceWith("log", 0);
   });
   it("leaves rest controls to the native intent and blocks Log until the deadline", async () => {
     vi.useFakeTimers();
@@ -151,7 +163,7 @@ describe("workout Live Activity", () => {
       vi.setSystemTime(115_001);
       session.interact("island-A", `${props.token}:more`);
       session.interact("island-A", `${props.token}:log`);
-      expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+      expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
     } finally {
       vi.useRealTimers();
     }
@@ -174,7 +186,7 @@ describe("workout Live Activity", () => {
         await session.publish(next);
         expect(session.interact(handle.getId(), `${token}:more`)).toBe(false);
         expect(session.interact(handle.getId(), `${token}:log`)).toBe(true);
-        expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+        expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
       } finally {
         vi.useRealTimers();
       }
@@ -209,7 +221,7 @@ describe("workout Live Activity", () => {
         }
         expect(receiver.interact(handle.getId(), log)).toBe(true);
         expect(receiver.interact(handle.getId(), log)).toBe(true);
-        expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+        expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
       } finally {
         vi.mocked(readLiveActivityRest).mockReset();
         vi.useRealTimers();
@@ -235,7 +247,7 @@ describe("workout Live Activity", () => {
       const log = shown.replace(/\.\d+\.([^.]+)$/, ".0.$1");
       expect(handle.update).toHaveBeenCalledTimes(mode === "displayed" ? 3 : 2);
       expect(session.interact(handle.getId(), `${log}:log`)).toBe(true);
-      expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+      expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
     },
   );
   it("recovers the identical unlogged set after relaunch and accepts the old tap exactly once", async () => {
@@ -247,7 +259,7 @@ describe("workout Live Activity", () => {
     await resumed.publish(next);
     resumed.interact(handle.getId(), `${old}:log`);
     resumed.interact(handle.getId(), `${old}:log`);
-    expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
     expect(factory.start).not.toHaveBeenCalled();
     expect(handle.end).not.toHaveBeenCalled();
   });
@@ -432,7 +444,7 @@ describe("shared frame publisher", () => {
     expect(other.handle.update.mock.calls[0]?.[0].token).toBe(token);
     expect(first.interact("island-A", `${token}:log`)).toBe(true);
     expect(second.interact("island-A", `${token}:log`)).toBe(true);
-    expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
   });
   it("issues and honours tickets for a surface without an ActivityKit handle", async () => {
     const frames = framePublisher();
@@ -452,7 +464,7 @@ describe("shared frame publisher", () => {
     expect(activity.interact("island-A", `${ticket.token}:log`)).toBe(false);
     expect(frames.interact(`${ticket.token}:log`)).toBe(true);
     expect(frames.interact(`${ticket.token}:log`)).toBe(true);
-    expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
     // A changed set retires the ticket before any surface shows the new one.
     const changed = { ...next, binding: "session-A/set-A/version-2/50x10", act: vi.fn(() => true) };
     frames.set(changed);
@@ -487,7 +499,7 @@ describe("shared frame publisher", () => {
     await slow;
     await latest;
     expect(frames.interact(`${ticket.token}:log`)).toBe(true);
-    expect(third.act).toHaveBeenCalledExactlyOnceWith("log");
+    expect(third.act).toHaveBeenCalledExactlyOnceWith("log", 0);
   });
   it("keeps another surface's ticket when the Live Activity can't start for a new workout", async () => {
     const frames = framePublisher();
@@ -519,7 +531,7 @@ describe("shared frame publisher", () => {
     await publishing;
     expect(island.factory.start).toHaveBeenCalledOnce();
     expect(frames.interact(`${ticket.token}:log`)).toBe(true);
-    expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
   });
   it("refuses a ticket minted for a frame that was replaced while it was being made", async () => {
     const frames = framePublisher();
@@ -563,7 +575,7 @@ it.each([true, false])(
       vi.fn(),
     );
     await delivery.recover(next, handle.getId(), async () => {
-      expect(next.act).toHaveBeenCalledExactlyOnceWith("log");
+      expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
       order.push("publish");
     });
     expect(order).toEqual(allowed ? ["publish", "acknowledge"] : ["acknowledge"]);
@@ -571,3 +583,222 @@ it.each([true, false])(
     expect(handle.update).toHaveBeenCalledOnce();
   },
 );
+
+describe("reps adjusted on the Live Activity", () => {
+  const digestOf = (token: string | undefined) => token?.split(".")[4];
+  async function shown(next: ActivityFrame = frame()) {
+    const visible = harness();
+    await visible.session.publish(next);
+    const token = visible.handle.update.mock.calls.at(-1)?.[0].token;
+    if (!token) throw Error("Missing ticket");
+    return { ...visible, next, token };
+  }
+  /** What the widget extension kept for the shown set after −1 and +1. */
+  function nativeDelta(token: string, delta: number | null) {
+    vi.mocked(readLiveActivityReps).mockImplementation((digest) =>
+      digest === digestOf(token) ? delta : null,
+    );
+  }
+  afterEach(() => {
+    vi.mocked(readLiveActivityReps).mockReset();
+    vi.mocked(clearLiveActivityReps).mockReset();
+  });
+
+  it.each([
+    ["log", 0],
+    ["log+1", 1],
+    ["log+5", 5],
+    ["log-2", -2],
+    ["log-5", -5],
+    ["log+6", null],
+    ["log-6", null],
+    ["log+0", null],
+    ["log-0", null],
+    ["log+02", null],
+    ["log+1.5", null],
+    ["log+", null],
+    ["log1", null],
+    ["logs", null],
+    ["fewer", null],
+    ["extra", null],
+    ["more", null],
+    [undefined, null],
+  ])("reads the Log action %s as adjustment %s", (action, delta) => {
+    expect(logActionDelta(action)).toBe(delta);
+  });
+
+  it("logs the count the activity shows, once", async () => {
+    const { session, handle, next, token } = await shown();
+    nativeDelta(token, 2);
+    expect(session.interact(handle.getId(), `${token}:log+2`)).toBe(true);
+    expect(session.interact(handle.getId(), `${token}:log+2`)).toBe(true);
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 2);
+  });
+
+  it("spends the adjustment once Log records it, so opening Leve doesn't type it in again", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, handle, next, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 2);
+    expect(session.interact(handle.getId(), `${token}:log+2`)).toBe(true);
+    expect(clearLiveActivityReps).toHaveBeenCalledExactlyOnceWith(digestOf(token));
+    // Before the logged set's frame is replaced, the app comes to the foreground.
+    expect(session.keepReps()).toBe(false);
+    expect(keepReps).not.toHaveBeenCalled();
+  });
+
+  it("still logs a Log tap made before −1 and +1 existed", async () => {
+    const { session, handle, next, token } = await shown();
+    expect(session.interact(handle.getId(), `${token}:log`)).toBe(true);
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
+  });
+
+  it.each([
+    ["drawn before a later +1", 2, "log+1"],
+    ["drawn before any −1 or +1", 2, "log"],
+    ["made after the app took the adjustment", null, "log+2"],
+    ["beyond what −1 and +1 reach", 6, "log+6"],
+    ["with a second action", 2, "log+2:log"],
+    ["for −1 itself", 2, "fewer"],
+  ])("logs nothing for a tap %s", async (_case, delta, action) => {
+    const { session, handle, next, token } = await shown();
+    nativeDelta(token, delta);
+    expect(session.interact(handle.getId(), `${token}:${action}`)).toBe(false);
+    expect(next.act).not.toHaveBeenCalled();
+  });
+
+  it("never adjusts a set without reps", async () => {
+    const timed = frame();
+    timed.display = { ...timed.display, reps: null, repsLead: "", measurements: "1:30" };
+    const { session, handle, next, token } = await shown(timed);
+    nativeDelta(token, 1);
+    expect(session.interact(handle.getId(), `${token}:log+1`)).toBe(false);
+    expect(next.act).not.toHaveBeenCalled();
+    expect(session.interact(handle.getId(), `${token}:log`)).toBe(true);
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
+  });
+
+  it("keeps the set's ticket digest when the app republishes it, and changes it for another set", async () => {
+    // The widget extension restores an adjustment under this digest, so it survives the first
+    // republish and not the second.
+    const { session, handle, next, token } = await shown();
+    await session.publish({ ...next, display: { ...next.display, appearance: "dark" } });
+    const republished = handle.update.mock.calls.at(-1)?.[0];
+    expect(republished?.token).not.toBe(token);
+    expect(digestOf(republished?.token)).toBe(digestOf(token));
+    // The app never sends an adjustment of its own.
+    expect(republished?.repsDelta).toBe(0);
+    await session.publish({ ...next, selection: "set-B", binding: "set-B/v1" });
+    expect(digestOf(handle.update.mock.calls.at(-1)?.[0].token)).not.toBe(digestOf(token));
+  });
+
+  it("types an adjustment left on the activity into the set's draft, then clears it", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, token } = await shown({ ...frame(), keepReps });
+    expect(session.keepReps()).toBe(false);
+    expect(keepReps).not.toHaveBeenCalled();
+    nativeDelta(token, -2);
+    expect(session.keepReps()).toBe(true);
+    expect(keepReps).toHaveBeenCalledExactlyOnceWith(-2);
+    expect(clearLiveActivityReps).toHaveBeenCalledExactlyOnceWith(digestOf(token));
+  });
+
+  it("leaves the adjustment on the activity when the app can't take it", async () => {
+    const keepReps = vi.fn(() => false);
+    const { session, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 3);
+    expect(session.keepReps()).toBe(false);
+    expect(keepReps).toHaveBeenCalledExactlyOnceWith(3);
+    expect(clearLiveActivityReps).not.toHaveBeenCalled();
+  });
+
+  it("leaves the adjustment while a newer frame is still being published", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, next, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 1);
+    const publishing = session.publish({ ...next, selection: "set-B", binding: "set-B/v1" });
+    expect(session.keepReps()).toBe(false);
+    await publishing;
+    expect(keepReps).not.toHaveBeenCalled();
+    expect(clearLiveActivityReps).not.toHaveBeenCalled();
+  });
+
+  it("logs nothing from the set once the app took its adjustment, until the draft shows", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, handle, next, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 2);
+    expect(session.keepReps()).toBe(true);
+    // The activity was cleared natively; a plain Log on the old frame would record the target.
+    nativeDelta(token, null);
+    expect(session.interact(handle.getId(), `${token}:log`)).toBe(false);
+    expect(session.interact(handle.getId(), `${token}:log+2`)).toBe(false);
+    expect(next.act).not.toHaveBeenCalled();
+  });
+
+  it("logs the set again once a later frame shows it, even with the same values", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, handle, next, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 2);
+    expect(session.keepReps()).toBe(true);
+    nativeDelta(token, null);
+    // The draft's frame shows, then the reps are typed back to the count the activity first had.
+    await session.publish({ ...next, binding: "set-A/v1 with 12 reps" });
+    await session.publish(next);
+    const fresh = handle.update.mock.calls.at(-1)?.[0].token;
+    if (!fresh) throw Error("Missing ticket");
+    expect(digestOf(fresh)).toBe(digestOf(token));
+    expect(session.interact(handle.getId(), `${fresh}:log`)).toBe(true);
+    expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 0);
+  });
+
+  it.each([
+    ["the adjustment it shows", 2, true],
+    ["a different adjustment", 1, false],
+  ])("after a relaunch, logs an old adjusted tap only for %s", async (_case, stored, logs) => {
+    const { handle, factory, memory, next, token } = await shown();
+    const resumed = workoutSession(factory, "leve-preview", memory);
+    await resumed.publish(next);
+    nativeDelta(token, stored);
+    expect(resumed.interact(handle.getId(), `${token}:log+2`)).toBe(logs);
+    expect(resumed.interact(handle.getId(), `${token}:log+2`)).toBe(logs);
+    if (logs) expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 2);
+    else expect(next.act).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["matches", 2, true],
+    ["no longer matches", 1, false],
+  ])(
+    "logs a recovered adjusted tap without a scene only when the adjustment %s",
+    async (_case, stored, logs) => {
+      const { session, handle, next, token } = await shown();
+      nativeDelta(token, stored);
+      const acknowledged: boolean[] = [];
+      const delivery = activityDelivery(
+        session,
+        {
+          pendingLeveActivityTaps: async () => [
+            {
+              id: "tap",
+              source: handle.getId(),
+              target: `${token}:log+2`,
+              timestamp: Date.now(),
+              reviewOnly: false,
+            },
+          ],
+          finishLeveActivityTap: async (_id, applied) => {
+            acknowledged.push(applied);
+          },
+          takeLeveReviewRequest: () => false,
+          // The extension let the tap through; the app still checks the adjustment.
+          canLogLeveActivity: () => true,
+        },
+        () => false,
+        vi.fn(),
+      );
+      await delivery.recover(next, handle.getId(), async () => {});
+      expect(acknowledged).toEqual([logs]);
+      if (logs) expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 2);
+      else expect(next.act).not.toHaveBeenCalled();
+    },
+  );
+});

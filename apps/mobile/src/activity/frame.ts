@@ -33,6 +33,16 @@ export function workoutFrame(
           ])
         : null;
     const finish = !target && progress.total > 0 && progress.done === progress.total;
+    // A tap applies only to the account, server and workout this frame was built for.
+    const owned = () => {
+      const owner = store.syncState();
+      return (
+        owner.server === sync.server &&
+        owner.account === sync.account &&
+        owner.lineage === sync.lineage &&
+        store.activeWorkout()?.id === tree.workout.id
+      );
+    };
     return {
       workoutId: tree.workout.id,
       binding,
@@ -60,19 +70,23 @@ export function workoutFrame(
         restStart: activeRest ? activeRest.endsAt - activeRest.totalSeconds * 1000 : 0,
         restEnd: activeRest?.endsAt ?? 0,
         canLog: player.canLog,
+        reps:
+          binding !== null && typeof player.logValues?.reps === "number"
+            ? player.logValues.reps
+            : null,
+        repsLead: short(player.repsLead),
+        repsDelta: 0,
         finish,
         appearance,
       },
-      act() {
-        const owner = store.syncState();
-        if (
-          owner.server !== sync.server ||
-          owner.account !== sync.account ||
-          owner.lineage !== sync.lineage ||
-          store.activeWorkout()?.id !== tree.workout.id
-        )
-          return;
-        return version !== null && player.log(version) === true;
+      act(_action, repsDelta) {
+        if (!owned()) return;
+        return (
+          version !== null && player.log(version, repsDelta ? { repsDelta } : undefined) === true
+        );
+      },
+      keepReps(repsDelta) {
+        return owned() && player.keepReps(repsDelta);
       },
     };
   }

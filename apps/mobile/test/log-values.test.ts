@@ -2,6 +2,7 @@ import { METRICS_BY_TYPE } from "@leve/core";
 import { describe, expect, it } from "vitest";
 import { builtInExercise } from "../src/data/exercises.ts";
 import {
+  adjustReps,
   correctionValues,
   missingMeasurements,
   parseTyped,
@@ -244,4 +245,25 @@ it("identifies missing measurements on logged sets, including after a correction
     "duration",
   ]);
   expect(missingMeasurements("steps_duration", logged)).toEqual(["count", "duration"]);
+});
+
+describe("adjustReps", () => {
+  const values = { weightKg: 50, reps: 8 };
+  it("moves the reps a set logs and nothing else", () => {
+    expect(adjustReps(values, 2)).toEqual({ weightKg: 50, reps: 10 });
+    expect(adjustReps(values, -5)).toEqual({ weightKg: 50, reps: 3 });
+    expect(adjustReps(values, 0)).toBe(values);
+    expect(values).toEqual({ weightKg: 50, reps: 8 });
+  });
+  it.each([
+    ["beyond five more", values, 6],
+    ["beyond five fewer", values, -6],
+    ["a fraction", values, 1.5],
+    ["not a number", values, Number.NaN],
+    ["below one rep", { weightKg: 50, reps: 2 }, -2],
+    ["a set without reps", { durationSeconds: 90 }, 1],
+    ["reps not yet known", { weightKg: 50, reps: null }, 1],
+  ])("refuses an adjustment %s", (_case, set, delta) => {
+    expect(adjustReps(set, delta)).toBeNull();
+  });
 });

@@ -26,7 +26,11 @@ import {
 import { addExerciseNote, workoutExerciseNotes } from "../src/data/exercise-notes.ts";
 import { type BuiltInExercise, builtInExercise, EXERCISES } from "../src/data/exercises.ts";
 import { newId } from "../src/data/ids.ts";
-import { readLiveActivityRest } from "../src/data/live-activity-rest";
+import {
+  clearLiveActivityReps,
+  readLiveActivityReps,
+  readLiveActivityRest,
+} from "../src/data/live-activity-rest";
 import {
   applyAppChange,
   historyData,
@@ -73,7 +77,11 @@ import { WorkoutDetailsEditor } from "../src/ui/workout-details-editor.tsx";
 import { feedbackScheduler } from "./support/feedback.ts";
 
 const feedback = feedbackScheduler();
-vi.mock("../src/data/live-activity-rest", () => ({ readLiveActivityRest: vi.fn(() => null) }));
+vi.mock("../src/data/live-activity-rest", () => ({
+  readLiveActivityRest: vi.fn(() => null),
+  readLiveActivityReps: vi.fn(() => null),
+  clearLiveActivityReps: vi.fn(),
+}));
 vi.mock("../src/ui/after-feedback.ts", () => ({
   afterFeedback: (run: () => void) => feedback.afterFeedback(run),
 }));
@@ -5272,6 +5280,9 @@ describe("the minimised workout", () => {
       restStart: 0,
       restEnd: 0,
       canLog: true,
+      reps: 8,
+      repsLead: "50 kg × ",
+      repsDelta: 0,
       finish: false,
       appearance: "dark",
       token: expect.any(String),
@@ -5279,8 +5290,119 @@ describe("the minimised workout", () => {
     };
     expect(received).toEqual([
       expected,
-      { ...expected, compact: "50 kg × 10", measurements: "50 kg × 10 reps" },
+      { ...expected, compact: "50 kg × 10", measurements: "50 kg × 10 reps", reps: 10 },
     ]);
+  });
+
+  /** A set of 50 kg × `reps` shown on the Live Activity, from the real player and store. */
+  async function adjustableSet(reps = 8) {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    const set = store.list("workout_set", { parentId: bench })[0];
+    if (!set) throw Error("Missing set");
+    updateSet(store, set.id, { weightKg: 50, reps });
+    const published: WorkoutContent[] = [];
+    const handle = {
+      getId: () => "native",
+      async end() {},
+      async update(content: WorkoutContent) {
+        published.push(content);
+      },
+    };
+    const session = workoutSession(
+      { getInstances: () => [handle], start: () => handle },
+      "leve-preview",
+      { shown: () => undefined, remember: () => {}, forget: () => {} },
+    );
+    let pending = Promise.resolve();
+    const capture = (frame: ReturnType<typeof workoutFrame>) => {
+      pending = session.publish(frame);
+    };
+    await act(() => root.render(h(PlayerProbe, { capture })));
+    await pending;
+    const shown = published.at(-1);
+    if (!shown) throw Error("Missing activity");
+    onTestFinished(() => {
+      vi.mocked(readLiveActivityReps).mockReset();
+      vi.mocked(clearLiveActivityReps).mockReset();
+    });
+    const digest = (token: string | undefined) => token?.split(".")[4];
+    return {
+      workout,
+      setId: set.id,
+      session,
+      shown,
+      published,
+      digest,
+      settled: () => pending,
+      /** What the widget extension kept for the shown set after −1 and +1. */
+      nativeReps(delta: number | null) {
+        vi.mocked(readLiveActivityReps).mockImplementation((key) =>
+          key === digest(shown.token) ? delta : null,
+        );
+      },
+    };
+  }
+
+  it.each([
+    [2, "log+2", 10],
+    [-3, "log-3", 5],
+  ])("records the reps adjusted by %s on the Live Activity", async (delta, action, recorded) => {
+    const { session, setId, shown, nativeReps } = await adjustableSet();
+    expect(shown).toMatchObject({ reps: 8, repsLead: "50 kg × ", repsDelta: 0 });
+    nativeReps(delta);
+    await act(async () => {
+      expect(session.interact("native", `${shown.token}:${action}`)).toBe(true);
+    });
+    expect(store.get("workout_set", setId)?.content).toMatchObject({
+      weightKg: 50,
+      reps: recorded,
+      completedAt: expect.any(String),
+    });
+  });
+
+  it.each([
+    ["a tap drawn before a later +1", 8, 1, "log+2"],
+    ["a tap drawn before any −1 or +1", 8, 2, "log"],
+    ["an adjustment past five", 8, 6, "log+6"],
+    ["an adjustment below one rep", 2, -2, "log-2"],
+  ])("records nothing for %s", async (_case, reps, delta, action) => {
+    const { session, setId, shown, nativeReps } = await adjustableSet(reps);
+    const before = store.get("workout_set", setId)?.content;
+    const version = store.editVersion("workout_set", setId);
+    nativeReps(delta);
+    expect(session.interact("native", `${shown.token}:${action}`)).toBe(false);
+    expect(store.get("workout_set", setId)?.content).toEqual(before);
+    expect(store.editVersion("workout_set", setId)).toEqual(version);
+  });
+
+  it("brings an adjustment made on the Live Activity into the set's reps when Leve opens", async () => {
+    const { workout, setId, session, shown, published, digest, settled, nativeReps } =
+      await adjustableSet();
+    nativeReps(2);
+    await act(async () => {
+      expect(session.keepReps()).toBe(true);
+    });
+    await settled();
+    expect(clearLiveActivityReps).toHaveBeenCalledExactlyOnceWith(digest(shown.token));
+    // The dock's draft, so the app shows the same count. Nothing is logged yet.
+    expect(workoutInputs(store).read(workout).drafts[setId]).toEqual({ reps: "10" });
+    expect(store.get("workout_set", setId)?.content).toMatchObject({ reps: 8, completedAt: null });
+    // The activity now shows 10 as the set's own count, under a new digest, so the extension
+    // keeps no adjustment for it.
+    const latest = published.at(-1);
+    expect(latest).toMatchObject({ reps: 10, measurements: "50 kg × 10 reps", repsDelta: 0 });
+    expect(digest(latest?.token)).not.toBe(digest(shown.token));
+    // A Log tap drawn before Leve opened can't add the adjustment a second time.
+    expect(session.interact("native", `${shown.token}:log+2`)).toBe(false);
+    vi.mocked(readLiveActivityReps).mockReturnValue(null);
+    await act(async () => {
+      expect(session.interact("native", `${latest?.token}:log`)).toBe(true);
+    });
+    expect(store.get("workout_set", setId)?.content).toMatchObject({
+      reps: 10,
+      completedAt: expect.any(String),
+    });
   });
 
   it("preserves a changed measurement when Log is pressed on a stale display", async () => {
