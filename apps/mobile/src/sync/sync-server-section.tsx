@@ -20,6 +20,7 @@ import { Group, Row } from "../ui/group.tsx";
 import { haptic } from "../ui/haptics.ts";
 import { CheckIcon } from "../ui/icons.tsx";
 import { themedStyles, useColors, useStyles } from "../ui/themed.ts";
+import { McpSection } from "./mcp-section.tsx";
 import {
   PAIRING_PROBLEMS,
   PairingError,
@@ -573,6 +574,10 @@ function Section({
           working={working}
           onSignOut={() => open("signOut")}
         />
+      ) : null}
+      {/* Assistants read the Leve account's synced data: only while that is where the phone syncs. */}
+      {!checking && destination === "leve" && leve?.signedIn && deletion === null ? (
+        <McpSection server={syncServerUrl} />
       ) : null}
       {dialog ? (
         <Dialog
