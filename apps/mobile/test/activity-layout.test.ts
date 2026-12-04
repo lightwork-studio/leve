@@ -478,3 +478,32 @@ it("doesn't promise a next set during the rest after the last one", () => {
     clock.mockRestore();
   }
 });
+
+it.each([
+  [0, "dark"],
+  [120_000, "dark"],
+  [120_000, "light"],
+] as const)("keeps the island's lines on its leading edge (rest end %s, %s)", (end, scheme) => {
+  const view = render(end, scheme);
+  // The last modifier must be a frame of exactly the offered width, aligned leading: with no
+  // minimum, a line wider than its region would widen the frame and be centred again.
+  const pinned = (node: unknown) => {
+    const last = (node as Node).props.modifiers?.at(-1);
+    const args = last?.args[0] as { minWidth?: number; maxWidth?: number; alignment?: string };
+    return (
+      last?.$type === "frame" &&
+      args.minWidth === 0 &&
+      args.maxWidth === Number.POSITIVE_INFINITY &&
+      args.alignment === "leading"
+    );
+  };
+  expect((view.expandedLeading as Node).props.children).toBe("Push");
+  expect(pinned(view.expandedLeading)).toBe(true);
+  // The details column beside the buttons takes the rest of the row, with no Spacer to share it.
+  const row = ((view.expandedBottom as Node).props.children as unknown[]).filter((child) =>
+    isValidElement(child),
+  ) as Node[];
+  expect(row.map((child) => child.type)).not.toContain("Spacer");
+  const [column] = row.filter((child) => child.type === "VStack");
+  expect(pinned(column)).toBe(true);
+});
