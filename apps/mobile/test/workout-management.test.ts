@@ -356,6 +356,7 @@ vi.mock("react-native", () => {
       dataSet,
       accessible,
       accessibilityLabel,
+      style,
       ref,
     }: {
       ref?: React.Ref<HTMLDivElement>;
@@ -364,6 +365,7 @@ vi.mock("react-native", () => {
       dataSet?: { keyboardAccessory?: boolean };
       accessible?: boolean;
       accessibilityLabel?: string;
+      style?: unknown;
     }) =>
       h(
         "div",
@@ -373,6 +375,15 @@ vi.mock("react-native", () => {
           "data-keyboard-accessory": dataSet?.keyboardAccessory,
           "data-accessible": accessible,
           "aria-label": accessibilityLabel,
+          // What a view hides with `display: none` is hidden here too.
+          hidden: [style]
+            .flat(Number.POSITIVE_INFINITY)
+            .some(
+              (part) =>
+                typeof part === "object" &&
+                part !== null &&
+                (part as { display?: unknown }).display === "none",
+            ),
         },
         children,
       ),
@@ -1766,6 +1777,142 @@ it("cancels rest when undoing its set and keeps rest when undoing an earlier set
   await press("Undo logged set 2");
   await render();
   expect(host.textContent).not.toContain("Skip");
+});
+
+it("folds a finished exercise to one line, opens it again, and folds it once it is finished again", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  addSet(store, entry);
+  for (const set of store.list("workout_set", { parentId: entry }))
+    updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.textContent === label || el.getAttribute("aria-label") === label,
+    ) ?? null;
+  const shown = (label: string) => {
+    const found = button(label);
+    return !!found && !found.closest("[hidden]");
+  };
+  await render();
+  await press("Log set 1");
+  await render();
+  // Not yet finished: the card stays open.
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Undo logged set 1")).toBe(true);
+
+  await press("Log set 2");
+  await render();
+  // Finished: one line with the sets and the volume, and the rows out of sight under it.
+  const line = button("Bench Press, done");
+  expect(line?.getAttribute("aria-expanded")).toBe("false");
+  expect(line?.textContent).toContain("2 × 8 · 40 kg");
+  expect(line?.textContent).toContain("640KG");
+  expect(shown("Undo logged set 1")).toBe(false);
+  expect(shown("Undo logged set 2")).toBe(false);
+  // The next exercise stays as it was.
+  expect(shown("Log set 1")).toBe(true);
+
+  // Opened, it shows its sets until it is folded again.
+  await press("Bench Press, done");
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Undo logged set 2")).toBe(true);
+  await press("Fold Bench Press");
+  expect(shown("Bench Press, done")).toBe(true);
+
+  // A set undone unfolds it for good; finished again, it folds again.
+  await press("Bench Press, done");
+  await press("Undo logged set 2");
+  await render();
+  expect(button("Bench Press, done")).toBeNull();
+  expect(button("Fold Bench Press")).toBeNull();
+  expect(shown("Log set 2")).toBe(true);
+  await press("Log set 2");
+  await render();
+  expect(shown("Bench Press, done")).toBe(true);
+  expect(shown("Undo logged set 2")).toBe(false);
+
+  // Adding a set opens it for that set.
+  await press("Bench Press, done");
+  await press("Add set");
+  await render();
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Log set 3")).toBe(true);
+});
+
+it("takes focus to the folded line after a press on the card, not after the dock", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  const other = addExercise(store, workout, EXERCISES.squat, 90);
+  addSet(store, other);
+  for (const squat of store.list("workout_set", { parentId: other }))
+    updateSet(store, squat.id, { reps: 5, weightKg: 60 });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const line = (name: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.getAttribute("aria-label") === `${name}, done`,
+    );
+  await render();
+  // Logged from its row, the row's control goes under the line: focus moves to the line.
+  await press("Log set 1");
+  await render();
+  expect(line("Bench Press")).toBeDefined();
+  expect(document.activeElement).toBe(line("Bench Press"));
+  // Opened, focus goes to its title; folded, back to the line.
+  await press("Bench Press, done");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Bench Press");
+  await press("Fold Bench Press");
+  expect(document.activeElement).toBe(line("Bench Press"));
+  // A set logged from its row that leaves one open, then the last from the dock: the card
+  // folds, and focus stays where it was.
+  // The dock shows only the rest after a set is logged.
+  await press("Skip");
+  await render();
+  await press("Log set 1");
+  await render();
+  await press("Skip");
+  await render();
+  (document.activeElement as HTMLElement | null)?.blur();
+  await press("Log set 2 of Squat");
+  await render();
+  expect(line("Squat")).toBeDefined();
+  expect(document.activeElement).not.toBe(line("Squat"));
+});
+
+it("keeps a finished exercise open while a note on it is being written, then folds it", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  await render();
+  const note = host.querySelector<HTMLInputElement>('input[aria-label="Note for Bench Press"]');
+  if (!note) throw Error("Missing note field");
+  await act(() => {
+    note.value = "Left elbow twinged";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Log set 1");
+  await render();
+  // The unsaved note stays in sight, with its Save, instead of folding away under the line.
+  const folded = () =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.getAttribute("aria-label") === "Bench Press, done",
+    );
+  expect(folded()).toBeUndefined();
+  expect(note.closest("[hidden]")).toBeNull();
+  await press("Save note for bench press");
+  await render();
+  expect(folded()).toBeDefined();
+  expect(store.list("exercise_note").map(({ content }) => content?.text)).toEqual([
+    "Left elbow twinged",
+  ]);
 });
 
 it("ignores a queued Skip from the previous set after a new rest has started", async () => {

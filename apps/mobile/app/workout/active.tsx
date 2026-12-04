@@ -13,6 +13,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -117,7 +118,13 @@ import { ExerciseThumb } from "../../src/ui/exercise-image.tsx";
 import { useExerciseMove } from "../../src/ui/exercise-move.ts";
 import { ExercisePicker } from "../../src/ui/exercise-picker.tsx";
 import { announce, lastFocusMove, moveFocus, outOfReach } from "../../src/ui/focus.ts";
-import { distanceSuffix, durationLabel, workoutEffort } from "../../src/ui/format.ts";
+import { foldedFigure, foldedSets, foldScroll } from "../../src/ui/folded-exercise.ts";
+import {
+  type DistancePreferences,
+  distanceSuffix,
+  durationLabel,
+  workoutEffort,
+} from "../../src/ui/format.ts";
 import { haptic } from "../../src/ui/haptics.ts";
 import {
   ArrowIcon,
@@ -340,6 +347,21 @@ export default function ActiveWorkoutScreen() {
     focusIndex > 0 ? (data?.tree.entries[focusIndex]?.entry.id ?? null) : null,
   );
   const cardPositions = useRef(new Map<string, number>());
+  const cardHeights = useRef(new Map<string, number>());
+  /** Cards that have just folded, waiting for their new height to scroll the list by. */
+  const folding = useRef(new Set<string>());
+  /** Whether each card was finished when the list last showed. */
+  const wasFinished = useRef(new Map<string, boolean>());
+  /** Whether each card is folded, as it last said. */
+  const foldedCards = useRef(new Map<string, boolean>());
+  // After every showing (no deps), for the next one to tell which cards have just changed.
+  useEffect(() => {
+    for (const { entry, sets } of data?.tree.entries ?? [])
+      wasFinished.current.set(
+        entry.id,
+        sets.length > 0 && sets.every((set) => set.content.completedAt !== null),
+      );
+  });
   const revealPendingCard = useCallback(() => {
     const id = revealCard.current;
     const y = id ? cardPositions.current.get(id) : undefined;
@@ -679,7 +701,7 @@ export default function ActiveWorkoutScreen() {
     );
   }
 
-  const { tree, settings, initialPlan, summary } = data;
+  const { tree, settings, initialPlan, summary, volumes } = data;
   const unit = settings.weightUnit;
   const ready = previous !== null;
   const plannedTimedSession =
@@ -690,6 +712,22 @@ export default function ActiveWorkoutScreen() {
   const effort = workoutEffort(summary, unit, plannedTimedSession);
   const groups = supersetMemberships(tree.entries.map(({ entry }) => entry.content.supersetId));
   const progress = setProgress(tree);
+  const finished = (entry: (typeof tree.entries)[number]) =>
+    entry.sets.length > 0 && entry.sets.every((set) => set.content.completedAt !== null);
+  // A card wholly above the view that may change size now, out of sight: one whose finish just
+  // changed, or a finished one that is open, which folds once whatever keeps it open ends. Then
+  // nothing animates, so the list can keep what is in view where it is as it folds (onLayout).
+  const still = tree.entries.some((entry) => {
+    const id = entry.entry.id;
+    const top = cardPositions.current.get(id);
+    const height = cardHeights.current.get(id);
+    if (top === undefined || height === undefined || top + height > scrollY.current) return false;
+    const was = wasFinished.current.get(id);
+    return (
+      (was !== undefined && was !== finished(entry)) ||
+      (finished(entry) && foldedCards.current.get(id) === false)
+    );
+  });
   const countedSets = tree.entries.reduce(
     (sum, { sets }) =>
       sum + sets.filter((set) => countsTowardTotals(set.content, settings.countWarmups)).length,
@@ -1797,15 +1835,44 @@ export default function ActiveWorkoutScreen() {
                   const group = groups[index];
                   const partner = group && tree.entries[group.next];
                   return (
-                    <View
+                    <Animated.View
                       key={entry.entry.id}
+                      // Moves with a card above as it folds or opens, rather than jumping.
+                      layout={still ? undefined : layout}
                       onLayout={({ nativeEvent }) => {
-                        cardPositions.current.set(entry.entry.id, nativeEvent.layout.y);
-                        if (!picking && revealCard.current === entry.entry.id) revealPendingCard();
+                        const id = entry.entry.id;
+                        const top = cardPositions.current.get(id);
+                        const height = cardHeights.current.get(id);
+                        cardPositions.current.set(id, nativeEvent.layout.y);
+                        cardHeights.current.set(id, nativeEvent.layout.height);
+                        if (
+                          folding.current.delete(id) &&
+                          top !== undefined &&
+                          height !== undefined
+                        ) {
+                          const to = foldScroll(
+                            { top, height },
+                            nativeEvent.layout.height,
+                            scrollY.current,
+                          );
+                          if (to)
+                            scroll.current?.scrollTo({ y: to.y, animated: !to.still && !reduced });
+                        }
+                        if (!picking && revealCard.current === id) revealPendingCard();
                       }}
                     >
                       <EntryCard
                         recordSets={recordSets}
+                        volumeKg={volumes.get(entry.entry.id) ?? 0}
+                        countWarmups={settings.countWarmups}
+                        distancePrefs={settings}
+                        animate={!still}
+                        onFolded={(nowFolded) => {
+                          const id = entry.entry.id;
+                          if (nowFolded && foldedCards.current.get(id) === false)
+                            folding.current.add(id);
+                          foldedCards.current.set(id, nowFolded);
+                        }}
                         notes={notes?.exerciseNotes.byExercise.get(entry.entry.content.exerciseId)}
                         noteComments={notes?.exerciseNotes.comments}
                         scroll={scroll}
@@ -1990,7 +2057,7 @@ export default function ActiveWorkoutScreen() {
                           <ChevronIcon direction="right" color={c.fg} size={18} />
                         </Tap>
                       )}
-                    </View>
+                    </Animated.View>
                   );
                 })}
                 {tree.entries.length === 0 && (
@@ -2334,6 +2401,11 @@ function EntryCard({
   onAddSet,
   onTimer,
   onSyncResolved,
+  volumeKg,
+  countWarmups,
+  distancePrefs,
+  animate,
+  onFolded,
 }: {
   /** The personal records each set holds so far, by set id. */
   recordSets: ReadonlyMap<string, readonly WorkoutRecord[]>;
@@ -2405,6 +2477,14 @@ function EntryCard({
   onAddSet: () => void;
   onTimer: (set: LiveSet) => void;
   onSyncResolved: (set: LiveSet) => void;
+  /** The volume of the exercise's counted sets, for its folded card. */
+  volumeKg: number;
+  countWarmups: boolean;
+  distancePrefs: DistancePreferences;
+  /** Whether a change of size animates (not for a card out of sight above the view). */
+  animate: boolean;
+  /** Told whether the card is folded as it shows, before a new size is laid out. */
+  onFolded: (folded: boolean) => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -2449,277 +2529,420 @@ function EntryCard({
     );
   });
   const complete = done === entry.sets.length && entry.sets.length > 0;
+  // A finished exercise folds to one line. Opened again, it stays open until folded, or until it
+  // is finished once more after a set is undone or added.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (!complete) setOpened(false);
+  }, [complete]);
+  const [notesBusy, setNotesBusy] = useState(false);
+  // Anything open on the card, or a problem shown on it, keeps it unfolded until it is done with.
+  const inUse =
+    notesBusy ||
+    problem !== null ||
+    menu !== null ||
+    removal.asking ||
+    entry.sets.some(
+      ({ id, needsSyncReview }) =>
+        needsSyncReview ||
+        id === editing?.setId ||
+        id === rirRowId ||
+        id === rirTyping?.setId ||
+        id === editorSetId ||
+        id === swipedId,
+    );
+  const folded = complete && !opened && !inUse;
+  // Focus goes along to what takes the place of the control used: the line after a fold that
+  // follows a press on the card (opening or folding it, logging or removing its last open set,
+  // saving a note), its title after opening it. A fold from the dock leaves focus there.
+  const line = useRef<ComponentRef<typeof View>>(null);
+  const title = useRef<ComponentRef<typeof View>>(null);
+  const refocus = useRef(false);
+  const pressedAt = useRef(0);
+  const pressed = () => {
+    pressedAt.current = Date.now();
+  };
+  const openSets = entry.sets.filter(({ content }) => content.completedAt === null).length;
+  const isComplete = useRef(complete);
+  isComplete.current = complete;
+  const notesWereBusy = useRef(false);
+  const onNotesBusy = useCallback((busy: boolean) => {
+    // A note finished on a finished card lets it fold; one saved as the dock logs doesn't count.
+    if (notesWereBusy.current && !busy && isComplete.current) pressedAt.current = Date.now();
+    notesWereBusy.current = busy;
+    setNotesBusy(busy);
+  }, []);
+  useEffect(() => {
+    const followsPress = folded && Date.now() - pressedAt.current < PRESS_FOLLOW_MS;
+    if (!refocus.current && !followsPress) return;
+    refocus.current = false;
+    pressedAt.current = 0;
+    return moveFocus(folded ? line.current : title.current);
+  }, [folded]);
+  // The list hears of each fold before the new size is laid out.
+  useLayoutEffect(() => {
+    onFolded(folded);
+  }, [folded, onFolded]);
   const topOfRange = topOfRepRanges(entry, plan);
   const rangeCount = topOfRange ?? previousTopOfRange;
   const labelLegacyEffort =
     !plan?.effortScale && entry.sets.some(({ content }) => content.rpe != null);
+  const contents = entry.sets.map(({ content }) => content);
+  const foldedLine = folded ? foldedSets(type, contents, unit, distancePrefs) : "";
+  const figure = folded
+    ? foldedFigure(type, contents, volumeKg, { unit, prefs: distancePrefs, countWarmups })
+    : null;
+  const figureText = figure && [figure.amount, figure.unit].filter(Boolean).join(" ");
   return (
-    // A different exercise slides in; its rows start in place and move only as sets change.
-    <Enter style={styles.card}>
-      <StillOnOpen>
-        <View style={styles.cardHead}>
-          {/* The exercise's picture; without one, its number. A finished exercise shows a check. */}
-          <ExerciseThumb
-            exerciseId={entry.entry.content.exerciseId}
-            done={complete}
-            fallback={
-              <Text style={styles.cardIndex}>
-                {complete ? "" : String(index + 1).padStart(2, "0")}
-              </Text>
-            }
-          />
-          <View style={styles.cardTitle}>
-            {/*
-              The whole title area opens the exercise's page. It lies under the name and its line,
-              which don't take touches, so the rest button on that line stays its own target.
-            */}
-            <Tap
-              ref={headingRef}
-              accessibilityRole="link"
-              accessibilityLabel={name}
-              accessibilityHint="Opens the exercise"
-              onPress={onOpen}
-              scaleTo={1}
-              style={styles.cardLink}
-            />
-            {/* The chevron after the name says it goes somewhere. */}
-            <View
-              style={styles.nameRow}
-              pointerEvents="none"
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              aria-hidden
-            >
+    // A different exercise slides in; its rows start in place and move only as sets change. Its
+    // height changes in step with the cards after it as it folds and opens.
+    <Enter style={styles.card} layout={animate ? layout : undefined}>
+      {folded && (
+        <Enter>
+          <Tap
+            ref={(node) => {
+              line.current = node;
+              headingRef(node);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`${name}, done`}
+            accessibilityValue={{
+              text: [foldedLine, figureText, group].filter(Boolean).join(", "),
+            }}
+            accessibilityHint="Shows its sets"
+            accessibilityState={{ expanded: false }}
+            onPress={() => {
+              if (onGate()) return;
+              refocus.current = true;
+              setOpened(true);
+            }}
+            scaleTo={1}
+            style={styles.fold}
+          >
+            <View style={styles.foldMark}>
+              <CheckIcon color={c.bg} size={18} strokeWidth={3} />
+            </View>
+            <View style={styles.foldTitle}>
               <Text style={styles.exercise} numberOfLines={1}>
                 {name}
               </Text>
-              <ChevronIcon direction="right" color={c.fg3} size={15} strokeWidth={2.2} />
-            </View>
-            {/* The rest time sits under the name, so the name keeps the width of the card. */}
-            <View style={styles.cardMeta} pointerEvents="box-none">
-              <Text style={styles.exerciseLine} numberOfLines={1} pointerEvents="none">
-                {[`${done} of ${setCount(entry.sets.length)}`, group].filter(Boolean).join(" · ")}
+              <Text style={styles.foldSets} numberOfLines={1}>
+                {[foldedLine, group].filter(Boolean).join(" · ")}
               </Text>
-              <Tap
-                accessibilityRole="button"
-                accessibilityLabel={`Rest ${restSeconds > 0 ? clock(restSeconds) : "off"} for ${name}. Change it`}
-                onPress={() => interact(onRest)}
-                style={styles.restHit}
-              >
-                <View style={styles.chip}>
-                  <TimerIcon color={c.fg2} size={13} />
-                  <Text style={styles.chipText}>
-                    {restSeconds > 0 ? clock(restSeconds) : "Off"}
-                  </Text>
-                </View>
-              </Tap>
             </View>
-          </View>
-          <Tap
-            ref={more.ref}
-            accessibilityRole="button"
-            accessibilityLabel={`Manage ${name}`}
-            accessibilityState={{ expanded: menu !== null }}
-            onPress={() => interact(() => more.measure(setMenu))}
-            style={[styles.chipIcon, styles.cardMore]}
-          >
-            <MoreIcon color={c.fg2} size={18} />
+            {figure && (
+              <View style={styles.foldFigure}>
+                <Text style={styles.foldAmount}>{figure.amount}</Text>
+                {!!figure.unit && <Text style={styles.foldUnit}>{figure.unit.toUpperCase()}</Text>}
+              </View>
+            )}
+            <ChevronIcon direction="down" color={c.fg3} size={15} strokeWidth={2.2} />
           </Tap>
-        </View>
-        {rangeCount !== null && (
-          <Text style={styles.rangeResult}>
-            {topOfRange === null ? "Last time · " : ""}
-            {`Top of range in all ${setCount(rangeCount)}`}
-          </Text>
-        )}
-        {menu && (
-          <PopoverMenu
-            anchor={menu}
-            label={`${name} options`}
-            onClose={() => setMenu(null)}
-            items={[
-              {
-                label: "Move up",
-                icon: (ink) => <ArrowIcon direction="up" color={ink} size={18} />,
-                disabled: index === 0,
-                onPress: () => move(-1, moveExercise),
-              },
-              {
-                label: "Move down",
-                icon: (ink) => <ArrowIcon direction="down" color={ink} size={18} />,
-                disabled: index === count - 1,
-                onPress: () => move(1, moveExercise),
-              },
-              {
-                label: "Replace",
-                icon: (ink) => <SwapIcon color={ink} size={18} />,
-                // A logged set belongs to the exercise it was done as.
-                disabled: done > 0,
-                ...(done > 0 && { hint: "Undo logged sets to replace" }),
-                onPress: onReplace,
-              },
-              {
-                label: "Remove",
-                icon: (ink) => <TrashIcon color={ink} size={18} />,
-                destructive: true,
-                apart: true,
-                onPress: removal.ask,
-              },
-            ]}
-          />
-        )}
-        {removal.asking && (
-          <ActionSheet
-            message={`${name} and its sets will be removed from this workout.`}
-            action="Remove exercise"
-            keep="Keep it"
-            busy={removal.busy}
-            busyLabel="Removing…"
-            onConfirm={removal.confirm}
-            onClose={removal.cancel}
-          />
-        )}
-        {problem && !problem.foot && (
-          <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
-            {problem.message}
-          </Text>
-        )}
-        <ExerciseCardNotes
-          // A draft belongs to its exercise: replacing the exercise leaves it behind.
-          key={entry.entry.content.exerciseId}
-          exerciseId={entry.entry.content.exerciseId}
-          exerciseName={name}
-          workoutId={entry.entry.content.workoutId}
-          notes={notes}
-          commentsById={noteComments}
-          live
-          onInteract={onInteract}
-        />
-        <View style={styles.sets}>
-          <View style={styles.headRow}>
-            <Text style={[styles.headCell, styles.setCol, styles.center]}>SET</Text>
-            <Text style={[styles.headCell, styles.prevCol]}>PREVIOUS</Text>
-            {metrics.map((m) =>
-              m === "distance" ? (
-                <Tap
-                  key={m}
-                  style={[valueWidth(metrics, m, showRir), styles.unitButton]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Distance in ${distanceSuffix(distanceUnit)}. Switch to ${distanceSuffix(otherDistanceUnit)}`}
-                  onPress={() => {
-                    onInteract();
-                    if (invalidDistance) {
-                      setShowDistanceError(true);
-                      return;
-                    }
-                    setShowDistanceError(false);
-                    onChooseDistanceUnit(otherDistanceUnit);
-                  }}
-                >
-                  <Text style={[styles.headCell, styles.center]}>
-                    {HEADINGS[m](unit, distanceUnit)} ⇄
-                  </Text>
-                </Tap>
-              ) : (
-                <Text
-                  key={m}
-                  style={[styles.headCell, styles.center, valueWidth(metrics, m, showRir)]}
-                >
-                  {HEADINGS[m](unit, distanceUnit)}
+        </Enter>
+      )}
+      {/* Folded, the card stays as it was under its line, so nothing being typed on it is lost. */}
+      <View style={folded && styles.hidden}>
+        <StillOnOpen>
+          <View style={styles.cardHead}>
+            {/* The exercise's picture; without one, its number. A finished exercise shows a check. */}
+            <ExerciseThumb
+              exerciseId={entry.entry.content.exerciseId}
+              done={complete}
+              fallback={
+                <Text style={styles.cardIndex}>
+                  {complete ? "" : String(index + 1).padStart(2, "0")}
                 </Text>
-              ),
-            )}
-            {showRir && (
-              <Text
-                aria-label={
-                  labelLegacyEffort ? "Effort" : effortScale === "rir" ? "Reps in reserve" : "RPE"
-                }
-                style={[styles.headCell, styles.center, styles.rirCol]}
+              }
+            />
+            <View style={styles.cardTitle}>
+              {/*
+              The whole title area opens the exercise's page. It lies under the name and its line,
+              which don't take touches, so the rest button on that line stays its own target.
+            */}
+              <Tap
+                ref={(node) => {
+                  title.current = node;
+                  if (!folded) headingRef(node);
+                }}
+                accessibilityRole="link"
+                accessibilityLabel={name}
+                accessibilityHint="Opens the exercise"
+                onPress={onOpen}
+                scaleTo={1}
+                style={styles.cardLink}
+              />
+              {/* The chevron after the name says it goes somewhere. */}
+              <View
+                style={styles.nameRow}
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                aria-hidden
               >
-                {labelLegacyEffort ? "Effort" : effortLabel(effortScale)}
-              </Text>
-            )}
-            <Text style={[styles.headCell, styles.center, styles.doneCol]}>DONE</Text>
+                <Text style={styles.exercise} numberOfLines={1}>
+                  {name}
+                </Text>
+                <ChevronIcon direction="right" color={c.fg3} size={15} strokeWidth={2.2} />
+              </View>
+              {/* The rest time sits under the name, so the name keeps the width of the card. */}
+              <View style={styles.cardMeta} pointerEvents="box-none">
+                <Text style={styles.exerciseLine} numberOfLines={1} pointerEvents="none">
+                  {[`${done} of ${setCount(entry.sets.length)}`, group].filter(Boolean).join(" · ")}
+                </Text>
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel={`Rest ${restSeconds > 0 ? clock(restSeconds) : "off"} for ${name}. Change it`}
+                  onPress={() => interact(onRest)}
+                  style={styles.restHit}
+                >
+                  <View style={styles.chip}>
+                    <TimerIcon color={c.fg2} size={13} />
+                    <Text style={styles.chipText}>
+                      {restSeconds > 0 ? clock(restSeconds) : "Off"}
+                    </Text>
+                  </View>
+                </Tap>
+              </View>
+            </View>
+            <Tap
+              ref={more.ref}
+              accessibilityRole="button"
+              accessibilityLabel={`Manage ${name}`}
+              accessibilityState={{ expanded: menu !== null }}
+              onPress={() => interact(() => more.measure(setMenu))}
+              style={[styles.chipIcon, styles.cardMore]}
+            >
+              <MoreIcon color={c.fg2} size={18} />
+            </Tap>
           </View>
-          {showDistanceError && invalidDistance && (
-            <Text accessibilityRole="alert" style={styles.fieldError}>
-              Finish entering the distance before switching units.
+          {rangeCount !== null && (
+            <Text style={styles.rangeResult}>
+              {topOfRange === null ? "Last time · " : ""}
+              {`Top of range in all ${setCount(rangeCount)}`}
             </Text>
           )}
-          {entry.sets.map((set, i) =>
-            set.needsSyncReview ? (
-              <SetSyncReview
-                key={set.id}
-                id={set.id}
-                entryId={entry.entry.id}
-                workoutId={workoutId}
-                label={labelOf(entry, i)}
-                onResolved={() => onSyncResolved(set)}
-              />
-            ) : (
-              <SetRow
-                key={set.id}
-                rowRef={(node) => rowRef(set.id, node)}
-                controlRef={(node) => controlRef(set.id, node)}
-                set={set}
-                records={recordSets.get(set.id)}
-                label={labelOf(entry, i)}
-                number={numbers[i] ?? 0}
-                isCurrent={set.id === currentSetId}
-                metrics={metrics}
-                unit={unit}
-                distanceUnit={distanceUnit}
-                plan={plan}
-                effortScale={setEffortScale(set.content, plan?.effortScale)}
-                labelLegacyEffort={labelLegacyEffort}
-                showTargets={showTargets}
-                ready={ready}
-                running={readSetStopwatch(store, workoutId, set.id)?.startedAt}
-                editing={editing?.setId === set.id ? editing : null}
-                problem={fieldProblem?.setId === set.id ? fieldProblem.message : null}
-                views={metrics.map((m) => viewOf(set, i, m))}
-                previous={previousLine(i)}
-                previousSet={previousSet(i)}
-                showRir={showRir}
-                canStoreRir={canStoreRir(set)}
-                rirOpen={rirRowId === set.id}
-                rirTyped={rirTyping?.setId === set.id ? rirTyping : null}
-                rirPicks={rirRowId === set.id ? rirPicks(set) : null}
-                editorOpen={editorSetId === set.id}
-                swiped={swipedId === set.id}
-                canSwipe={canSwipe}
-                onSwipe={(open) => onSwipe(set, open)}
-                onRemove={() => onRemoveSet(set)}
-                onPick={() => onPick(set)}
-                onCell={(metric) => onCell(set, metric)}
-                onRirCell={() => onRirCell(set)}
-                onLog={() => onLog(set, i)}
-                onUnlog={() => onUnlog(set)}
-                onEdit={() => onEditSet(set)}
-                onTimer={() => {
-                  if (!onGate()) onTimer(set);
-                }}
-              />
-            ),
+          {menu && (
+            <PopoverMenu
+              anchor={menu}
+              label={`${name} options`}
+              onClose={() => setMenu(null)}
+              items={[
+                {
+                  label: "Move up",
+                  icon: (ink) => <ArrowIcon direction="up" color={ink} size={18} />,
+                  disabled: index === 0,
+                  onPress: () => move(-1, moveExercise),
+                },
+                {
+                  label: "Move down",
+                  icon: (ink) => <ArrowIcon direction="down" color={ink} size={18} />,
+                  disabled: index === count - 1,
+                  onPress: () => move(1, moveExercise),
+                },
+                {
+                  label: "Replace",
+                  icon: (ink) => <SwapIcon color={ink} size={18} />,
+                  // A logged set belongs to the exercise it was done as.
+                  disabled: done > 0,
+                  ...(done > 0 && { hint: "Undo logged sets to replace" }),
+                  onPress: onReplace,
+                },
+                {
+                  label: "Remove",
+                  icon: (ink) => <TrashIcon color={ink} size={18} />,
+                  destructive: true,
+                  apart: true,
+                  onPress: removal.ask,
+                },
+              ]}
+            />
           )}
-          {legacyRoutine && <Text style={styles.target}>Original routine targets unknown</Text>}
-        </View>
-        {/* The full-width footer moves down as a new row appears. */}
-        <Animated.View layout={layout}>
-          {problem?.foot && (
+          {removal.asking && (
+            <ActionSheet
+              message={`${name} and its sets will be removed from this workout.`}
+              action="Remove exercise"
+              keep="Keep it"
+              busy={removal.busy}
+              busyLabel="Removing…"
+              onConfirm={removal.confirm}
+              onClose={removal.cancel}
+            />
+          )}
+          {problem && !problem.foot && (
             <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
               {problem.message}
             </Text>
           )}
-          <Tap accessibilityRole="button" onPress={() => interact(onAddSet)} style={styles.addSet}>
-            <PlusIcon color={c.fg2} size={15} />
-            <Text style={styles.addSetLabel}>Add set</Text>
-          </Tap>
-        </Animated.View>
-      </StillOnOpen>
+          <ExerciseCardNotes
+            // A draft belongs to its exercise: replacing the exercise leaves it behind.
+            key={entry.entry.content.exerciseId}
+            exerciseId={entry.entry.content.exerciseId}
+            exerciseName={name}
+            workoutId={entry.entry.content.workoutId}
+            notes={notes}
+            commentsById={noteComments}
+            live
+            onInteract={onInteract}
+            onBusy={onNotesBusy}
+          />
+          <View style={styles.sets}>
+            <View style={styles.headRow}>
+              <Text style={[styles.headCell, styles.setCol, styles.center]}>SET</Text>
+              <Text style={[styles.headCell, styles.prevCol]}>PREVIOUS</Text>
+              {metrics.map((m) =>
+                m === "distance" ? (
+                  <Tap
+                    key={m}
+                    style={[valueWidth(metrics, m, showRir), styles.unitButton]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Distance in ${distanceSuffix(distanceUnit)}. Switch to ${distanceSuffix(otherDistanceUnit)}`}
+                    onPress={() => {
+                      onInteract();
+                      if (invalidDistance) {
+                        setShowDistanceError(true);
+                        return;
+                      }
+                      setShowDistanceError(false);
+                      onChooseDistanceUnit(otherDistanceUnit);
+                    }}
+                  >
+                    <Text style={[styles.headCell, styles.center]}>
+                      {HEADINGS[m](unit, distanceUnit)} ⇄
+                    </Text>
+                  </Tap>
+                ) : (
+                  <Text
+                    key={m}
+                    style={[styles.headCell, styles.center, valueWidth(metrics, m, showRir)]}
+                  >
+                    {HEADINGS[m](unit, distanceUnit)}
+                  </Text>
+                ),
+              )}
+              {showRir && (
+                <Text
+                  aria-label={
+                    labelLegacyEffort ? "Effort" : effortScale === "rir" ? "Reps in reserve" : "RPE"
+                  }
+                  style={[styles.headCell, styles.center, styles.rirCol]}
+                >
+                  {labelLegacyEffort ? "Effort" : effortLabel(effortScale)}
+                </Text>
+              )}
+              <Text style={[styles.headCell, styles.center, styles.doneCol]}>DONE</Text>
+            </View>
+            {showDistanceError && invalidDistance && (
+              <Text accessibilityRole="alert" style={styles.fieldError}>
+                Finish entering the distance before switching units.
+              </Text>
+            )}
+            {entry.sets.map((set, i) =>
+              set.needsSyncReview ? (
+                <SetSyncReview
+                  key={set.id}
+                  id={set.id}
+                  entryId={entry.entry.id}
+                  workoutId={workoutId}
+                  label={labelOf(entry, i)}
+                  onResolved={() => onSyncResolved(set)}
+                />
+              ) : (
+                <SetRow
+                  key={set.id}
+                  rowRef={(node) => rowRef(set.id, node)}
+                  controlRef={(node) => controlRef(set.id, node)}
+                  set={set}
+                  records={recordSets.get(set.id)}
+                  label={labelOf(entry, i)}
+                  number={numbers[i] ?? 0}
+                  isCurrent={set.id === currentSetId}
+                  metrics={metrics}
+                  unit={unit}
+                  distanceUnit={distanceUnit}
+                  plan={plan}
+                  effortScale={setEffortScale(set.content, plan?.effortScale)}
+                  labelLegacyEffort={labelLegacyEffort}
+                  showTargets={showTargets}
+                  ready={ready}
+                  running={readSetStopwatch(store, workoutId, set.id)?.startedAt}
+                  editing={editing?.setId === set.id ? editing : null}
+                  problem={fieldProblem?.setId === set.id ? fieldProblem.message : null}
+                  views={metrics.map((m) => viewOf(set, i, m))}
+                  previous={previousLine(i)}
+                  previousSet={previousSet(i)}
+                  showRir={showRir}
+                  canStoreRir={canStoreRir(set)}
+                  rirOpen={rirRowId === set.id}
+                  rirTyped={rirTyping?.setId === set.id ? rirTyping : null}
+                  rirPicks={rirRowId === set.id ? rirPicks(set) : null}
+                  editorOpen={editorSetId === set.id}
+                  swiped={swipedId === set.id}
+                  canSwipe={canSwipe}
+                  onSwipe={(open) => onSwipe(set, open)}
+                  onRemove={() => {
+                    if (set.content.completedAt === null && openSets === 1) pressed();
+                    onRemoveSet(set);
+                  }}
+                  onPick={() => onPick(set)}
+                  onCell={(metric) => onCell(set, metric)}
+                  onRirCell={() => onRirCell(set)}
+                  onLog={() => {
+                    if (openSets === 1) pressed();
+                    onLog(set, i);
+                  }}
+                  onUnlog={() => onUnlog(set)}
+                  onEdit={() => onEditSet(set)}
+                  onTimer={() => {
+                    if (!onGate()) onTimer(set);
+                  }}
+                />
+              ),
+            )}
+            {legacyRoutine && <Text style={styles.target}>Original routine targets unknown</Text>}
+          </View>
+          {/* The full-width footer moves down as a new row appears. */}
+          <Animated.View layout={layout}>
+            {problem?.foot && (
+              <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
+                {problem.message}
+              </Text>
+            )}
+            <View style={styles.cardFoot}>
+              <Tap
+                accessibilityRole="button"
+                onPress={() => interact(onAddSet)}
+                style={styles.addSet}
+              >
+                <PlusIcon color={c.fg2} size={15} />
+                <Text style={styles.addSetLabel}>Add set</Text>
+              </Tap>
+              {/* A finished exercise opened again folds back from its foot. */}
+              {complete && opened && !inUse && (
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel={`Fold ${name}`}
+                  accessibilityState={{ expanded: true }}
+                  onPress={() => {
+                    if (onGate()) return;
+                    refocus.current = true;
+                    setOpened(false);
+                  }}
+                  style={[styles.addSet, styles.foldButton]}
+                >
+                  <ChevronIcon direction="up" color={c.fg2} size={15} strokeWidth={2.2} />
+                  <Text style={styles.addSetLabel}>Fold</Text>
+                </Tap>
+              )}
+            </View>
+          </Animated.View>
+        </StillOnOpen>
+      </View>
     </Enter>
   );
 }
+
+/** How soon after a press on a card its fold counts as following that press. */
+const PRESS_FOLLOW_MS = 1500;
 
 /**
  * How wide a value column is: weights a little wider than reps, one field wider still, and all a
@@ -3183,6 +3406,30 @@ const sheet = themedStyles((c) => ({
     borderColor: c.line,
     overflow: "hidden",
   },
+  hidden: { display: "none" },
+  // A finished exercise, folded: a bone check, its name over its sets, and its volume.
+  fold: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 64,
+    paddingVertical: 12,
+    paddingLeft: 12,
+    paddingRight: 14,
+  },
+  foldMark: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: c.fg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  foldTitle: { flex: 1, minWidth: 0, gap: 3 },
+  foldSets: { ...type.meta, color: c.fg2 },
+  foldFigure: { alignItems: "flex-end" },
+  foldAmount: { ...numeral(20), color: c.fg },
+  foldUnit: { ...type.labelSmall, color: c.fg3, marginTop: 2 },
   // The name lines up with the top of the picture. Centred, the rest button's tall target under
   // it pushed the name above the picture.
   cardHead: {
@@ -3321,7 +3568,9 @@ const sheet = themedStyles((c) => ({
     backgroundColor: c.s2,
     borderRadius: radius.chip,
   },
+  cardFoot: { flexDirection: "row" },
   addSet: {
+    flex: 1,
     marginTop: 4,
     minHeight: 46,
     borderTopWidth: 1,
@@ -3332,6 +3581,7 @@ const sheet = themedStyles((c) => ({
     gap: 7,
   },
   addSetLabel: { ...type.action, color: c.fg2 },
+  foldButton: { borderLeftWidth: 1, borderLeftColor: c.line },
   secondary: {
     minHeight: 52,
     borderRadius: radius.button,

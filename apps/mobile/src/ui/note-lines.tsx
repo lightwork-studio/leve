@@ -96,6 +96,7 @@ export function NoteLines({
   boxed = "auto",
   variant = "inset",
   onInteract,
+  onBusy,
 }: {
   kind: NoteKind;
   notes: readonly NoteLine[];
@@ -105,11 +106,19 @@ export function NoteLines({
   /** "inset" sits inside a card, like an exercise's; "card" is a card of its own on the screen. */
   variant?: "inset" | "card";
   onInteract?: () => void;
+  /** Told whether a note is being written, edited or answered, with nothing saved yet. */
+  onBusy?: (busy: boolean) => void;
 }) {
   const styles = useStyles(sheet);
   const [writing, setWriting] = useState(false);
   // One note is edited at a time.
   const [editing, setEditing] = useState<string | null>(null);
+  const [replying, setReplying] = useState<ReadonlySet<string>>(new Set());
+  const busy = writing || editing !== null || replying.size > 0;
+  useEffect(() => {
+    onBusy?.(busy);
+  }, [busy, onBusy]);
+  useEffect(() => () => onBusy?.(false), [onBusy]);
   if (!notes.length && !add) return null;
   const box = boxed === "always" || notes.length > 0 || writing;
   return (
@@ -124,6 +133,15 @@ export function NoteLines({
             onInteract?.();
             setEditing(on ? note.id : null);
           }}
+          onReplying={(on) =>
+            setReplying((before) => {
+              if (before.has(note.id) === on) return before;
+              const next = new Set(before);
+              if (on) next.add(note.id);
+              else next.delete(note.id);
+              return next;
+            })
+          }
           onInteract={onInteract}
         />
       ))}
@@ -142,12 +160,15 @@ function NoteItem({
   note,
   editing,
   onEdit,
+  onReplying,
   onInteract,
 }: {
   kind: NoteKind;
   note: NoteLine;
   editing: boolean;
   onEdit: (on: boolean) => void;
+  /** Told whether a reply is being typed under this note. */
+  onReplying: (replying: boolean) => void;
   onInteract?: () => void;
 }) {
   const styles = useStyles(sheet);
@@ -458,7 +479,10 @@ function NoteItem({
           note={note}
           unread={(comment) => fresh.has(comment.id) || isUnread(comment, seen)}
           onError={setError}
-          onReplying={setReplying}
+          onReplying={(on) => {
+            setReplying(on);
+            onReplying(on);
+          }}
         />
       )}
       {error !== "" && (
