@@ -122,7 +122,11 @@ function LiveWorkout() {
       Number.parseInt(String(Platform.Version), 10) >= 17,
       appearance,
     );
-    void widgets.session.publish(frame, lastRevision.current !== revision);
+    const loaded = widgets;
+    void loaded.session.publish(frame, lastRevision.current !== revision).then(() => {
+      // Back in the app, −1 and +1 pressed on the activity become the set's typed reps.
+      if (AppState.currentState === "active") loaded.activity.keepReps();
+    });
     lastRevision.current = revision;
   });
   useLayoutEffect(

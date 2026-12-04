@@ -1,7 +1,12 @@
 import { CryptoDigestAlgorithm, digestStringAsync } from "expo-crypto";
 import type { AppearanceSetting } from "../data/appearance-setting.ts";
 import { newId } from "../data/ids.ts";
-import { readLiveActivityRest } from "../data/live-activity-rest";
+import {
+  clearLiveActivityReps,
+  readLiveActivityReps,
+  readLiveActivityRest,
+} from "../data/live-activity-rest";
+import { MAX_REPS_ADJUST } from "../model/log-values.ts";
 // Only this display snapshot crosses into ActivityKit. In particular, no notes, history records,
 // account identifiers or input objects are shared with the extension.
 export interface WorkoutDisplay {
@@ -20,6 +25,15 @@ export interface WorkoutDisplay {
   restEnd: number;
   interactive: boolean;
   canLog: boolean;
+  /** The reps Log records for the set as it stands; null for a set without reps or one Log can't record. */
+  reps: number | null;
+  /** What `measurements` says before the reps, so an adjusted count can follow it. */
+  repsLead: string;
+  /**
+   * The reps adjustment pending from the activity's −1 and +1. The app always sends 0: the widget
+   * extension keeps the adjustment and restores it while the set stays the same.
+   */
+  repsDelta: number;
   finish: boolean;
   /** Leve's Appearance setting, so the activity matches the app rather than only the system. */
   appearance: AppearanceSetting;
@@ -51,7 +65,21 @@ export interface ActivityFrame {
   // Private input to SHA-256. Only its digest is carried in the ActivityKit button.
   binding: string | null;
   display: WorkoutDisplay;
-  act(action: "log"): boolean | undefined;
+  /** Logs the set, its reps moved by `repsDelta`. */
+  act(action: "log", repsDelta: number): boolean | undefined;
+  /** Puts a reps adjustment made on the activity into the set's draft, so the app shows it. */
+  keepReps?(repsDelta: number): boolean;
+}
+
+/**
+ * The reps adjustment a Log action carries: `log` is none, `log+2` and `log-1` move the reps. Null
+ * for anything else, including an adjustment beyond what −1 and +1 can reach.
+ */
+export function logActionDelta(action: string | undefined): number | null {
+  const match = action?.match(/^log(?:([+-])([1-9]\d*))?$/);
+  if (!match) return null;
+  const delta = match[1] ? Number(`${match[1]}${match[2]}`) : 0;
+  return Math.abs(delta) <= MAX_REPS_ADJUST ? delta : null;
 }
 
 // The frame identity stays fixed when ActivityKit supplies an updated deadline for Log.
@@ -129,8 +157,10 @@ export function framePublisher() {
     interact(target: string) {
       if (!current || publishedGeneration !== generation || !current.display.interactive)
         return false;
-      const [ticket, action] = target.split(":");
-      if (action !== "log" || !ticket || !current.display.canLog) return false;
+      const [ticket, action, ...rest] = target.split(":");
+      const delta = logActionDelta(action);
+      if (delta === null || rest.length || !ticket || !current.display.canLog) return false;
+      if (delta !== 0 && current.display.reps === null) return false;
       const parts = ticket.split(".");
       const [format, process, , deadline, digest] = parts;
       if (parts.length !== 5 || format !== "leve1") return false;
@@ -148,9 +178,25 @@ export function framePublisher() {
       )
         return false;
       if (applied === currentDigest) return true;
-      const success = current.act("log") === true;
+      // Log only what the activity shows now: a tap drawn before a later −1 or +1 carries a
+      // different adjustment. A set without reps has none, as the widget extension reads it.
+      const shownDelta =
+        current.display.reps === null ? 0 : (readLiveActivityReps(currentDigest) ?? 0);
+      if (delta !== shownDelta) return false;
+      const success = current.act("log", delta) === true;
       if (success) applied = currentDigest;
       return success;
+    },
+    /**
+     * Moves a reps adjustment left on the shown frame's activity into the app's draft for the set,
+     * then clears it from the activity, which shows the draft's value from the next frame on.
+     */
+    keepReps() {
+      if (!current || publishedGeneration !== generation || currentDigest === "-") return false;
+      const delta = readLiveActivityReps(currentDigest);
+      if (!delta || current.keepReps?.(delta) !== true) return false;
+      clearLiveActivityReps(currentDigest);
+      return true;
     },
   };
 }
@@ -248,5 +294,6 @@ export function workoutSession(
     interact(source: string, target: string) {
       return source === handle?.getId() && frames.interact(target);
     },
+    keepReps: () => frames.keepReps(),
   };
 }

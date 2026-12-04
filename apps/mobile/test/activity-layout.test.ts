@@ -58,6 +58,9 @@ const content: WorkoutContent = {
   total: 3,
   done: 1,
   canLog: true,
+  reps: 8,
+  repsLead: "50 kg × ",
+  repsDelta: 0,
   finish: false,
   restStart: 50_000,
   restEnd: 0,
@@ -118,6 +121,9 @@ it.each([
           total: 3,
           done: 1,
           canLog: true,
+          reps: null,
+          repsLead: "",
+          repsDelta: 0,
           finish: false,
           restStart: 50_000,
           restEnd,
@@ -263,7 +269,7 @@ it("uses rest-specific intent targets for lock-screen and island buttons", () =>
       ]);
       expect(destinations(slot)).toEqual([]);
     }
-    expect(targets(layout(content, env).banner)).toEqual(["1:log"]);
+    expect(targets(layout(content, env).banner)).toEqual(["1:fewer", "1:extra", "1:log"]);
   } finally {
     vi.useRealTimers();
   }
@@ -272,7 +278,11 @@ it("uses rest-specific intent targets for lock-screen and island buttons", () =>
 it("uses the actual countdown deadline in Log after a native skip", () => {
   const env = { colorScheme: "dark", isStale: false } as const;
   const display = layout({ ...content, token: "leve1.epoch.2.120000.digest", restEnd: 0 }, env);
-  expect(targets(display.banner)).toEqual(["leve1.epoch.2.0.digest:log"]);
+  expect(targets(display.banner)).toEqual([
+    "leve1.epoch.2.0.digest:fewer",
+    "leve1.epoch.2.0.digest:extra",
+    "leve1.epoch.2.0.digest:log",
+  ]);
 });
 
 it("disables content fades for the countdown and its progress views", () => {
@@ -360,7 +370,10 @@ const textOf = (node: Node): string => {
   const { children } = node.props;
   if (typeof children === "string") return children;
   if (Array.isArray(children))
-    return children.map((c) => (isValidElement(c) ? textOf(c as Node) : String(c))).join("");
+    // React leaves out null children, as the rendered Text does.
+    return children
+      .map((c) => (isValidElement(c) ? textOf(c as Node) : c == null ? "" : String(c)))
+      .join("");
   return "";
 };
 const texts = (node: unknown) =>
@@ -477,4 +490,117 @@ it("doesn't promise a next set during the rest after the last one", () => {
   } finally {
     clock.mockRestore();
   }
+});
+
+it.each([
+  ["a set with reps", {}, ["−1", "+1", "Log"]],
+  ["a timed set", { reps: null, repsLead: "" }, ["Log"]],
+  ["an activity started before −1 and +1", { reps: undefined, repsLead: undefined }, ["Log"]],
+  ["a set Log can't record", { canLog: false, reps: null }, ["Open"]],
+  ["a rest", { restKey: "rest", restEnd: 120_000 }, ["−15", "+15", "Skip"]],
+  ["a non-interactive activity", { interactive: false }, ["Open"]],
+] as const)("offers −1 and +1 beside Log only for %s", (_case, change, expected) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const view = layout({ ...content, ...change } as WorkoutContent, {
+      colorScheme: "dark",
+      isStale: false,
+    });
+    for (const slot of [view.banner, view.expandedBottom]) expect(controls(slot)).toEqual(expected);
+    // In the slot Log has: the Lock Screen gets no extra row.
+    const rows = (view.banner as Node).props.children as unknown[];
+    expect(rows).toHaveLength((expected as readonly string[]).includes("Skip") ? 4 : 5);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("styles −1 and +1 as the rest's −15 and +15, and Log in vermilion", () => {
+  const [fewer, more, log] = buttons(render(0, "dark", "dark").banner);
+  // A rest inverts the ground, so the light appearance's rest is drawn on the same graphite.
+  const [less] = buttons(render(120_000, "light", "light").banner);
+  const [islandFewer] = buttons(render(0, "dark", "dark").expandedBottom);
+  const [islandLess] = buttons(render(120_000, "dark", "dark").expandedBottom);
+  for (const button of [fewer, more]) {
+    for (const name of ["tint", "foregroundStyle", "font"])
+      expect(modifier(button, name)).toEqual(modifier(less, name));
+  }
+  expect(modifier(islandFewer, "tint")).toBe(modifier(islandLess, "tint"));
+  expect(modifier(log, "tint")).toBe("#FF5A32");
+});
+
+function adjusted(change: Partial<WorkoutContent>) {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    return layout(
+      { ...content, token: "leve1.epoch.2.0.digest", ...change },
+      { colorScheme: "dark", isStale: false },
+    );
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+it.each([
+  [0, "log"],
+  [2, "log+2"],
+  [-1, "log-1"],
+  [-5, "log-5"],
+])("has Log carry the shown adjustment %s", (repsDelta, action) => {
+  const view = adjusted({ repsDelta });
+  for (const slot of [view.banner, view.expandedBottom])
+    expect(targets(slot)).toEqual([
+      "leve1.epoch.2.0.digest:fewer",
+      "leve1.epoch.2.0.digest:extra",
+      `leve1.epoch.2.0.digest:${action}`,
+    ]);
+});
+
+it("shows the adjusted count in vermilion, with the count Log would otherwise record below", () => {
+  const view = adjusted({ repsDelta: 2, previous: "47.5 kg × 8" });
+  for (const slot of [view.banner, view.expandedBottom]) {
+    const figure = collect(slot, (n) => n.type === "Text" && textOf(n) === "50 kg × 10 reps");
+    const [shown] = figure;
+    if (figure.length !== 1 || !shown) throw Error("Expected one adjusted figure");
+    const [lead, count, unit] = shown.props.children as [string, Node, string];
+    expect([lead, unit]).toEqual(["50 kg × ", " reps"]);
+    expect(count.props.children).toBe("10");
+    expect(modifier(count, "foregroundStyle")).toBe("#FF5A32");
+    // The set's usual caption gives way to the count before −1 and +1.
+    expect(texts(slot)).toContain("Target 8");
+    expect(texts(slot)).not.toContain("set 2 · last 47.5 kg × 8");
+  }
+  expect((view.compactTrailing as Node).props.children).toBe("50 kg × 10");
+  // Without an adjustment, the figure and caption are as before.
+  const plain = adjusted({ previous: "47.5 kg × 8" });
+  expect(texts(plain.banner)).toEqual(
+    expect.arrayContaining(["50 kg × 8 reps", "set 2 · last 47.5 kg × 8"]),
+  );
+  expect(texts(plain.banner)).not.toContain("Target 8");
+});
+
+it("adjusts a bodyweight set's reps alone", () => {
+  const view = adjusted({
+    measurements: "12 reps",
+    compact: "12",
+    reps: 12,
+    repsLead: "",
+    repsDelta: -3,
+  });
+  const figure = collect(view.banner, (n) => n.type === "Text" && textOf(n) === "9 reps");
+  const [shown] = figure;
+  if (!shown) throw Error("Missing adjusted figure");
+  const parts = (shown.props.children as unknown[]).filter((c) => c != null);
+  const [count, unit] = parts as [Node, string];
+  expect(count.props.children).toBe("9");
+  expect(unit).toBe(" reps");
+  expect((view.compactTrailing as Node).props.children).toBe("9");
+  expect(texts(view.banner)).toContain("Target 12");
+});
+
+it("ignores an adjustment on a set without reps", () => {
+  const view = adjusted({ reps: null, repsLead: "", measurements: "1:30", repsDelta: 2 });
+  expect(targets(view.banner)).toEqual(["leve1.epoch.2.0.digest:log"]);
+  expect(texts(view.banner)).toContain("1:30");
+  expect(texts(view.banner)).not.toContain("Target 8");
 });

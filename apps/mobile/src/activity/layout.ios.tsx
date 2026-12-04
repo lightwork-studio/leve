@@ -110,8 +110,21 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       modifiers={[...small, monospacedDigit(), frame({ width: 62, alignment: "trailing" })]}
     />
   );
+  // How far −1 and +1 have moved the set's reps; the widget extension keeps it until Log. An
+  // activity started by an earlier build has neither field.
+  const hasReps = typeof p.reps === "number";
+  const repsDelta = hasReps && typeof p.repsDelta === "number" ? p.repsDelta : 0;
+  const adjustedReps = (p.reps ?? 0) + repsDelta;
+  const values = repsDelta ? `${p.repsLead}${adjustedReps} reps` : p.measurements;
+  // An adjusted count is printed in vermilion, so it reads as not yet the set's own.
   const metric = resting ? (
     <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
+  ) : repsDelta ? (
+    <Text modifiers={big}>
+      {p.repsLead || null}
+      <Text modifiers={[foregroundStyle(orange)]}>{String(adjustedReps)}</Text>
+      {" reps"}
+    </Text>
   ) : (
     <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
   );
@@ -144,6 +157,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // Native timer actions can change the deadline without changing the set's ticket.
   const logTicket = p.token.split(".");
   if (logTicket.length === 5 && logTicket[0] === "leve1") logTicket[3] = String(p.restEnd);
+  const logTarget = logTicket.join(".");
+  // Log carries the adjustment it shows (log, log+2, log-1), so a tap drawn before a later −1 or
+  // +1 can't record a count the activity no longer shows.
+  const logAction = repsDelta ? `log${repsDelta > 0 ? "+" : ""}${repsDelta}` : "log";
   // The rest buttons as in the app: −15 and +15 are the ink at 13% over the ground, labelled in
   // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
   // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
@@ -160,8 +177,16 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("+15", `${restTicket}:more`, nudge, fg)}
         {control("Skip", `${restTicket}:skip`, fg, bg)}
       </HStack>
+    ) : p.canLog && hasReps ? (
+      // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The widget
+      // extension applies them to the activity without opening Leve.
+      <HStack spacing={5}>
+        {control("−1", `${logTarget}:fewer`, nudge, fg)}
+        {control("+1", `${logTarget}:extra`, nudge, fg)}
+        {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
+      </HStack>
     ) : p.canLog ? (
-      control("Log", `${logTicket.join(".")}:log`, orange, commitInk)
+      control("Log", `${logTarget}:log`, orange, commitInk)
     ) : (
       open
     );
@@ -169,9 +194,12 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // Between sets the exercise leads, with its values beside Log. While resting the countdown
   // leads, large, with what comes next under it, and the sets bar steps aside. The two shapes and
   // the inverted ground tell the states apart at a glance, so no label says it's a rest.
+  // While adjusted, the caption keeps the count Log would otherwise record.
   const caption = resting
-    ? [p.set, p.measurements, `${count} sets`].filter(Boolean).join(" · ")
-    : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
+    ? [p.set, values, `${count} sets`].filter(Boolean).join(" · ")
+    : repsDelta
+      ? `Target ${p.reps}`
+      : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
   const name = (
     <Text
       modifiers={[
@@ -232,7 +260,11 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     compactLeading: disc,
     minimal: disc,
     // The set's values, or the next set's while resting: the ring already counts down.
-    compactTrailing: <Text modifiers={[...small, minimumScaleFactor(0.65)]}>{p.compact}</Text>,
+    compactTrailing: (
+      <Text modifiers={[...small, minimumScaleFactor(0.65)]}>
+        {repsDelta ? `${p.repsLead}${adjustedReps}` : p.compact}
+      </Text>
+    ),
     expandedLeading: <Text modifiers={small}>{p.title}</Text>,
     expandedTrailing: elapsed,
     expandedBottom: (
