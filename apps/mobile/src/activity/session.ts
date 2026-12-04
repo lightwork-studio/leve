@@ -106,6 +106,9 @@ export function framePublisher() {
   let published = "";
   let applied = "";
   let currentDigest = "";
+  // The set whose adjustment the app took into its draft: its activity no longer shows what Log
+  // would record, until the draft's frame replaces it.
+  let carried = "";
   let publishedGeneration = -1;
   const shownRestTickets = new Set<string>();
   return {
@@ -178,6 +181,7 @@ export function framePublisher() {
       )
         return false;
       if (applied === currentDigest) return true;
+      if (carried === currentDigest) return false;
       // Log only what the activity shows now: a tap drawn before a later −1 or +1 carries a
       // different adjustment. A set without reps has none, as the widget extension reads it.
       const shownDelta =
@@ -196,6 +200,7 @@ export function framePublisher() {
       const delta = readLiveActivityReps(currentDigest);
       if (!delta || current.keepReps?.(delta) !== true) return false;
       clearLiveActivityReps(currentDigest);
+      carried = currentDigest;
       return true;
     },
   };

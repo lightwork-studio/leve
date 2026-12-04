@@ -710,4 +710,68 @@ describe("reps adjusted on the Live Activity", () => {
     expect(keepReps).not.toHaveBeenCalled();
     expect(clearLiveActivityReps).not.toHaveBeenCalled();
   });
+
+  it("logs nothing from the set once the app took its adjustment, until the draft shows", async () => {
+    const keepReps = vi.fn(() => true);
+    const { session, handle, next, token } = await shown({ ...frame(), keepReps });
+    nativeDelta(token, 2);
+    expect(session.keepReps()).toBe(true);
+    // The activity was cleared natively; a plain Log on the old frame would record the target.
+    nativeDelta(token, null);
+    expect(session.interact(handle.getId(), `${token}:log`)).toBe(false);
+    expect(session.interact(handle.getId(), `${token}:log+2`)).toBe(false);
+    expect(next.act).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the adjustment it shows", 2, true],
+    ["a different adjustment", 1, false],
+  ])("after a relaunch, logs an old adjusted tap only for %s", async (_case, stored, logs) => {
+    const { handle, factory, memory, next, token } = await shown();
+    const resumed = workoutSession(factory, "leve-preview", memory);
+    await resumed.publish(next);
+    nativeDelta(token, stored);
+    expect(resumed.interact(handle.getId(), `${token}:log+2`)).toBe(logs);
+    expect(resumed.interact(handle.getId(), `${token}:log+2`)).toBe(logs);
+    if (logs) expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 2);
+    else expect(next.act).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["matches", 2, true],
+    ["no longer matches", 1, false],
+  ])(
+    "logs a recovered adjusted tap without a scene only when the adjustment %s",
+    async (_case, stored, logs) => {
+      const { session, handle, next, token } = await shown();
+      nativeDelta(token, stored);
+      const acknowledged: boolean[] = [];
+      const delivery = activityDelivery(
+        session,
+        {
+          pendingLeveActivityTaps: async () => [
+            {
+              id: "tap",
+              source: handle.getId(),
+              target: `${token}:log+2`,
+              timestamp: Date.now(),
+              reviewOnly: false,
+            },
+          ],
+          finishLeveActivityTap: async (_id, applied) => {
+            acknowledged.push(applied);
+          },
+          takeLeveReviewRequest: () => false,
+          // The extension let the tap through; the app still checks the adjustment.
+          canLogLeveActivity: () => true,
+        },
+        () => false,
+        vi.fn(),
+      );
+      await delivery.recover(next, handle.getId(), async () => {});
+      expect(acknowledged).toEqual([logs]);
+      if (logs) expect(next.act).toHaveBeenCalledExactlyOnceWith("log", 2);
+      else expect(next.act).not.toHaveBeenCalled();
+    },
+  );
 });
