@@ -7,7 +7,7 @@ import type { liveData, readAllWorkoutTrees } from "../../data/read.ts";
 import { useRest } from "../../data/rest-timer.ts";
 import { logSet } from "../../data/workout-actions.ts";
 import { routineTarget, setProgress } from "../../model/live.ts";
-import { previousValue } from "../../model/log-values.ts";
+import { adjustReps, previousValue } from "../../model/log-values.ts";
 import { totalWeight } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import { readSetStopwatch, useSetStopwatch } from "../use-set-stopwatch.ts";
@@ -157,8 +157,12 @@ export function buildWorkoutPlayer({
       previous: defaults,
       target: routineTarget(initialPlan, target.set.content),
     });
-  /** Logs the next set if it can be logged as it stands; otherwise opens it to be typed. */
-  const log = (expectedVersion?: string) => {
+  /**
+   * Logs the next set if it can be logged as it stands; otherwise opens it to be typed.
+   * `adjust.repsDelta` logs a few reps fewer or more than it would (see `adjustReps`); a nudge
+   * that isn't allowed logs nothing and opens the set instead.
+   */
+  const log = (expectedVersion?: string, adjust?: { repsDelta: number }) => {
     if (!target) return;
     // Until last time's values are known, a set logged here could miss them.
     if (!previous) return resume();
@@ -177,6 +181,11 @@ export function buildWorkoutPlayer({
       resume();
     };
     if ("error" in result) return ask(result.error, result.missing);
+    const values = adjust ? adjustReps(result.values, adjust.repsDelta) : result.values;
+    if (!values) {
+      feedback?.warning();
+      return resume();
+    }
     try {
       const recorded = change((db) => {
         const row = db.get("workout_set", set.id);
@@ -189,7 +198,7 @@ export function buildWorkoutPlayer({
           (row.content.completedAt ?? null) !== null
         )
           return false;
-        logSet(db, set.id, result.values, {
+        logSet(db, set.id, values, {
           expectedVersion,
           id: set.id,
           values: set.content,
@@ -226,6 +235,11 @@ export function buildWorkoutPlayer({
     resume,
     log,
     canLog: !!(previous && result && "values" in result),
+    /** The reps Log records, when the set counts reps and can be logged as it stands. */
+    logReps:
+      previous && result && "values" in result && metrics.includes("reps")
+        ? (result.values.reps ?? null)
+        : null,
     logValues: result && "values" in result ? result.values : null,
     measurements,
     lastValues,

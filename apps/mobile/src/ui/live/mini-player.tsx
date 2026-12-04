@@ -11,6 +11,7 @@ import { CheckIcon, ForwardIcon, SkipIcon } from "../icons.tsx";
 import { Tap } from "../tap.tsx";
 import { themedStyles, useColors, useStyles } from "../themed.ts";
 import { clock, useTicker } from "../use-ticker.ts";
+import { LogButton } from "./log-button.tsx";
 import { useWorkoutPlayer } from "./use-workout-player.ts";
 
 const DISC = 66;
@@ -20,7 +21,8 @@ const RING_LENGTH = 2 * Math.PI * RING;
 /**
  * The minimised workout, above the tabs on every tab: a disc whose ring fills as sets are logged
  * (and, during rest, drains as the countdown), the workout's name, time and next set, and one
- * action: log that set, skip the rest, or finish. Tapping it opens the workout again. Otherwise
+ * action: log that set (holding Log picks a few reps fewer or more), skip the rest, or finish.
+ * Tapping it opens the workout again. Otherwise
  * `fallback` (what the tab on show offers for the main-action slot) is shown.
  */
 export function MiniPlayer({ fallback = null }: { fallback?: ReactNode }) {
@@ -46,7 +48,8 @@ function VisibleMiniPlayer({ fallback }: { fallback: ReactNode }) {
   }, [store, workoutId, version, historyVersion]);
   const now = useTicker(!!player);
   if (!player) return fallback;
-  const { tree, rest, target, name, title, setName, values, progress, resume, log } = player;
+  const { tree, rest, target, name, title, setName, values, progress, resume, log, logReps } =
+    player;
   const elapsed = clock((now - Date.parse(tree.workout.content.startedAt)) / 1000);
   const left = rest ? restProgress(rest, now).left : 0;
   const resting = rest !== null && left > 0;
@@ -137,14 +140,16 @@ function VisibleMiniPlayer({ fallback }: { fallback: ReactNode }) {
             <SkipIcon color={c.rest.skipInk} size={20} />
           </Tap>
         ) : target ? (
-          <Tap
-            accessibilityRole="button"
+          <LogButton
+            // A new set starts with the dial closed.
+            key={target.set.id}
             accessibilityLabel={`Log ${setName} of ${name}`}
-            onPress={() => log()}
+            reps={logReps}
+            onLog={(repsDelta) => log(undefined, repsDelta ? { repsDelta } : undefined)}
             style={[styles.action, styles.log]}
           >
             <CheckIcon color={c.commitInk} size={22} strokeWidth={2.4} />
-          </Tap>
+          </LogButton>
         ) : (
           <Tap
             accessibilityRole="button"

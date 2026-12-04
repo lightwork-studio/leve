@@ -144,6 +144,23 @@ export function resolveLog(options: {
   return error ? { error } : { values };
 }
 
+/** How far a set's reps can be nudged from what Log would record, either way, without typing. */
+export const MAX_REPS_ADJUST = 5;
+
+/**
+ * The values Log records with the reps moved by `delta` (a few fewer or more than the target),
+ * or null when the nudge isn't allowed: not a whole number, further than `MAX_REPS_ADJUST`, a set
+ * without reps, or fewer than one rep. A delta of 0 keeps the values as they are.
+ */
+export function adjustReps(values: Partial<WorkoutSet>, delta: number): Partial<WorkoutSet> | null {
+  if (!Number.isInteger(delta) || Math.abs(delta) > MAX_REPS_ADJUST) return null;
+  const reps = values.reps;
+  if (typeof reps !== "number" || !Number.isInteger(reps)) return null;
+  if (delta === 0) return values;
+  const next = reps + delta;
+  return next >= 1 ? { ...values, reps: next } : null;
+}
+
 export function setRangeError(candidate: WorkoutSet): string | undefined {
   const issues = leveContract.validateContent(
     "workout_set",
