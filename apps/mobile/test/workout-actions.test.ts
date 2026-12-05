@@ -1039,9 +1039,10 @@ it("keeps a running workout whose sync is in conflict instead of swapping it for
   // Reviewed as it stands, so only the conflict refuses: the person must settle it first.
   const reviewed = workoutDeletionSnapshot(store, pushId);
   const before = store.list("workout").length;
-  expect(() => replaceReviewedActiveWorkout(store, pushId, reviewed, "seed-routine-pull")).toThrow(
-    "The active workout changed. Review it before discarding.",
-  );
+  const swap = () => replaceReviewedActiveWorkout(store, pushId, reviewed, "seed-routine-pull");
+  // The snapshot check throws a plain Error with the same words: this one is checkActiveDiscard's.
+  expect(swap).toThrow(WorkoutActionError);
+  expect(swap).toThrow("The active workout changed. Review it before discarding.");
   expect(store.activeWorkout()).toMatchObject({ id: pushId, status: "conflict" });
   expect(store.list("workout")).toHaveLength(before);
   expect(readWorkoutTree(store, pushId)?.entries).toHaveLength(5);
@@ -1078,9 +1079,10 @@ it("keeps a running workout another device has finished instead of swapping it f
 
   const reviewed = workoutDeletionSnapshot(store, pushId);
   const before = store.list("workout").length;
-  expect(() => replaceReviewedActiveWorkout(store, pushId, reviewed, "seed-routine-pull")).toThrow(
-    "The active workout changed. Review it before discarding.",
-  );
+  const swap = () => replaceReviewedActiveWorkout(store, pushId, reviewed, "seed-routine-pull");
+  // The snapshot check throws a plain Error with the same words: this one is checkActiveDiscard's.
+  expect(swap).toThrow(WorkoutActionError);
+  expect(swap).toThrow("The active workout changed. Review it before discarding.");
   expect(store.activeWorkout()?.id).toBe(pushId);
   expect(store.list("workout")).toHaveLength(before);
   expect(readWorkoutTree(store, pushId)?.entries).toHaveLength(5);

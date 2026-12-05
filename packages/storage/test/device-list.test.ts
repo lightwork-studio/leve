@@ -226,7 +226,8 @@ describe.each(Object.entries(engines))("on %s", (_name, open) => {
     expect(store.activeWorkout()).toEqual(store.get("workout", "w-b"));
     expect(store.runningWorkouts()).toEqual([store.get("workout", "w-b")]);
 
-    // A second one synced in from another device: both run, the first in list order is active.
+    // A second unfinished one (as another device can sync in): both run, the first in list order
+    // is active.
     store.put("workout", "w-0", running);
     expect(store.runningWorkouts().map((record) => record.id)).toEqual(["w-0", "w-b"]);
     expect(store.activeWorkout()?.id).toBe("w-0");
