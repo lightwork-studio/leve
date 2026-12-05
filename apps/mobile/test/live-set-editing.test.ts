@@ -439,7 +439,17 @@ describe("the workout row", () => {
     expect(after[1]).not.toBe(before[1]);
     expect(after[2]).toBe(before[2]);
     expect(after[3]).toBe(before[3]);
-    // A row that wasn't redrawn logs through the screen as it is now: the rest of the press logs.
+    // A row that wasn't redrawn acts on the screen as it is now. Bench set 2 slides open, which
+    // the press's rows don't show; a tap on the press's check, as last drawn, only closes it.
+    const swipes = ui.root.findAll(
+      (node) => typeof node.props.onOpen === "function" && "enabled" in node.props,
+    );
+    await act(() => swipes[1]?.props.onOpen(true));
+    expect(checks()[3]?.props).toBe(after[3]);
+    await act(() => after[3]?.onPress());
+    expect(ohpSets()[1]?.content?.completedAt).toBeNull();
+    expect(swipes[1]?.props.open).toBe(false);
+    // The next tap logs it.
     await act(() => after[3]?.onPress());
     expect(ohpSets()[1]?.content?.completedAt).toEqual(expect.any(String));
     expect(checks()[3]?.props.accessibilityLabel).toBe("Undo logged set 2");
