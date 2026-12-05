@@ -113,26 +113,42 @@ function LiveWorkout() {
     };
   }, []);
   const lastRevision = useRef(-1);
-  // After the paint: building and sending the frame on every change of the workout would otherwise
-  // hold back the screen that made the change (a logged set, say) until the activity had its frame.
+  // Sent in a task of its own, after the screen has painted. React runs effects of a change made by
+  // a tap (a logged set, say) before the paint, so building and sending the frame there held back
+  // the next set and the rest timer until the activity had its frame. Changes that come quicker
+  // than that send only the latest frame.
+  const scheduled = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retry = useRef(false);
+  const ended = useRef(false);
   useEffect(() => {
     latestStore.current = player?.store;
     if (!widgets) return;
-    const frame = workoutFrame(
-      player,
-      Date.now(),
-      Number.parseInt(String(Platform.Version), 10) >= 17,
-      appearance,
-    );
     const loaded = widgets;
-    void loaded.session.publish(frame, lastRevision.current !== revision).then(() => {
-      // Back in the app, −1 and +1 pressed on the activity become the set's typed reps.
-      if (AppState.currentState === "active") loaded.activity.keepReps();
-    });
+    retry.current ||= lastRevision.current !== revision;
     lastRevision.current = revision;
+    if (scheduled.current !== null) clearTimeout(scheduled.current);
+    scheduled.current = setTimeout(() => {
+      scheduled.current = null;
+      if (ended.current) return;
+      const frame = workoutFrame(
+        player,
+        Date.now(),
+        Number.parseInt(String(Platform.Version), 10) >= 17,
+        appearance,
+      );
+      const again = retry.current;
+      retry.current = false;
+      void loaded.session.publish(frame, again).then(() => {
+        // Back in the app, −1 and +1 pressed on the activity become the set's typed reps.
+        if (AppState.currentState === "active") loaded.activity.keepReps();
+      });
+    }, 0);
   });
   useLayoutEffect(
     () => () => {
+      // A frame still waiting must not bring back the activity this ends.
+      ended.current = true;
+      if (scheduled.current !== null) clearTimeout(scheduled.current);
       void widgets?.session.publish(null);
     },
     [],

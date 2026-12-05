@@ -31,6 +31,7 @@ import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import type { WorkoutRecord } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
+import { haptic } from "../src/ui/haptics.ts";
 import {
   RestSlab,
   SetStrip,
@@ -394,6 +395,8 @@ describe("the workout row", () => {
     const button = () => ui.control(sets()[0]?.completedAt ? "Undo logged set 1" : "Log set 1");
     const mark = () => button().findAll((node) => (node.type as unknown) === "Icon");
     expect(mark()).toHaveLength(1);
+    // Each written undo answers with a tick.
+    const ticks = vi.spyOn(haptic, "select");
     const undo = button().props.onPress;
     await act(() => {
       undo();
@@ -405,11 +408,34 @@ describe("the workout row", () => {
     expect(sets()[0]?.completedAt).not.toBeNull();
     await act(() => vi.advanceTimersByTime(100));
     expect(sets()[0]?.completedAt).toBeNull();
+    expect(ticks).toHaveBeenCalledTimes(1);
     expect(mark()).toHaveLength(0);
     expect(ui.has("Log set 1")).toBe(true);
   });
 
-  it("puts the check back when the undo is refused because a row was slid open", async () => {
+  it("writes a waiting undo before the next tap, so taps apply in order", async () => {
+    const { sets } = benchWorkout();
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ui = await mount();
+    // Undo set 1, then at once type its reps: the pad opens on the set as undone, and stays.
+    await ui.press("Undo logged set 1");
+    await ui.press("reps for set 1");
+    expect(sets()[0]?.completedAt).toBeNull();
+    await act(() => vi.advanceTimersByTime(100));
+    expect(ui.has("Done typing")).toBe(true);
+    expect(sets()[0]?.completedAt).toBeNull();
+    // Undo it again after logging, then at once log set 2: both land, in that order.
+    await ui.press("Done typing");
+    await ui.press("Log set 1");
+    await ui.press("Undo logged set 1");
+    await ui.press("Log set 2");
+    await act(() => vi.advanceTimersByTime(100));
+    expect(sets()[0]?.completedAt).toBeNull();
+    expect(sets()[1]?.completedAt).toEqual(expect.any(String));
+  });
+
+  it("keeps the check when the tap only closes a slid-open row", async () => {
     const { sets } = benchWorkout();
     logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
