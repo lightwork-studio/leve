@@ -17,8 +17,10 @@ account.
 - **Admin** (`/admin/*`) needs the operator token (`ADMIN_TOKEN`, at least 32 characters) and names
   the account in the `x-leve-account` header. Without it the admin endpoints are closed.
 - **MCP** (`/mcp`) uses stateless Streamable HTTP. It takes a Clerk OAuth access token with the MCP
-  endpoint URL as its audience and the `leve:read` scope. Tools can only read the Clerk user's
-  synced workouts, progress, routines, notes, measurements and settings.
+  endpoint URL as its audience and the `leve:read` scope, or `leve:write`, which also lets the
+  client change records once the owner agreed to keep their data on the server (see
+  [MCP writes](#mcp-writes)). Tools reach only the Clerk user's own synced workouts, progress,
+  routines, notes, measurements and settings.
 
 A missing setting, or a key that can't be read, makes sync answer 503 rather than let anyone in.
 A valid key from the wrong instance, an issuer with a trailing `/`, or a token version other than 2
@@ -43,11 +45,12 @@ commands to act on the production Worker.
 1. In the Clerk development instance, [register the full HTTPS MCP URL][clerk-mcp], including
    `/mcp`. Enable JWT access tokens and Include Audience. Allow public clients to connect using
    Client ID Metadata Documents, or register an OAuth client with its own redirect URI and PKCE.
-2. Create the `leve:read` custom OAuth scope with Advertise ticked (the deploy checks the
-   issuer's discovery document for it) and grant it to the OAuth clients you want to test.
-   For clients that omit a scope request, configure `leve:read` as a default for dynamic clients.
-   Keep Clerk's consent screen enabled and describe the synced data this scope reveals, including
-   workout notes and body measurements.
+2. Create the `leve:read` and `leve:write` custom OAuth scopes with Advertise ticked (the deploy
+   checks the issuer's discovery document for both) and grant them to the OAuth clients you want
+   to test. For clients that omit a scope request, configure `leve:read` as a default for dynamic
+   clients. Keep Clerk's consent screen enabled and describe what each scope allows: reading the
+   synced data, including workout notes and body measurements, and for `leve:write` also
+   creating, changing and deleting it.
 3. Set the `sync-development` environment's `MCP_RESOURCE_URL` variable to the same HTTPS URL
    and deploy, or run `pnpm exec wrangler secret put MCP_RESOURCE_URL` on a Worker you deploy by
    hand. Connect a Streamable HTTP MCP client to that URL and sign in with a test account that has
@@ -60,11 +63,12 @@ it. Reauthorizing the client may be needed when its audience or scopes change.
 For weekly progress, pass the lifter's IANA time zone to `get_progress` to match the phone's local
 week boundaries. The tool uses UTC when no time zone is supplied.
 
-### Enable MCP writes in development
+### MCP writes
 
-Grant the `leve:write` custom OAuth scope only to the clients you want to test, and set the
-`MCP_WRITES_ENABLED` Worker binding to the string `true`. Write access includes reads. Keep
-`leve:read` as the default for clients that don't request a scope.
+The Worker offers write tools to every MCP client. A client can use them only with the `leve:write`
+custom OAuth scope, granted on Clerk's consent screen, and only once the account's owner agreed in
+the app to keep their data on the server (until then writes answer `consent_required`). Write
+access includes reads. Keep `leve:read` as the default for clients that don't request a scope.
 
 Sync a test account from the app first. An MCP client can then call `get_record` to get its account
 history identifier, the record's revision, and any descendant revisions. Supply a unique request
@@ -74,7 +78,11 @@ that matches the current fields is acknowledged without advancing the revision. 
 optionally set `MCP_CLIENT_NAMES` to a JSON object mapping OAuth client IDs to their registered
 names. Unlisted clients are attributed by their verified OAuth client ID.
 
-Remove `MCP_WRITES_ENABLED` to disable writes while keeping reads available.
+Writes have no switch of their own. A person stops a client by removing its connection (its token
+works until it expires); deleting `MCP_RESOURCE_URL` (above) turns off MCP for everyone at once.
+`wrangler rollback` to a version from before writes were always offered returns to read-only,
+unless that version had `MCP_WRITES_ENABLED` set to `true`. Don't untick Advertise on `leve:write`
+to stop writes: a deploy with MCP on then fails, and holds back the App Store publish.
 
 ### Verify the domain for ChatGPT
 
@@ -262,9 +270,9 @@ hand: `scripts/secrets-file.ts` writes them from the job's GitHub environment fo
 `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`, and reads `CLERK_JWT_KEY` from the issuer's JWKS. If that
 read fails, the deploy stops rather than sign everyone out. When the deploy turns MCP on
 (`MCP_RESOURCE_URL`), it also stops unless the issuer's OAuth discovery document advertises
-`leve:read`: Clerk has no API to create the scope, and without it MCP clients could sign in but
-never get a token the Worker accepts. A production deploy that stops this way also holds back the
-App Store publish. A missing `leve:write` only warns. A value the environment doesn't hold
+`leve:read` and `leve:write`: Clerk has no API to create the scopes, and without them MCP clients
+could sign in but never get the access the Worker offers. A production deploy that stops this way
+also holds back the App Store publish. A value the environment doesn't hold
 is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
 key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
 Each deploy job skips with a warning while its GitHub environment (`sync-development`,

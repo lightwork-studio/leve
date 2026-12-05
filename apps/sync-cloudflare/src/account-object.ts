@@ -174,7 +174,8 @@ export class AccountObject extends DurableObject<Env> {
   readonly #mcp = createMcpEndpoint({
     service: this.#service,
     version: "1",
-    writesEnabled: this.env.MCP_WRITES_ENABLED === "true",
+    // Writes need the `leve:write` scope the person granted the client, and their storage consent.
+    writesEnabled: true,
     resourceMetadataUrl: mcpResource(this.env)?.metadata,
     // In memory: every request for the account reaches this one object.
     writeLimit: new RateWindow(HOSTED_LIMITS.mcpWritesPerMinute),
