@@ -1,14 +1,22 @@
-import { useAuth, useUser } from "@clerk/expo";
+import { useAuth, useClerk, useUser } from "@clerk/expo";
 import { fetch as expoFetch } from "expo/fetch";
 import Constants from "expo-constants";
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import Svg, { Line, Path, Rect } from "react-native-svg";
-import { useAccountDeletionState } from "../account/account-deletion.ts";
+import { DeletionProblem, useAccountDeletionState } from "../account/account-deletion.ts";
 import { AccountSection } from "../account/account-section";
-import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
+import {
+  signInProblem,
+  useAppleSignIn,
+  useAppleSignInToExistingAccount,
+} from "../account/apple-sign-in.ts";
 import { AppleSignInButton } from "../account/apple-sign-in-button.tsx";
-import { DELETED_NOTE, useAccountDeletion } from "../account/use-account-deletion.tsx";
+import {
+  DELETED_LOCAL_NOTE,
+  DELETED_NOTE,
+  useAccountDeletion,
+} from "../account/use-account-deletion.tsx";
 import { useAppData } from "../data/app-data.tsx";
 import { subscribeDevicePreferences } from "../data/device-preference-store.ts";
 import { radius, space, type } from "../theme.ts";
@@ -29,7 +37,12 @@ import {
   parsePairingLink,
   serverLabel,
 } from "./own-server.ts";
-import { chooseBuiltInServer, chooseOwnServer, leveSignInRequired } from "./own-server-store.ts";
+import {
+  chooseBuiltInServer,
+  chooseOwnServer,
+  leveSignInRequired,
+  readServerChoice,
+} from "./own-server-store.ts";
 import { leveSyncAvailable, ownServerAvailable, syncServerUrl } from "./sync-config.ts";
 import { turnSyncOff, withLeveAccount } from "./sync-destination.ts";
 import { useSyncNote } from "./sync-note.tsx";
@@ -39,8 +52,8 @@ import { useServerChoice } from "./use-server-choice.ts";
 
 const SAVE_FAILED = "This phone couldn't save the change. Try again.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
-/** Deleted while the phone syncs somewhere else: that goes on. */
-const DELETED_IDLE_NOTE = "Your Leve account is deleted. Your workouts stay on this phone.";
+const DELETE_LOCAL_NOTE =
+  "Deleting asks you to sign in with Apple, only for that. Sync stays off and nothing on this phone is uploaded.";
 
 type Destination = "local" | "leve" | "server";
 type Step = "choose" | "leve" | "local" | "link" | "pair" | "signOut";
@@ -51,6 +64,11 @@ interface LeveAccount {
   userId: string | null;
   email?: string | undefined;
   signIn(): Promise<boolean>;
+  /**
+   * Signs in with Apple to the existing account to delete it, never making one. Resolves to the
+   * account signed in to, or null when the sheet was dismissed.
+   */
+  signInToDelete(): Promise<string | null>;
   signOut(): Promise<void>;
 }
 
@@ -75,7 +93,9 @@ function ManagedSection({
 }) {
   const { isLoaded, isSignedIn, userId, signOut } = useAuth();
   const { user } = useUser();
+  const clerk = useClerk();
   const signIn = useAppleSignIn();
+  const signInToExisting = useAppleSignInToExistingAccount();
   return (
     <Section
       link={ownAvailable ? link : null}
@@ -86,6 +106,16 @@ function ManagedSection({
         userId: userId ?? null,
         email: user?.primaryEmailAddress?.emailAddress,
         signIn,
+        signInToDelete: async () => {
+          if (!(await signInToExisting())) return null;
+          // Read once the session is active: the rendered userId is still the one before.
+          const account = clerk.user?.id;
+          if (!account) {
+            await signOut().catch(() => {});
+            throw new Error("signed in without an account");
+          }
+          return account;
+        },
         signOut: () => signOut(),
       }}
     />
@@ -145,6 +175,8 @@ function Section({
   const working = useRef(false);
   const lastLink = useRef(link);
   const pairing = typeof entry === "string" ? parsePairingLink(entry) : entry;
+  /** Deleting the account from local mode: its sign-in isn't one the app is signing out. */
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const localAccount = localChoice && leve?.signedIn;
   const retryLocalSignOut =
     localAccount && syncNote?.reason === "local-sign-out-failed" ? syncNote.action : null;
@@ -258,6 +290,26 @@ function Section({
             ? "This phone couldn't save the connection. Ask for a new pairing link and try again."
             : "Something went wrong while connecting. Try again.",
     );
+  };
+
+  /**
+   * Signing in only to delete the account, with sync off. The choice is saved as off and paused
+   * first (a legacy default, or an older build after a rollback, would follow the sign-in), so
+   * nothing starts syncing for the session.
+   */
+  const signInToDelete = async () => {
+    if (!leve) return null;
+    try {
+      turnSyncOff();
+    } catch {
+      throw new DeletionProblem(SAVE_FAILED);
+    }
+    if (readServerChoice() !== "local" || !syncPaused()) throw new DeletionProblem(SAVE_FAILED);
+    try {
+      return await leve.signInToDelete();
+    } catch (error) {
+      throw new DeletionProblem(signInProblem(error));
+    }
   };
 
   const chooseLeve = () => (destination === "leve" && !signInNeeded ? close() : open("leve"));
@@ -525,11 +577,11 @@ function Section({
                     divider
                     onPress={retryLocalSignOut.onPress}
                   />
-                ) : localAccount ? (
+                ) : localAccount && !deletingAccount ? (
                   <SettingRow label="Signing out of Leve…" divider>
                     {null}
                   </SettingRow>
-                ) : leve?.loaded ? (
+                ) : leve?.loaded && !localAccount ? (
                   <Row
                     title="Sync with Leve"
                     detail="Sign in with Apple"
@@ -567,10 +619,11 @@ function Section({
         )}
       </Group>
       {/* Local mode signs out of Leve by itself; a failed sign-out is retried from the status. */}
-      {!checking && leve && destination !== "local" ? (
+      {!checking && leve && (destination !== "local" || leve.loaded) ? (
         <LeveAccountGroup
           leve={leve}
           idle={destination !== "leve"}
+          {...(destination === "local" ? { signInToDelete, onDeleting: setDeletingAccount } : {})}
           working={working}
           onSignOut={() => open("signOut")}
         />
@@ -601,15 +654,20 @@ function Section({
  * The Leve account someone is signed in to, whatever the phone syncs with: deleting it, and
  * signing out of it while the phone syncs somewhere else (`idle`). Signing out while it is the
  * destination goes through choosing another one. `working` is the section's: one thing at a time.
+ * With sync off (`signInToDelete`) nobody is signed in, and deleting signs in only for that.
  */
 function LeveAccountGroup({
   leve,
   idle,
+  signInToDelete,
+  onDeleting,
   working,
   onSignOut,
 }: {
   leve: LeveAccount;
   idle: boolean;
+  signInToDelete?: () => Promise<string | null>;
+  onDeleting?: (deleting: boolean) => void;
   working: RefObject<boolean>;
   onSignOut(): void;
 }) {
@@ -633,15 +691,54 @@ function LeveAccountGroup({
     }
   };
   // A pause belongs to the destination: it ends with the account only while that is Leve.
-  const deletion = useAccountDeletion({ run, busy, working, resumeSync: !idle });
+  const deletion = useAccountDeletion({
+    run,
+    busy,
+    working,
+    // Sync off is a choice of its own: its pause stays.
+    resumeSync: !idle && !signInToDelete,
+    ...(signInToDelete ? { signIn: signInToDelete } : {}),
+  });
 
+  useEffect(() => onDeleting?.(busy), [onDeleting, busy]);
+
+  if (signInToDelete) {
+    if (deletion.deleted) {
+      return (
+        <Group label="Leve account" footnote={problem ?? DELETED_LOCAL_NOTE}>
+          <SettingRow label="Account deleted">{null}</SettingRow>
+        </Group>
+      );
+    }
+    // Signed in outside a deletion: the app signs that out (or offers retrying it) first. Why a
+    // deletion just failed stays in view meanwhile.
+    if (leve.signedIn && !busy) {
+      return problem ? (
+        <Group label="Leve account" footnote={problem}>
+          <SettingRow label="Account not deleted">{null}</SettingRow>
+        </Group>
+      ) : null;
+    }
+    if (!deletion.available) return null;
+    return (
+      <Group label="Leve account" footnote={problem ?? DELETE_LOCAL_NOTE}>
+        <ActionRow
+          label={busy ? "Deleting…" : "Delete my Leve account"}
+          danger
+          accessibilityHint="Signs in with Apple only to delete your account and its synced data. Nothing on this phone is uploaded"
+          onPress={deletion.ask}
+        />
+        {deletion.dialog}
+      </Group>
+    );
+  }
   if (!leve.signedIn && !deletion.deleted) return null;
   // Signed in still after deleting means signing out didn't work (offline): the session is gone on
   // the server anyway, and signing out is all that's left. While the phone syncs somewhere else,
   // that goes through the section's own question below.
   if (deletion.deleted && !(idle && leve.signedIn)) {
     return (
-      <Group label="Leve account" footnote={problem ?? (idle ? DELETED_IDLE_NOTE : DELETED_NOTE)}>
+      <Group label="Leve account" footnote={problem ?? (idle ? DELETED_LOCAL_NOTE : DELETED_NOTE)}>
         <SettingRow label="Account deleted">{null}</SettingRow>
         {leve.signedIn ? (
           <ActionRow
@@ -662,7 +759,7 @@ function LeveAccountGroup({
   const footnote =
     problem ??
     (deletion.deleted
-      ? DELETED_IDLE_NOTE
+      ? DELETED_LOCAL_NOTE
       : idle
         ? leveSignInRequired()
           ? "Switching back to Leve asks you to sign in with Apple again."

@@ -18,8 +18,10 @@ import {
   previousServer,
   readServerChoice,
 } from "../src/sync/own-server-store.ts";
+import { turnSyncOff, withLeveAccount } from "../src/sync/sync-destination.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import {
+  accountBeingDeleted,
   setAccountBeingDeleted,
   setSyncPaused,
   signedOutOnPurpose,
@@ -64,9 +66,14 @@ const store = {
   },
 };
 vi.mock("../src/data/conflicts.ts", () => ({ conflicts: () => [] }));
+/** Sync sessions started: the only way this phone's workouts go to a server. */
+const syncing = vi.hoisted(() => ({ sessions: [] as string[] }));
 vi.mock("../src/sync/sync-session.ts", () => ({
   unsyncedChanges: () => bound.waiting,
   SyncSession: class {
+    constructor(options: { server: string; account: string }) {
+      syncing.sessions.push(`${options.server} ${options.account}`);
+    }
     start() {}
     stop() {}
     setForeground() {}
@@ -129,6 +136,7 @@ beforeEach(() => {
   forgetAccountDeletionStates();
   setAccountBeingDeleted(null);
   Object.assign(bound, { server: null, account: null, waiting: 0, workout: false, forgotten: 0 });
+  syncing.sessions = [];
   offered.own = true;
   offered.builtIn = true;
   requests = [];
@@ -617,6 +625,357 @@ it("keeps a Leve account's data deleted when a retry to finish the deletion fail
   await confirmDeletion();
   expect(screen()).toContain("Sign in again, then delete your account.");
   expect(accountDeletionState("user_1")).toBe("deleted");
+});
+
+/*
+ * Deleting the Leve account from "On this iPhone": a sign-in only for that. The phone's workouts
+ * must never go to the server meanwhile, whatever happens: no sync session starts, and the only
+ * request is the deletion, which carries nothing but Apple's code.
+ */
+
+/** The Apple sheet and Clerk sign-in to the existing account, which never makes one. */
+const SIGN_IN = ["apple sign-in", "clerk sign-in oauth_token_apple", "setActive sess_1"];
+
+const DELETION_REQUEST = {
+  url: "https://sync.leve.example/account/delete",
+  body: { appleAuthorizationCode: "apple-code", appleClientId: "app.leve.dev" },
+};
+
+/**
+ * Keeps Apple's confirmation sheet open, with the deletion's session already active, until the
+ * returned function confirms it.
+ */
+function holdAppleConfirmation(): () => Promise<void> {
+  let confirm: () => void = () => {};
+  clerk.appleSheet = () =>
+    new Promise((resolve) => {
+      confirm = () =>
+        resolve({
+          authorizationCode: "apple-code",
+          identityToken: `e30.${btoa(JSON.stringify({ aud: "app.leve.dev" }))}.sig`,
+        });
+    });
+  return () =>
+    act(async () => {
+      confirm();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+}
+
+/** Sync is off, with workouts kept for the Leve account the phone synced with before. */
+function syncOffWithLeveData() {
+  turnSyncOff();
+  Object.assign(bound, { server: "https://sync.leve.example", account: clerk.userId, waiting: 3 });
+}
+
+it("deletes the Leve account from On this iPhone, signing in only for that and uploading nothing", async () => {
+  syncOffWithLeveData();
+  answer = () => Response.json({ deleted: true });
+  await render();
+  expect(screen()).toContain("On this iPhone");
+  expect(screen()).toContain("Sync off");
+  await tap("Delete my Leve account");
+  // Nothing happens before the person confirms.
+  expect(clerk.calls).toEqual([]);
+  expect(requests).toEqual([]);
+  expect(screen()).toContain("It can't be undone.");
+  expect(screen()).toContain("nothing on this phone is uploaded");
+
+  // While the session is active and Apple asks to confirm, sync stays off and nothing signs out.
+  const confirm = holdAppleConfirmation();
+  await confirmDeletion();
+  await render();
+  expect(clerk.signedIn).toBe(true);
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet"]);
+  expect(readServerChoice()).toBe("local");
+  expect(screen()).toContain("Sync off");
+  expect(screen()).not.toContain("Sync on");
+  expect(screen()).not.toContain("Signing out of Leve…");
+  expect(syncing.sessions).toEqual([]);
+  expect(requests).toEqual([]);
+
+  await confirm();
+  await render();
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut"]);
+  expect(requests).toEqual([DELETION_REQUEST]);
+  expect(syncing.sessions).toEqual([]);
+  expect(clerk.signedIn).toBe(false);
+  // The workouts stay, now as this phone's own; sync stays off, paused for older builds too.
+  expect(bound.forgotten).toBe(1);
+  expect(readServerChoice()).toBe("local");
+  expect(syncPaused()).toBe(true);
+  expect(signedOutOnPurpose()).toBe(true);
+  expect(accountDeletionState("user_1")).toBe("deleted");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).toContain("Your Leve account is deleted. Your workouts stay on this phone.");
+  expect(screen()).not.toContain("Delete my Leve account");
+});
+
+it("saves sync as off before signing in to delete from the legacy default, so nothing syncs", async () => {
+  // Never chose a destination: the legacy default would sync with whoever signs in.
+  expect(readServerChoice()).toBeNull();
+  answer = () => Response.json({ deleted: true });
+  const choiceAtSignIn: unknown[] = [];
+  clerk.signInSheet = async () => {
+    choiceAtSignIn.push(readServerChoice(), syncPaused());
+    return { identityToken: "apple-identity" };
+  };
+  await render();
+  expect(screen()).toContain("On this iPhone");
+  await tap("Delete my Leve account");
+  const confirm = holdAppleConfirmation();
+  await confirmDeletion();
+  await render();
+  expect(choiceAtSignIn).toEqual(["local", true]);
+  expect(clerk.signedIn).toBe(true);
+  expect(syncing.sessions).toEqual([]);
+  await confirm();
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut"]);
+  expect(requests).toEqual([DELETION_REQUEST]);
+  expect(syncing.sessions).toEqual([]);
+  expect(readServerChoice()).toBe("local");
+});
+
+it("doesn't sign in to delete when sync can't be saved as off", async () => {
+  keychain.failWrites = true;
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual([]);
+  expect(requests).toEqual([]);
+  expect(screen()).toContain("This phone couldn't save the change");
+  expect(screen()).toContain("Delete my Leve account");
+});
+
+it("signs out again when the person doesn't confirm with Apple, deleting and uploading nothing", async () => {
+  syncOffWithLeveData();
+  clerk.appleSheet = async () => {
+    throw Object.assign(new Error("canceled"), { code: "ERR_REQUEST_CANCELED" });
+  };
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(requests).toEqual([]);
+  expect(syncing.sessions).toEqual([]);
+  expect(bound.forgotten).toBe(0);
+  expect(accountDeletionState("user_1")).toBeNull();
+  expect(screen()).toContain("Delete my Leve account");
+});
+
+it("does nothing when the person dismisses the Apple sign-in", async () => {
+  clerk.signInSheet = async () => {
+    throw Object.assign(new Error("canceled"), { code: "ERR_REQUEST_CANCELED" });
+  };
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual(["apple sign-in"]);
+  expect(requests).toEqual([]);
+  expect(screen()).toContain("Delete my Leve account");
+});
+
+it("signs out again and says why when deleting from On this iPhone fails", async () => {
+  syncOffWithLeveData();
+  answer = () => Response.json({ step: "unavailable" }, { status: 503 });
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(requests).toEqual([DELETION_REQUEST]);
+  expect(syncing.sessions).toEqual([]);
+  expect(bound).toMatchObject({ account: "user_1", waiting: 3, forgotten: 0 });
+  expect(screen()).toContain("Leve couldn't delete your account.");
+  expect(screen()).toContain("Delete my Leve account");
+});
+
+it("keeps sync off and retries signing out when that fails after deleting from On this iPhone", async () => {
+  syncOffWithLeveData();
+  answer = () => Response.json({ deleted: true });
+  clerk.signOutFails = true;
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  await render();
+  // Deleting signed out once, and the app tried again once the deletion let go of the sign-in.
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut", "signOut"]);
+  expect(clerk.signedIn).toBe(true);
+  expect(syncing.sessions).toEqual([]);
+  expect(requests).toEqual([DELETION_REQUEST]);
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).toContain("Retry Leve sign-out");
+  expect(screen()).not.toContain("Sync on");
+
+  clerk.signOutFails = false;
+  await tap("Retry Leve sign-out");
+  await render();
+  expect(clerk.signedIn).toBe(false);
+  expect(syncing.sessions).toEqual([]);
+  expect(screen()).toContain("Account deleted");
+});
+
+it("never makes an account to delete when no Leve account uses the Apple ID", async () => {
+  // A deletion of user_1 earlier on this phone never got an answer: it stays unsettled.
+  syncOffWithLeveData();
+  setAccountBeingDeleted("user_1");
+  clerk.appleAccount = false;
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual(["apple sign-in", "clerk sign-in oauth_token_apple"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(requests).toEqual([]);
+  expect(syncing.sessions).toEqual([]);
+  expect(accountBeingDeleted()).toBe("user_1");
+  expect(bound).toMatchObject({ account: "user_1", forgotten: 0 });
+  expect(screen()).toContain("No Leve account uses this Apple ID, so there's nothing to delete.");
+  expect(screen()).not.toContain("Your Leve account is deleted.");
+});
+
+it("deletes only the account signed in to, keeping another account's data and unsettled deletion", async () => {
+  // The phone's data belongs to user_1, whose deletion from here never got an answer; the Apple ID
+  // signs in to user_2.
+  syncOffWithLeveData();
+  setAccountBeingDeleted("user_1");
+  clerk.userId = "user_2";
+  answer = () => Response.json({ deleted: true });
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut"]);
+  expect(requests).toEqual([DELETION_REQUEST]);
+  expect(syncing.sessions).toEqual([]);
+  expect(accountDeletionState("user_2")).toBe("deleted");
+  expect(accountDeletionState("user_1")).toBeNull();
+  // user_1's data and its unsettled deletion stay for the next sign-in to that account to settle.
+  expect(bound).toMatchObject({ account: "user_1", waiting: 3, forgotten: 0 });
+  expect(accountBeingDeleted()).toBe("user_1");
+  expect(screen()).toContain("Your Leve account is deleted. Your workouts stay on this phone.");
+});
+
+it("says it can't tell when deleting from On this iPhone gets no answer, and remembers the request", async () => {
+  syncOffWithLeveData();
+  answer = () => {
+    throw new TypeError("Network request failed");
+  };
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut"]);
+  expect(clerk.signedIn).toBe(false);
+  expect(syncing.sessions).toEqual([]);
+  expect(readServerChoice()).toBe("local");
+  // The data stays bound to the account, and the request is remembered for sync to settle.
+  expect(bound).toMatchObject({ account: "user_1", waiting: 3, forgotten: 0 });
+  expect(accountBeingDeleted()).toBe("user_1");
+  expect(accountDeletionState("user_1")).toBeNull();
+  expect(screen()).toContain("Leve couldn't tell whether your account was deleted.");
+  expect(screen()).toContain("Delete my Leve account");
+});
+
+it("keeps remembering the unsettled deletion of the account the data belongs to when another gets no answer", async () => {
+  // The phone's data belongs to user_1, whose deletion from here never got an answer; the Apple ID
+  // signs in to user_2, and the server fails partway through deleting it.
+  syncOffWithLeveData();
+  setAccountBeingDeleted("user_1");
+  clerk.userId = "user_2";
+  answer = () => Response.json({}, { status: 500 });
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(requests).toEqual([DELETION_REQUEST]);
+  expect(clerk.signedIn).toBe(false);
+  expect(syncing.sessions).toEqual([]);
+  expect(accountBeingDeleted()).toBe("user_1");
+  expect(bound).toMatchObject({ account: "user_1", waiting: 3, forgotten: 0 });
+  expect(screen()).toContain("Leve couldn't tell whether your account was deleted.");
+});
+
+it("asks to try again, not to sign in, when the server refuses the deletion's sign-in", async () => {
+  syncOffWithLeveData();
+  answer = () => Response.json({}, { status: 401 });
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(clerk.signedIn).toBe(false);
+  expect(syncing.sessions).toEqual([]);
+  expect(accountBeingDeleted()).toBeNull();
+  expect(bound).toMatchObject({ account: "user_1", waiting: 3, forgotten: 0 });
+  expect(screen()).toContain("Leve couldn't confirm your sign-in. Try again.");
+  expect(screen()).not.toContain("Sign in again, then delete your account.");
+});
+
+it("doesn't sign in to delete while the app still holds the Leve sign-in", async () => {
+  syncOffWithLeveData();
+  await render();
+  await tap("Delete my Leve account");
+  let release: () => void = () => {};
+  const held = withLeveAccount(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  await confirmDeletion();
+  expect(clerk.calls).toEqual([]);
+  expect(requests).toEqual([]);
+  expect(syncing.sessions).toEqual([]);
+  expect(screen()).toContain("Leve is still signing out. Try again in a moment.");
+  await act(async () => {
+    release();
+    await held;
+  });
+});
+
+it("pauses sync before signing in to delete, even when local mode had been resumed", async () => {
+  turnSyncOff();
+  setSyncPaused(false);
+  const pausedAtSignIn: boolean[] = [];
+  clerk.signInSheet = async () => {
+    pausedAtSignIn.push(syncPaused());
+    return { identityToken: "apple-identity" };
+  };
+  answer = () => Response.json({ deleted: true });
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  expect(pausedAtSignIn).toEqual([true]);
+  expect(syncing.sessions).toEqual([]);
+});
+
+it("keeps showing the Signing out row while the app signs out a session it found in local mode", async () => {
+  turnSyncOff();
+  clerk.signedIn = true;
+  let finish: () => void = () => {};
+  clerk.signOutHold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  await render();
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(screen()).toContain("Signing out of Leve…");
+  expect(screen()).not.toContain("Delete my Leve account");
+  await act(async () => finish());
+  await render();
+  expect(clerk.signedIn).toBe(false);
+  expect(screen()).not.toContain("Signing out of Leve…");
+  expect(screen()).toContain("Delete my Leve account");
+});
+
+it("keeps saying why deleting failed when signing out afterwards fails too", async () => {
+  syncOffWithLeveData();
+  answer = () => Response.json({ step: "unavailable" }, { status: 503 });
+  clerk.signOutFails = true;
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  await render();
+  expect(clerk.signedIn).toBe(true);
+  expect(syncing.sessions).toEqual([]);
+  expect(screen()).toContain("Leve couldn't delete your account.");
+  expect(screen()).toContain("Retry Leve sign-out");
 });
 
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));

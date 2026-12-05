@@ -14,7 +14,7 @@ export default defineProject({
       { find: "expo-updates", replacement: support("expo-updates.ts") },
       { find: "expo-secure-store", replacement: support("expo-secure-store.ts") },
       {
-        find: /^(@clerk\/expo(\/apple|\/token-cache|\/resource-cache)?|expo-apple-authentication)$/,
+        find: /^(@clerk\/expo(\/apple|\/legacy|\/token-cache|\/resource-cache)?|expo-apple-authentication)$/,
         replacement: support("clerk-expo.ts"),
       },
     ],

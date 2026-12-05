@@ -29,7 +29,7 @@ const OTHER_APPLE_ID =
   "Apple didn't confirm this account. Try again with the Apple ID you use for Leve.";
 const APPLE_FAILED = "Apple couldn't confirm it's you. Try again.";
 const NOT_AVAILABLE = "Deleting accounts isn't available right now. Try again later.";
-const SIGN_IN_AGAIN = "Sign in again, then delete your account.";
+export const SIGN_IN_AGAIN = "Sign in again, then delete your account.";
 const SLOW_DOWN = "Leve couldn't delete your account just now. Try again in a minute.";
 
 /** What the Apple sheet gave for a deletion: a fresh code, and the app it was issued to. */
