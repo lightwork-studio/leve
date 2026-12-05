@@ -112,6 +112,7 @@ export function buildWorkoutPlayer({
         drafts,
         unit,
         previous?.get(target.entry.entry.id)?.sets[target.setIndex],
+        initialPlan,
       )
     : undefined;
   const metrics = target ? metricsOf(target.entry.entry.content.exerciseType) : [];

@@ -75,6 +75,8 @@ it("creates a folder on the first tap while naming it on a tab with no field of 
   const finish = vi.fn();
   const props = { title: "Train", children: h(NewFolderDialog, { onFinish: finish }) };
   const root = render(h(TabScreen, props));
+  // A phone opens the keyboard with React Native's own autoFocus.
+  expect(root.findByType(TextInput).props.autoFocus).toBe(true);
   act(() => root.findByType(TextInput).props.onChangeText("Push"));
   expect(tapWithKeyboardUp(root, "Create folder")).toBe(true);
   expect(finish).toHaveBeenCalledWith("Push");

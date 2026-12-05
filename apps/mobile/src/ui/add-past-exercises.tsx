@@ -17,10 +17,12 @@ import {
 import { sessionBefore } from "../model/live.ts";
 import type { WorkoutSet } from "../model/types.ts";
 import { numeral, radius, space, touch, type } from "../theme.ts";
+import { ActionSheet } from "./action-sheet.tsx";
 import { Button } from "./buttons.tsx";
 import { ExercisePicker } from "./exercise-picker.tsx";
 import { FieldError } from "./field.tsx";
 import { type DistancePreferences, dayLabel, distanceUnitFor } from "./format.ts";
+import { haptic } from "./haptics.ts";
 import { CloseIcon, PlusIcon } from "./icons.tsx";
 import { SetChip, setLabel, setNumbers } from "./set-chip.tsx";
 import { SetMetricInput } from "./set-metric-input.tsx";
@@ -37,7 +39,7 @@ const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 /**
  * Adding exercises to a finished workout: choose them as in Train, then log each one's sets on
  * the next page of the same sheet, starting from the session before this one if wanted. One save
- * adds them all with their sets, or nothing.
+ * adds them all with their sets, or nothing. Leaving asks first once a set has been typed.
  */
 export function AddPastExercises({
   workoutId,
@@ -91,6 +93,22 @@ export function AddPastExercises({
       return { ...current, [id]: { ...drafted, rows: rows(drafted.rows) } };
     });
   };
+  /** How many sets have been typed for the chosen exercises. */
+  const typedSets = (selected: PickerExercise[]) =>
+    selected.reduce(
+      (total, { id }) => total + draftFor(id).rows.filter((row) => !blankRow(row)).length,
+      0,
+    );
+  // The typed sets that leaving would discard, while that is being asked.
+  const [discarding, setDiscarding] = useState(0);
+  const leave = (selected: PickerExercise[]) => {
+    const typed = typedSets(selected);
+    if (!typed) return onClose();
+    haptic.warning();
+    setDiscarding(typed);
+    // The sheet stays where it is, and comes back up if it was dragged down.
+    return false;
+  };
   const recordsEffort = canRecordSetReserve(store, effortScale);
   const saved = useRef(false);
   const save = (selected: PickerExercise[]) => {
@@ -125,15 +143,12 @@ export function AddPastExercises({
       included={included}
       includedLabel="In this workout"
       eyebrow={eyebrow}
-      onClose={onClose}
+      onClose={leave}
       next={{
         title: "Log sets",
         backLabel: "Exercises",
         render: (selected) => {
-          const sets = selected.reduce(
-            (total, { id }) => total + draftFor(id).rows.filter((row) => !blankRow(row)).length,
-            0,
-          );
+          const sets = typedSets(selected);
           return {
             body: (
               <ScrollView
@@ -170,7 +185,24 @@ export function AddPastExercises({
           };
         },
       }}
-    />
+    >
+      {discarding > 0 && (
+        <ActionSheet
+          message={
+            discarding === 1
+              ? "The set you’ve typed won’t be saved."
+              : `The ${discarding} sets you’ve typed won’t be saved.`
+          }
+          action={discarding === 1 ? "Discard set" : "Discard sets"}
+          keep="Keep editing"
+          onConfirm={() => {
+            setDiscarding(0);
+            onClose();
+          }}
+          onClose={() => setDiscarding(0)}
+        />
+      )}
+    </ExercisePicker>
   );
 }
 
