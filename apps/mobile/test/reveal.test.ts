@@ -150,6 +150,27 @@ it("judges a card where a list still scrolling ends up", () => {
   expect(list.scrollTop).toBe(1000);
 });
 
+it("judges a card sliding into place where it lands, not where it is drawn", () => {
+  const { list, target } = setUp();
+  const row = target.parentElement as HTMLElement;
+  /** Lays `node` out `top` down from `parent`, as offsets give it, which leave out transforms. */
+  const offset = (node: HTMLElement, parent: Element, top: number) => {
+    Object.defineProperty(node, "offsetParent", { configurable: true, value: parent });
+    Object.defineProperty(node, "offsetTop", { configurable: true, value: top });
+  };
+  offset(target, row, 10);
+  offset(row, list, 118);
+  // Drawn 844 lower as its layout animation starts, below a list on its way to 60.
+  place(target, 100 + 128 + 844, 40);
+  revealUnlessShown(target, 300, 60);
+  // It lands at 128, which the list shows at 60.
+  expect(list.scrollTop).toBe(0);
+  // Laid out at 1000, it is brought to the top.
+  offset(row, list, 990);
+  revealUnlessShown(target, 300, 60);
+  expect(list.scrollTop).toBe(1000);
+});
+
 it("judges how much of something a list shows", () => {
   expect(showsEnough(0, 300, 600)).toBe(true);
   expect(showsEnough(300, 300, 600)).toBe(true);

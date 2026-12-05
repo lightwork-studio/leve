@@ -33,8 +33,25 @@ export function revealUnlessShown(element: HTMLElement, extent: number, offset?:
   const list = scrollingAncestor(element);
   if (!list) return;
   const at = offset ?? list.scrollTop;
-  const top = element.getBoundingClientRect().top - viewportTop(list) + list.scrollTop - at;
+  const top =
+    (laidOutTop(element, list) ??
+      element.getBoundingClientRect().top - viewportTop(list) + list.scrollTop) - at;
   if (!showsEnough(top, extent, list.clientHeight)) list.scrollTop = at + top;
+}
+
+/**
+ * Where an element is laid out in its list's content, leaving out transforms: a card still sliding
+ * into its new place counts where it lands. Null when the list isn't among its offset parents.
+ */
+function laidOutTop(element: HTMLElement, list: Element): number | null {
+  let top = 0;
+  for (let node: HTMLElement = element; ; ) {
+    top += node.offsetTop;
+    const parent = node.offsetParent;
+    if (parent === list) return top;
+    if (!(parent instanceof HTMLElement)) return null;
+    node = parent;
+  }
 }
 
 /**
