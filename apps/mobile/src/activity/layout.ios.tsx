@@ -150,7 +150,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         p.openUrl ??
         (p.finish ? "leve-preview:///workout/finish" : "leve-preview:///workout/active")
       }
-      label={p.logNeedsReview ? "Review" : p.finish ? "Finish" : "Open"}
+      label={p.logReviewTarget ? "Review" : p.finish ? "Finish" : "Open"}
       modifiers={[foregroundStyle(orange)]}
     />
   );
@@ -178,9 +178,9 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("+15", `${restTicket}:more`, nudge, fg)}
         {control("Skip", `${restTicket}:skip`, fg, bg)}
       </HStack>
-    ) : p.logNeedsReview ? (
+    ) : !p.canLog || p.logReviewTarget ? (
       open
-    ) : p.canLog && hasReps ? (
+    ) : hasReps ? (
       // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The widget
       // extension applies them to the activity without opening Leve.
       <HStack spacing={5}>
@@ -188,10 +188,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("+1", `${logTarget}:extra`, nudge, fg, "One rep more")}
         {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
       </HStack>
-    ) : p.canLog ? (
-      control("Log", `${logTarget}:log`, orange, commitInk)
     ) : (
-      open
+      control("Log", `${logTarget}:log`, orange, commitInk)
     );
   };
   // Between sets the exercise leads, with its values beside Log. While resting the countdown

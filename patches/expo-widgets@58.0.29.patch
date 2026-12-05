@@ -194,10 +194,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..032eb9ed06aed43f598eb8faa8918f8c5cf4a6f1
+index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7cda93e8f9
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,365 @@
 +import Foundation
 +
 +// LiveActivityIntent runs in the containing app process. Keep only the opaque button
@@ -452,12 +452,15 @@ index 0000000000000000000000000000000000000000..032eb9ed06aed43f598eb8faa8918f8c
 +  return delta == leveShownRepsDelta(props)
 +}
 +
-+// Show Review only for the set and adjustment whose save could not be confirmed. A late
-+// response must leave a newer set, rep adjustment or running rest alone.
-+func markLeveLogForReview(target: String, props: inout [String: Any], now: Double) -> Bool {
-+  guard props["logNeedsReview"] as? Bool != true,
-+        canLogLeveActivity(target: target, props: props, now: now) else { return false }
-+  props["logNeedsReview"] = true
++// Review follows the set and adjustment whose save was unconfirmed. The display generation
++// can change as a rest expires, but a different set, adjustment or running rest takes priority.
++func markLeveLogForReview(target: String?, props: inout [String: Any], now: Double) -> Bool {
++  guard let target, props["logReviewTarget"] == nil else { return false }
++  let parts = target.split(separator: ":", omittingEmptySubsequences: false)
++  guard parts.count == 2, let shown = props["token"] as? String,
++        let digest = leveTicketDigest(String(parts[0])), leveTicketDigest(shown) == digest,
++        canLogLeveActivity(target: "\(shown):\(parts[1])", props: props, now: now) else { return false }
++  props["logReviewTarget"] = target
 +  return true
 +}
 +
@@ -562,10 +565,10 @@ index 0000000000000000000000000000000000000000..032eb9ed06aed43f598eb8faa8918f8c
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf26dc6908ee50cc701d6abcbbf725cc33afcb87
+index 0000000000000000000000000000000000000000..c4c09f78dc282cb7b2c47d6b691adcec256d8622
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,135 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -633,6 +636,7 @@ index 0000000000000000000000000000000000000000..bf26dc6908ee50cc701d6abcbbf725cc
 +      guard let change = action.change(target: target, props: props, now: Date().timeIntervalSince1970 * 1000)
 +        else { return }
 +      change.apply(to: &props)
++      props.removeValue(forKey: "logReviewTarget")
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRepsOverride.shared.store(change)
 +      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
@@ -668,7 +672,9 @@ index 0000000000000000000000000000000000000000..bf26dc6908ee50cc701d6abcbbf725cc
 +        let reps = LeveRepsOverride.shared.change(for: values)
 +        rest?.apply(to: &values)
 +        reps?.apply(to: &values)
-+        if rest != nil || reps != nil, let merged = Self.encode(values) {
++        let reviewTarget = Self.decode(activity.content.state.props)?["logReviewTarget"] as? String
++        let review = markLeveLogForReview(target: reviewTarget, props: &values, now: Date().timeIntervalSince1970 * 1000)
++        if rest != nil || reps != nil || review, let merged = Self.encode(values) {
 +          encoded = merged
 +          if let rest = rest {
 +            stale = rest.staleDate

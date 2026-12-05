@@ -545,12 +545,24 @@ function adjusted(change: Partial<WorkoutContent>) {
 }
 
 it("offers an explicit Review link after Log could not confirm the save", () => {
-  const view = adjusted({ logNeedsReview: true, repsDelta: 2 });
+  const view = adjusted({ logReviewTarget: "leve1.epoch.2.0.digest:log+2", repsDelta: 2 });
   for (const slot of [view.banner, view.expandedBottom]) {
     expect(controls(slot)).toEqual(["Review"]);
     expect(destinations(slot)).toEqual(["leve-dev:///workout/active"]);
     expect(targets(slot)).toEqual([]);
   }
+});
+
+it("keeps the native Log intent background-only even when delivery fails", () => {
+  const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+  const source = readFileSync(join(widgets, "ios", "Widgets", "AppIntent.swift"), "utf8");
+  const intent = source.match(
+    /struct LiveActivityUserInteraction: LiveActivityIntent \{[\s\S]*?\n\}/,
+  )?.[0];
+  expect(intent).toContain("static var openAppWhenRun: Bool = false");
+  expect(intent).toContain("static var supportedModes: IntentModes { .background }");
+  expect(intent).toMatch(/func perform\(\) async throws -> some IntentResult \{/);
+  expect(intent).not.toMatch(/opensIntent|requestToContinueInForeground/i);
 });
 
 it.each([

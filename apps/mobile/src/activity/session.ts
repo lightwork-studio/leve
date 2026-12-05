@@ -42,7 +42,7 @@ export type WorkoutContent = WorkoutDisplay & {
   token: string;
   openUrl?: string;
   /** Set by the native intent when it could not confirm a Log tap. */
-  logNeedsReview?: boolean;
+  logReviewTarget?: string;
 };
 export interface WorkoutActivity {
   getId(): string;

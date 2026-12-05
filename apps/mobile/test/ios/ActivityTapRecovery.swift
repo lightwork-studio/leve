@@ -145,20 +145,30 @@ struct ActivityTapRecovery {
       "canLog": true, "token": ticket, "restEnd": 0.0, "reps": 8, "repsDelta": 2
     ]
     for changed in [
-      ["token": "leve1.process.2.0.digest"],
+      ["token": "leve1.process.2.0.next-set"],
       ["repsDelta": 3],
       ["restEnd": 120_000.0],
     ] as [[String: Any]] {
       var props = shown.merging(changed) { _, value in value }
       precondition(!markLeveLogForReview(target: target, props: &props, now: 100_000))
-      precondition(props["logNeedsReview"] == nil)
+      precondition(props["logReviewTarget"] == nil)
     }
 
     var props = shown
     precondition(markLeveLogForReview(target: target, props: &props, now: 100_000))
-    precondition(props["logNeedsReview"] as? Bool == true)
+    precondition(props["logReviewTarget"] as? String == target)
     // A timed-out save can still finish using the original ticket.
     precondition(canLogLeveActivity(target: target, props: props, now: 100_000))
+
+    // Both orders of a rest-expiry publication and a late failure show Review for this set.
+    let refreshed = shown.merging(["token": "leve1.process.2.0.digest"]) { _, value in value }
+    var reviewAfterRefresh = refreshed
+    precondition(markLeveLogForReview(target: target, props: &reviewAfterRefresh, now: 100_000))
+    var reviewBeforeRefresh = refreshed
+    precondition(markLeveLogForReview(target: props["logReviewTarget"] as? String,
+                                      props: &reviewBeforeRefresh, now: 100_000))
+    precondition(reviewAfterRefresh["logReviewTarget"] as? String == target)
+    precondition(reviewBeforeRefresh["logReviewTarget"] as? String == target)
   }
 
   static func verifyRepsActions() {
