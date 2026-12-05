@@ -102,8 +102,10 @@ it("does nothing while disabled", async () => {
   expect(pressed).toEqual([]);
 });
 
-it("keeps the ordinary press in browsers", async () => {
-  platform.OS = "web";
+it.each(["web", "android"])("keeps the ordinary press on %s", async (os) => {
+  // Android sends a second finger to the first finger's view, so a touch-down key there would
+  // type the held key again.
+  platform.OS = os;
   const { pressed, find } = await pad();
   const key = find("1");
   expect(key.type).toBe("Pressable");

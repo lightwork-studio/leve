@@ -24,7 +24,8 @@ type TapProps = Omit<ComponentProps<typeof Pressable>, "style"> & {
    * Presses as the finger lands rather than as it lifts, and never holds the touch, so a key
    * pressed before the last finger has lifted counts too and no other control waits for it. For
    * keys typed in quick bursts, such as a number pad, and only where nothing scrolls or drags
-   * under them. Browsers keep the ordinary press.
+   * under them. iOS only: Android sends every later finger to the first finger's view, and browsers
+   * have their own clicks, so both keep the ordinary press.
    */
   pressOnTouch?: boolean;
 };
@@ -35,7 +36,7 @@ type TapProps = Omit<ComponentProps<typeof Pressable>, "style"> & {
  * on filled buttons that only muddies the colour.
  */
 export function Tap({ pressOnTouch = false, ...props }: TapProps) {
-  if (pressOnTouch && Platform.OS !== "web") return <TouchTap {...props} />;
+  if (pressOnTouch && Platform.OS === "ios") return <TouchTap {...props} />;
   return <PressTap {...props} />;
 }
 
