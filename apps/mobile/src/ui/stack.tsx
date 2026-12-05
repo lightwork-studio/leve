@@ -22,6 +22,8 @@ export interface StackScreen {
 /** Wraps each screen, by its route, in what every screen of that kind shows. */
 export type ScreenLayout = (props: {
   route: { name: string };
+  /** The screen's options, with the presentation it was given (see `screenOptions`). */
+  options?: { presentation?: string };
   children: ReactElement;
 }) => ReactElement;
 
@@ -38,9 +40,49 @@ const THEMES = {
   paper: { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: palettes.paper.bg } },
 };
 
+/** Covers, transparent or not, are native modals. */
+const isModal = (screen: StackScreen) =>
+  screen.transparent === true || screen.transition === "cover";
+
+/** Whether route `key` sits above one of the `modals`, as screens opened from the live workout do. */
+export function aboveModal(
+  routes: readonly { key?: string; name: string }[],
+  key: string | undefined,
+  modals: ReadonlySet<string>,
+): boolean {
+  const at = key === undefined ? -1 : routes.findIndex((route) => route.key === key);
+  return routes.slice(0, Math.max(at, 0)).some((route) => modals.has(route.name));
+}
+
+/**
+ * A screen's native options. Opened above a modal, a pushed screen is presented the way an opaque
+ * cover is: iOS would otherwise show it as a page sheet (no presentation) or behind the modal (a
+ * card).
+ */
+export function screenOptions(screen: StackScreen, overModal: boolean) {
+  if (screen.transparent)
+    return {
+      presentation: "transparentModal",
+      contentStyle: { backgroundColor: "transparent" },
+      animation: ANIMATION[screen.transition],
+      gestureEnabled: screen.swipe ?? screen.transition === "push",
+    } as const;
+  const cover = screen.transition === "cover" || overModal;
+  return {
+    // An opaque cover draws its own sheet. Without a presentation, one opened above the live
+    // workout's modal would become an iOS page sheet around that sheet.
+    ...(cover && { presentation: "fullScreenModal" as const }),
+    animation: overModal ? ANIMATION.cover : ANIMATION[screen.transition],
+    // A cover closes with its own button. A swipe down would have to start anywhere on it (iOS has
+    // no edge swipe downwards) and so fight the scrolling list inside.
+    gestureEnabled: !overModal && (screen.swipe ?? screen.transition === "push"),
+  };
+}
+
 /** The app's screen stack on phones: the platform's native navigator and transitions. */
 export function AppStack({ screens, layout }: { screens: StackScreen[]; layout?: ScreenLayout }) {
   const theme = THEMES[useAppearance()];
+  const modals = new Set(screens.filter(isModal).map((screen) => screen.name));
   return (
     <ThemeProvider value={theme}>
       <Stack
@@ -54,20 +96,9 @@ export function AppStack({ screens, layout }: { screens: StackScreen[]; layout?:
           <Stack.Screen
             key={screen.name}
             name={screen.name}
-            options={{
-              ...(screen.transparent
-                ? {
-                    presentation: "transparentModal",
-                    contentStyle: { backgroundColor: "transparent" },
-                  }
-                : // An opaque cover draws its own sheet. Without a presentation, one opened above
-                  // the live workout's modal would become an iOS page sheet around that sheet.
-                  screen.transition === "cover" && { presentation: "fullScreenModal" }),
-              animation: ANIMATION[screen.transition],
-              // A cover closes with its own button. A swipe down would have to start anywhere on it
-              // (iOS has no edge swipe downwards) and so fight the scrolling list inside.
-              gestureEnabled: screen.swipe ?? screen.transition === "push",
-            }}
+            options={({ route, navigation }) =>
+              screenOptions(screen, aboveModal(navigation.getState().routes, route.key, modals))
+            }
           />
         ))}
       </Stack>

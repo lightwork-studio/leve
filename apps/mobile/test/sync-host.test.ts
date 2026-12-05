@@ -1818,6 +1818,61 @@ it("drops an action that only opens Settings on Settings and while a workout is 
   expect(route.pushed).toEqual(["/settings"]);
 });
 
+it("offers no way to Settings on a screen opened from the live workout", async () => {
+  // As the stack calls the layout: a screen pushed above the live workout's modal has a
+  // presentation of its own (see AppStack), the same screen opened from the tabs has none.
+  const layout = SyncLineLayout as (props: {
+    route: { name: string };
+    options?: { presentation?: string };
+    children?: ReactElement;
+  }) => ReactElement;
+  const exercise = (presentation?: string) =>
+    act(() =>
+      root.render(
+        h(
+          "div",
+          null,
+          h(SyncHost),
+          h(
+            layout,
+            { route: { name: "exercise/[id]" }, options: presentation ? { presentation } : {} },
+            h(Screen),
+          ),
+        ),
+      ),
+    );
+  route.path = "/exercise/bench";
+  await exercise("fullScreenModal");
+  await act(async () => setSyncPaused(true));
+  await tap("Sync paused");
+  expect(screen()).toContain("Resume");
+  expect(screen()).not.toContain("Sync settings");
+  await tap("Close");
+  // Opened from the tabs, the same screen still leads to Settings.
+  await exercise();
+  await tap("Sync paused");
+  await tap("Sync settings");
+  expect(route.pushed).toEqual(["/settings"]);
+  await act(async () => setSyncPaused(false));
+
+  // A note whose only action opens Settings loses it there too.
+  route.pushed = [];
+  data.account = "user_1";
+  data.server = "https://sync.test";
+  setSignedOutOnPurpose(true);
+  clerk.signedIn = false;
+  await exercise("fullScreenModal");
+  expect(screen()).toContain("Signed out");
+  expect(document.querySelector("[aria-label='Sign in']")).toBeNull();
+  await tap("Signed out");
+  expect(screen()).not.toContain("Sync settings");
+  await tap("Close");
+  expect(route.pushed).toEqual([]);
+  await exercise();
+  await tap("Sign in");
+  expect(route.pushed).toEqual(["/settings"]);
+});
+
 it("offers no way to Settings from details opened on Settings", async () => {
   route.path = "/settings";
   await render();
