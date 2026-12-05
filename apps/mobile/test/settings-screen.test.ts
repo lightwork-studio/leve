@@ -368,6 +368,34 @@ it("opens a sample set that follows Previous values and Show targets as they cha
   expect(document.querySelector('[aria-label="Sample set"]')).toBeNull();
 });
 
+it("explains in the sample set sheet a change from it that wasn't saved", async () => {
+  await render();
+  await press("See a sample set");
+  const sheet = document.querySelector<HTMLElement>('[aria-label="Sample set"]');
+  const row = sheet?.querySelector<HTMLElement>('[aria-label="Previous values, Any workout"]');
+  if (!sheet || !row) throw Error("Missing the sample set sheet");
+  await act(async () => {
+    row.click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  vi.spyOn(store, "put").mockImplementationOnce(() => {
+    throw Error("Storage is full.");
+  });
+  const same = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (option) => option.textContent === "Same routine",
+  );
+  await act(async () => same?.click());
+  await act(feedback.release);
+  await render();
+  expect(readSettings(store).previousValues).toBe("any_workout");
+  // The screen's banner is behind the sheet, so the sheet says it too.
+  const alert = document
+    .querySelector('[aria-label="Sample set"]')
+    ?.querySelector<HTMLElement>('[role="alert"]');
+  expect(alert?.textContent).toContain("Storage is full.");
+  expect(document.querySelector('[aria-label="Sample set"]')?.textContent).toContain("62.5 × 8");
+});
+
 // Each row's group is the nearest section heading above it.
 const sectionOf = (label: string) => {
   const row = byLabel(label);
