@@ -435,6 +435,24 @@ it("changes nothing on the phone when the server wasn't set up to delete", async
   expect(text()).toContain("isn't available right now");
 });
 
+it("changes nothing when the server asks to slow down, and says to try again shortly", async () => {
+  clerk.signedIn = true;
+  deletionServer(async () =>
+    Response.json(
+      { error: { code: "unavailable", message: "too many requests" } },
+      { status: 429, headers: { "retry-after": "60" } },
+    ),
+  );
+  await render();
+  await tap("Delete account");
+  await confirmDeletion();
+  expect(data.forgotten).toBe(0);
+  expect(accountDeletionState("user_1")).toBeNull();
+  // The gate answered before the account: nothing for sync to settle.
+  expect(accountBeingDeleted()).toBeNull();
+  expect(text()).toContain("Try again in a minute.");
+});
+
 it("leaves it to sync to find out whether a deletion without an answer happened", async () => {
   clerk.signedIn = true;
   vi.stubGlobal("fetch", async () => {

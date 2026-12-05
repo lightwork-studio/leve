@@ -13,6 +13,7 @@ import { LIMITS } from "@leve/core";
 import { type McpServer, requireScopes } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { allows, type Principal, SCOPES } from "../auth.ts";
+import { QuotaExceededError, type RateWindow } from "../limits.ts";
 import { LineageChangedError, type SyncService } from "../service.ts";
 
 const id = z
@@ -95,8 +96,14 @@ export function registerWriteTools(
   service: SyncService,
   principal: Principal,
   release: ReleaseId,
-  /** Whether the account's owner agreed to keep data on this server; writes wait for it. */
-  storageConsent?: (account: string) => Promise<boolean>,
+  {
+    writeLimit,
+    storageConsent,
+  }: {
+    writeLimit?: RateWindow;
+    /** Whether the account's owner agreed to keep data on this server; writes wait for it. */
+    storageConsent?: (account: string) => Promise<boolean>;
+  } = {},
 ): void {
   const { account, client } = principal;
   const agent = (client.name?.trim() || client.id)
@@ -133,6 +140,20 @@ export function registerWriteTools(
       );
     }
     const { kind, id } = submission;
+    const taken = writeLimit?.take(account);
+    if (taken && !taken.ok) {
+      return reply(
+        {
+          status: "rate_limited",
+          limit: "mcp_writes",
+          message: `Leve accepts at most ${writeLimit?.perMinute} MCP writes a minute for an account. Try again in ${taken.retryAfterSeconds} seconds with the same request ID.`,
+          retryAfterSeconds: taken.retryAfterSeconds,
+          kind,
+          id,
+        },
+        true,
+      );
+    }
     try {
       const [result] = await service.submit(account, release, [submission], {
         lineage: context.lineage,
@@ -148,6 +169,13 @@ export function registerWriteTools(
           : await service.read(account, kind, id, release);
       return reply({ ...result, kind, id, current }, true);
     } catch (error) {
+      if (error instanceof QuotaExceededError) {
+        // Nothing was written. Deleting records, which this tool still accepts, makes room.
+        return reply(
+          { status: "quota_exceeded", limit: error.limit, message: error.message, kind, id },
+          true,
+        );
+      }
       if (!(error instanceof LineageChangedError)) throw error;
       const { record, lineage } = await service.readRecordTree(account, kind, id, release, false);
       return reply({ status: "cursor_reset", kind, id, lineage, current: record }, true);

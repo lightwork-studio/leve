@@ -2024,7 +2024,7 @@
   },
   "rules": {
     "text": "String lengths count UTF-16 code units. Timestamps are UTC with exactly three fraction digits (2026-11-10T19:57:06.000Z); other spellings are invalid, so each instant has one spelling and content compares as JSON.",
-    "sizes": "A record's content is at most 200000 bytes of UTF-8 JSON, measured as compact JSON with non-ASCII characters not escaped (larger content is invalid). A request body is at most 1048576 bytes; clients split uploads to stay below it. A download page stops early once its records hold about 800000 bytes, and always moves the cursor by at least one revision.",
+    "sizes": "A record's content is at most 200000 bytes of UTF-8 JSON, measured as compact JSON with non-ASCII characters not escaped (larger content is invalid). A request body is at most 1048576 bytes and a push holds at most 100 submissions; clients split uploads to stay within both. A download page stops early once its records hold about 800000 bytes, and always moves the cursor by at least one revision.",
     "restore": "hello's restoredFrom names the lineage a restored backup belonged to and the backup's revision; revisions up to it mean the same in that lineage and the current one. It is informational: a device that sees a new lineage resets, confirms identical copies by offering them again, and gives every other difference to the user for review.",
     "lineage": "Push and pull carry the lineage from hello. A different lineage, or a pull cursor beyond the account's revision, is answered cursor_reset; in the second case the server first gives the account a new lineage.",
     "push": "Each submission is decided on its own, in request order; the answer has exactly one result per submission, in the same order. Submission ids are unique within a request.",
@@ -2035,7 +2035,7 @@
     "retry_later": "parent_missing: the parent isn't on the server yet; send again after it.",
     "invalid": "invalid_content: the content breaks the release's rules. submission_reused: the id was used before for a different change (receipts are kept for 90 days). not_singleton: a singleton kind under another id. not_deletable: a delete of a singleton or an independent delete of a shared-ID child outside recovery.",
     "pull": "Changes after cursor in revision order. limit defaults to 100 (at most 500); waitMs (default 0, at most 25000) waits for a first change. Kinds the release doesn't have are skipped. A record the release can't represent is sent as unavailable. Save the page's cursor together with its changes.",
-    "errors": "invalid_request (HTTP 400): malformed request. unauthorized (401). unsupported_release (400): the server doesn't accept this release; serverReleases lists those it does. update_required (426): no common release; update names the side to update. cursor_reset (409): download everything again after connecting. unavailable (503): try again later. account_deleted (410): the account was deleted and can't be used again; stop syncing with it, keep local data and sign out. consent_required (403): the server has no current consent from the account's owner to keep their data; nothing is stored or sent until they give it, then try again. A server sends it only to clients whose requests carry the header leve-consent: ask; others get update_required (426) with update client."
+    "errors": "invalid_request (HTTP 400): malformed request. unauthorized (401). unsupported_release (400): the server doesn't accept this release; serverReleases lists those it does. update_required (426): no common release; update names the side to update. cursor_reset (409): download everything again after connecting. unavailable (503): try again later; answered with 429 instead when the client or account asks too often, with Retry-After giving the seconds to wait. quota_exceeded (507): the account reached a limit the server sets (limit names it: storage or records). A push stops at the first submission that would grow the account past it: decided says how many submissions before it were decided as usual; none after it was decided. Resending the decided ones gets the original answer for those accepted (from their receipts); the others are decided again and can be answered differently if the account changed meanwhile. Deletions and changes that don't grow the account are never refused for a limit, and downloads go on. A deletion of an id the account never had always leaves a marker. account_deleted (410): the account was deleted and can't be used again; stop syncing with it, keep local data and sign out. consent_required (403): the server has no current consent from the account's owner to keep their data; nothing is stored or sent until they give it, then try again. A server sends it only to clients whose requests carry the header leve-consent: ask; others get update_required (426) with update client."
   },
   "negotiation": {
     "paths": {
@@ -2143,8 +2143,22 @@
                 "update_required",
                 "cursor_reset",
                 "unavailable",
+                "quota_exceeded",
                 "account_deleted",
                 "consent_required"
+              ]
+            },
+            "decided": {
+              "type": "number",
+              "integer": true,
+              "minimum": 0,
+              "maximum": 100
+            },
+            "limit": {
+              "type": "enum",
+              "values": [
+                "storage",
+                "records"
               ]
             },
             "message": {

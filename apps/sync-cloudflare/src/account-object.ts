@@ -5,8 +5,21 @@ import { DurableObject } from "cloudflare:workers";
 import type { ServerAccountStore } from "@leve/storage/server";
 import { CONSENT_HEADER } from "@leve/sync";
 import { createMcpEndpoint } from "@leve/sync/mcp";
-import { errorReply, type Principal, type Reply, SyncService } from "@leve/sync/server";
-import { openAccountDatabase, readSyncBody, startNewLineage, syncResponse } from "./account-db.ts";
+import {
+  errorReply,
+  HOSTED_LIMITS,
+  type Principal,
+  RateWindow,
+  type Reply,
+  SyncService,
+} from "@leve/sync/server";
+import {
+  ACCOUNT_LIMITS,
+  openAccountDatabase,
+  readSyncBody,
+  startNewLineage,
+  syncResponse,
+} from "./account-db.ts";
 import {
   DeletionError,
   type DeletionStep,
@@ -143,6 +156,7 @@ export class AccountObject extends DurableObject<Env> {
   readonly #db = durableObjectConnection(this.ctx.storage, this.#meter);
   #store: ServerAccountStore | null = openAccountDatabase(this.#db, false);
   readonly #service = new SyncService({
+    limits: ACCOUNT_LIMITS,
     existingAccount: async () => {
       if (this.#closed || this.#deleted) throw new Error("the account is closed");
       return this.#store;
@@ -162,6 +176,8 @@ export class AccountObject extends DurableObject<Env> {
     version: "1",
     writesEnabled: this.env.MCP_WRITES_ENABLED === "true",
     resourceMetadataUrl: mcpResource(this.env)?.metadata,
+    // In memory: every request for the account reaches this one object.
+    writeLimit: new RateWindow(HOSTED_LIMITS.mcpWritesPerMinute),
     storageConsent: (account) => this.#consented(account),
   });
   #requests = 0;

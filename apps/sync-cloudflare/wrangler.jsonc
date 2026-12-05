@@ -21,6 +21,24 @@
     { "tag": "v1", "new_sqlite_classes": ["AccountObject"] },
     { "tag": "v2", "new_sqlite_classes": ["RestoreMarker"] }
   ],
+  // Requests a minute: 120 per signed-in account (sync and MCP each), 5 account deletions and 5
+  // consent records per account, 30 per client address without a readable token, and 600 per
+  // address for other requests that reach no account. Each Worker counts in its own namespaces
+  // (see README.md, Limits).
+  "ratelimits": [
+    {
+      "name": "ACCOUNT_RATE_LIMIT",
+      "namespace_id": "1101",
+      "simple": { "limit": 120, "period": 60 }
+    },
+    { "name": "IP_RATE_LIMIT", "namespace_id": "1102", "simple": { "limit": 30, "period": 60 } },
+    { "name": "DELETE_RATE_LIMIT", "namespace_id": "1105", "simple": { "limit": 5, "period": 60 } },
+    {
+      "name": "PUBLIC_RATE_LIMIT",
+      "namespace_id": "1107",
+      "simple": { "limit": 600, "period": 60 }
+    }
+  ],
   "env": {
     "production": {
       "name": "leve-sync-prod",
@@ -36,7 +54,29 @@
           { "name": "ACCOUNTS", "class_name": "AccountObject" },
           { "name": "RESTORES", "class_name": "RestoreMarker" }
         ]
-      }
+      },
+      "ratelimits": [
+        {
+          "name": "ACCOUNT_RATE_LIMIT",
+          "namespace_id": "1103",
+          "simple": { "limit": 120, "period": 60 }
+        },
+        {
+          "name": "IP_RATE_LIMIT",
+          "namespace_id": "1104",
+          "simple": { "limit": 30, "period": 60 }
+        },
+        {
+          "name": "DELETE_RATE_LIMIT",
+          "namespace_id": "1106",
+          "simple": { "limit": 5, "period": 60 }
+        },
+        {
+          "name": "PUBLIC_RATE_LIMIT",
+          "namespace_id": "1108",
+          "simple": { "limit": 600, "period": 60 }
+        }
+      ]
     }
   }
 }

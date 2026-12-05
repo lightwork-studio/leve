@@ -54,6 +54,14 @@ export class ConsentNeedsUpdate extends Error {
   override name = "ConsentNeedsUpdate";
 }
 
+/**
+ * The server asked to slow down before it reached the account (its rate limit): nothing was
+ * recorded, and trying again in a minute works.
+ */
+export class ConsentSlowDown extends Error {
+  override name = "ConsentSlowDown";
+}
+
 /** How the server is told which build asked: printable ASCII, at most 200 characters. */
 const appName = (app: string) => app.replace(/[^\x20-\x7e]/g, "?").slice(0, 200) || "leve";
 
@@ -79,6 +87,7 @@ export async function recordHealthDataConsent({
     body: JSON.stringify({ version: CONSENT_VERSION, app: appName(app) }),
   });
   if (response.status === 200) return;
+  if (response.status === 429) throw new ConsentSlowDown("asked to try again in a minute");
   if (response.status === 426) {
     const body = (await response.json().catch(() => null)) as {
       error?: { update?: unknown };

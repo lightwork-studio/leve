@@ -9,6 +9,7 @@ import { type Transport, TransportError } from "@leve/sync";
 import { SyncService, serviceTransport } from "@leve/sync/server";
 import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { entry, set, workout } from "../../../packages/sync/test/support/content.ts";
 import {
   SyncSession,
   type SyncStatus,
@@ -31,6 +32,18 @@ let offline: boolean;
 let tooOld: boolean;
 /** When set, the server answers that it is the one that needs an update. */
 let serverTooOld: boolean;
+/** When set, pushes are answered 429 with this Retry-After. */
+let slowDown: string | null;
+/** Downloads (not waits) to answer 429 with Retry-After: 1, in order: true for each refused. */
+let refusePulls: boolean[];
+/** When each download (not a wait) was asked for, in ms. */
+let pullTimes: number[];
+/** When set, the next wait for changes is answered 429 (Retry-After: 1) after this many ms. */
+let refuseWaitAfter: number | null;
+/** What each upload sent: "op:id" per submission. */
+let uploads: string[][];
+/** When set, uploads get no answer (as if the connection dropped); other requests go through. */
+let dropPushes: boolean;
 /** When set, the server holds no consent from the account owner and answers consent_required. */
 let noConsent: boolean;
 let requests: string[];
@@ -55,6 +68,12 @@ beforeEach(() => {
   offline = false;
   tooOld = false;
   serverTooOld = false;
+  slowDown = null;
+  refusePulls = [];
+  pullTimes = [];
+  refuseWaitAfter = null;
+  uploads = [];
+  dropPushes = false;
   noConsent = false;
   requests = [];
   onHello = null;
@@ -98,6 +117,38 @@ const connect =
       return {
         status: 400,
         body: { error: { code: "update_required", message: "update", update } },
+      };
+    }
+    if (path === "/sync/push") {
+      if (dropPushes) throw new TransportError("no answer");
+      const sent = (body as { submissions: { op: string; id: string }[] }).submissions;
+      uploads.push(sent.map((submission) => `${submission.op}:${submission.id}`));
+    }
+    if (path === "/sync/pull" && waits && refuseWaitAfter !== null) {
+      const after = refuseWaitAfter;
+      refuseWaitAfter = null;
+      await new Promise((resolve) => setTimeout(resolve, after));
+      return {
+        status: 429,
+        body: { error: { code: "unavailable", message: "too many requests" } },
+        retryAfter: "1",
+      };
+    }
+    if (path === "/sync/pull" && !waits) {
+      pullTimes.push(Date.now());
+      if (refusePulls.shift()) {
+        return {
+          status: 429,
+          body: { error: { code: "unavailable", message: "too many requests" } },
+          retryAfter: "1",
+        };
+      }
+    }
+    if (slowDown !== null && path === "/sync/push") {
+      return {
+        status: 429,
+        body: { error: { code: "unavailable", message: "too many requests" } },
+        retryAfter: slowDown,
       };
     }
     const response = await serviceTransport(service, account)(path, body);
@@ -169,13 +220,20 @@ function start(
   return { session, events };
 }
 
-async function until(condition: () => boolean, ms = 3_000): Promise<void> {
+async function until(condition: () => boolean | Promise<boolean>, ms = 3_000): Promise<void> {
   const end = Date.now() + ms;
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > end) throw new Error("timed out waiting");
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
+
+/** The state of a record on the server ("live", "deleted"), or undefined when it has none. */
+const serverState = async (kind: string, id: string) =>
+  (await storage.account("alice")).db.get("SELECT state FROM records WHERE kind = ? AND id = ?", [
+    kind,
+    id,
+  ])?.state;
 
 const serverFolders = async (account: string) =>
   (await storage.account(account)).db
@@ -573,6 +631,239 @@ it("says straight away when the server needs an update, keeps checking, and clea
   expect(session.status.serverOutdated).toBe(false);
 });
 
+it("waits as long as a server that asks to slow down says, then sends", async () => {
+  const store = await phone();
+  slowDown = "1";
+  folder(store, "f-phone", "On the phone");
+  // Without Retry-After, a failed sync here is tried again after 20 ms.
+  const { session } = start(store, "alice");
+  const pushes = () => requests.filter((request) => request === "alice /sync/push").length;
+  await until(() => pushes() === 1);
+  const refusedAt = Date.now();
+  const sent = requests.length;
+  // Neither coming back to the front nor a new edit sends anything before then.
+  session.setForeground(false);
+  session.setForeground(true);
+  folder(store, "f-later", "Later");
+  session.nudge();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  expect(requests).toHaveLength(sent);
+  expect(session.status).toMatchObject({ prompt: null, lastSynced: null });
+  expect(store.get("routine_folder", "f-phone")?.status).toBe("pending");
+  slowDown = null;
+  await until(() => session.status.lastSynced !== null);
+  expect(Date.now() - refusedAt).toBeGreaterThanOrEqual(950);
+  expect(await serverFolders("alice")).toEqual(["f-later", "f-phone"]);
+});
+
+it("keeps the pause a refused wait asked for, even when an edit gave the wait up", async () => {
+  const store = await phone();
+  // The first wait for changes is answered 429 (Retry-After: 1) only 800 ms after it was sent.
+  refuseWaitAfter = 800;
+  const waits = () => requests.filter((request) => request === "alice /sync/pull wait").length;
+  const { session } = start(store, "alice", { timing: { wait: 10_000, nudge: 10 } });
+  await until(() => waits() === 1);
+  const waitSentAt = Date.now();
+  // An edit gives the wait up; its upload goes straight away.
+  folder(store, "f-edit", "Edited");
+  session.nudge();
+  await until(() => store.get("routine_folder", "f-edit")?.status === "synced", 2_000);
+  expect(Date.now() - waitSentAt).toBeLessThan(800);
+  // Then the given-up wait's 429 arrives. A later edit waits out the second it asked for.
+  await new Promise((resolve) => setTimeout(resolve, waitSentAt + 900 - Date.now()));
+  folder(store, "f-later", "Later");
+  session.nudge();
+  await until(() => store.get("routine_folder", "f-later")?.status === "synced", 5_000);
+  expect(Date.now() - (waitSentAt + 800)).toBeGreaterThanOrEqual(900);
+}, 20_000);
+
+it("waits exactly as long as asked between pages of a large download, however often asked", async () => {
+  // Another phone puts 350 folders in the account: four pages to download.
+  const other = await phone();
+  for (let i = 0; i < 350; i++) folder(other, `f-${String(i).padStart(3, "0")}`, `Folder ${i}`);
+  const uploader = start(other, "alice").session;
+  await until(() => uploader.status.lastSynced !== null, 10_000);
+  uploader.stop();
+
+  const store = await phone();
+  // Every page after the first is refused once. Without Retry-After this phone would back off
+  // further after each failure: 20 ms, then 50 ms, then 5 s.
+  refusePulls = [false, true, false, true, false, true, false];
+  pullTimes = [];
+  const { session } = start(store, "alice", { timing: { offline: [20, 50, 5_000] } });
+  await until(() => session.status.lastSynced !== null, 10_000);
+  expect(store.list("routine_folder")).toHaveLength(350);
+  // Each refused page was asked for again a second later, never sooner and never 5 s later.
+  const gaps = [1, 3, 5].map((i) => (pullTimes[i + 1] as number) - (pullTimes[i] as number));
+  for (const gap of gaps) {
+    expect(gap).toBeGreaterThanOrEqual(950);
+    expect(gap).toBeLessThan(2_500);
+  }
+}, 60_000);
+
+it("sends only what can make room after an edit while the account is full", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 2 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  folder(store, "f-3", "Legs");
+  const { session } = start(store, "alice");
+  await until(() => session.status.quotaExceeded === "records");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const refused = ["f-1", "f-2", "f-3"].find(
+    (id) => store.get("routine_folder", id)?.status === "pending",
+  ) as string;
+  const kept = ["f-1", "f-2", "f-3"].find(
+    (id) => id !== refused && store.get("routine_folder", id)?.status === "synced",
+  ) as string;
+  // An edit to a folder the account has: only that edit goes, not the new folder again.
+  uploads = [];
+  folder(store, kept, "Renamed");
+  session.nudge();
+  await until(() => store.get("routine_folder", kept)?.status === "synced");
+  expect(uploads.flat()).toEqual([`put:${kept}`]);
+  expect(store.get("routine_folder", refused)?.status).toBe("pending");
+  expect(session.status.quotaExceeded).toBe("records");
+});
+
+it("sends a deletion that makes room in the edit's own sync, past a refused edit below it", async () => {
+  const store = await phone();
+  store.put("workout", "w1", workout("Old"));
+  store.put("workout_exercise", "e1", entry("w1", "Squat"));
+  store.put("workout_set", "s1", set("e1"));
+  store.put("workout", "w2", workout("Other"));
+  const { session } = start(store, "alice");
+  await until(() => session.status.lastSynced !== null);
+  const usage = (await storage.account("alice")).transaction((tx) => tx.liveUsage());
+  service = new SyncService({ storage, limits: { maxContentBytes: usage.bytes } });
+  // The account fills up: a new folder is refused, and the app knows it is full.
+  folder(store, "f-new", "New");
+  session.nudge();
+  await until(() => session.status.quotaExceeded === "storage");
+  // A growing edit to the set goes out, but no answer comes back: it stays in flight.
+  dropPushes = true;
+  store.put("workout_set", "s1", set("e1", { reps: 1234 }));
+  session.nudge();
+  await until(() => store.get("workout_set", "s1")?.inFlight === true);
+  // The person deletes the workout to make room, and the connection comes back.
+  store.delete("workout", "w1");
+  dropPushes = false;
+  session.nudge();
+  // The sync that edit starts takes the set's refusal and still sends the deletion.
+  await until(async () => (await serverState("workout", "w1")) === "deleted", 3_000);
+  expect(session.status.quotaExceeded).not.toBeUndefined();
+});
+
+it("tries everything again after a deletion, not after an upload that makes no room", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 2 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  folder(store, "f-3", "Legs");
+  const { session } = start(store, "alice", { timing: { nudge: 10 } });
+  await until(() => session.status.quotaExceeded === "records");
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const refused = ["f-1", "f-2", "f-3"].find(
+    (id) => store.get("routine_folder", id)?.status === "pending",
+  ) as string;
+  const kept = ["f-1", "f-2", "f-3"].filter((id) => id !== refused);
+  // A longer name makes no room: the refused folder isn't sent again after it.
+  uploads = [];
+  folder(store, kept[0] as string, "A longer name for this folder");
+  session.nudge();
+  await until(() => store.get("routine_folder", kept[0] as string)?.status === "synced");
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  expect(uploads.flat()).not.toContain(`put:${refused}`);
+  // A deletion makes room: everything is tried again straight away, and the refused folder fits.
+  store.delete("routine_folder", kept[1] as string);
+  session.nudge();
+  await until(() => store.get("routine_folder", refused)?.status === "synced", 3_000);
+  expect(session.status.quotaExceeded).toBeNull();
+});
+
+it("tries everything again on time while edits keep coming", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session } = start(store, "alice", { timing: { quota: 600, nudge: 10 } });
+  await until(() => session.status.quotaExceeded === "records");
+  const refused = store.get("routine_folder", "f-1")?.status === "pending" ? "f-1" : "f-2";
+  const kept = refused === "f-1" ? "f-2" : "f-1";
+  uploads = [];
+  const started = Date.now();
+  // Edits every 100 ms: each sends only what can make room, but the full retry still comes.
+  for (let i = 0; Date.now() - started < 1_500; i++) {
+    folder(store, kept, `Name ${i}`);
+    session.nudge();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(uploads.flat()).toContain(`put:${refused}`);
+});
+
+it("stops saying the account is full once nothing is left to upload", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session } = start(store, "alice");
+  await until(() => session.status.quotaExceeded === "records");
+  const refused = store.get("routine_folder", "f-1")?.status === "pending" ? "f-1" : "f-2";
+  // The person deletes what the account had no room for; it never reached the server.
+  store.delete("routine_folder", refused);
+  session.nudge();
+  await until(() => session.status.quotaExceeded === null, 3_000);
+  expect(unsyncedChanges(store)).toBe(0);
+});
+
+it("tries a full account again now and then, and goes on once it has room", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session } = start(store, "alice", { timing: { quota: 800 } });
+  await until(() => session.status.quotaExceeded === "records");
+  const pushes = () => requests.filter((request) => request === "alice /sync/push").length;
+  // Let the quick retry after the upload that got through settle first.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const before = pushes();
+  // The operator raises the limit; nothing on the phone changes.
+  service = new SyncService({ storage, limits: { maxRecords: 10 } });
+  await until(() => session.status.quotaExceeded === null, 3_000);
+  expect(pushes()).toBeGreaterThan(before);
+  expect(store.get("routine_folder", "f-2")?.status).toBe("synced");
+});
+
+it("keeps changes the full account refused, says so, and sends deletions that make room", async () => {
+  service = new SyncService({ storage, limits: { maxRecords: 1 } });
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session, events } = start(store, "alice");
+  await until(() => session.status.quotaExceeded === "records");
+  expect(session.status.prompt).toBeNull();
+  expect(await serverFolders("alice")).toEqual(["f-1"]);
+  // Nothing was dropped: the refused folder is still on the phone, waiting to go up.
+  expect(store.get("routine_folder", "f-1")?.status).toBe("synced");
+  expect(store.get("routine_folder", "f-2")).toMatchObject({
+    status: "pending",
+    content: { title: "Pull" },
+  });
+  expect(unsyncedChanges(store)).toBe(1);
+
+  // Deleting the stored one goes up even while the account is full, and makes room for the other.
+  store.delete("routine_folder", "f-1");
+  session.nudge();
+  await until(() => session.status.quotaExceeded === null);
+  const live = (await storage.account("alice")).db
+    .all("SELECT id FROM records WHERE kind = 'routine_folder' AND state = 'live'")
+    .map((row) => String(row.id));
+  expect(live).toEqual(["f-2"]);
+  expect(store.get("routine_folder", "f-2")?.status).toBe("synced");
+  expect(unsyncedChanges(store)).toBe(0);
+  expect(events.statuses.some((status) => status.quotaExceeded === "records")).toBe(true);
+});
+
 it("sends an edit soon after it is made, and hears about changes made elsewhere", async () => {
   const store = await phone();
   // Waits on the server far longer than the test allows below, so only giving up the wait for the
@@ -714,6 +1005,29 @@ it("keeps the phone's data as its own once its account was deleted, and asks not
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect(requests.length).toBe(sent);
   expect(requests.at(-1)).toMatch(/^alice \/sync\//);
+});
+
+it("lets a full account be deleted, and stops saying it is full", async () => {
+  const limited = new SyncService({
+    storage: { account: (id) => storage.account(id), deleteAccount: async () => {} },
+    limits: { maxRecords: 1 },
+  });
+  service = limited;
+  const store = await phone();
+  folder(store, "f-1", "Push");
+  folder(store, "f-2", "Pull");
+  const { session } = start(store, "alice");
+  await until(() => session.status.quotaExceeded === "records");
+
+  expect(await limited.deleteAccount("alice")).toEqual({ status: 200, body: { deleted: true } });
+  session.nudge();
+  await until(() => session.status.prompt !== null);
+  expect(session.status).toMatchObject({ prompt: { kind: "deleted" }, quotaExceeded: null });
+  // Both folders stay on the phone, as data that never synced.
+  expect(store.list("routine_folder").map((record) => [record.id, record.status])).toEqual([
+    ["f-1", "pending"],
+    ["f-2", "pending"],
+  ]);
 });
 
 it("asks for consent when the server holds none, keeps everything queued, and goes on once given", async () => {

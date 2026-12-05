@@ -6,7 +6,7 @@ import { type DeviceStore, openDeviceStore, type SqlEngine } from "@leve/storage
 import { createNodeSqliteEngine } from "@leve/storage/node";
 import { accountDatabasePath, ServerStorage, type ServerTransaction } from "@leve/storage/server";
 import { SyncClient, type SyncOutcome } from "../../src/index.ts";
-import { SyncService, serviceTransport } from "../../src/server/index.ts";
+import { type AccountLimits, SyncService, serviceTransport } from "../../src/server/index.ts";
 import { type Transport, TransportError } from "../../src/transport.ts";
 
 /*
@@ -49,6 +49,8 @@ export interface ServerOptions {
   serviceContract?: Contract;
   /** The long-polling timer seam. */
   setTimer?: (fn: () => void, ms: number) => { cancel(): void };
+  /** Account quotas the write service enforces. */
+  limits?: AccountLimits;
 }
 
 export interface ServerRow {
@@ -101,6 +103,7 @@ export class ServerHarness {
       ...(serviceContract ? { contract: serviceContract } : {}),
       ...(releases ? { releases } : {}),
       ...(this.options.setTimer ? { setTimer: this.options.setTimer } : {}),
+      ...(this.options.limits ? { limits: this.options.limits } : {}),
     });
   }
 

@@ -32,6 +32,7 @@ const NOT_INHERITED = new Set([
   "define",
   "vars",
   "durable_objects",
+  "ratelimits",
   "kv_namespaces",
   "r2_buckets",
   "d1_databases",
@@ -46,12 +47,25 @@ const NOT_INHERITED = new Set([
   "tail_consumers",
 ]);
 
+/**
+ * What must match across environments. Rate limiters match by name and settings; each
+ * environment counts in its own namespace, so development traffic never uses up production's.
+ */
+function comparable(key: string, value: unknown): unknown {
+  if (key !== "ratelimits" || !Array.isArray(value)) return value;
+  return value.map(({ namespace_id: _, ...rest }: Record<string, unknown>) => rest);
+}
+
 /** Returns the keys of `top` that an environment has to repeat but `env` doesn't match. */
 function unmatchedKeys(top: Config, env: Record<string, unknown>): string[] {
   return Object.keys(top).filter(
-    (key) => NOT_INHERITED.has(key) && JSON.stringify(env[key]) !== JSON.stringify(top[key]),
+    (key) =>
+      NOT_INHERITED.has(key) &&
+      JSON.stringify(comparable(key, env[key])) !== JSON.stringify(comparable(key, top[key])),
   );
 }
+
+type Limiter = { name: string; namespace_id: string; simple: { limit: number; period: number } };
 
 describe("wrangler.jsonc", () => {
   const config = readConfig();
@@ -76,6 +90,22 @@ describe("wrangler.jsonc", () => {
     expect(unmatchedKeys(config, production)).toEqual([]);
   });
 
+  it("limits requests the same way on both Workers, each counting on its own", () => {
+    const settings = [
+      { name: "ACCOUNT_RATE_LIMIT", simple: { limit: 120, period: 60 } },
+      { name: "IP_RATE_LIMIT", simple: { limit: 30, period: 60 } },
+      { name: "DELETE_RATE_LIMIT", simple: { limit: 5, period: 60 } },
+      { name: "PUBLIC_RATE_LIMIT", simple: { limit: 600, period: 60 } },
+    ];
+    const development = config.ratelimits as Limiter[];
+    const live = production.ratelimits as Limiter[];
+    expect(comparable("ratelimits", development)).toEqual(settings);
+    expect(comparable("ratelimits", live)).toEqual(settings);
+    const ids = [...development, ...live].map((limiter) => limiter.namespace_id);
+    for (const id of ids) expect(id).toMatch(/^[1-9]\d*$/);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it("knows whether each top-level key is inherited", () => {
     const unknown = Object.keys(config).filter(
       (key) => key !== "name" && key !== "env" && !INHERITED.has(key) && !NOT_INHERITED.has(key),
@@ -95,5 +125,15 @@ describe("wrangler.jsonc", () => {
       durable_objects: { bindings: [{ name: "ACCOUNTS", class_name: "AccountObject" }] },
     };
     expect(unmatchedKeys(changed, production)).toEqual(["durable_objects"]);
+    const looser = {
+      ...config,
+      ratelimits: [
+        { name: "ACCOUNT_RATE_LIMIT", namespace_id: "1101", simple: { limit: 1200, period: 60 } },
+        { name: "IP_RATE_LIMIT", namespace_id: "1102", simple: { limit: 30, period: 60 } },
+      ],
+    };
+    expect(unmatchedKeys(looser, production)).toEqual(["ratelimits"]);
+    const missing = { ...config, ratelimits: (config.ratelimits as Limiter[]).slice(0, 1) };
+    expect(unmatchedKeys(missing, production)).toEqual(["ratelimits"]);
   });
 });

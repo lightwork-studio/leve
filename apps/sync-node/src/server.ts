@@ -3,7 +3,12 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { ServerStorage } from "@leve/storage/server";
-import { type AuthOutcome, createSyncHttpHandler, SyncService } from "@leve/sync/server";
+import {
+  type AccountLimits,
+  type AuthOutcome,
+  createSyncHttpHandler,
+  SyncService,
+} from "@leve/sync/server";
 import type { Accounts } from "./accounts.ts";
 import { CONNECT_PAGE, CONNECT_PAGE_CSP } from "./connect-page.ts";
 
@@ -14,6 +19,8 @@ export interface SyncServerOptions {
   accounts?: Accounts;
   /** Pairing turned off: phones already paired keep syncing, new ones can't pair. */
   pairingOff?: boolean;
+  /** Account quotas the operator chose (LEVE_MAX_ACCOUNT_*). None by default. */
+  limits?: AccountLimits;
   /**
    * BENCHMARK ONLY: a stats route on the public listener and a server-side timing header, for
    * the Cloudflare load script.
@@ -56,7 +63,7 @@ export function createSyncServer(options: SyncServerOptions): Server {
   const { storage, authenticate, accounts } = options;
   const onError = options.onError ?? ((error) => console.error("request failed", error));
   const sync = createSyncHttpHandler({
-    service: new SyncService({ storage }),
+    service: new SyncService({ storage, ...(options.limits ? { limits: options.limits } : {}) }),
     authenticate,
     onError,
   });
