@@ -5,6 +5,10 @@
 interface Env {
   ACCOUNTS: DurableObjectNamespace<import("./account-object.ts").AccountObject>;
   RESTORES: DurableObjectNamespace<import("./account-object.ts").RestoreMarker>;
+  ACCOUNT_RATE_LIMIT: RateLimit;
+  IP_RATE_LIMIT: RateLimit;
+  DELETE_RATE_LIMIT: RateLimit;
+  PUBLIC_RATE_LIMIT: RateLimit;
   CLERK_ISSUER?: string;
   CLERK_JWT_KEY?: string;
   CLERK_AUTHORIZED_PARTIES?: string;

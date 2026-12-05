@@ -30,6 +30,7 @@ const OTHER_APPLE_ID =
 const APPLE_FAILED = "Apple couldn't confirm it's you. Try again.";
 const NOT_AVAILABLE = "Deleting accounts isn't available right now. Try again later.";
 const SIGN_IN_AGAIN = "Sign in again, then delete your account.";
+const SLOW_DOWN = "Leve couldn't delete your account just now. Try again in a minute.";
 
 /** What the Apple sheet gave for a deletion: a fresh code, and the app it was issued to. */
 export interface AppleConfirmation {
@@ -106,6 +107,8 @@ export async function requestAccountDeletion({
   }
   if (response.status === 200) return;
   if (response.status === 401) throw new DeletionProblem(SIGN_IN_AGAIN);
+  // The server asked to slow down before reaching the account: the request went no further.
+  if (response.status === 429) throw new DeletionProblem(SLOW_DOWN);
   // Which step failed: only `sign_in` comes after the server deleted the synced data.
   const body = (await response.json().catch(() => null)) as { step?: unknown } | null;
   switch (body?.step) {

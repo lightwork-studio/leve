@@ -4,6 +4,7 @@
 import { MAX_REQUEST_BYTES, type ReleaseId } from "@leve/contract";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { allows, type Principal, SCOPES } from "../auth.ts";
+import type { RateWindow } from "../limits.ts";
 import type { SyncService } from "../service.ts";
 import { AccountView } from "./account-view.ts";
 import { registerReadTools } from "./read-tools.ts";
@@ -20,6 +21,11 @@ export interface McpEndpointOptions {
   writesEnabled?: boolean;
   /** Verified OAuth resource metadata URL for per-tool scope challenges. */
   resourceMetadataUrl?: string;
+  /**
+   * Limits each account's write tool calls. Every call it lets through counts, whatever the
+   * answer.
+   */
+  writeLimit?: RateWindow;
   /**
    * Whether the account's owner agreed to keep data on this server (a managed server asks first).
    * Write tools answer `consent_required` until they did. Writes don't wait when it is omitted.
@@ -58,7 +64,10 @@ export function createMcpEndpoint(options: McpEndpointOptions) {
           AccountView.load(options.service, account, release, kinds, workouts),
         );
         if (options.writesEnabled) {
-          registerWriteTools(server, options.service, principal, release, options.storageConsent);
+          registerWriteTools(server, options.service, principal, release, {
+            ...(options.writeLimit ? { writeLimit: options.writeLimit } : {}),
+            ...(options.storageConsent ? { storageConsent: options.storageConsent } : {}),
+          });
         }
         return server;
       },

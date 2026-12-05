@@ -12,6 +12,7 @@ import { setAccountDeletionState, useAccountDeletionState } from "../account/acc
 import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import {
   ConsentNeedsUpdate,
+  ConsentSlowDown,
   hasHealthDataConsent,
   PRIVACY_POLICY_URL,
   recordHealthDataConsent,
@@ -772,6 +773,21 @@ function Sync({
           action: { label: "Pause", hint: "Stops syncing until you resume it", onPress: pause },
         },
       };
+    // The account is full: only deleting makes room, so say so straight away.
+    if (status.quotaExceeded) {
+      const what = status.quotaExceeded === "records" ? "record" : "storage";
+      return {
+        question: null,
+        note: {
+          label: "Not syncing",
+          tone: "problem",
+          tag: "Account full",
+          short: `${what} limit reached`,
+          message: `Your account has reached its ${what} limit on the sync server, so new workouts and changes stay on this phone. Deleting workouts you no longer need makes room, and Leve keeps trying.`,
+          action: { label: "Pause", hint: "Stops syncing until you resume it", onPress: pause },
+        },
+      };
+    }
     const since = status.lastSynced ?? status.failingSince;
     if (
       isSignedIn &&
@@ -1316,7 +1332,9 @@ function ConsentPrompt({
       setProblem(
         error instanceof ConsentNeedsUpdate
           ? "Leve's server asks about newer terms than this version of Leve shows. Update Leve to agree, or pause sync until you can."
-          : failed,
+          : error instanceof ConsentSlowDown
+            ? "Leve couldn't save your answer just now. Try again in a minute."
+            : failed,
       );
     } finally {
       setBusy(null);

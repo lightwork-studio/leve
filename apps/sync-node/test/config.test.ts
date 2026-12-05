@@ -64,6 +64,20 @@ describe("the server's settings", () => {
   });
 });
 
+it("sets no account limits unless asked, and checks the ones asked for", () => {
+  expect(readConfig({}, "/").limits).toEqual({});
+  expect(
+    readConfig({ LEVE_MAX_ACCOUNT_MB: "250", LEVE_MAX_ACCOUNT_RECORDS: "500000" }, "/").limits,
+  ).toEqual({ maxContentBytes: 250_000_000, maxRecords: 500_000 });
+  expect(readConfig({ LEVE_MAX_ACCOUNT_RECORDS: " " }, "/").limits).toEqual({});
+  for (const value of ["0", "-1", "1.5", "lots", "1e6"]) {
+    expect(() => readConfig({ LEVE_MAX_ACCOUNT_MB: value }, "/")).toThrow("LEVE_MAX_ACCOUNT_MB");
+    expect(() => readConfig({ LEVE_MAX_ACCOUNT_RECORDS: value }, "/")).toThrow(
+      "LEVE_MAX_ACCOUNT_RECORDS",
+    );
+  }
+});
+
 it("falls back to the default port for a blank PORT, never to a random one", () => {
   expect(readConfig({ PORT: "  " }, "/").port).toBe(8787);
   expect(() => readConfig({ PORT: "-1" }, "/")).toThrow("PORT");

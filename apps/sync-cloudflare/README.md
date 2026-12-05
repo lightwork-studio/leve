@@ -86,6 +86,55 @@ secret is unset.
 
 [clerk-mcp]: https://clerk.com/docs/guides/ai/mcp/build-mcp-server
 
+## Limits
+
+What one account or client can cost is bounded, and every limit tells the phone why.
+
+- **Requests:** Workers rate limiting (`ratelimits` in `wrangler.jsonc`, the same settings on both
+  Workers):
+  - 120 a minute per signed-in account for its phones' sync, and another 120 for its MCP clients
+    (keyed on the Clerk user id, and on `mcp:` with the id), so a busy agent can't hold back sync.
+  - 5 a minute per account for deleting it and 5 for recording consent (`DELETE_RATE_LIMIT`, keyed
+    on `delete:` or `consent:` with the id): each reaches Clerk (deletion also Apple) with the
+    Worker's keys. Sync and MCP traffic never use these up.
+  - 30 a minute per client address (`CF-Connecting-IP`) for phones' requests (sync, deletion,
+    consent) without a readable token, counted before any signature is checked (`IP_RATE_LIMIT`).
+  - 600 a minute per client address for other requests that reach no account: refused tokens (an
+    expired one, say), MCP requests without a token (a new client's first request, answered with
+    the sign-in challenge), OAuth discovery, unknown endpoints (`PUBLIC_RATE_LIMIT`). Hosted MCP
+    clients and phones behind carrier NAT share addresses, so their 401 must stay a 401 for them
+    to sign in again.
+
+  Over any of them, the Worker answers 429 with `Retry-After: 60` and the protocol's `unavailable`
+  error, which every app build retries; current builds wait as long as `Retry-After` says.
+  Operator requests aren't counted. A limiter that fails lets requests through. Each Worker counts
+  in its own namespaces, so development traffic never uses up production's: `leve-sync` uses 1101
+  (accounts), 1102 (addresses without a token), 1105 (deletion and consent) and 1107 (other
+  addresses); `leve-sync-prod` 1103, 1104, 1106 and 1108. Namespace ids must be unique within a
+  Cloudflare account, so pick others if something else there already uses these. Limits are
+  counted per Cloudflare location and are approximate.
+- **Account quotas,** enforced inside the account's object, so concurrent requests can't both
+  slip past: 100 MB (10^8 bytes) of record content and 200,000 live records (`ACCOUNT_LIMITS` in
+  `src/account-db.ts`). Past one, uploads that would grow the account get `quota_exceeded` (507);
+  downloads, deletions and edits that don't grow it still work, so the person can export or make
+  room. Deletion markers aren't limited: every deletion, also of an id the account never had,
+  keeps its marker, so another phone's import or a restore can't bring the record back. The app
+  keeps the refused changes and says the account is full. While it is, an edit on the phone sends
+  only deletions and edits of records the account has; everything, new records too, is tried again
+  every 15 minutes while the app is open, after a download, and after a deletion or a shrinking
+  edit goes through. The note goes once nothing is left to upload.
+- **Account deletion** (below) can always delete a full account: deleting it doesn't write
+  records.
+- **MCP writes:** 30 write tool calls a minute per account (`HOSTED_LIMITS` in `@leve/sync`), each
+  refused one answered with a tool error naming the limit.
+
+Sessions aren't limited here: Clerk signs phones in, and the Worker keeps no list of devices or
+sessions. Clerk's own session settings apply.
+
+**Changing them:** edit the limits above and deploy. To turn a rate limiter off, remove its entry
+from both environments' `ratelimits` and deploy: without the binding, the Worker doesn't limit.
+`npx wrangler@4.158.0 rollback` returns to a version from before the limits.
+
 ## Consent
 
 Workouts and body measurements are health data under Article 9 GDPR, so this server keeps them
@@ -301,6 +350,9 @@ node load/run.ts stats heavy1       # also: export, bookmark, restore <bookmark>
 ```
 
 Each test user agrees to keep data here through `POST /account/consent` before its first sync, as
-the app does. Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. On the free
+the app does. Phones and the request log (`samples.ndjson`) are kept in `~/.cache/leve-cf-spike`. The Worker
+answers an account's 121st request in a minute with 429 (see [Limits](#limits)), so a large run on
+one account (a big `upload`, or many phones of one account) hits that limit and its client reports
+the server as unavailable; spread heavy runs over several accounts, as `fanout` does. On the free
 plan the whole Cloudflare account may write 100,000 rows a day, about a year of history; past
 that, requests fail until midnight UTC instead of costing money.

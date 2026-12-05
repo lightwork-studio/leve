@@ -644,6 +644,20 @@ it("says on every screen when the sync server needs an update, with pausing as t
   expect(screen()).toContain("Sync paused");
 });
 
+it("says on every screen when the account is full, naming the limit, until it syncs again", async () => {
+  clerk.signedIn = true;
+  await render();
+  await report({ quotaExceeded: "storage" });
+  expect(screen()).toContain("Not syncing · storage limit reached");
+  expect(screen()).toContain(
+    "Your account has reached its storage limit on the sync server, so new workouts and changes stay on this phone.",
+  );
+  await report({ quotaExceeded: "records" });
+  expect(screen()).toContain("record limit reached");
+  await report({ quotaExceeded: null, lastSynced: Date.now() });
+  expect(screen()).toBe("");
+});
+
 it("notes a day without syncing only when changes are waiting", async () => {
   await render();
   const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60_000;
@@ -791,6 +805,15 @@ describe("consent to keep workouts on the build's own server", () => {
     // Only for that account.
     clerk.userId = "user_2";
     await render();
+    expect(screen()).toContain(question);
+  });
+
+  it("says to try again in a minute when the server asks to slow down, and records nothing", async () => {
+    consentServer.answer = 429;
+    await render();
+    await tap("Agree and sync");
+    expect(screen()).toContain("Try again in a minute.");
+    expect(sessions.created).toHaveLength(0);
     expect(screen()).toContain(question);
   });
 
