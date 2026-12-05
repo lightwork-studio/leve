@@ -15,7 +15,7 @@ import { supersetLabels } from "../../src/model/supersets.ts";
 import type { ExerciseNote, WithId, WorkoutEntry, WorkoutSet } from "../../src/model/types.ts";
 import { radius, space, touch, type } from "../../src/theme.ts";
 import { ActionSheet, useConfirmation } from "../../src/ui/action-sheet.tsx";
-import { AddPastExercises } from "../../src/ui/add-past-exercises.tsx";
+import { AddPastExercises, AddPastSets } from "../../src/ui/add-past-exercises.tsx";
 import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
 import { metricParts, recordName } from "../../src/ui/exercise-metrics.ts";
 import { FieldError } from "../../src/ui/field.tsx";
@@ -57,6 +57,11 @@ export default function WorkoutDetailScreen() {
   const insets = useSafeAreaInsets();
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
+  // The exercise sets are being added to, and the sets it had, as they were when that opened.
+  const [addingSets, setAddingSets] = useState<{
+    entry: WithId<WorkoutEntry>;
+    sets: WithId<WorkoutSet>[];
+  } | null>(null);
   const [problem, setProblem] = useState("");
   const { change, store } = useAppData();
   // Read with the workout's data, so a new or deleted note shows on the next render.
@@ -302,6 +307,7 @@ export default function WorkoutDetailScreen() {
               }
               recordSets={ended ? held.bySet : undefined}
               first={firsts.has(entry.content.exerciseId)}
+              {...(ended ? { onAddSets: () => setAddingSets({ entry, sets }) } : {})}
             />
           ))}
           {ended && (
@@ -315,6 +321,20 @@ export default function WorkoutDetailScreen() {
               <PlusIcon color={c.fg2} size={15} strokeWidth={2} />
               <Text style={styles.addExerciseLabel}>Add exercise</Text>
             </Tap>
+          )}
+          {ended && addingSets && (
+            <AddPastSets
+              key={addingSets.entry.id}
+              workoutId={id}
+              startedAt={data.tree.workout.content.startedAt}
+              eyebrow={`${data.summary.title || "Workout"} · ${dayLabel(data.summary.startedAt)}`}
+              entry={addingSets.entry}
+              logged={addingSets.sets}
+              effortScale={data.tree.workout.content.initialPlan?.effortScale ?? "rir"}
+              unit={unit}
+              prefs={data.settings}
+              onClose={() => setAddingSets(null)}
+            />
           )}
           {ended && adding && (
             <AddPastExercises
@@ -376,6 +396,7 @@ function ExerciseCard({
   records,
   recordSets,
   first,
+  onAddSets,
 }: {
   notes: readonly ExerciseNote[];
   group: string | undefined;
@@ -390,6 +411,8 @@ function ExerciseCard({
   recordSets: ReadonlyMap<string, readonly ExerciseMetric[]> | undefined;
   /** Whether this workout was the exercise's first session, so its records are all firsts. */
   first: boolean;
+  /** Opens the page to log sets missed from this exercise, once the workout has finished. */
+  onAddSets?: () => void;
 }) {
   const styles = useStyles(sheet);
   const { exerciseId, exerciseName, exerciseType } = entry.content;
@@ -476,7 +499,7 @@ function ExerciseCard({
         <SetTable
           workoutId={workoutId}
           effortScale={effortScale}
-          {...(finished ? { addTo: { workoutId, entryId: entry.id } } : {})}
+          {...(finished && onAddSets ? { onAddSets } : {})}
           editableExercise={exerciseName}
           type={exerciseType}
           sets={sets}

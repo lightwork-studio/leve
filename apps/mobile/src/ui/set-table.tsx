@@ -1,13 +1,10 @@
 import { EFFORT_SCALES, type EffortScale, type SetMetric, type WeightUnit } from "@leve/core";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { newId } from "../data/ids.ts";
 import { effortLabel, effortValue } from "../model/effort.ts";
-import { emptyWorkoutSet } from "../model/live.ts";
 import { measurementName, missingMeasurements } from "../model/log-values.ts";
 import type { RecordedSet } from "../model/past-workouts.ts";
 import { type ExerciseMetric, estimatedOneRepMax } from "../model/progress.ts";
-import type { WithId, WorkoutSet } from "../model/types.ts";
 import { numeral, touch, type } from "../theme.ts";
 import { type DistancePreferences, distanceUnitFor, wholeWeight } from "./format.ts";
 import { PlusIcon } from "./icons.tsx";
@@ -48,7 +45,7 @@ export function SetTable({
   type,
   sets,
   editableExercise,
-  addTo,
+  onAddSets,
   unit,
   prefs,
   effortScale,
@@ -57,7 +54,8 @@ export function SetTable({
   workoutId: string;
   type: string;
   editableExercise?: string;
-  addTo?: { workoutId: string; entryId: string };
+  /** Opens the page to log sets missed from this exercise, after the ones it has. */
+  onAddSets?: () => void;
   sets: RecordedSet[];
   unit: WeightUnit;
   prefs: DistancePreferences;
@@ -68,7 +66,6 @@ export function SetTable({
   const styles = useStyles(sheet);
   const c = useColors();
   const [editing, setEditing] = useState<{ id: string; metric?: SetMetric } | null>(null);
-  const [newSet, setNewSet] = useState<WithId<WorkoutSet> | null>(null);
   const selected = sets.find((s) => s.id === editing?.id);
   useEffect(() => {
     if (selected?.needsSyncReview) setEditing(null);
@@ -196,29 +193,17 @@ export function SetTable({
           </View>
         );
       })}
-      {editableExercise && addTo && (
+      {editableExercise && onAddSets && (
         <Tap
           accessibilityRole="button"
           accessibilityLabel={`Add set to ${editableExercise}`}
-          onPress={() => setNewSet({ id: newId(), content: emptyWorkoutSet(addTo.entryId) })}
+          onPress={onAddSets}
           scaleTo={0.98}
           style={styles.add}
         >
           <PlusIcon color={c.fg2} size={15} strokeWidth={2} />
           <Text style={styles.addLabel}>Add set</Text>
         </Tap>
-      )}
-      {editableExercise && addTo && newSet && (
-        <SetEditor
-          set={newSet}
-          exercise={editableExercise}
-          rowLabel="new"
-          addToWorkout={addTo.workoutId}
-          exerciseType={type}
-          unit={unit}
-          distanceUnit={distanceUnitFor(0, prefs)}
-          onClose={() => setNewSet(null)}
-        />
       )}
       {editableExercise && selected && !selected.needsSyncReview && (
         <SetEditor
