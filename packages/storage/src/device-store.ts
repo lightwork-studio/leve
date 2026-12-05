@@ -450,6 +450,14 @@ export class DeviceStore {
 
   /** The workout still in progress, which a restart shows again. */
   activeWorkout(): DeviceRecord | null {
+    return this.runningWorkouts()[0] ?? null;
+  }
+
+  /**
+   * Every unfinished workout, in list() order. Usually one, but another device can sync in a
+   * second; the first is the active one.
+   */
+  runningWorkouts(): DeviceRecord[] {
     // SQLite picks the workouts whose shown copy may be unfinished, so finished ones (however many)
     // aren't read; the exact checks below then decide as list() would.
     const candidates = this.db
@@ -459,9 +467,7 @@ export class DeviceStore {
            '$.endedAt') IS NULL`,
       )
       .map(toRecordRow);
-    return (
-      this.#shown("workout", candidates).find((record) => record.content?.endedAt === null) ?? null
-    );
+    return this.#shown("workout", candidates).filter((record) => record.content?.endedAt === null);
   }
 
   #followsParentDeletion(row: RecordRow): boolean {

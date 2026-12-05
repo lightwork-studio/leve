@@ -89,10 +89,7 @@ export function replaceReviewedActiveWorkout(
 ): string {
   if (!reviewed || !jsonEqual(reviewed, workoutDeletionSnapshot(store, id)))
     throw Error("The active workout changed. Review it before discarding.");
-  const otherRunning = store
-    .list("workout")
-    .some((row) => row.id !== id && row.content && !row.deleted && row.content.endedAt === null);
-  if (otherRunning)
+  if (store.runningWorkouts().some((row) => row.id !== id))
     throw new WorkoutActionError("Another workout is running. Finish or discard it first.");
   checkActiveDiscard(store, id);
   const started = workoutStart(store, routineId);
