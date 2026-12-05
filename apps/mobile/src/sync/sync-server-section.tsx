@@ -6,7 +6,11 @@ import { Text, View } from "react-native";
 import Svg, { Line, Path, Rect } from "react-native-svg";
 import { DeletionProblem, useAccountDeletionState } from "../account/account-deletion.ts";
 import { AccountSection } from "../account/account-section";
-import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
+import {
+  signInProblem,
+  useAppleSignIn,
+  useAppleSignInToExistingAccount,
+} from "../account/apple-sign-in.ts";
 import { AppleSignInButton } from "../account/apple-sign-in-button.tsx";
 import {
   DELETED_LOCAL_NOTE,
@@ -40,7 +44,7 @@ import {
   readServerChoice,
 } from "./own-server-store.ts";
 import { leveSyncAvailable, ownServerAvailable, syncServerUrl } from "./sync-config.ts";
-import { turnSyncOff, useLeveAccountBusy, withLeveAccount } from "./sync-destination.ts";
+import { turnSyncOff, withLeveAccount } from "./sync-destination.ts";
 import { useSyncNote } from "./sync-note.tsx";
 import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "./sync-preferences.ts";
 import { unsyncedChanges } from "./sync-session.ts";
@@ -61,8 +65,8 @@ interface LeveAccount {
   email?: string | undefined;
   signIn(): Promise<boolean>;
   /**
-   * Signs in with Apple to delete the account, resolving to the account signed in to, or null when
-   * the sheet was dismissed.
+   * Signs in with Apple to the existing account to delete it, never making one. Resolves to the
+   * account signed in to, or null when the sheet was dismissed.
    */
   signInToDelete(): Promise<string | null>;
   signOut(): Promise<void>;
@@ -91,6 +95,7 @@ function ManagedSection({
   const { user } = useUser();
   const clerk = useClerk();
   const signIn = useAppleSignIn();
+  const signInToExisting = useAppleSignInToExistingAccount();
   return (
     <Section
       link={ownAvailable ? link : null}
@@ -102,10 +107,13 @@ function ManagedSection({
         email: user?.primaryEmailAddress?.emailAddress,
         signIn,
         signInToDelete: async () => {
-          if (!(await signIn())) return null;
+          if (!(await signInToExisting())) return null;
           // Read once the session is active: the rendered userId is still the one before.
           const account = clerk.user?.id;
-          if (!account) throw new Error("signed in without an account");
+          if (!account) {
+            await signOut().catch(() => {});
+            throw new Error("signed in without an account");
+          }
           return account;
         },
         signOut: () => signOut(),
@@ -167,8 +175,8 @@ function Section({
   const working = useRef(false);
   const lastLink = useRef(link);
   const pairing = typeof entry === "string" ? parsePairingLink(entry) : entry;
-  // While Settings holds the sign-in (connecting Leve, or deleting the account) it isn't signing out.
-  const accountBusy = useLeveAccountBusy();
+  /** Deleting the account from local mode: its sign-in isn't one the app is signing out. */
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const localAccount = localChoice && leve?.signedIn;
   const retryLocalSignOut =
     localAccount && syncNote?.reason === "local-sign-out-failed" ? syncNote.action : null;
@@ -285,17 +293,18 @@ function Section({
   };
 
   /**
-   * Signing in only to delete the account, with sync off. The choice is saved as off first (a
-   * legacy default would follow the sign-in), so the app starts no sync for the session.
+   * Signing in only to delete the account, with sync off. The choice is saved as off and paused
+   * first (a legacy default, or an older build after a rollback, would follow the sign-in), so
+   * nothing starts syncing for the session.
    */
   const signInToDelete = async () => {
     if (!leve) return null;
     try {
-      if (readServerChoice() !== "local") turnSyncOff();
+      turnSyncOff();
     } catch {
       throw new DeletionProblem(SAVE_FAILED);
     }
-    if (readServerChoice() !== "local") throw new DeletionProblem(SAVE_FAILED);
+    if (readServerChoice() !== "local" || !syncPaused()) throw new DeletionProblem(SAVE_FAILED);
     try {
       return await leve.signInToDelete();
     } catch (error) {
@@ -568,7 +577,7 @@ function Section({
                     divider
                     onPress={retryLocalSignOut.onPress}
                   />
-                ) : localAccount && !accountBusy ? (
+                ) : localAccount && !deletingAccount ? (
                   <SettingRow label="Signing out of Leve…" divider>
                     {null}
                   </SettingRow>
@@ -614,7 +623,7 @@ function Section({
         <LeveAccountGroup
           leve={leve}
           idle={destination !== "leve"}
-          {...(destination === "local" ? { signInToDelete } : {})}
+          {...(destination === "local" ? { signInToDelete, onDeleting: setDeletingAccount } : {})}
           working={working}
           onSignOut={() => open("signOut")}
         />
@@ -651,12 +660,14 @@ function LeveAccountGroup({
   leve,
   idle,
   signInToDelete,
+  onDeleting,
   working,
   onSignOut,
 }: {
   leve: LeveAccount;
   idle: boolean;
   signInToDelete?: () => Promise<string | null>;
+  onDeleting?: (deleting: boolean) => void;
   working: RefObject<boolean>;
   onSignOut(): void;
 }) {
@@ -689,6 +700,8 @@ function LeveAccountGroup({
     ...(signInToDelete ? { signIn: signInToDelete } : {}),
   });
 
+  useEffect(() => onDeleting?.(busy), [onDeleting, busy]);
+
   if (signInToDelete) {
     if (deletion.deleted) {
       return (
@@ -697,8 +710,16 @@ function LeveAccountGroup({
         </Group>
       );
     }
-    // Signed in outside a deletion: the app signs that out (or offers retrying it) first.
-    if ((leve.signedIn && !busy) || !deletion.available) return null;
+    // Signed in outside a deletion: the app signs that out (or offers retrying it) first. Why a
+    // deletion just failed stays in view meanwhile.
+    if (leve.signedIn && !busy) {
+      return problem ? (
+        <Group label="Leve account" footnote={problem}>
+          <SettingRow label="Account not deleted">{null}</SettingRow>
+        </Group>
+      ) : null;
+    }
+    if (!deletion.available) return null;
     return (
       <Group label="Leve account" footnote={problem ?? DELETE_LOCAL_NOTE}>
         <ActionRow

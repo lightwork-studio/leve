@@ -29,6 +29,7 @@ export const DELETED_NOTE =
   "Your Leve account is deleted. Your workouts stay on this phone, and nothing syncs until you sign in again.";
 /** Deleted while sync is off, or while the phone syncs somewhere else: that goes on. */
 export const DELETED_LOCAL_NOTE = "Your Leve account is deleted. Your workouts stay on this phone.";
+const STILL_SIGNING_OUT = "Leve is still signing out. Try again in a moment.";
 
 export interface AccountDeletion {
   /**
@@ -79,14 +80,15 @@ export function useAccountDeletion({
   /**
    * This phone keeps its data as its own once the account's synced data is gone: everything it
    * shows stays, unsynced, as if it had never signed in. Only data of this account and server.
+   * An earlier deletion of another account that is still unsettled (`earlier`) stays so.
    */
-  const forgetDeletedAccount = (account: string) => {
+  const forgetDeletedAccount = (account: string, earlier: string | null) => {
     const bound = store.syncState();
     if (bound.server === syncServerUrl && bound.account === account) {
       change((current) => current.forgetAccount());
       writeLastSynced(null);
     }
-    setAccountBeingDeleted(null);
+    setAccountBeingDeleted(earlier === account ? null : earlier);
     // Nothing of it is left to sync, even if signing out fails below.
     setAccountDeletionState(account, "deleted");
   };
@@ -109,14 +111,14 @@ export function useAccountDeletion({
       await requestAccountDeletion({ server: syncServerUrl, token, apple });
     } catch (error) {
       const outcome = error instanceof DeletionProblem ? error.deleted : "nothing";
-      if (outcome === "data") forgetDeletedAccount(account);
+      if (outcome === "data") forgetDeletedAccount(account, earlier);
       else {
         setAccountDeletionState(account, before === "deleted" ? "deleted" : null);
         if (outcome === "nothing") setAccountBeingDeleted(earlier);
       }
       throw error;
     }
-    forgetDeletedAccount(account);
+    forgetDeletedAccount(account, earlier);
     // Signed in only for this: sync stays off as it was.
     if (!signIn) setSignedOutOnPurpose(false);
     if (resumeSync) setSyncPaused(false);
@@ -139,7 +141,9 @@ export function useAccountDeletion({
         }
         // The hold keeps the app from acting on this sign-in (signing it out, say) until deleting
         // is done. Nothing else uses the session meanwhile, and it ends with the deletion.
+        let held = false;
         await withLeveAccount(async () => {
+          held = true;
           let signedIn = false;
           try {
             const account = await signIn();
@@ -147,11 +151,17 @@ export function useAccountDeletion({
             signedIn = true;
             await deleteSignedIn(account);
           } finally {
-            // Dismissed, failed or done: the sign-in was only for this. If signing out fails
-            // (offline), the app tries again once the hold ends and says so if it can't.
-            if (signedIn) await signOut().catch(() => {});
+            // Dismissed, failed or done: the sign-in was only for this, and sync stays off. If
+            // signing out fails (offline), the app tries again once the hold ends and says so if
+            // it can't.
+            if (signedIn) {
+              setSignedOutOnPurpose(true);
+              await signOut().catch(() => {});
+            }
           }
         });
+        // The app is still signing out an earlier session: nothing happened.
+        if (!held) throw new DeletionProblem(STILL_SIGNING_OUT);
       },
       (error) => (error instanceof DeletionProblem ? error.message : DELETION_FAILED),
     );

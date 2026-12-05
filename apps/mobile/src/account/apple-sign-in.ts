@@ -1,9 +1,13 @@
 import { isClerkAPIResponseError } from "@clerk/expo";
 import { useSignInWithApple } from "@clerk/expo/apple";
+import { useSignIn } from "@clerk/expo/legacy";
+import { signInAsync } from "expo-apple-authentication";
+import { randomUUID } from "expo-crypto";
 
 /** Clerk wanted more than Apple gave it, so no account was made. */
 const INCOMPLETE =
   "Leve couldn't finish setting up the account. Nothing was changed; try again later.";
+const NO_ACCOUNT = "No Leve account uses this Apple ID. Nothing was changed.";
 
 /** A problem whose message is already meant for people. */
 export class AccountProblem extends Error {}
@@ -31,6 +35,35 @@ export function useAppleSignIn(): () => Promise<boolean> {
       return false;
     }
     await setActive({ session: createdSessionId });
+    return true;
+  };
+}
+
+/**
+ * Signs in with Apple to the Leve account that already uses the Apple ID, and never makes one, as
+ * useAppleSignIn does for an Apple ID without an account. Resolves to whether someone signed in;
+ * false when the sheet was dismissed. Throws an AccountProblem when no account uses the Apple ID,
+ * and otherwise when it didn't work (see signInProblem).
+ */
+export function useAppleSignInToExistingAccount(): () => Promise<boolean> {
+  const { isLoaded, signIn, setActive } = useSignIn();
+  return async () => {
+    if (!isLoaded || !signIn || !setActive) throw new Error("the sign-in service hasn't loaded");
+    let identityToken: string | null;
+    try {
+      ({ identityToken } = await signInAsync({ requestedScopes: [], nonce: randomUUID() }));
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code === "ERR_REQUEST_CANCELED") return false;
+      throw error;
+    }
+    if (!identityToken) throw new Error("Apple gave no identity token");
+    // A sign-in only: an Apple ID without an account comes back transferable, and nothing is made.
+    const attempt = await signIn.create({ strategy: "oauth_token_apple", token: identityToken });
+    if (attempt.firstFactorVerification.status === "transferable")
+      throw new AccountProblem(NO_ACCOUNT);
+    if (attempt.status !== "complete" || !attempt.createdSessionId)
+      throw new Error(`the sign-in stopped at ${attempt.status}`);
+    await setActive({ session: attempt.createdSessionId });
     return true;
   };
 }

@@ -36,10 +36,19 @@ export const clerk = {
     authorizationCode: "apple-code",
     identityToken: `e30.${btoa(JSON.stringify({ aud: "app.leve.dev" }))}.sig`,
   })) as () => Promise<{ authorizationCode: string | null; identityToken?: string | null }>,
+  /** A Leve account uses the Apple ID that signs in, for a sign-in that never makes one. */
+  appleAccount: true,
+  /** What the Apple sheet answers when it signs in to Clerk (asked with a nonce). */
+  signInSheet: (async () => ({ identityToken: "apple-identity" })) as () => Promise<{
+    identityToken: string | null;
+  }>,
   signOutFails: false,
+  /** Signing out finishes only once this settles. */
+  signOutHold: null as Promise<void> | null,
   providerProps: null as Record<string, unknown> | null,
   reset() {
     clerk.signOutFails = false;
+    clerk.signOutHold = null;
     clerk.providerProps = null;
     clerk.loaded = true;
     clerk.signedIn = false;
@@ -56,6 +65,8 @@ export const clerk = {
       authorizationCode: "apple-code",
       identityToken: `e30.${btoa(JSON.stringify({ aud: "app.leve.dev" }))}.sig`,
     });
+    clerk.appleAccount = true;
+    clerk.signInSheet = async () => ({ identityToken: "apple-identity" });
     clerk.calls = [];
   },
 };
@@ -85,6 +96,7 @@ export function useAuth() {
     signOut: async () => {
       clerk.calls.push("signOut");
       if (clerk.signOutFails) throw new TypeError("Network request failed");
+      await clerk.signOutHold;
       clerk.signedIn = false;
     },
   };
@@ -146,9 +158,43 @@ export function useSignInWithApple() {
   };
 }
 
-export async function signInAsync(_options: { requestedScopes: unknown[] }) {
+export async function signInAsync(options: { requestedScopes: unknown[]; nonce?: string }) {
+  // A sign-in to Clerk sends Apple a nonce; the deletion's confirmation asks for a code alone.
+  if (options.nonce) {
+    clerk.calls.push("apple sign-in");
+    return clerk.signInSheet();
+  }
   clerk.calls.push("apple sheet");
   return clerk.appleSheet();
+}
+
+/** Clerk's sign-in resource (from @clerk/expo/legacy): Apple's token signs in to an account. */
+export function useSignIn() {
+  return {
+    isLoaded: clerk.loaded,
+    signIn: {
+      create: async ({ strategy, token }: { strategy: string; token: string }) => {
+        clerk.calls.push(`clerk sign-in ${strategy}`);
+        if (token !== "apple-identity") throw new ClerkAPIResponseError([{ message: "bad token" }]);
+        return clerk.appleAccount
+          ? {
+              status: "complete",
+              createdSessionId: "sess_1",
+              firstFactorVerification: { status: "verified" },
+            }
+          : {
+              status: "needs_identifier",
+              createdSessionId: null,
+              firstFactorVerification: { status: "transferable" },
+            };
+      },
+    },
+    setActive: async ({ session }: { session: string }) => {
+      clerk.calls.push(`setActive ${session}`);
+      clerk.signedIn = true;
+      await clerk.afterActivate?.();
+    },
+  };
 }
 
 export const AppleAuthenticationButtonType = { SIGN_IN: 0 };
