@@ -4903,6 +4903,50 @@ describe("the minimised workout", () => {
     expect(host.querySelector('[aria-label="Log set 2 of Bench Press"]')).not.toBeNull();
   });
 
+  it("logs a working set at its own target, not at the warm-up's weight", () => {
+    const routine = createRoutine(
+      store,
+      "Warm-up first",
+      null,
+      [
+        {
+          id: "bench",
+          exercise: EXERCISES.bench,
+          sets: [
+            { id: "warmup", type: "warmup", values: { weight: "40", reps: "10" } },
+            { id: "work", values: { weight: "60", reps: "8" } },
+          ],
+        },
+      ],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    const [warmup, work] = readWorkoutTree(store, workout)?.entries[0]?.sets ?? [];
+    if (!warmup || !work) throw Error("Missing sets");
+    logSet(store, warmup.id, { weightKg: 45, reps: 10 });
+    const live = liveData(store);
+    const player = buildWorkoutPlayer({
+      store,
+      change,
+      live,
+      history: readAllWorkoutTrees(store),
+      rest: null,
+      target: live ? dockTarget(live.tree, currentEntryIndex(live.tree)) : null,
+      drafts: {},
+      setDrafts: () => {},
+      distanceUnits: {},
+      focusExercise: () => {},
+      resume: () => {},
+    });
+    expect(player?.logValues).toEqual({ weightKg: 60, reps: 8 });
+    expect(player?.log()).toBe(true);
+    expect(store.get("workout_set", work.id)?.content).toMatchObject({
+      weightKg: 60,
+      reps: 8,
+      completedAt: expect.any(String),
+    });
+  });
+
   it("logs a few reps fewer or more than the target, and refuses a nudge too far", () => {
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 0);
