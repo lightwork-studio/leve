@@ -1,15 +1,9 @@
 import { type ComponentRef, forwardRef, type ReactNode, useState } from "react";
-import {
-  type StyleProp,
-  Text,
-  TextInput,
-  type TextInputProps,
-  View,
-  type ViewStyle,
-} from "react-native";
+import { type StyleProp, Text, type TextInputProps, View, type ViewStyle } from "react-native";
 import { font, mix, type } from "../theme.ts";
 import { WarnIcon } from "./icons.tsx";
 import { Shake } from "./shake.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 /**

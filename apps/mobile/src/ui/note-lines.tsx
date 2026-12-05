@@ -1,6 +1,6 @@
 import { LIMITS } from "@leve/core";
 import { type ComponentRef, type Ref, useEffect, useRef, useState } from "react";
-import { Platform, Text, TextInput, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
 import { hasUnread, isUnread, markSeen, useSeenComments } from "../data/note-seen.ts";
@@ -11,6 +11,7 @@ import { dayLabel } from "./format.ts";
 import { CommentIcon, NoteIcon, PinIcon, PlusIcon } from "./icons.tsx";
 import { canKeepMine, type SeenNote, useNoteWrites } from "./note-writes.ts";
 import { Tap } from "./tap.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 const ICON = 13;

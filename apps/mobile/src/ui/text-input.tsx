@@ -1,0 +1,50 @@
+import {
+  type ComponentRef,
+  forwardRef,
+  type Ref,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+} from "react";
+import { TextInput as NativeTextInput, Platform, type TextInputProps } from "react-native";
+import { focusOpenedField } from "./focus.ts";
+
+type Field = ComponentRef<typeof NativeTextInput>;
+
+/**
+ * React Native's text field, for fields that may open focused. In a browser React focuses an
+ * autoFocus field with focus(), which scrolls every page around the app to show it, so a note
+ * opened for editing in the web demo moved the landing page. Here the browser focuses it without
+ * that and only the list it sits in moves. Phones keep React Native's own autoFocus.
+ */
+export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
+  { autoFocus, ...props },
+  ref,
+) {
+  const web = Platform.OS === "web";
+  const node = useRef<Field | null>(null);
+  const attach = useCallback(
+    (field: Field | null) => {
+      node.current = field;
+      assign(ref, field);
+    },
+    [ref],
+  );
+  // Only when the field appears, as autoFocus does.
+  const focusOnOpen = useRef(web && !!autoFocus).current;
+  useLayoutEffect(() => {
+    if (focusOnOpen) return focusOpenedField(node.current as unknown as HTMLElement | null);
+  }, [focusOnOpen]);
+  return (
+    <NativeTextInput
+      ref={attach}
+      {...props}
+      {...(!web && autoFocus !== undefined ? { autoFocus } : {})}
+    />
+  );
+});
+
+function assign<T>(ref: Ref<T> | undefined, value: T | null) {
+  if (typeof ref === "function") ref(value);
+  else if (ref) ref.current = value;
+}
