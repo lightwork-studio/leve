@@ -919,6 +919,17 @@ describe("a quick burst of keys", () => {
     expect(sets()[0]).toMatchObject({ weightKg: 102.5, reps: 12, completedAt: expect.any(String) });
   });
 
+  it("presses every key of the pad as the finger lands, so overlapping taps all count", async () => {
+    benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    const pad = ui.root.find((node) => node.props["aria-label"] === "Number pad");
+    const keys = pad.findAll((node) => (node.type as unknown) === "Tap");
+    // Ten digits, the decimal point, both steps, Delete and Next.
+    expect(keys.map((key) => key.props.accessibilityLabel)).toHaveLength(15);
+    for (const key of keys) expect(key.props.pressOnTouch).toBe(true);
+  });
+
   it("saves every key of a correction to a logged set", async () => {
     const { sets } = benchWorkout(2);
     logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
