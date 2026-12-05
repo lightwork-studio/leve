@@ -406,18 +406,25 @@ function ExerciseLog({
       ) ?? before?.sets[0];
   const edit = (id: string, change: (row: LogRow) => LogRow) =>
     onChange((current) => current.map((row) => (row.id === id ? change(row) : row)));
+  const copied = (set: WorkoutSet): LogRow => ({
+    id: newId(),
+    type: set.type,
+    draft: Object.fromEntries(
+      columns.map(({ metric }) => [metric, inputValue(set, metric, unit, distanceUnit)]),
+    ),
+    effort: "",
+  });
+  // An exercise added afterwards takes the whole session before. For one that already has sets,
+  // each Copy adds one set after the rows typed: the set at that place last time, or that
+  // session's last set if it had fewer.
   const copy = () => {
-    if (!before) return;
-    onChange(() =>
-      before.sets.map((set) => ({
-        id: newId(),
-        type: set.type,
-        draft: Object.fromEntries(
-          columns.map(({ metric }) => [metric, inputValue(set, metric, unit, distanceUnit)]),
-        ),
-        effort: "",
-      })),
-    );
+    if (!before?.sets.length) return;
+    if (!logged.length) return onChange(() => before.sets.map(copied));
+    onChange((current) => {
+      const typed = current.filter((row) => !blankRow(row));
+      const next = before.sets[Math.min(logged.length + typed.length, before.sets.length - 1)];
+      return next ? [...typed, copied(next)] : current;
+    });
   };
   return (
     <View style={styles.card}>
