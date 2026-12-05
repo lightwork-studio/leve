@@ -3349,6 +3349,71 @@ it("adds several omitted exercises in History with all their sets, starting from
   expect(workoutDetail(store, detailId)?.summary.sets).toBe(6);
 });
 
+it("asks before Cancel drops sets typed for exercises added to a finished workout", async () => {
+  const editField = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw Error(`Missing field ${label}`);
+    await act(() => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const select = async (name: string) => {
+    await editField("Search exercises", name);
+    const row = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('button[role="checkbox"]'),
+    ).find((button) => button.getAttribute("aria-label")?.startsWith(`${name},`));
+    if (!row) throw Error(`Missing ${name} in exercise picker`);
+    await act(() => row.click());
+  };
+  const picker = () => host.querySelector('[role="dialog"][aria-label="Add exercise"]');
+  detailId = beginWorkout(store);
+  const curl = addExercise(store, detailId, EXERCISES.curl, 0);
+  const curlSet = store.list("workout_set", { parentId: curl })[0];
+  if (!curlSet) throw Error("Missing curl set");
+  logSet(store, curlSet.id, { weightKg: 12, reps: 10 });
+  finishWorkout(store, detailId, { countForRoutine: false });
+  const before = readWorkoutTree(store, detailId);
+  const pending = store.summary();
+  await act(() => root.render(h(WorkoutDetailScreen)));
+
+  // Nothing typed yet: Cancel closes at once, even with exercises chosen.
+  await press("Add exercises to this workout");
+  await select("Plank");
+  await press("Cancel");
+  expect(picker()).toBeNull();
+
+  await press("Add exercises to this workout");
+  await select("Bench Press");
+  await select("Plank");
+  await press("Next, 2 exercises");
+  await editField("Bench Press set 1 REPS", "8");
+  await press("Add set to Bench Press");
+  await editField("Plank set 1 TIME", "45");
+  await press("Exercises");
+  await press("Cancel");
+  expect(host.textContent).toContain("The 3 sets you’ve typed won’t be saved.");
+  await press("Keep editing");
+  expect(host.querySelector('[role="dialog"][aria-label="Discard sets"]')).toBeNull();
+  expect(picker()).not.toBeNull();
+  await press("Next, 2 exercises");
+  expect(
+    ["Bench Press set 1 REPS", "Plank set 1 TIME"].map(
+      (label) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value,
+    ),
+  ).toEqual(["8", "45"]);
+
+  // Only the chosen exercises' sets count: Plank's are kept aside once it's deselected.
+  await press("Exercises");
+  await select("Bench Press");
+  await press("Cancel");
+  expect(host.textContent).toContain("The set you’ve typed won’t be saved.");
+  await confirmAction("Discard set");
+  expect(picker()).toBeNull();
+  expect(store.summary()).toEqual(pending);
+  expect(readWorkoutTree(store, detailId)).toEqual(before);
+});
+
 it("leaves a finished workout unchanged when exercises added after the fact are refused", () => {
   const workout = beginWorkout(store);
   const bench = addExercise(store, workout, EXERCISES.bench, 0);
