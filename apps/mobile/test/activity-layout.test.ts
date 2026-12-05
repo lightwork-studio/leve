@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { LiveActivityEnvironment, LiveActivityLayout } from "expo-widgets";
 import { isValidElement } from "react";
 import { expect, it, vi } from "vitest";
+import { graphite as darkSurfaces, sheet } from "../../../design/surface-colors";
 import { workoutActivity } from "../src/activity/layout.ios.tsx";
 import type { WorkoutContent } from "../src/activity/session.ts";
 
@@ -146,17 +147,20 @@ it.each([
 
 const bone = "#F3F1EC";
 const graphite = "#171A20";
+// The banner's grounds are the app's screen backgrounds, so it matches the screen it came from.
+const paperGround = sheet.bg;
+const darkGround = darkSurfaces.bg;
 it.each([
-  ["system", "dark", 0, graphite],
-  ["system", "light", 0, bone],
-  ["system", "dark", 120_000, bone],
-  ["system", "light", 120_000, graphite],
-  ["dark", "light", 0, graphite],
-  ["light", "dark", 0, bone],
-  ["dark", "light", 120_000, bone],
-  ["light", "dark", 120_000, graphite],
+  ["system", "dark", 0, darkGround],
+  ["system", "light", 0, paperGround],
+  ["system", "dark", 120_000, paperGround],
+  ["system", "light", 120_000, darkGround],
+  ["dark", "light", 0, darkGround],
+  ["light", "dark", 0, paperGround],
+  ["dark", "light", 120_000, paperGround],
+  ["light", "dark", 120_000, darkGround],
 ] as const)(
-  "paints the ground for Appearance %s, a %s system and rest end %s",
+  "paints the app's screen ground for Appearance %s, a %s system and rest end %s",
   (appearance, scheme, restEnd, ground) => {
     const { banner } = render(restEnd, scheme, appearance);
     // iOS can shift the background tint on the Lock Screen, so the ground is drawn as well.
@@ -243,7 +247,7 @@ it("follows the system for an activity started before the Appearance setting was
   const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
   try {
     const view = layout(older as WorkoutContent, { colorScheme: "light", isStale: false });
-    expect(modifier(view.banner, "background")).toBe(bone);
+    expect(modifier(view.banner, "background")).toBe(paperGround);
   } finally {
     clock.mockRestore();
   }
@@ -345,20 +349,61 @@ it.each([
   },
 );
 
-it("sets the rest buttons apart from the bone ground of the dark appearance", () => {
-  const view = render(120_000, "dark", "dark");
-  // −15 and +15 are graphite at 13% over bone, as in the app; Skip is solid graphite.
-  expect(buttons(view.banner).map((b) => modifier(b, "tint"))).toEqual([
-    "#D6D5D1",
-    "#D6D5D1",
-    graphite,
-  ]);
-  // The island is black whatever the appearance, so its Skip isn't graphite.
-  const skip = buttons(view.expandedBottom).find(
-    (b) => (b.props as { label?: string }).label === "Skip",
+// `ink` at `alpha` over `ground`, as #RRGGBB.
+function over(ink: string, ground: string, alpha: number) {
+  const channel = (hex: string, i: number) => Number.parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
+  const mixed = [0, 1, 2].map((i) =>
+    Math.round(channel(ink, i) * alpha + channel(ground, i) * (1 - alpha)),
   );
-  expect(modifier(skip, "tint")).toBe(bone);
-});
+  return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+const skipOf = (slot: unknown) =>
+  buttons(slot).find((b) => (b.props as { label?: string }).label === "Skip");
+it.each([
+  ["dark", paperGround, graphite],
+  ["light", darkGround, bone],
+] as const)(
+  "sets the rest buttons apart from the resting ground of the %s appearance",
+  (scheme, ground, ink) => {
+    const view = render(120_000, scheme, scheme);
+    // −15 and +15 are the ink at 13% over the ground, as in the app; Skip is solid ink, labelled
+    // in the ground's colour.
+    const nudge = over(ink, ground, 0.13);
+    expect(buttons(view.banner).map((b) => modifier(b, "tint"))).toEqual([nudge, nudge, ink]);
+    expect(modifier(skipOf(view.banner), "foregroundStyle")).toBe(ground);
+    // The island is black whatever the appearance, so it takes the dark ground's controls.
+    const islandNudge = over(bone, darkGround, 0.13);
+    expect(buttons(view.expandedBottom).map((b) => modifier(b, "tint"))).toEqual([
+      islandNudge,
+      islandNudge,
+      bone,
+    ]);
+    expect(modifier(skipOf(view.expandedBottom), "foregroundStyle")).toBe(darkGround);
+  },
+);
+
+it.each([
+  ["dark", 0],
+  ["light", 0],
+  ["dark", 120_000],
+  ["light", 120_000],
+] as const)(
+  "keeps the banner's text legible on its ground in the %s appearance (rest end %s)",
+  (scheme, restEnd) => {
+    const { banner } = render(restEnd, scheme, scheme);
+    const ground = modifier(banner, "background") as string;
+    expect(contrast(modifier(banner, "foregroundStyle") as string, ground)).toBeGreaterThanOrEqual(
+      7,
+    );
+    // Every text that sets its own colour, except vermilion, which marks the wordmark's full stop
+    // and an adjusted count beside the ink.
+    const inks = collect(banner, (n) => n.type === "Text")
+      .map((t) => modifier(t, "foregroundStyle") as string | undefined)
+      .filter((c): c is string => !!c && c !== "#FF5A32");
+    expect(inks.length).toBeGreaterThan(0);
+    for (const ink of inks) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+  },
+);
 
 function collect(node: unknown, keep: (node: Node) => boolean): Node[] {
   if (Array.isArray(node)) return node.flatMap((child) => collect(child, keep));
@@ -543,6 +588,31 @@ function adjusted(change: Partial<WorkoutContent>) {
     clock.mockRestore();
   }
 }
+
+it("offers an explicit Review link after Log could not confirm the save", () => {
+  const view = adjusted({ logReviewTarget: "leve1.epoch.2.0.digest:log+2", repsDelta: 2 });
+  for (const slot of [view.banner, view.expandedBottom]) {
+    expect(controls(slot)).toEqual(["Review"]);
+    expect(destinations(slot)).toEqual(["leve-dev:///workout/active"]);
+    expect(targets(slot)).toEqual([]);
+  }
+});
+
+it("keeps the native Log intent background-only even when delivery fails", () => {
+  const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+  const source = readFileSync(join(widgets, "ios", "Widgets", "AppIntent.swift"), "utf8");
+  const intent = source.match(
+    /struct LiveActivityUserInteraction: LiveActivityIntent \{[\s\S]*?\n\}/,
+  )?.[0];
+  expect(intent).toContain("static var openAppWhenRun: Bool = false");
+  expect(intent).toContain("static var supportedModes: IntentModes { .background }");
+  expect(intent).toMatch(/func perform\(\) async throws -> some IntentResult \{/);
+  expect(intent).not.toMatch(
+    /opensIntent|requestToContinueInForeground|continueInForeground|ForegroundContinuableIntent/i,
+  );
+  // A conformance added in an extension would also let the intent bring Leve forward.
+  expect(source).not.toMatch(/extension\s+LiveActivityUserInteraction\b/);
+});
 
 it.each([
   [0, "log"],
