@@ -6,6 +6,7 @@ export interface ActivityTapInbox {
   >;
   finishLeveActivityTap(id: string, applied: boolean, reviewed: boolean): Promise<void>;
   takeLeveReviewRequest(): boolean;
+  clearLeveLogReview?(): Promise<void>;
   canLogLeveActivity?(source: string, target: string): boolean;
 }
 
@@ -23,10 +24,20 @@ export function activityDelivery(
     draining = draining
       .then(async () => {
         await ready;
-        // A failed native inbox write still opens the workout, even if reads also fail.
+        // Surface a failed inbox write even if reads also fail.
         if (foreground() && inbox.takeLeveReviewRequest()) review();
+        const pending = await inbox.pendingLeveActivityTaps();
+        if (foreground()) {
+          // The waiting taps are in hand and each is logged or reviewed below, so the person can
+          // retry Log from the Lock Screen without editing the set first.
+          try {
+            await inbox.clearLeveLogReview?.();
+          } catch {
+            // Review stays on the Lock Screen until the next foreground delivery.
+          }
+        }
         const deferred: string[] = [];
-        for (const tap of await inbox.pendingLeveActivityTaps()) {
+        for (const tap of pending) {
           await ready;
           const age = Date.now() - tap.timestamp;
           const applied =
