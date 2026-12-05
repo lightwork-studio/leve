@@ -95,6 +95,12 @@ that never synced, then signs out. If no answer arrives, the next sync tells: th
 the account once the server says it was deleted or its sign-in ends (other than by signing out), and otherwise carries on. Other phones signed in to the account show
 **Account deleted** if they still reach the server, or otherwise ask to sign in again.
 
+With sync off (On this iPhone), Settings offers **Delete my Leve account** instead. It saves sync
+as off and paused first, then signs in with Apple only to the account that already uses the Apple
+ID (it never makes one), deletes it as above and signs out again, however that ends. No sync
+session runs for that sign-in, so nothing on the phone is uploaded. A deletion that got no answer
+there stays unsettled until the phone next signs in to that account.
+
 Syncing runs while the app is open: when it starts, shortly after each change, when it comes back
 to the front, and otherwise waiting on the server for changes from other devices. Being offline and
 brief server failures show nothing. A day without syncing shows a note while changes wait.

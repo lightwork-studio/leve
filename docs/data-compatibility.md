@@ -484,7 +484,8 @@ join the frozen paths; until then the version 1 layouts may still change.
   out and keep them for the old one (or, where neither is possible, pause sync), and every screen
   then says the phone isn't syncing. Signing out never deletes local data; with unsynced work it
   first says the changes wait for the same account. Servers never coordinate with each other.
-- Deleting the account, from Settings while signed in to the managed server, deletes everything
+- Deleting the account, from Settings while signed in to the managed server (or, with sync off, by a
+  sign-in only for the deletion that never syncs and never makes an account), deletes everything
   that server holds for it, then its sign-in. The server first records, outside the account's own
   storage, that the account is deleted, and only then deletes its data. A deletion that stops
   halfway finishes on the next request, and the account can never be created again: every later
