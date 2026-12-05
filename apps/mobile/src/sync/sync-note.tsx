@@ -3,6 +3,7 @@ import { type ReactElement, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { font, gutter, touch, type } from "../theme.ts";
+import { isAboveModal } from "../ui/above-modal.ts";
 import { Button } from "../ui/buttons.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { shortDay } from "../ui/format.ts";
@@ -87,21 +88,36 @@ export function useSyncNote(): SyncNote | null {
  */
 const NO_SETTINGS = new Set(["/settings", "/workout/active", "/workout/finish"]);
 
+/**
+ * Whether Settings is out of reach here: on the paths above, or on a screen opened from the live
+ * workout (`overModal`).
+ */
+const settingsOutOfReach = (pathname: string, overModal: boolean) =>
+  overModal || NO_SETTINGS.has(pathname);
+
 /** The note's action, unless all it does is open Settings where Settings is out of reach. */
-function reachableAction(note: SyncNote, pathname: string): SyncNote["action"] {
-  return note.action?.opensSettings && NO_SETTINGS.has(pathname) ? undefined : note.action;
+function reachableAction(note: SyncNote, outOfReach: boolean): SyncNote["action"] {
+  return note.action?.opensSettings && outOfReach ? undefined : note.action;
 }
 
 /**
  * The whole note: what it says, when this phone last synced, its action, and the way to Settings.
  * Opened from the tag or the line.
  */
-function SyncDetails({ note, onClose }: { note: SyncNote; onClose: () => void }) {
+function SyncDetails({
+  note,
+  onClose,
+  overModal = false,
+}: {
+  note: SyncNote;
+  onClose: () => void;
+  overModal?: boolean;
+}) {
   const styles = useStyles(sheet);
-  const pathname = usePathname();
+  const outOfReach = settingsOutOfReach(usePathname(), overModal);
   const last = readLastSynced();
-  const action = reachableAction(note, pathname);
-  const settings = !NO_SETTINGS.has(pathname) && !note.action?.opensSettings;
+  const action = reachableAction(note, outOfReach);
+  const settings = !outOfReach && !note.action?.opensSettings;
   return (
     <Dialog
       eyebrow={note.label}
@@ -196,8 +212,15 @@ const TAG_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
 /**
  * The note as one line, for every screen without the week bar: a dot, the label and why, with the
  * action beside it. Tapping the line opens the details. `note` defaults to the published one.
+ * `overModal` when the screen is presented above a modal, where Settings is out of reach.
  */
-export function SyncLine({ note: given }: { note?: SyncNote | null }) {
+export function SyncLine({
+  note: given,
+  overModal = false,
+}: {
+  note?: SyncNote | null;
+  overModal?: boolean;
+}) {
   const styles = useStyles(sheet);
   const published = useSyncNote();
   const pathname = usePathname();
@@ -205,7 +228,7 @@ export function SyncLine({ note: given }: { note?: SyncNote | null }) {
   const [open, setOpen] = useState(false);
   if (!note && open) setOpen(false);
   if (!note) return null;
-  const action = reachableAction(note, pathname);
+  const action = reachableAction(note, settingsOutOfReach(pathname, overModal));
   return (
     <View style={styles.line}>
       <Tap
@@ -237,7 +260,9 @@ export function SyncLine({ note: given }: { note?: SyncNote | null }) {
           <Text style={styles.pillText}>{action.label}</Text>
         </Tap>
       ) : null}
-      {open ? <SyncDetails note={note} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <SyncDetails note={note} onClose={() => setOpen(false)} overModal={overModal} />
+      ) : null}
     </View>
   );
 }
@@ -263,17 +288,18 @@ const OWN_NOTE = new Set(["(tabs)", "workout/active", "workout/finish"]);
 
 /**
  * Every other screen, with the note as a line at its top while there is one, so it moves with the
- * screen. For the stack's `screenLayout`.
+ * screen. For the stack's `screenLayout`. On a screen opened from the live workout (see
+ * `ABOVE_MODAL`), the line doesn't lead to Settings.
  */
 export function SyncLineLayout({
   route,
   children,
 }: {
-  route: { name: string };
+  route: { name: string; params?: object };
   children: ReactElement;
 }) {
   if (OWN_NOTE.has(route.name)) return children;
-  return <WithSyncLine>{children}</WithSyncLine>;
+  return <WithSyncLine overModal={isAboveModal(route)}>{children}</WithSyncLine>;
 }
 
 /** The line's height until it has been measured: a touch target and its hairline. */
@@ -285,7 +311,7 @@ const LINE_ESTIMATE = touch + 1;
  * under the line. The insets stay the window's, so sheets and dialogs it opens still clear the
  * status bar.
  */
-function WithSyncLine({ children }: { children: ReactElement }) {
+function WithSyncLine({ children, overModal }: { children: ReactElement; overModal: boolean }) {
   const styles = useStyles(sheet);
   const note = useSyncNote();
   const insets = useSafeAreaInsets();
@@ -297,7 +323,7 @@ function WithSyncLine({ children }: { children: ReactElement }) {
       {note ? (
         <View style={[styles.dock, { paddingTop: insets.top }]}>
           <View onLayout={(event) => setLine(event.nativeEvent.layout.height)}>
-            <SyncLine note={note} />
+            <SyncLine note={note} overModal={overModal} />
           </View>
         </View>
       ) : null}

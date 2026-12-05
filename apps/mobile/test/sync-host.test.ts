@@ -39,6 +39,7 @@ import {
   writeLastSynced,
 } from "../src/sync/sync-preferences.ts";
 import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts";
+import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
@@ -1814,6 +1815,64 @@ it("drops an action that only opens Settings on Settings and while a workout is 
   // Anywhere else the line keeps it.
   route.path = "/exercises";
   await render();
+  await tap("Sign in");
+  expect(route.pushed).toEqual(["/settings"]);
+});
+
+it("offers no way to Settings on a screen opened from the live workout", async () => {
+  // As the stack calls the layout, with the route: the live workout marks the screens it opens.
+  const layout = SyncLineLayout as (props: {
+    route: { name: string; params?: object };
+    children?: ReactElement;
+  }) => ReactElement;
+  const exercise = (fromWorkout: boolean) =>
+    act(() =>
+      root.render(
+        h(
+          "div",
+          null,
+          h(SyncHost),
+          h(
+            layout,
+            {
+              route: {
+                name: "exercise/[id]",
+                params: { id: "bench", ...(fromWorkout ? ABOVE_MODAL : {}) },
+              },
+            },
+            h(Screen),
+          ),
+        ),
+      ),
+    );
+  route.path = "/exercise/bench";
+  await exercise(true);
+  await act(async () => setSyncPaused(true));
+  await tap("Sync paused");
+  expect(screen()).toContain("Resume");
+  expect(screen()).not.toContain("Sync settings");
+  await tap("Close");
+  // Opened from the tabs, the same screen still leads to Settings.
+  await exercise(false);
+  await tap("Sync paused");
+  await tap("Sync settings");
+  expect(route.pushed).toEqual(["/settings"]);
+  await act(async () => setSyncPaused(false));
+
+  // A note whose only action opens Settings loses it there too.
+  route.pushed = [];
+  data.account = "user_1";
+  data.server = "https://sync.test";
+  setSignedOutOnPurpose(true);
+  clerk.signedIn = false;
+  await exercise(true);
+  expect(screen()).toContain("Signed out");
+  expect(document.querySelector("[aria-label='Sign in']")).toBeNull();
+  await tap("Signed out");
+  expect(screen()).not.toContain("Sync settings");
+  await tap("Close");
+  expect(route.pushed).toEqual([]);
+  await exercise(false);
   await tap("Sign in");
   expect(route.pushed).toEqual(["/settings"]);
 });

@@ -103,6 +103,9 @@ jobs:
     environment: sync-production
     permissions:
       contents: read
+    outputs:
+      # Publish checks this, since a fork's skipped deploy still ends the job as a success.
+      deployed: ${{ steps.credentials.outputs.ready }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -114,11 +117,18 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          # Upstream releases reach real users, so missing credentials fail the job there. A fork
+          # without them skips the deploy, and publish skips with it.
+          # Renaming or transferring the repository needs this name updated.
+          RELEASE_CREDENTIALS_REQUIRED: ${{ github.repository == 'lightwork-studio/leve' }}
         run: |
-          ready="$(bash .github/scripts/release-credentials.sh \
-            CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"
+          if ! ready="$(bash .github/scripts/release-credentials.sh \
+            CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID)"; then
+            echo "::error::Production sync Worker credentials are missing, so the release stops before publishing."
+            exit 1
+          fi
           if [ "$ready" = false ]; then
-            echo "::warning::Production sync Worker credentials are not configured. Skipping the sync deploy."
+            echo "::warning::Production sync Worker credentials are not configured. Skipping the sync deploy and the publish."
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
       - name: Check that production only moves forward
@@ -244,7 +254,7 @@ jobs:
     # OTA runs skip deploy-sync; every other run publishes only after the server deployed.
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
-      (needs.deploy-sync.result == 'success' ||
+      ((needs.deploy-sync.result == 'success' && needs.deploy-sync.outputs.deployed == 'true') ||
        (needs.deploy-sync.result == 'skipped' && needs.verify.outputs.mode == 'ota'))
     runs-on: ubuntu-latest
     environment: app-store
