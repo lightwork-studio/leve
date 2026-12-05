@@ -321,8 +321,9 @@ export type HistoricalExercise = {
 
 /**
  * Add exercises missing from a finished workout, each with the sets done, in a single local
- * transaction. The sets are stamped with the workout's finish time, as single missed sets are.
- * Nothing is saved unless every exercise still matches the library and every set is valid.
+ * transaction. The sets are stamped with the workout's finish time, like sets added to an
+ * exercise already there. Nothing is saved unless every exercise still matches the library and
+ * every set is valid.
  */
 export function addHistoricalExercises(
   store: DeviceStore,
