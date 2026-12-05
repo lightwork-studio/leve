@@ -84,7 +84,7 @@ import {
   setProgress,
   topOfRepRanges,
 } from "../../src/model/live.ts";
-import { correctionValues, parseTyped, previousValue } from "../../src/model/log-values.ts";
+import { correctionValues, parseTyped } from "../../src/model/log-values.ts";
 import type { WorkoutRecord } from "../../src/model/progress.ts";
 import {
   currentPop,
@@ -158,8 +158,8 @@ import {
   fieldView,
   logValues,
   metricsOf,
+  previousText,
   setDefaults,
-  show,
   targetCaption,
   typedNumber,
   valuesLine,
@@ -1447,14 +1447,13 @@ export default function ActiveWorkoutScreen() {
       })),
       unit,
     );
-  const previousLine = (entry: Entry, setIndex: number) => {
-    const prev = previous?.get(entry.entry.id)?.sets[setIndex];
-    if (!prev) return "–";
-    const distanceUnit = distanceUnitOf(entry);
-    return metricsOf(entry.entry.content.exerciseType)
-      .map((m) => show(m, previousValue(prev, m), unit, distanceUnit) || "–")
-      .join(" × ");
-  };
+  const previousLine = (entry: Entry, setIndex: number) =>
+    previousText(
+      previous?.get(entry.entry.id)?.sets[setIndex],
+      entry.entry.content.exerciseType,
+      unit,
+      distanceUnitOf(entry),
+    );
 
   const typing = rirTyping ? find(rirTyping.setId) : null;
   const editorFound = setEditor ? find(setEditor) : null;
