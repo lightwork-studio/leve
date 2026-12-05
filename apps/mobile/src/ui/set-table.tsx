@@ -6,11 +6,12 @@ import { effortLabel, effortValue } from "../model/effort.ts";
 import { emptyWorkoutSet } from "../model/live.ts";
 import { measurementName, missingMeasurements } from "../model/log-values.ts";
 import type { RecordedSet } from "../model/past-workouts.ts";
-import { estimatedOneRepMax } from "../model/progress.ts";
+import { type ExerciseMetric, estimatedOneRepMax } from "../model/progress.ts";
 import type { WithId, WorkoutSet } from "../model/types.ts";
 import { numeral, touch, type } from "../theme.ts";
 import { type DistancePreferences, distanceUnitFor, wholeWeight } from "./format.ts";
 import { PlusIcon } from "./icons.tsx";
+import { RecordMark } from "./record-mark.tsx";
 import { SetChip, setLabel, setNumbers } from "./set-chip.tsx";
 import { SetEditor } from "./set-editor.tsx";
 import { SetSyncReview } from "./set-sync-review.tsx";
@@ -18,10 +19,29 @@ import { setCell, setColumns } from "./set-values.ts";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
+/** Which column of a set holds a record it reached: a value it logged, its estimate, or none. */
+export function recordColumn(metric: ExerciseMetric): SetMetric | "estimate" | null {
+  switch (metric) {
+    case "heaviest":
+      return "weight";
+    case "mostReps":
+      return "reps";
+    case "longestDuration":
+      return "duration";
+    case "longestDistance":
+      return "distance";
+    case "oneRepMax":
+      return "estimate";
+    default:
+      return null;
+  }
+}
+
 /**
  * An exercise's sets as logged: a chip (W, D, F or the working-set number) and the values its type
  * records. Sets that weren't completed are greyed. Weight-and-reps sets also show their estimated
- * one-rep max at the end.
+ * one-rep max at the end. A set that reached a personal record gets a brass mark by its chip, and
+ * the value that set the record is in brass.
  */
 export function SetTable({
   workoutId,
@@ -32,6 +52,7 @@ export function SetTable({
   unit,
   prefs,
   effortScale,
+  records,
 }: {
   workoutId: string;
   type: string;
@@ -41,6 +62,8 @@ export function SetTable({
   unit: WeightUnit;
   prefs: DistancePreferences;
   effortScale?: EffortScale | null | undefined;
+  /** The records each set reached, by set id. */
+  records?: ReadonlyMap<string, readonly ExerciseMetric[]>;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -97,6 +120,8 @@ export function SetTable({
         }
         const done = set.content.completedAt !== null;
         const missing = missingMeasurements(type, set.content);
+        const held = records?.get(set.id) ?? [];
+        const recordIn = new Set(held.map(recordColumn));
         return (
           <View key={set.id} style={[styles.row, styles.divider]}>
             <View style={styles.setCol}>
@@ -110,6 +135,17 @@ export function SetTable({
                 </Tap>
               ) : (
                 <SetChip type={set.content.type} number={numbers[i] ?? 0} />
+              )}
+              {held.length > 0 && (
+                <View
+                  accessible
+                  accessibilityLabel={`Set ${setLabel(set.content.type, numbers[i] ?? 0)}: personal record`}
+                  // Beside the chip, without narrowing its tap area or taking the touch.
+                  pointerEvents="none"
+                  style={styles.recordMark}
+                >
+                  <RecordMark small />
+                </View>
               )}
             </View>
             {cols.map((col) => (
@@ -125,6 +161,7 @@ export function SetTable({
                   styles.value,
                   styles.valueCol,
                   !done && styles.skipped,
+                  recordIn.has(col.metric) && styles.record,
                   missing.includes(col.metric) && styles.missing,
                 ]}
               >
@@ -139,7 +176,15 @@ export function SetTable({
               </Text>
             ))}
             {showEstimate && (
-              <Text style={[styles.estimate, styles.valueCol, styles.end, !done && styles.skipped]}>
+              <Text
+                style={[
+                  styles.estimate,
+                  styles.valueCol,
+                  styles.end,
+                  !done && styles.skipped,
+                  recordIn.has("estimate") && styles.record,
+                ]}
+              >
                 {estimateText(
                   set.content.weightKg,
                   set.content.reps,
@@ -221,6 +266,8 @@ const sheet = themedStyles((c) => ({
   divider: { borderTopWidth: 1, borderTopColor: c.line },
   headCell: { ...type.labelSmall, fontWeight: "500", color: c.fg3 },
   setCol: { width: 64 },
+  recordMark: { position: "absolute", left: 41, top: 0, bottom: 0, justifyContent: "center" },
+  record: { color: c.record },
   valueCol: { flex: 1, textAlign: "center" },
   value: { ...numeral(22), color: c.fg },
   missing: { ...type.meta, fontSize: 12, color: c.alert },

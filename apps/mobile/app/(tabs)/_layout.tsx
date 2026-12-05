@@ -1,4 +1,4 @@
-import { Tabs, useSegments } from "expo-router";
+import { router, Tabs, useSegments } from "expo-router";
 import { type ComponentType, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Easing, type Animated as RNAnimated, StyleSheet, Text, View } from "react-native";
 import Animated, {
@@ -178,6 +178,7 @@ function TabsWeekBar({
       status={<SyncTag />}
       folded={folded}
       onHeight={onHeight}
+      onExercise={(id) => router.push({ pathname: "/exercise/[id]", params: { id } })}
     />
   );
 }

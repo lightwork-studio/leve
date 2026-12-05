@@ -22,7 +22,13 @@ import {
 } from "../src/sync/own-server-store.ts";
 import { turnSyncOff } from "../src/sync/sync-destination.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
-import { SyncLine, SyncLineLayout, SyncTag, useSyncNote } from "../src/sync/sync-note.tsx";
+import {
+  SyncLine,
+  SyncLineLayout,
+  SyncLineOverSheet,
+  SyncTag,
+  useSyncNote,
+} from "../src/sync/sync-note.tsx";
 import {
   accountBeingDeleted,
   setAccountBeingDeleted,
@@ -726,7 +732,7 @@ describe("consent to keep workouts on the build's own server", () => {
     );
     if (!policy) throw Error("Missing the privacy policy link");
     await act(async () => policy.click());
-    expect(opened).toEqual(["https://leve-dfa.pages.dev/privacy"]);
+    expect(opened).toEqual(["https://leve.timweb.app/privacy"]);
 
     expect(consentServer.requests).toEqual([]);
     await tap("Agree and sync");
@@ -1643,6 +1649,30 @@ it("shows the same note on screens drawn above the app, such as the live workout
   above.remove();
 });
 
+it("draws the line over the live workout's scrim as one solid band with the status bar", async () => {
+  const above = document.createElement("div");
+  document.body.append(above);
+  const modal = createRoot(above);
+  const band = () => above.querySelector<HTMLElement>("[data-testid=sync-line-band]");
+  await act(async () => modal.render(h(SyncLineOverSheet, { top: 47 })));
+  // Nothing while all is well: the scrim shows, as without a note.
+  expect(band()).toBeNull();
+  await render();
+  await act(async () => setSyncPaused(true));
+  const shown = band();
+  if (!shown) throw Error("Missing sync line band");
+  expect(shown.textContent).toBe("Sync pausedResume");
+  const styles = getComputedStyle(shown);
+  // Opaque, and up over the status bar the screen pads for.
+  expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
+  expect(styles.marginTop).toBe("-47px");
+  expect(styles.paddingTop).toBe("47px");
+  await act(async () => setSyncPaused(false));
+  expect(band()).toBeNull();
+  await act(async () => modal.unmount());
+  above.remove();
+});
+
 /** The tag the week bar shows on the tabs, drawn on its own beside SyncHost. */
 async function renderWithTag() {
   await act(() =>
@@ -1757,6 +1787,33 @@ it("doesn't offer Settings twice when the note's own action opens it", async () 
   await tap("Signed out");
   expect(screen()).toContain("until you sign in");
   expect(screen()).not.toContain("Sync settings");
+  await tap("Sign in");
+  expect(route.pushed).toEqual(["/settings"]);
+});
+
+it("drops an action that only opens Settings on Settings and while a workout is logged", async () => {
+  data.account = "user_1";
+  data.server = "https://sync.test";
+  setSignedOutOnPurpose(true);
+  clerk.signedIn = false;
+  const signIn = () => document.querySelector("[aria-label='Sign in']");
+  // Settings itself, and the live workout and its summary: there Settings would open as a page
+  // sheet over the workout's own.
+  for (const path of ["/settings", "/workout/active", "/workout/finish"]) {
+    route.path = path;
+    await render();
+    expect(screen()).toContain("Signed out");
+    expect(signIn()).toBeNull();
+    await tap("Signed out");
+    expect(screen()).toContain("until you sign in");
+    expect(signIn()).toBeNull();
+    expect(screen()).not.toContain("Sync settings");
+    await tap("Close");
+  }
+  expect(route.pushed).toEqual([]);
+  // Anywhere else the line keeps it.
+  route.path = "/exercises";
+  await render();
   await tap("Sign in");
   expect(route.pushed).toEqual(["/settings"]);
 });

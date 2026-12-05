@@ -80,6 +80,13 @@ data along, start from the new server's, or switch back.
 Sign in with Apple needs the capability on each bundle ID and each bundle ID registered as a native
 app on the Clerk instance; Leve Dev (`app.leve.dev`) needs both before it can sign in.
 
+**AI assistants (MCP).** While the phone syncs with Leve and is signed in, Settings shows an AI
+assistants group with the server's MCP connector URL and a share sheet to copy it. The app reads
+the URL from the server's `/.well-known/oauth-protected-resource/mcp`, so the group appears only
+on a server with MCP turned on (see [the Worker's README](../sync-cloudflare/README.md)) and only
+for an endpoint on the sync server's own HTTPS origin. Servers people run themselves don't offer
+MCP yet, so the group stays hidden while the phone syncs with one, or with nothing.
+
 **Deleting the account.** Settings, Leve account, Delete account (signed in, on a build with its own
 server, whichever destination the phone syncs with) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
 which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
@@ -149,7 +156,9 @@ When deployment is enabled, every push to `main` runs the checks and then `scrip
   update to the `preview` channel. The installed app downloads it on launch and runs it on the
   next launch.
 - If the native layer changed (new native module, app config change), there is no matching build
-  yet, so a new build starts on EAS and is uploaded to TestFlight when it finishes.
+  yet, so the **build-ios** job makes one on a GitHub macOS runner (`eas build --local`, which uses
+  no EAS build credits), uploads it to TestFlight with `eas submit`, and then records it on EAS
+  with `eas upload` under its fingerprint, the runtime version later pushes look for.
 
 The runtime version fingerprints the native layer and dependency patches in the workspace's
 `patches/` directory. To force a new build, run the Release workflow manually on `main` with
@@ -162,11 +171,17 @@ is running on your phone. The app version can stay at `0.1.0` across multiple re
 
 The TestFlight environment needs `EXPO_TOKEN`, `ASC_API_KEY_P8` (the App Store Connect API key
 file's contents), `ASC_API_KEY_ID` and `ASC_API_ISSUER_ID`. Signing certificates and profiles are
-kept on EAS.
+kept on EAS, which hands them to the runner for the build. The App Store Connect key only reaches
+the macOS job, where the script takes it out of the environment, so no command it runs gets it,
+and writes it to a file just for the upload. That guards against accidental capture, not against a
+hostile dependency: the build runs dependency code (install scripts, CocoaPods, Xcode phases) on
+the same runner, with `EXPO_TOKEN` and the signing certificate it needs anyway.
 
-CI does not wait for a build: a failed build or TestFlight upload shows up on expo.dev and in
-email, not as a red CI run. Later JavaScript pushes still go out as updates to that build, so after
-such a failure run the workflow manually with "build" set (or resubmit the build with `eas submit`).
+A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
+push with that runtime builds again; running the workflow manually with "build" set retries at
+once. If only the recording fails, TestFlight already has the build and the next push adds
+another one. Builds made on EAS's servers before the move to runners still count as builds for their
+runtime.
 
 ## App Store
 

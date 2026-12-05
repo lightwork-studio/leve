@@ -4,6 +4,7 @@ import { beforeWorkoutScene } from "../data/app-data.tsx";
 import { readAppearanceSetting } from "../data/appearance-setting.ts";
 import { workoutFrame } from "./frame.ts";
 import { playerWithoutScene, refreshAfterLog } from "./log-player.ios.ts";
+import { logActionDelta } from "./session.ts";
 import { widgets } from "./workout-activity.ios.tsx";
 
 function EmptyBackgroundRoot() {
@@ -39,7 +40,8 @@ function logWithoutScene() {
 
 if (widgets && background) {
   widgets.addUserInteractionListener((event) => {
-    if (event.target?.endsWith(":log")) logWithoutScene();
+    // Log, plain or with the reps −1 and +1 left on it (log+2, log-1).
+    if (logActionDelta(event.target?.split(":")[1]) !== null) logWithoutScene();
   });
   logWithoutScene();
 }

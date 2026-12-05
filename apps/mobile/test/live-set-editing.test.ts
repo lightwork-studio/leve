@@ -15,7 +15,7 @@ import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { addExerciseNote } from "../src/data/exercise-notes.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
-import { liveData, readSettings } from "../src/data/read.ts";
+import { liveData, liveWorkoutRecords, progressData, readSettings } from "../src/data/read.ts";
 import { restTimer } from "../src/data/rest-timer.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { saveTrackRir } from "../src/data/track-rir.ts";
@@ -27,6 +27,8 @@ import {
   logSet,
   updateSet,
 } from "../src/data/workout-actions.ts";
+import type { WorkoutTree } from "../src/model/past-workouts.ts";
+import type { WorkoutRecord } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
 import {
@@ -36,6 +38,7 @@ import {
   stripLayout,
   valueSize,
 } from "../src/ui/live/dock.tsx";
+import { RecordPop } from "../src/ui/live/record-pop.tsx";
 import { isSwipe, SWIPE_OPEN, swipeOffset } from "../src/ui/live/swipe-row.tsx";
 
 // The live workout's set editor in the dock, removing with Undo, and reps in reserve. Native views
@@ -63,8 +66,10 @@ vi.mock("react-native", () => ({
     // Records where a screen reader's focus is sent, by the control's name.
     sendAccessibilityEvent: (target: { label?: string }) => focused.push(target.label),
     isScreenReaderEnabled: () => Promise.resolve(screenReader),
+    announceForAccessibilityWithOptions: (message: string) => announced.push(message),
   },
-  PanResponder: { create: () => ({ panHandlers: {} }) },
+  // A view's drag handlers are its props, so a test can move a finger over it.
+  PanResponder: { create: (config: object) => ({ panHandlers: config }) },
   StyleSheet: { create: (s: object) => s, absoluteFill: {} },
 }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Line: "Line" }));
@@ -129,6 +134,8 @@ let store: DeviceStore;
 /** Where focus was sent, latest last, and whether a screen reader runs. */
 let focused: (string | undefined)[] = [];
 let screenReader = false;
+/** What was read out to a screen reader, oldest first. */
+let announced: string[] = [];
 /** Every toast shown, oldest first. */
 let toasts: string[] = [];
 vi.mock("../src/ui/notice.tsx", async (original) => ({
@@ -138,6 +145,9 @@ vi.mock("../src/ui/notice.tsx", async (original) => ({
 const keyboardEvents = new Map<string, () => void>();
 vi.mock("../src/data/queries.ts", () => ({
   useLive: () => liveData(store),
+  // Records judged as the app does, against the finished workouts in the store.
+  useLiveRecords: (tree: WorkoutTree | undefined) =>
+    tree ? liveWorkoutRecords(store, progressData(store), tree) : null,
   usePastWorkouts: () => [],
   useSettings: () => readSettings(store),
 }));
@@ -174,6 +184,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   focused = [];
   toasts = [];
+  announced = [];
   screenReader = false;
 });
 
@@ -222,6 +233,15 @@ async function mount(nodeMock: (element: ReactElement) => object = nativeView) {
     root.findAll((node) => typeof node.type === "string" && node.props.accessibilityLabel === label)
       .length > 0;
   const press = (label: string) => act(() => control(label).props.onPress());
+  /**
+   * Taps that reach the screen together, before it renders again, as a quick burst does on a phone
+   * whose JS thread is still busy with the render after the previous tap.
+   */
+  const pressTogether = (...labels: string[]) =>
+    act(() => {
+      const handlers = labels.map((label) => control(label).props.onPress);
+      for (const handler of handlers) handler();
+    });
   /** The control whose text reads `text`. */
   const byText = (text: string) =>
     root.find(
@@ -231,7 +251,7 @@ async function mount(nodeMock: (element: ReactElement) => object = nativeView) {
     );
   const pressText = (text: string) => act(() => byText(text).props.onPress());
   const rerender = () => act(() => screen?.update(createElement(ActiveWorkoutScreen)));
-  return { root, all, control, has, press, byText, pressText, rerender };
+  return { root, all, control, has, press, pressTogether, byText, pressText, rerender };
 }
 
 /** What the list's cell shows. */
@@ -888,6 +908,137 @@ describe("correcting a logged set", () => {
   });
 });
 
+describe("a quick burst of keys", () => {
+  it("keeps every key typed before the screen catches up, and logs them", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await ui.pressTogether("1", "0", "2", "Decimal point", "5");
+    expect(cell(ui, "kg for set 1")).toBe("102.5");
+    await ui.pressTogether("Next: reps", "1", "2", "Log set 1");
+    expect(sets()[0]).toMatchObject({ weightKg: 102.5, reps: 12, completedAt: expect.any(String) });
+  });
+
+  it("saves every key of a correction to a logged set", async () => {
+    const { sets } = benchWorkout(2);
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await ui.press("reps for set 1");
+    await ui.pressTogether("1", "2", "Done typing");
+    expect(sets()[0]).toMatchObject({ weightKg: 60, reps: 12, completedAt: expect.any(String) });
+    expect(ui.has("Done typing")).toBe(false);
+  });
+
+  it("takes every step of quick − and + taps", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await ui.pressTogether("Step up 2.5", "Step up 2.5", "Step up 2.5");
+    expect(cell(ui, "kg for set 1")).toBe("67.5");
+    await ui.press("Log set 1");
+    expect(sets()[0]?.weightKg).toBe(67.5);
+  });
+
+  it("logs a set once when Log is tapped twice in a burst, with what was typed", async () => {
+    const { sets } = benchWorkout(2);
+    const logged = vi.spyOn(restTimer, "start");
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.pressTogether("Log set 1", "Log set 1");
+    expect(sets()[0]).toMatchObject({ weightKg: 100, reps: 8, completedAt: expect.any(String) });
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a set once when the dock's Log is tapped twice in a burst", async () => {
+    const { sets } = benchWorkout(2);
+    const logged = vi.spyOn(restTimer, "start");
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["9", "0"]) await ui.press(key);
+    await ui.press("Done typing");
+    await ui.pressTogether("Log set 1 of Bench Press", "Log set 1 of Bench Press");
+    expect(sets()[0]).toMatchObject({ weightKg: 90, reps: 8, completedAt: expect.any(String) });
+    expect(logged).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries a set logged earlier in a burst into the next set's values", async () => {
+    const { sets } = benchWorkout(2);
+    updateSet(store, sets()[1]?.id ?? "", { weightKg: null, reps: null });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.press("Next: reps");
+    await ui.press("5");
+    await ui.pressTogether("Log set 1", "Log set 2");
+    expect(sets().map((set) => [set.weightKg, set.reps, set.completedAt !== null])).toEqual([
+      [100, 5, true],
+      [100, 5, true],
+    ]);
+  });
+
+  it("carries a correction saved earlier in a burst into the next set's values", async () => {
+    const { sets } = benchWorkout(2);
+    updateSet(store, sets()[1]?.id ?? "", { weightKg: null, reps: null });
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    for (const key of ["1", "0", "0"]) await ui.press(key);
+    await ui.pressTogether("Done typing", "Log set 2");
+    expect(sets()[1]).toMatchObject({ weightKg: 100, reps: 8, completedAt: expect.any(String) });
+  });
+
+  it("steps the field Next moved to when − or + follows it in a burst", async () => {
+    const { sets } = benchWorkout(2);
+    logSet(store, sets()[1]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    // The pad still shows the weight's step: the screen hasn't caught up with Next.
+    await ui.pressTogether("Next: reps", "Step up 2.5");
+    expect(cell(ui, "kg for set 1")).toBe("60");
+    expect(cell(ui, "reps for set 1")).toBe("9");
+    // Correcting a logged set.
+    await ui.press("kg for set 2");
+    await ui.pressTogether("Next: reps", "Step up 2.5", "Done typing");
+    expect(sets()[1]).toMatchObject({ weightKg: 60, reps: 9 });
+  });
+
+  it("keeps Delete and − in a burst", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await ui.pressTogether("1", "0", "5", "Delete", "Delete", "7");
+    expect(cell(ui, "kg for set 1")).toBe("17");
+    await ui.press("Log set 1");
+    expect(sets()[0]?.weightKg).toBe(17);
+    await ui.press("kg for set 2");
+    await ui.pressTogether("Step down 2.5", "Step down 2.5");
+    expect(cell(ui, "kg for set 2")).toBe("55");
+    await ui.press("Log set 2");
+    expect(sets()[1]?.weightKg).toBe(55);
+  });
+
+  it("takes every − and + on the effort pad", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("5 or more: opens the number pad");
+    await ui.pressTogether("Step up 1", "Step up 1", "Step up 1", "Step down 1", "Done");
+    expect(sets()[0]?.repsInReserve).toBe(7);
+  });
+
+  it("keeps every key on the effort pad", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("5 or more: opens the number pad");
+    await ui.pressTogether("1", "0", "Done");
+    expect(sets()[0]?.repsInReserve).toBe(10);
+  });
+});
+
 describe("the dock's own pad", () => {
   it("shows what stops a set being logged while the pad is open", async () => {
     const { sets } = benchWorkout(2);
@@ -900,6 +1051,76 @@ describe("the dock's own pad", () => {
     // Typing again answers it.
     await ui.press("Delete");
     expect(alerts(ui)).toEqual([]);
+  });
+});
+
+describe("dragging a value in the dock", () => {
+  it("steps the weight as the finger moves, back as it returns, and a tap still types", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    // The field that holds the weight's − value +, which the drag belongs to.
+    const field = ui.control("Type weight").parent;
+    if (!field) throw Error("No weight field");
+    const claims = (dx: number, dy: number) =>
+      field.props.onMoveShouldSetPanResponderCapture({}, { dx, dy });
+    const move = (dx: number) => act(() => field.props.onPanResponderMove({}, { dx, dy: 2 }));
+    // A tremble and a vertical pull stay with the tap and the sheet.
+    expect(claims(-5, 0)).toBe(false);
+    expect(claims(-6, 30)).toBe(false);
+    expect(claims(-9, 1)).toBe(true);
+    await act(() => field.props.onPanResponderGrant({}, { dx: -9, dy: 1 }));
+    // Left 25 pt past where it was taken, in one move: up three 2.5 kg steps from 60 kg.
+    await move(-34);
+    expect(cell(ui, "Type weight")).toBe("67.5");
+    // Back right: down again, a step at a time.
+    await move(-21);
+    expect(cell(ui, "Type weight")).toBe("62.5");
+    await act(() => field.props.onPanResponderRelease({}, { dx: -21, dy: 2 }));
+    // A tap still types the value, from where the drag left it.
+    await ui.press("Type weight");
+    expect(ui.has("Delete")).toBe(true);
+    await ui.press("Log set 1 of Bench Press");
+    expect(sets()[0]?.weightKg).toBe(62.5);
+  });
+
+  it("closes a row slid open first, then steps on from where the value stopped", async () => {
+    benchWorkout(2);
+    const ui = await mount();
+    // Slide set 2's row open, as a sideways swipe on it does.
+    let row = ui.control("kg for set 2").parent;
+    while (row && typeof row.props.onPanResponderRelease !== "function") row = row.parent;
+    const swipe = row;
+    if (!swipe) throw Error("No swipe row");
+    // Remove, behind the row, takes touches only while the row is open.
+    const open = () => {
+      const behind = swipe.parent?.children[0];
+      return typeof behind === "object" && behind.props.pointerEvents === "auto";
+    };
+    await act(() => swipe.props.onPanResponderRelease({}, { dx: -200, dy: 0 }));
+    expect(open()).toBe(true);
+    const field = () => {
+      const found = ui.control("Type weight").parent;
+      if (!found) throw Error("No weight field");
+      return found;
+    };
+    await act(() => field().props.onPanResponderGrant({}, { dx: -9, dy: 1 }));
+    // Three steps' worth in one move: the first closes the row, as a tap on − or + would, and
+    // the value stays at 60 kg, where the drag then carries on from.
+    await act(() => field().props.onPanResponderMove({}, { dx: -34, dy: 2 }));
+    expect(open()).toBe(false);
+    expect(cell(ui, "Type weight")).toBe("60");
+    // The weight's ruler (the strip's first) stays with the value: 24 steps of 2.5 kg.
+    const ruler = () =>
+      field().findAll((n) => typeof n.type === "function" && n.type.name === "Ruler")[0]?.props
+        .steps;
+    expect(ruler()).toBe(24);
+    // One more step left is one step up, not the three the closed row swallowed as well.
+    await act(() => field().props.onPanResponderMove({}, { dx: -44, dy: 2 }));
+    expect(cell(ui, "Type weight")).toBe("62.5");
+    expect(ruler()).toBe(25);
+    await act(() => field().props.onPanResponderMove({}, { dx: -34, dy: 2 }));
+    expect(cell(ui, "Type weight")).toBe("60");
+    await act(() => field().props.onPanResponderRelease({}, { dx: -34, dy: 2 }));
   });
 });
 
@@ -1333,7 +1554,7 @@ describe("the logging strip", () => {
     ...(metric === "weight" ? { step: "2.5" } : {}),
     steps: 0,
     editing: false,
-    onStep: () => {},
+    onStep: () => true,
     onEdit: () => {},
   });
   type Style = Record<string, number | string | undefined>;
@@ -1564,4 +1785,115 @@ it("keeps the field being typed above the dock without animating when motion is 
   await ui.press("reps for set 3");
   expect(scrollTo).toHaveBeenCalledWith({ y: 60, animated: false });
   expect(scrollTo).not.toHaveBeenCalledWith(expect.objectContaining({ animated: true }));
+});
+
+describe("records while training", () => {
+  /** A finished Bench Press session of one set, to beat. */
+  function earlierBench(kg: number, reps: number) {
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, EXERCISES.bench, 120);
+    const set = addSet(store, entry);
+    logSet(store, set, { weightKg: kg, reps });
+    finishWorkout(store, workout, { countForRoutine: false });
+  }
+
+  it("marks a logged set that beats the best so far and pops up once, not for a tie", async () => {
+    earlierBench(57.5, 8);
+    const { sets } = benchWorkout();
+    const ui = await mount();
+    const pops = () => ui.root.findAllByType(RecordPop);
+    expect(pops()).toHaveLength(0);
+    expect(ui.has("Set 1: personal record")).toBe(false);
+
+    // 60 × 8 beats 57.5 × 8: the heaviest weight and the estimated 1RM, both on set 1.
+    await ui.press("Log set 1");
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(pops()).toHaveLength(1);
+    const said =
+      "2 records, Bench Press: heaviest weight 60 kg, was 57.5 kg; best estimated 1rm 76 kg, was 72.8 kg";
+    expect(pops()[0]?.findByProps({ "aria-live": "polite" }).props.accessibilityLabel).toBe(said);
+    expect(announced).toEqual([said]);
+
+    // Set 2 ties set 1: no record of its own, and set 1 keeps them.
+    await ui.press("Log set 2");
+    expect(ui.has("Set 2: personal record")).toBe(false);
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    // The pop-up still shows set 1's records.
+    expect(pops().map((pop) => pop.props.reached.setId)).toEqual([sets()[0]?.id]);
+
+    // Undoing set 1 hands its records to set 2, without a pop-up for a record it already had.
+    await ui.press("Undo logged set 1");
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    expect(ui.has("Set 2: personal record")).toBe(true);
+    expect(announced).toHaveLength(1);
+  });
+
+  it("doesn't pop up again when a removed record set comes back with Undo", async () => {
+    earlierBench(57.5, 8);
+    benchWorkout();
+    const ui = await mount();
+    await ui.press("Log set 1");
+    expect(announced).toHaveLength(1);
+    await ui.press("Edit set 1");
+    await ui.pressText("Remove set");
+    // While it is removed, set 2 is set 1: unlogged, it holds nothing.
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    // Removing it ends the pop-up, and Undo doesn't bring it back.
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
+    await ui.press("Undo: Set 1 removed");
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
+    expect(announced).toHaveLength(1);
+  });
+
+  it("keeps the pop-up to what its set holds after a quick correction", async () => {
+    earlierBench(57.5, 8);
+    const { sets } = benchWorkout();
+    const ui = await mount();
+    const pops = () => ui.root.findAllByType(RecordPop);
+    const heaviest = () =>
+      pops()[0]?.props.reached.records.find((r: WorkoutRecord) => r.metric === "heaviest");
+    await ui.press("Log set 1");
+    expect(heaviest()).toMatchObject({ value: 60, before: 57.5 });
+    // Corrected up to 62.5 while the pop-up shows: it says 62.5, without popping up again.
+    await ui.press("kg for set 1");
+    await ui.press("Step up 2.5");
+    await ui.press("Done typing");
+    expect(sets()[0]?.weightKg).toBe(62.5);
+    expect(heaviest()).toMatchObject({ value: 62.5, before: 57.5 });
+    expect(announced).toHaveLength(1);
+    // Corrected down to 55, the set holds no record and the pop-up goes.
+    await ui.press("kg for set 1");
+    for (let step = 0; step < 3; step++) await ui.press("Step down 2.5");
+    await ui.press("Done typing");
+    expect(sets()[0]?.weightKg).toBe(55);
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    expect(pops()).toHaveLength(0);
+    // Corrected back up, the set holds the record again, but the pop-up doesn't come back.
+    await ui.press("kg for set 1");
+    for (let step = 0; step < 3; step++) await ui.press("Step up 2.5");
+    await ui.press("Done typing");
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(pops()).toHaveLength(0);
+    expect(announced).toHaveLength(1);
+  });
+
+  it("marks a record set logged before the workout opened without popping up for it", async () => {
+    earlierBench(57.5, 8);
+    const { sets } = benchWorkout();
+    // Logged seconds ago from the Lock Screen, say, with the workout closed.
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    expect(ui.has("Set 1: personal record")).toBe(true);
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
+    expect(announced).toHaveLength(0);
+  });
+
+  it("marks nothing for an exercise's first session", async () => {
+    benchWorkout();
+    const ui = await mount();
+    await ui.press("Log set 1");
+    expect(ui.has("Set 1: personal record")).toBe(false);
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
+  });
 });

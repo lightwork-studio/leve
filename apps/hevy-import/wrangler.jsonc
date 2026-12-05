@@ -1,5 +1,5 @@
 {
-  "$schema": "node_modules/wrangler/config-schema.json",
+  "$schema": "../../node_modules/wrangler/config-schema.json",
   // Two Workers, like the sync Worker's. The top level is development (`leve-hevy-import`), used by
   // Leve Dev and TestFlight preview builds and deployed from every main commit whose check passed.
   // `production` (`leve-hevy-import-prod`) serves App Store builds and deploys from release tags'

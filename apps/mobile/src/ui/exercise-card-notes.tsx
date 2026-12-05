@@ -20,6 +20,7 @@ export function ExerciseCardNotes({
   variant = "inset",
   live = false,
   onInteract,
+  onBusy,
 }: {
   exerciseId: string;
   exerciseName: string;
@@ -35,6 +36,8 @@ export function ExerciseCardNotes({
   /** In the running workout, where adding a note needn't refresh history. */
   live?: boolean;
   onInteract?: () => void;
+  /** Told whether a note is being written, edited or answered, with nothing saved yet. */
+  onBusy?: (busy: boolean) => void;
 }) {
   const { store, change } = useAppData();
   const all = !notes
@@ -63,6 +66,7 @@ export function ExerciseCardNotes({
       variant={variant}
       notes={lines}
       {...(onInteract ? { onInteract } : {})}
+      {...(onBusy ? { onBusy } : {})}
       {...(add
         ? {
             add: {
@@ -71,8 +75,9 @@ export function ExerciseCardNotes({
               pinnedHint: `Shows on every ${exerciseName}`,
               alwaysPinned: pinnedOnly,
               unpinnedHint: `Shows next time you do ${exerciseName}`,
-              onSave: (text: string, pinned: boolean) => {
-                onInteract?.();
+              onSave: (text: string, pinned: boolean, left: boolean) => {
+                // Left for somewhere else, such as another exercise: that one is being used now.
+                if (!left) onInteract?.();
                 const write = (db: DeviceStore) =>
                   addExerciseNote(db, { exerciseId, workoutId, text, pinned });
                 if (live) change(write, "active-workout");

@@ -9,6 +9,9 @@ import {
   monogram,
   OPEN_BELOW,
   routineMonograms,
+  strengthLabel,
+  tickedChanges,
+  tickHeight,
   weekBar,
   weekBarTitle,
   weekBarWeeks,
@@ -195,12 +198,15 @@ describe("week bar", () => {
       "0000",
       "0000",
     ]);
-    expect(last.days[0]?.strength).toEqual({ percent: 5, lifts: 1 });
-    expect(weeks.week(2).days[0]?.strength).toEqual({ percent: 0, lifts: 1 });
+    expect(last.days[0]?.strength).toMatchObject({ percent: 5, lifts: 1 });
+    expect(last.strength).toEqual({ percent: 5, lifts: 1 });
+    expect(weeks.week(2).days[0]?.strength).toMatchObject({ percent: 0, lifts: 1 });
+    expect(weeks.week(2).strength).toEqual({ percent: 0, lifts: 1 });
     // The first bench press has nothing before it to compare with.
     expect(weeks.week(3).days[0]?.strength).toBeNull();
+    expect(weeks.week(3).strength).toBeNull();
     expect(dayLabel(last.days[0] as never, "progress")).toBe(
-      "Monday 2, estimated strength up 5% since last time, 1 lift",
+      "Monday 2, estimated strength up 5% since last time, 1 of 1 lift up",
     );
     expect(dayLabel(last.days[1] as never, "train")).toBe("Tuesday 3, no workout");
 
@@ -303,5 +309,148 @@ describe("the folded week", () => {
     // A workout without letters (a routine with no name) still shows that it was there.
     expect(dayMonograms(day(""))).toBe("·");
     expect(dayMonograms(day("UA", ""))).toBe("UA+1");
+  });
+});
+
+describe("Progress strength", () => {
+  it("gives the week each lift's best in it, wherever it falls, and marks a later workout's record", () => {
+    const now = local(2026, 11, 13);
+    // Bench: 100 the week before, then 100 on Monday morning, 102 Monday evening (a record) and
+    // 105 on Thursday. Row: 80 before, 78 on Tuesday, with a record by bench in the same workout.
+    const bench = [
+      [local(2026, 11, 12), 105, "thu"],
+      [local(2026, 11, 9, 19), 102, "mon-pm"],
+      [local(2026, 11, 9, 7), 100, "mon-am"],
+      [local(2026, 11, 3), 100, "before"],
+    ];
+    const row = [
+      [local(2026, 11, 10), 78, "tue"],
+      [local(2026, 11, 4), 80, "before-row"],
+    ];
+    const history = (exerciseId: string, list: (string | number)[][]) => ({
+      exerciseId,
+      name: exerciseId,
+      sessions: list.map(([time, kg, workoutId]) => ({
+        time,
+        workoutId,
+        best: { oneRepMaxKg: kg },
+      })),
+    });
+    const exercises = [
+      history("bench", bench),
+      history("row", row),
+    ] as unknown as ExerciseHistory[];
+    const held: Record<string, string[]> = { "mon-pm": ["bench"], tue: ["bench"] };
+    const week = weekBar(
+      {
+        workouts: [],
+        routines: [],
+        now,
+        firstWeekday: 1,
+        exercises,
+        isRecord: (workoutId, exerciseId) => held[workoutId]?.includes(exerciseId) ?? false,
+      },
+      () => 0,
+    );
+    // Bench's best is Thursday's 105, not Monday's: +5%. Row is down 2.5%. The median is +1.3%.
+    expect(week.strength).toEqual({ percent: 1.3, lifts: 2 });
+    // Monday: the evening's record counts for the day, though the morning came first.
+    expect(week.days[0]?.strength?.changes).toEqual([
+      { exerciseId: "bench", name: "bench", percent: 2, record: true },
+    ]);
+    // Tuesday's record was bench's, so row stays plain.
+    expect(week.days[1]?.strength?.changes).toEqual([
+      { exerciseId: "row", name: "row", percent: -2.5, record: false },
+    ]);
+    expect(week.days[3]?.strength?.changes).toEqual([
+      { exerciseId: "bench", name: "bench", percent: 2.9, record: false },
+    ]);
+  });
+});
+
+describe("Progress lifts with nothing to compare", () => {
+  it("lists every other lift a day counted sets for, once, and says which were done the first time", () => {
+    const now = local(2026, 11, 13);
+    const history = (
+      exerciseId: string,
+      name: string,
+      list: [time: number, kg: number | null, counted?: number][],
+    ) => ({
+      exerciseId,
+      name,
+      sessions: list.map(([time, kg, counted = 3], i) => ({
+        time,
+        workoutId: `${exerciseId}-${i}`,
+        counted,
+        best: { oneRepMaxKg: kg },
+      })),
+    });
+    const exercises = [
+      // Compared on Thursday, so not listed again.
+      history("bench", "Bench", [
+        [local(2026, 11, 12), 105],
+        [local(2026, 11, 3), 100],
+      ]),
+      // Done before, but never with a weight to estimate from.
+      history("plank", "Plank", [
+        [local(2026, 11, 12), null],
+        [local(2026, 11, 5), null],
+      ]),
+      // Its first time with sets that count, twice on Thursday: listed once. The week before it
+      // was skipped.
+      history("curl", "Curl", [
+        [local(2026, 11, 12, 19), 32],
+        [local(2026, 11, 12, 7), 30],
+        [local(2026, 11, 4), null, 0],
+      ]),
+      // Added on Thursday without a set that counts.
+      history("lunge", "Lunge", [
+        [local(2026, 11, 12), null, 0],
+        [local(2026, 11, 2), 60],
+      ]),
+      // Wednesday's only lift is new, so the day has no change but still a lift.
+      history("dip", "Dip", [[local(2026, 11, 11), 90]]),
+    ] as unknown as ExerciseHistory[];
+    const week = weekBar({ workouts: [], routines: [], now, firstWeekday: 1, exercises }, () => 0);
+    const thursday = week.days[3];
+    expect(thursday?.strength?.changes.map((c) => c.exerciseId)).toEqual(["bench"]);
+    expect(thursday?.uncompared).toEqual([
+      { exerciseId: "curl", name: "Curl", first: true },
+      { exerciseId: "plank", name: "Plank", first: false },
+    ]);
+    expect(week.days[2]?.strength).toBeNull();
+    expect(week.days[2]?.uncompared).toEqual([{ exerciseId: "dip", name: "Dip", first: true }]);
+    expect(week.days[0]?.uncompared).toEqual([]);
+  });
+});
+
+describe("Progress ticks", () => {
+  const changes = (...percents: number[]) =>
+    percents.map((percent, i) => ({ exerciseId: `e${i}`, name: `e${i}`, percent, record: false }));
+  const ticked = (...percents: number[]) =>
+    tickedChanges(changes(...percents)).map((c) => c.percent);
+
+  it("keep a day's biggest drops, up to three, and fill the rest of six with its biggest gains", () => {
+    expect(ticked(9, 8, 7, 6, 5, -1, -2, -3, -4)).toEqual([9, 8, 7, -2, -3, -4]);
+    expect(ticked(9, 8, 7, 6, 5, 4, 3, -1)).toEqual([9, 8, 7, 6, 5, -1]);
+    expect(ticked(2, -1, -2, -3, -4, -5, -6)).toEqual([2, -2, -3, -4, -5, -6]);
+    expect(ticked(3, 1, -1)).toEqual([3, 1, -1]);
+  });
+
+  it("leave out lifts that stayed level unless nothing changed", () => {
+    expect(ticked(2, 0, 0, -1)).toEqual([2, -1]);
+    expect(ticked(0, 0, 0, 0, 0, 0, 0)).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it("scale a change up to full height at 3%, keep a small one visible, and flatten none", () => {
+    expect(tickHeight(1.5, 7)).toBe(3.5);
+    expect(tickHeight(-1.5, 7)).toBe(3.5);
+    expect(tickHeight(12, 7)).toBe(7);
+    expect(tickHeight(0.1, 7)).toBe(2.5);
+    expect(tickHeight(0, 7)).toBe(1.5);
+  });
+
+  it("write a change with its sign, and a drop with a real minus", () => {
+    expect([2.4, -1.1, 0].map(strengthLabel)).toEqual(["+2.4%", "−1.1%", "0%"]);
   });
 });

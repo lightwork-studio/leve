@@ -51,7 +51,8 @@ adds and replaces. **Rotating the key:** when Hevy changes it (imports fail with
 `hevy import: Hevy refused the key` and the canary fails), update the GitHub secret and re-run the
 deploy job, or let the next deploy carry it.
 
-**Turning it off** at once, without a deploy: `npx wrangler@4.158.0 secret delete HEVY_WEB_KEY`
+**Turning it off** at once, without a deploy: from `apps/hevy-import`, after `pnpm install` at
+the repository root, `pnpm exec wrangler secret delete HEVY_WEB_KEY`
 (add `--env=production` for the production Worker). Imports then answer 503 and the app says it
 can't read from Hevy right now; sync is never involved. Remove the GitHub secret as well, or the
 next deploy puts the key back.

@@ -284,6 +284,33 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
       "Triceps Pushdown",
     ]);
     expect(card.today).toBe(Date.parse("2026-11-12T12:00:00Z"));
+    // Secondary muscles count by default; unticking them on the card changes the rule it states.
+    const muscles = () => root.find((n) => n.type === Group && n.props.label === "Muscles").props;
+    expect(card.secondaries).toBe(true);
+    expect(muscles().aside).toBe("By primary and secondary");
+    expect(muscles().footnote).toMatch(/half toward its secondary ones/);
+    // Weekly sets: this week's two bench sets, and averages over the 36 full weeks since March.
+    const weekly = () => root.find((n) => n.type === Group && n.props.label === "Weekly sets");
+    const chest = () =>
+      weekly().find((n) => n.type === Link && n.props.href.params?.group === "chest").props;
+    expect(chest().href).toEqual({
+      pathname: "/muscle/[group]",
+      params: { group: "chest", secondaries: "1" },
+    });
+    expect(chest().children.props.accessibilityLabel).toBe(
+      "Chest: this week 2 sets, 4-week average 0 sets, 13-week average 0 sets, 52-week average 0 sets over 36 weeks",
+    );
+    expect(weekly().props.footnote).toMatch(/36 full weeks of history/);
+    expect(weekly().props.footnote).toMatch(/half toward its secondary ones/);
+    await act(() => root.findByType(MuscleCard).props.onSecondariesChange(false));
+    expect(root.findByType(MuscleCard).props.secondaries).toBe(false);
+    expect(muscles().aside).toBe("By primary only");
+    expect(muscles().footnote).toMatch(/primary muscles only/);
+    // The weekly sets follow the same rule, and so does the muscle's page they open.
+    expect(chest().href.params.secondaries).toBe("0");
+    expect(weekly().props.footnote).toMatch(/primary muscles only/);
+    await act(() => root.findByType(MuscleCard).props.onSecondariesChange(true));
+    expect(muscles().aside).toBe("By primary and secondary");
     const links = root.findAllByType(Link).map((link) => link.props.href);
     expect(links).toContainEqual({
       pathname: "/exercise/[id]",
@@ -293,6 +320,7 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
     // No week readouts or training load: the week bar over the tabs shows the week.
     expect(root.findAllByType(Group).map((g) => g.props.label)).toEqual([
       "Muscles",
+      "Weekly sets",
       "Records",
       "Main lifts",
       undefined,

@@ -8,11 +8,18 @@ struct ActivityTapRecovery {
     let inbox = LeveActivityInbox(root: root)
     switch CommandLine.arguments[1] {
     case "tap":
+      // A lock-screen Skip, in a process iOS ends before Leve's JavaScript reads it.
+      restDefaults.removePersistentDomain(forName: restSuite)
+      LeveRestOverride(defaults: restDefaults).store(skipped)
       for target in ["unchanged:log", "edited:log"] {
         let applied = await inbox.deliver(source: "system-activity", target: target) { _ in }
         precondition(!applied) // Opens the foreground scene. The files must still be there.
       }
     case "recover":
+      // The next launch finds the skip under the rest's key, and only there.
+      let restored = LeveRestOverride(defaults: restDefaults)
+      precondition(restored.change(for: "rest-1") == skipped)
+      precondition(restored.change(for: "rest-0") == nil)
       let taps = try await inbox.pending()
       precondition(Set(taps.map(\.target)) == ["unchanged:log", "edited:log"])
       for tap in taps {
@@ -24,8 +31,16 @@ struct ActivityTapRecovery {
       precondition(taps.count == 1 && taps[0].reviewOnly && taps[0].target == "edited:log")
       try await inbox.finish(id: taps[0].id.uuidString, applied: false, reviewed: true)
     case "verify":
+      // A later tap replaces it, for this process and the next.
+      let extended = LeveRestChange(key: "rest-2", start: 90_000, end: 165_000)
+      LeveRestOverride(defaults: restDefaults).store(extended)
+      let next = LeveRestOverride(defaults: restDefaults)
+      precondition(next.change(for: "rest-2") == extended && next.change(for: "rest-1") == nil)
+      restDefaults.removePersistentDomain(forName: restSuite)
       verifyRestActions()
       verifyLogDeadline()
+      verifyRepsActions()
+      verifyRepsOverride()
       let cold = LeveActivityInbox(root: root)
       let loading = await cold.needsConsumer()
       precondition(loading)
@@ -76,6 +91,12 @@ struct ActivityTapRecovery {
     }
   }
 
+  static let restSuite = "LeveActivityTapRecovery.rest"
+  static let restDefaults = UserDefaults(suiteName: restSuite)!
+  static let skipped = LeveRestChange(key: "rest-1", start: 0, end: 0)
+  static let repsSuite = "LeveActivityTapRecovery.reps"
+  static let repsDefaults = UserDefaults(suiteName: repsSuite)!
+
   static func verifyLogDeadline() {
     let button = "leve1.process.1.90000.digest:log"
     var props: [String: Any] = [
@@ -89,6 +110,122 @@ struct ActivityTapRecovery {
     precondition(!canLogLeveActivity(target: "leve1.process.2.0.digest:log", props: props, now: 110_000))
     props["canLog"] = false
     precondition(!canLogLeveActivity(target: button, props: props, now: 110_000))
+    props["canLog"] = true
+
+    // Log carries the adjustment −1 and +1 left, and only the one the activity shows now logs.
+    let ticket = "leve1.process.1.0.digest"
+    props["reps"] = 8
+    props["repsDelta"] = 2
+    precondition(canLogLeveActivity(target: "\(ticket):log+2", props: props, now: 110_000))
+    for stale in ["log", "log+1", "log-2"] {
+      precondition(!canLogLeveActivity(target: "\(ticket):\(stale)", props: props, now: 110_000))
+    }
+    props["repsDelta"] = -1
+    precondition(canLogLeveActivity(target: "\(ticket):log-1", props: props, now: 110_000))
+    props["repsDelta"] = 6
+    for malformed in ["log+6", "log+", "log+06", "log6", "log 6", "log+6:log", "logs"] {
+      precondition(!canLogLeveActivity(target: "\(ticket):\(malformed)", props: props, now: 110_000))
+    }
+    // A set without reps has no adjustment, whatever the props say.
+    props["reps"] = NSNull()
+    precondition(canLogLeveActivity(target: "\(ticket):log", props: props, now: 110_000))
+    precondition(!canLogLeveActivity(target: "\(ticket):log+6", props: props, now: 110_000))
+    // An activity from before −1 and +1 has neither field.
+    props.removeValue(forKey: "reps")
+    props.removeValue(forKey: "repsDelta")
+    precondition(canLogLeveActivity(target: "\(ticket):log", props: props, now: 110_000))
+    precondition(!canLogLeveActivity(target: "\(ticket):log-1", props: props, now: 110_000))
+  }
+
+  static func verifyRepsActions() {
+    let ticket = "leve1.process.1.0.digest"
+    let extra = "\(ticket):extra"
+    let fewer = "\(ticket):fewer"
+    var props: [String: Any] = [
+      "canLog": true, "token": ticket, "restEnd": 0.0, "reps": 2, "title": "Push A"
+    ]
+    precondition(LeveRepsAction(target: fewer) == .fewer && LeveRepsAction(target: extra) == .extra)
+    // Rest and reps targets never stand for each other, and neither is a Log.
+    precondition(LeveRepsAction(target: "\(ticket):more") == nil)
+    precondition(LeveRepsAction(target: "leveRest.rest-1:extra") == nil)
+    precondition(LeveRestAction(target: fewer) == nil && LeveRestAction(target: extra) == nil)
+    precondition(LeveRepsAction(target: "\(ticket):log+1") == nil)
+    precondition(!canLogLeveActivity(target: extra, props: props, now: 100_000))
+
+    let up = LeveRepsAction.extra.change(target: extra, props: props, now: 100_000)
+    precondition(up == LeveRepsChange(digest: "digest", delta: 1))
+    up?.apply(to: &props)
+    precondition(props["repsDelta"] as? Int == 1 && props["title"] as? String == "Push A")
+    // A native Skip rewrites the deadline segment. Any other change makes the tap stale.
+    let skipped = LeveRepsAction.extra.change(
+      target: "leve1.process.1.90000.digest:extra", props: props, now: 100_000)
+    precondition(skipped?.delta == 2)
+    for stale in ["leve1.process.2.0.digest:extra", "leve1.other.1.0.digest:extra", "leve1.process.1.0.other:extra"] {
+      precondition(LeveRepsAction.extra.change(target: stale, props: props, now: 100_000) == nil)
+    }
+    precondition(LeveRepsAction.fewer.change(target: extra, props: props, now: 100_000) == nil)
+    // Not while resting, nor for a set that Log can't record or that has no reps.
+    var resting = props
+    resting["restEnd"] = 120_000.0
+    precondition(LeveRepsAction.extra.change(target: extra, props: resting, now: 100_000) == nil)
+    var blocked = props
+    blocked["canLog"] = false
+    precondition(LeveRepsAction.extra.change(target: extra, props: blocked, now: 100_000) == nil)
+    var timed = props
+    timed["reps"] = NSNull()
+    precondition(LeveRepsAction.extra.change(target: extra, props: timed, now: 100_000) == nil)
+
+    // Down to one rep, and no further.
+    for expected in [0, -1] {
+      let down = LeveRepsAction.fewer.change(target: fewer, props: props, now: 100_000)
+      precondition(down?.delta == expected)
+      down?.apply(to: &props)
+    }
+    precondition(LeveRepsAction.fewer.change(target: fewer, props: props, now: 100_000) == nil)
+    // At most five either way.
+    props["reps"] = 20
+    props["repsDelta"] = 5
+    precondition(LeveRepsAction.extra.change(target: extra, props: props, now: 100_000) == nil)
+    precondition(LeveRepsAction.fewer.change(target: fewer, props: props, now: 100_000)?.delta == 4)
+    props["repsDelta"] = -5
+    precondition(LeveRepsAction.fewer.change(target: fewer, props: props, now: 100_000) == nil)
+
+    // After a rest ran out on the Lock Screen (no app to republish), the activity is stale and its
+    // rest is over: −1 and +1 still apply, and the passed stale date is dropped with them.
+    var ranOut = props
+    ranOut["repsDelta"] = 0
+    ranOut["restEnd"] = 90_000.0
+    precondition(LeveRepsAction.extra.change(target: extra, props: ranOut, now: 100_000)?.delta == 1)
+    let now = Date(timeIntervalSince1970: 100)
+    precondition(leveRepsStaleDate(Date(timeIntervalSince1970: 90), now: now) == nil)
+    precondition(leveRepsStaleDate(nil, now: now) == nil)
+    let ahead = Date(timeIntervalSince1970: 120)
+    precondition(leveRepsStaleDate(ahead, now: now) == ahead)
+  }
+
+  static func verifyRepsOverride() {
+    repsDefaults.removePersistentDomain(forName: repsSuite)
+    LeveRepsOverride(defaults: repsDefaults).store(LeveRepsChange(digest: "set-a", delta: 2))
+    // The next process finds it, for that set only.
+    let next = LeveRepsOverride(defaults: repsDefaults)
+    precondition(next.delta(for: "set-a") == 2 && next.delta(for: "set-b") == nil)
+    // Leve republishes the same set, from a new process, with no adjustment: it is kept. A new
+    // set starts from none.
+    let same: [String: Any] = ["token": "leve1.new-process.7.0.set-a", "reps": 8, "repsDelta": 0]
+    precondition(next.change(for: same) == LeveRepsChange(digest: "set-a", delta: 2))
+    var republished = same
+    next.change(for: same)?.apply(to: &republished)
+    precondition(republished["repsDelta"] as? Int == 2)
+    precondition(next.change(for: ["token": "leve1.new-process.8.0.set-b", "reps": 8]) == nil)
+    precondition(next.change(for: ["token": "leve1.new-process.7.0.set-a", "reps": NSNull()]) == nil)
+    precondition(next.change(for: ["token": "leve1.new-process.7.0.-", "reps": 8]) == nil)
+    // Clearing another set's adjustment leaves this one. Once Leve has typed it in, it is gone.
+    next.clear(for: "set-b")
+    precondition(next.delta(for: "set-a") == 2)
+    next.clear(for: "set-a")
+    precondition(next.delta(for: "set-a") == nil)
+    precondition(LeveRepsOverride(defaults: repsDefaults).delta(for: "set-a") == nil)
+    repsDefaults.removePersistentDomain(forName: repsSuite)
   }
 
   static func verifyRestActions() {

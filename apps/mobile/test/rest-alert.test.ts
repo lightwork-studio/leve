@@ -39,11 +39,13 @@ describe("rest-end alert", () => {
     expect(restAlertPlan({ endsAt: 60_000 }, next, 60_000)).toBeNull();
   });
 
-  it("clears an alert left by an earlier process, whose rest ended with it", () => {
+  it("clears an alert left by an earlier process, and schedules it again for a rest carried over", async () => {
     const { native, pending } = phone();
     pending.set(REST_ALERT_ID, { title: "Rest over", body: "Squat", at: 1 });
-    restAlerts(native);
+    const alerts = restAlerts(native);
     expect(pending.size).toBe(0);
+    await alerts.show(restAlertPlan({ endsAt: 90_000 }, next, 60_000));
+    expect(pending.get(REST_ALERT_ID)?.at).toBe(90_000);
   });
 
   it("follows the rest: schedules it once, moves it when rest changes and cancels it after", async () => {

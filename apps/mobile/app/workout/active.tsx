@@ -13,6 +13,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -31,7 +32,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { liveWorkoutNotes } from "../../src/data/live-workout-notes.ts";
 import { hasUnread, useSeenComments } from "../../src/data/note-seen.ts";
-import { useLive, usePastWorkouts } from "../../src/data/queries.ts";
+import { useLive, useLiveRecords, usePastWorkouts } from "../../src/data/queries.ts";
+import { displayedSet } from "../../src/data/read.ts";
 import { restProgress, restTimer, useRest } from "../../src/data/rest-timer.ts";
 import {
   deleteHeldSet,
@@ -83,6 +85,15 @@ import {
   topOfRepRanges,
 } from "../../src/model/live.ts";
 import { correctionValues, parseTyped, previousValue } from "../../src/model/log-values.ts";
+import type { WorkoutRecord } from "../../src/model/progress.ts";
+import {
+  currentPop,
+  justReached,
+  loggedSets,
+  type ReachedRecords,
+  type RecordsSeen,
+  recordsBySet,
+} from "../../src/model/record-pop.ts";
 import {
   asksRir,
   countsReps,
@@ -97,7 +108,7 @@ import { supersetMemberships } from "../../src/model/supersets.ts";
 import type { NoteComment, WorkoutPlan } from "../../src/model/types.ts";
 import { countsTowardTotals } from "../../src/model/volume.ts";
 import type { ExerciseCardNotes as CardNotes } from "../../src/model/workout-notes.ts";
-import { SyncLine } from "../../src/sync/sync-note.tsx";
+import { SyncLine, SyncLineOverSheet } from "../../src/sync/sync-note.tsx";
 import { font, gutter, numeral, radius, space, touch, type } from "../../src/theme.ts";
 import { ActionSheet, DestructiveButton, useConfirmation } from "../../src/ui/action-sheet.tsx";
 import { CommitButton } from "../../src/ui/commit-button.tsx";
@@ -106,8 +117,14 @@ import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
 import { ExerciseThumb } from "../../src/ui/exercise-image.tsx";
 import { useExerciseMove } from "../../src/ui/exercise-move.ts";
 import { ExercisePicker } from "../../src/ui/exercise-picker.tsx";
-import { lastFocusMove, moveFocus, outOfReach } from "../../src/ui/focus.ts";
-import { distanceSuffix, durationLabel, workoutEffort } from "../../src/ui/format.ts";
+import { announce, lastFocusMove, moveFocus, outOfReach } from "../../src/ui/focus.ts";
+import { foldedFigure, foldedSets, foldScroll } from "../../src/ui/folded-exercise.ts";
+import {
+  type DistancePreferences,
+  distanceSuffix,
+  durationLabel,
+  workoutEffort,
+} from "../../src/ui/format.ts";
 import { haptic } from "../../src/ui/haptics.ts";
 import {
   ArrowIcon,
@@ -131,6 +148,7 @@ import {
 } from "../../src/ui/live/dock.tsx";
 import { EditingRest, RestCompletion } from "../../src/ui/live/editing-rest.tsx";
 import { WorkoutNotesTile } from "../../src/ui/live/notes-tile.tsx";
+import { RECORD_POP_MS, RecordPop, recordPopMessage } from "../../src/ui/live/record-pop.tsx";
 import { RestDialog } from "../../src/ui/live/rest-dialog.tsx";
 import { RirPicks, RirQuestion } from "../../src/ui/live/rir.tsx";
 import { SetEditorDock } from "../../src/ui/live/set-editor-dock.tsx";
@@ -165,9 +183,11 @@ import { WorkoutMuscleSummary } from "../../src/ui/muscle-map.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
 import { showToast } from "../../src/ui/notice.tsx";
 import { type Anchor, PopoverMenu, useAnchor } from "../../src/ui/popover-menu.tsx";
+import { RecordMark } from "../../src/ui/record-mark.tsx";
 import { revealInList } from "../../src/ui/reveal.ts";
 import { SetChip, setNumbers } from "../../src/ui/set-chip.tsx";
 import { SetSyncReview } from "../../src/ui/set-sync-review.tsx";
+import { recordColumn } from "../../src/ui/set-table.tsx";
 import { inputValue } from "../../src/ui/set-values.ts";
 import { SheetOutline, sheetBorderWidth } from "../../src/ui/sheet-outline.tsx";
 import { SheetPageHost } from "../../src/ui/sheet-page.tsx";
@@ -265,7 +285,7 @@ export default function ActiveWorkoutScreen() {
   const reduced = useReducedMotion();
 
   const workoutId = data?.tree.workout.id;
-  const { drafts, setDrafts, distanceUnits, chooseDistanceUnit } = useWorkoutInputs(
+  const { drafts, latestDrafts, setDrafts, distanceUnits, chooseDistanceUnit } = useWorkoutInputs(
     store,
     workoutId,
   );
@@ -296,7 +316,7 @@ export default function ActiveWorkoutScreen() {
   const togglePicker = (id: string) => {
     if (picking) return setPicker(null);
     // The picker covers the set being typed: it is saved (or stays, saying why) first.
-    if (editing && !commit(editing)) return;
+    if (!commitTyping()) return;
     closeEditors();
     // Nor does the keyboard stay up for a note field it covers.
     Keyboard.dismiss();
@@ -304,7 +324,17 @@ export default function ActiveWorkoutScreen() {
   };
   const addButton = useRef<ComponentRef<typeof View>>(null);
   const [editingDetails, setEditingDetails] = useState<string | null>(null);
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const [editing, showEditing] = useState<Editing | null>(null);
+  /**
+   * The field being typed as of the last key, ahead of the render that shows it. Taps that arrive
+   * together reach their handlers before React renders again, so each key builds on this rather
+   * than on what was rendered: otherwise all but the last of them would be lost.
+   */
+  const editingNow = useRef<Editing | null>(null);
+  const setEditing = (next: Editing | null) => {
+    editingNow.current = next;
+    showEditing(next);
+  };
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const [fieldProblem, setFieldProblem] = useState<FieldProblem | null>(null);
   /** The exercise whose rest is being changed, its rest when the dialog opened, and whether the rest running now changes too. */
@@ -317,6 +347,21 @@ export default function ActiveWorkoutScreen() {
     focusIndex > 0 ? (data?.tree.entries[focusIndex]?.entry.id ?? null) : null,
   );
   const cardPositions = useRef(new Map<string, number>());
+  const cardHeights = useRef(new Map<string, number>());
+  /** Cards that have just folded, waiting for their new height to scroll the list by. */
+  const folding = useRef(new Set<string>());
+  /** Whether each card was finished when the list last showed. */
+  const wasFinished = useRef(new Map<string, boolean>());
+  /** Whether each card is folded, as it last said. */
+  const foldedCards = useRef(new Map<string, boolean>());
+  // After every showing (no deps), for the next one to tell which cards have just changed.
+  useEffect(() => {
+    for (const { entry, sets } of data?.tree.entries ?? [])
+      wasFinished.current.set(
+        entry.id,
+        sets.length > 0 && sets.every((set) => set.content.completedAt !== null),
+      );
+  });
   const revealPendingCard = useCallback(() => {
     const id = revealCard.current;
     const y = id ? cardPositions.current.get(id) : undefined;
@@ -377,7 +422,13 @@ export default function ActiveWorkoutScreen() {
   /** Whether the rest has run while asking: once it ends, the question goes. */
   const askedDuringRest = useRef(false);
   const [rirPicker, setRirPicker] = useState<{ setId: string; from: "list" | "dock" } | null>(null);
-  const [rirTyping, setRirTyping] = useState<RirTyping | null>(null);
+  const [rirTyping, showRirTyping] = useState<RirTyping | null>(null);
+  /** Effort being typed as of the last key, ahead of the render (see `editingNow`). */
+  const rirTypingNow = useRef<RirTyping | null>(null);
+  const setRirTyping = (next: RirTyping | null) => {
+    rirTypingNow.current = next;
+    showRirTyping(next);
+  };
   const previous =
     data && history
       ? previousForWorkout(history, data.tree, data.settings, data.initialPlan)
@@ -398,6 +449,45 @@ export default function ActiveWorkoutScreen() {
     );
   const rest = useRest(store, workoutId, version);
   useRestEnd(rest);
+
+  // Personal records, worked out again as each set is logged: a brass mark on the set holding
+  // one, and a short pop-up when a set just logged takes one.
+  const liveRecords = useLiveRecords(data?.tree);
+  const recordSets = useMemo(() => recordsBySet(liveRecords ?? []), [liveRecords]);
+  const [recordPop, setRecordPop] = useState<ReachedRecords | null>(null);
+  const shownPop = useMemo(
+    () => recordPop && currentPop(recordPop, recordSets.get(recordPop.setId)),
+    [recordPop, recordSets],
+  );
+  /** The records held and sets logged when last looked at, so only a newly taken one pops up. */
+  const recordsSeen = useRef<{ workoutId: string; seen: RecordsSeen } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: records change with every logged set.
+  useEffect(() => {
+    if (!liveRecords || !data) return;
+    const id = data.tree.workout.id;
+    const before = recordsSeen.current?.workoutId === id ? recordsSeen.current.seen : null;
+    recordsSeen.current = {
+      workoutId: id,
+      seen: { records: liveRecords, logged: loggedSets(data.tree, before?.logged) },
+    };
+    // The records already held when the workout opens (or the history is first read) don't pop.
+    if (!before) return;
+    const reached = justReached(before, liveRecords, data.tree, Date.now());
+    if (!reached) return;
+    setRecordPop(reached);
+    haptic.success();
+    announce(recordPopMessage(reached, data.settings.weightUnit, data.settings));
+  }, [liveRecords]);
+  useEffect(() => {
+    if (!recordPop) return;
+    const timer = setTimeout(() => setRecordPop(null), RECORD_POP_MS);
+    return () => clearTimeout(timer);
+  }, [recordPop]);
+  // Removing a set ends the pop-up, so Undo doesn't bring it back to play again; so does a
+  // correction that takes its records away, so correcting back doesn't either.
+  useEffect(() => {
+    if (removed || (recordPop && !shownPop)) setRecordPop(null);
+  }, [removed, recordPop, shownPop]);
 
   // A field the minimised workout couldn't log without opens for typing.
   // biome-ignore lint/correctness/useExhaustiveDependencies: taken once, when the workout opens.
@@ -554,7 +644,7 @@ export default function ActiveWorkoutScreen() {
   );
   /** Minimises the workout, unless a correction being typed can't be saved: then it stays, saying why. */
   const minimise = (): boolean => {
-    if (editing && !commit(editing)) return false;
+    if (!commitTyping()) return false;
     setRestFor(null);
     settleRemoval(true);
     if (router.canGoBack()) router.back();
@@ -611,7 +701,7 @@ export default function ActiveWorkoutScreen() {
     );
   }
 
-  const { tree, settings, initialPlan, summary } = data;
+  const { tree, settings, initialPlan, summary, volumes } = data;
   const unit = settings.weightUnit;
   const ready = previous !== null;
   const plannedTimedSession =
@@ -622,6 +712,22 @@ export default function ActiveWorkoutScreen() {
   const effort = workoutEffort(summary, unit, plannedTimedSession);
   const groups = supersetMemberships(tree.entries.map(({ entry }) => entry.content.supersetId));
   const progress = setProgress(tree);
+  const finished = (entry: (typeof tree.entries)[number]) =>
+    entry.sets.length > 0 && entry.sets.every((set) => set.content.completedAt !== null);
+  // A card wholly above the view that may change size now, out of sight: one whose finish just
+  // changed, or a finished one that is open, which folds once whatever keeps it open ends. Then
+  // nothing animates, so the list can keep what is in view where it is as it folds (onLayout).
+  const still = tree.entries.some((entry) => {
+    const id = entry.entry.id;
+    const top = cardPositions.current.get(id);
+    const height = cardHeights.current.get(id);
+    if (top === undefined || height === undefined || top + height > scrollY.current) return false;
+    const was = wasFinished.current.get(id);
+    return (
+      (was !== undefined && was !== finished(entry)) ||
+      (finished(entry) && foldedCards.current.get(id) === false)
+    );
+  });
   const countedSets = tree.entries.reduce(
     (sum, { sets }) =>
       sum + sets.filter((set) => countsTowardTotals(set.content, settings.countWarmups)).length,
@@ -651,7 +757,31 @@ export default function ActiveWorkoutScreen() {
     }
     return null;
   };
-  const defaultsOf = (entry: Entry, index: number) => {
+  /**
+   * A set and its exercise, with every set as stored now. A handler can run before the render
+   * that shows a set logged or corrected earlier in the same burst of taps; what it reads of the
+   * sets then agrees with what it reads of the typing (`now()`).
+   */
+  const findNow = (setId: string) => {
+    const found = find(setId);
+    if (!found) return null;
+    const entry: Entry = {
+      ...found.entry,
+      sets: found.entry.sets.map((set) => {
+        const record = store.get("workout_set", set.id);
+        return record?.content && !record.deleted ? displayedSet(record) : set;
+      }),
+    };
+    return { entry, set: entry.sets[found.setIndex] ?? found.set, setIndex: found.setIndex };
+  };
+  /**
+   * What is being typed, and the unlogged sets' drafts. The screen shows them as rendered; a
+   * handler reads them as of the last key (`now()`), since the render may not have caught up.
+   */
+  type Typed = { editing: Editing | null; drafts: SetDrafts };
+  const shown: Typed = { editing, drafts };
+  const now = (): Typed => ({ editing: editingNow.current, drafts: latestDrafts() });
+  const defaultsOf = (entry: Entry, index: number, { editing, drafts }: Typed = shown) => {
     const text = editing?.correction?.text;
     const corrected = editing && entry.sets.slice(0, index).find((s) => s.id === editing.setId);
     const correction =
@@ -670,7 +800,14 @@ export default function ActiveWorkoutScreen() {
       correction,
     );
   };
-  const viewOf = (entry: Entry, set: LiveSet, setIndex: number, metric: SetMetric): FieldView => {
+  const viewOf = (
+    entry: Entry,
+    set: LiveSet,
+    setIndex: number,
+    metric: SetMetric,
+    typed: Typed = shown,
+  ): FieldView => {
+    const { editing, drafts } = typed;
     const distanceUnit = distanceUnitOf(entry);
     const view = fieldView({
       set: set.content,
@@ -680,25 +817,30 @@ export default function ActiveWorkoutScreen() {
       distanceUnit,
       draft: drafts[set.id],
       timer: readSetStopwatch(store, tree.workout.id, set.id),
-      previous: defaultsOf(entry, setIndex),
+      previous: defaultsOf(entry, setIndex, typed),
       target: routineTarget(initialPlan, set.content),
       ready,
     });
     const on = editing?.setId === set.id && editing.metric === metric;
-    const typed = on ? editing.correction?.text : undefined;
-    if (typed !== undefined)
+    const text = on ? editing.correction?.text : undefined;
+    if (text !== undefined)
       return {
         ...view,
-        text: typed,
+        text,
         firm: true,
         missing: false,
         // − and + move on from what is typed; with nothing typed, from what was logged.
-        value: typed.trim() ? typedNumber(metric, typed, unit, distanceUnit) : view.value,
+        value: text.trim() ? typedNumber(metric, text, unit, distanceUnit) : view.value,
       };
     if (!view.firm && accepted.has(`${set.id}:${metric}`)) return { ...view, firm: true };
     return view;
   };
-  const textOf = (entry: Entry, set: LiveSet, metric: SetMetric) => {
+  const textOf = (
+    entry: Entry,
+    set: LiveSet,
+    metric: SetMetric,
+    { editing, drafts }: Typed = shown,
+  ) => {
     if (set.content.completedAt !== null) {
       if (editing?.setId === set.id && editing.metric === metric)
         return (
@@ -750,7 +892,7 @@ export default function ActiveWorkoutScreen() {
   const commit = (at: Editing): boolean => {
     const text = at.correction?.text;
     if (!at.correction || text === undefined) return true;
-    const found = find(at.setId);
+    const found = findNow(at.setId);
     if (!found) return true;
     const distanceUnit = distanceUnitOf(found.entry);
     if (text === inputValue(found.set.content, at.metric, unit, distanceUnit)) return true;
@@ -776,9 +918,15 @@ export default function ActiveWorkoutScreen() {
     if (fieldProblem?.setId === at.setId) setFieldProblem(null);
     return true;
   };
-  const open = (entry: Entry, set: LiveSet, metric: SetMetric, from: Editing["from"]) => {
-    if (editing && !(editing.setId === set.id && editing.metric === metric) && !commit(editing))
-      return;
+  /** Saves what is being typed, if anything: false when it can't be (and the pad says why). */
+  const commitTyping = (): boolean => {
+    const at = editingNow.current;
+    return !at || commit(at);
+  };
+  const open = (entry: Entry, shownSet: LiveSet, metric: SetMetric, from: Editing["from"]) => {
+    const at = editingNow.current;
+    if (at && !(at.setId === shownSet.id && at.metric === metric) && !commit(at)) return;
+    const set = findNow(shownSet.id)?.set ?? shownSet;
     const logged = set.content.completedAt !== null;
     if (logged) focusExercise(entry.entry.id);
     else focusSet(entry.entry.id, set.id);
@@ -807,52 +955,60 @@ export default function ActiveWorkoutScreen() {
     });
   };
   const close = () => {
-    if (editing && commit(editing)) setEditing(null);
+    const at = editingNow.current;
+    if (at && commit(at)) setEditing(null);
   };
   const press = (key: PadKey) => {
-    if (!editing) return;
-    const found = find(editing.setId);
+    const typed = now();
+    const at = typed.editing;
+    if (!at) return;
+    const found = findNow(at.setId);
     if (!found) return setEditing(null);
     const { entry, set } = found;
     const running = readSetStopwatch(store, tree.workout.id, set.id)?.startedAt !== undefined;
-    if (editing.metric === "duration" && running && !editing.correction) return;
-    const next = typeKey(editing.metric, textOf(entry, set, editing.metric), key, editing.fresh);
+    if (at.metric === "duration" && running && !at.correction) return;
+    const next = typeKey(at.metric, textOf(entry, set, at.metric, typed), key, at.fresh);
     if (next === null) return;
-    if (editing.correction) {
-      typedInto(set.id, editing.metric, next);
-      setEditing({ ...editing, fresh: false, correction: { ...editing.correction, text: next } });
+    if (at.correction) {
+      typedInto(set.id, at.metric, next);
+      setEditing({ ...at, fresh: false, correction: { ...at.correction, text: next } });
     } else {
-      writeDraft(entry, set, editing.metric, next);
-      setEditing({ ...editing, fresh: false });
+      writeDraft(entry, set, at.metric, next);
+      setEditing({ ...at, fresh: false });
     }
   };
-  /** − or + on a field: moves it one step from what it stands for now. */
-  const step = (
-    entry: Entry,
-    set: LiveSet,
-    setIndex: number,
-    metric: SetMetric,
-    direction: -1 | 1,
-  ) => {
+  /** − or + on a field: moves it one step from what it stands for now. Returns whether it did. */
+  const step = (setId: string, metric: SetMetric, direction: -1 | 1): boolean => {
+    const found = findNow(setId);
+    if (!found) return false;
+    const { entry, set, setIndex } = found;
     const distanceUnit = distanceUnitOf(entry);
-    const view = viewOf(entry, set, setIndex, metric);
+    const typed = now();
+    const at = typed.editing;
+    const view = viewOf(entry, set, setIndex, metric, typed);
     const text = stepText(metric, view.value, direction, unit, distanceUnit);
-    haptic.select();
-    const on = editing?.setId === set.id && editing.metric === metric;
+    const on = at?.setId === set.id && at.metric === metric;
     if (set.content.completedAt !== null) {
-      if (on && editing.correction) {
-        typedInto(set.id, metric, text);
-        setEditing({ ...editing, fresh: true, correction: { ...editing.correction, text } });
-      }
-      return;
+      if (!(on && at.correction)) return false;
+      haptic.select();
+      typedInto(set.id, metric, text);
+      setEditing({ ...at, fresh: true, correction: { ...at.correction, text } });
+      return true;
     }
     if (
       metric === "duration" &&
       readSetStopwatch(store, tree.workout.id, set.id)?.startedAt !== undefined
     )
-      return;
+      return false;
+    haptic.select();
     writeDraft(entry, set, metric, text);
-    if (on) setEditing({ ...editing, fresh: true });
+    if (on) setEditing({ ...at, fresh: true });
+    return true;
+  };
+  /** − or + on the pad: steps the field being typed as of the last key (Next may have moved it). */
+  const stepTyping = (direction: -1 | 1) => {
+    const at = editingNow.current;
+    if (at) step(at.setId, at.metric, direction);
   };
   const order = fieldOrder(
     tree.entries.map((entry) => ({
@@ -890,19 +1046,22 @@ export default function ActiveWorkoutScreen() {
     return `${entry.entry.content.exerciseName.split(" ")[0]} · ${set}`;
   };
   const goNext = () => {
+    const typed = now();
+    const editing = typed.editing;
     if (!editing) return;
     if (!commit(editing)) return;
-    const found = find(editing.setId);
+    const found = findNow(editing.setId);
     // Next on a suggestion takes it as it is: it shows as entered from now on.
     if (found && editing.fresh && !editing.correction) {
       const key = `${editing.setId}:${editing.metric}`;
-      if (!textOf(found.entry, found.set, editing.metric).trim())
+      if (!textOf(found.entry, found.set, editing.metric, typed).trim())
         setAccepted((known) => new Set(known).add(key));
     }
     const next = nextOf(editing);
-    const entry = next && tree.entries[next.entryIndex];
-    const set = entry?.sets[next?.setIndex ?? -1];
-    if (!next || !entry || !set) return setEditing(null);
+    const shown = next && tree.entries[next.entryIndex]?.sets[next.setIndex];
+    const latest = shown && findNow(shown.id);
+    if (!next || !latest) return setEditing(null);
+    const { entry, set } = latest;
     const logged = set.content.completedAt !== null;
     if (logged) focusExercise(entry.entry.id);
     else focusSet(entry.entry.id, set.id);
@@ -935,7 +1094,7 @@ export default function ActiveWorkoutScreen() {
     // The compact timer adds controls outside the keypad. Leave Tab and Shift+Tab to the browser
     // so they can reach those controls without committing the field. Enter still advances it.
     if (resting && event.key === "Tab") return;
-    if (rirTyping) {
+    if (rirTypingNow.current) {
       if (/^[0-9]$/.test(event.key)) pressRir(event.key as PadKey);
       else if (event.key === "Backspace") pressRir("delete");
       else if (event.key === "Enter" || event.key === "Tab") doneRir();
@@ -954,18 +1113,23 @@ export default function ActiveWorkoutScreen() {
   };
 
   // ---- Logging ----
-  const logOne = (entry: Entry, set: LiveSet, setIndex: number) => {
+  const logOne = (shown: LiveSet) => {
     if (!ready) return;
-    if (editing && !commit(editing)) return;
+    if (!commitTyping()) return;
+    const found = findNow(shown.id);
+    // A second tap on Log, before the screen shows the first, finds the set logged: nothing to do.
+    if (!found || found.set.content.completedAt !== null) return;
+    const { entry, set, setIndex } = found;
+    const typed = now();
     const timer = readSetStopwatch(store, tree.workout.id, set.id);
     const result = logValues({
       set: set.content,
       type: entry.entry.content.exerciseType,
       unit,
       distanceUnit: distanceUnitOf(entry),
-      draft: drafts[set.id],
+      draft: typed.drafts[set.id],
       timer,
-      previous: defaultsOf(entry, setIndex),
+      previous: defaultsOf(entry, setIndex, typed),
       target: routineTarget(initialPlan, set.content),
     });
     if (result === null) return;
@@ -1000,7 +1164,7 @@ export default function ActiveWorkoutScreen() {
     );
   };
   const unlogOne = (entry: Entry, set: LiveSet) => {
-    if (editing?.setId === set.id) setEditing(null);
+    if (editingNow.current?.setId === set.id) setEditing(null);
     if (rirAsk === set.id) setRirAsk(null);
     focusExercise(entry.entry.id);
     if (!attempt((db) => unlogSet(db, set.id))) return;
@@ -1025,7 +1189,7 @@ export default function ActiveWorkoutScreen() {
   };
   const openSetEditor = (entry: Entry, set: LiveSet) => {
     if (gate()) return;
-    if (editing && !commit(editing)) return;
+    if (!commitTyping()) return;
     closeEditors();
     focusExercise(entry.entry.id);
     setSetEditor(set.id);
@@ -1059,10 +1223,10 @@ export default function ActiveWorkoutScreen() {
   const removeSet = (entry: Entry, set: LiveSet) => {
     setSwiped(null);
     settleRemoval();
-    if (editing?.setId === set.id) setEditing(null);
+    if (editingNow.current?.setId === set.id) setEditing(null);
     if (setEditor === set.id) setSetEditor(null);
     if (rirPicker?.setId === set.id) setRirPicker(null);
-    if (rirTyping?.setId === set.id) setRirTyping(null);
+    if (rirTypingNow.current?.setId === set.id) setRirTyping(null);
     if (rirAsk === set.id) setRirAsk(null);
     const message = `${setName(entry, set)} removed`;
     const hold: Parameters<typeof change>[0] = (db) =>
@@ -1101,7 +1265,7 @@ export default function ActiveWorkoutScreen() {
    * RIR up to 10 or any RPE from 1 to 10. Nothing is recorded until Done.
    */
   const moreRir = (entry: Entry, set: LiveSet) => {
-    if (editing && !commit(editing)) return;
+    if (!commitTyping()) return;
     closeEditors();
     if (set.content.completedAt === null) focusSet(entry.entry.id, set.id);
     else focusExercise(entry.entry.id);
@@ -1112,7 +1276,7 @@ export default function ActiveWorkoutScreen() {
   };
   const toggleRirPicker = (entry: Entry, set: LiveSet, from: "list" | "dock") => {
     if (gate()) return;
-    if (editing && !commit(editing)) return;
+    if (!commitTyping()) return;
     const opening = rirPicker?.setId !== set.id || rirPicker.from !== from;
     closeEditors();
     if (set.content.completedAt === null) focusSet(entry.entry.id, set.id);
@@ -1123,6 +1287,7 @@ export default function ActiveWorkoutScreen() {
     setRirPicker({ setId: set.id, from });
   };
   const pressRir = (key: PadKey) => {
+    const rirTyping = rirTypingNow.current;
     if (!rirTyping) return;
     const type = rirTyping.scale === "rpe" ? typeRpe : typeRir;
     const next = type(rirTyping.text, key, rirTyping.fresh);
@@ -1132,8 +1297,16 @@ export default function ActiveWorkoutScreen() {
     }
     setRirTyping({ ...rirTyping, text: next, fresh: false });
   };
+  /** − or + on the effort pad. */
+  const stepRirTyping = (direction: -1 | 1) => {
+    const rirTyping = rirTypingNow.current;
+    if (!rirTyping) return;
+    const stepEffort = rirTyping.scale === "rpe" ? stepRpe : stepRir;
+    setRirTyping({ ...rirTyping, text: stepEffort(rirTyping.text, direction), fresh: true });
+  };
   /** Done records what the pad shows (a value left as it opened is left as it is). */
   const doneRir = () => {
+    const rirTyping = rirTypingNow.current;
     if (!rirTyping) return;
     const found = find(rirTyping.setId);
     const text = rirTyping.text.trim();
@@ -1274,7 +1447,7 @@ export default function ActiveWorkoutScreen() {
             step={stepLabel(editing.metric, unit, distanceUnitOf(entry))}
             next={{ to: nextName(editing) }}
             onKey={press}
-            onStep={(direction) => step(entry, set, setIndex, editing.metric, direction)}
+            onStep={stepTyping}
             onNext={goNext}
           />
         </>
@@ -1304,13 +1477,7 @@ export default function ActiveWorkoutScreen() {
             step={rpe ? "0.5" : "1"}
             next={{ to: null }}
             onKey={pressRir}
-            onStep={(direction) =>
-              setRirTyping({
-                ...rirTyping,
-                text: (rpe ? stepRpe : stepRir)(rirTyping.text, direction),
-                fresh: true,
-              })
-            }
+            onStep={stepRirTyping}
             onNext={doneRir}
           />
         </>
@@ -1436,9 +1603,7 @@ export default function ActiveWorkoutScreen() {
         ...(metric === "weight" ? { step: stepLabel(metric, unit, distanceUnit) } : {}),
         steps: (view.value ?? 0) / size,
         editing: fromDock?.metric === metric,
-        onStep: (direction: -1 | 1) => {
-          if (!gate()) step(entry, set, setIndex, metric, direction);
-        },
+        onStep: (direction: -1 | 1) => !gate() && step(set.id, metric, direction),
         onEdit: () => {
           if (!gate()) open(entry, set, metric, "dock");
         },
@@ -1483,7 +1648,7 @@ export default function ActiveWorkoutScreen() {
           logLabel={`Log ${what} of ${entry.entry.content.exerciseName}`}
           canLog={ready && timer?.startedAt === undefined}
           onLog={() => {
-            if (!gate()) logOne(entry, set, setIndex);
+            if (!gate()) logOne(set);
           }}
         />
         {fromDock && fieldProblem?.setId === set.id && (
@@ -1497,7 +1662,7 @@ export default function ActiveWorkoutScreen() {
             step={stepLabel(fromDock.metric, unit, distanceUnit)}
             next={{ to: nextName(fromDock) }}
             onKey={press}
-            onStep={(direction) => step(entry, set, setIndex, fromDock.metric, direction)}
+            onStep={stepTyping}
             onNext={goNext}
           />
         )}
@@ -1522,12 +1687,13 @@ export default function ActiveWorkoutScreen() {
   const editingRest = (
     <EditingRest key={tree.workout.id} workoutId={tree.workout.id} next={restNext} />
   );
+  const top = Math.max(insets.top, space.sm);
   const screen = (
     <StillOnOpen>
-      <View style={[styles.ground, { paddingTop: Math.max(insets.top, space.sm) }]}>
+      <View style={[styles.ground, { paddingTop: top }]}>
         {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
         <View {...outOfReach(picking)}>
-          <SyncLine />
+          <SyncLineOverSheet top={top} />
         </View>
         <Animated.View style={[styles.screen, drag.style]}>
           <View {...drag.handlers} {...outOfReach(picking)} style={styles.header}>
@@ -1579,7 +1745,7 @@ export default function ActiveWorkoutScreen() {
                 accessibilityRole="button"
                 onPress={() => {
                   if (gateLeaving()) return;
-                  if (editing && !commit(editing)) return;
+                  if (!commitTyping()) return;
                   closeEditors();
                   setRestFor(null);
                   router.push("/workout/finish");
@@ -1669,14 +1835,44 @@ export default function ActiveWorkoutScreen() {
                   const group = groups[index];
                   const partner = group && tree.entries[group.next];
                   return (
-                    <View
+                    <Animated.View
                       key={entry.entry.id}
+                      // Moves with a card above as it folds or opens, rather than jumping.
+                      layout={still ? undefined : layout}
                       onLayout={({ nativeEvent }) => {
-                        cardPositions.current.set(entry.entry.id, nativeEvent.layout.y);
-                        if (!picking && revealCard.current === entry.entry.id) revealPendingCard();
+                        const id = entry.entry.id;
+                        const top = cardPositions.current.get(id);
+                        const height = cardHeights.current.get(id);
+                        cardPositions.current.set(id, nativeEvent.layout.y);
+                        cardHeights.current.set(id, nativeEvent.layout.height);
+                        if (
+                          folding.current.delete(id) &&
+                          top !== undefined &&
+                          height !== undefined
+                        ) {
+                          const to = foldScroll(
+                            { top, height },
+                            nativeEvent.layout.height,
+                            scrollY.current,
+                          );
+                          if (to)
+                            scroll.current?.scrollTo({ y: to.y, animated: !to.still && !reduced });
+                        }
+                        if (!picking && revealCard.current === id) revealPendingCard();
                       }}
                     >
                       <EntryCard
+                        recordSets={recordSets}
+                        volumeKg={volumes.get(entry.entry.id) ?? 0}
+                        countWarmups={settings.countWarmups}
+                        distancePrefs={settings}
+                        animate={!still}
+                        onFolded={(nowFolded) => {
+                          const id = entry.entry.id;
+                          if (nowFolded && foldedCards.current.get(id) === false)
+                            folding.current.add(id);
+                          foldedCards.current.set(id, nowFolded);
+                        }}
                         notes={notes?.exerciseNotes.byExercise.get(entry.entry.content.exerciseId)}
                         noteComments={notes?.exerciseNotes.comments}
                         scroll={scroll}
@@ -1756,15 +1952,15 @@ export default function ActiveWorkoutScreen() {
                         onInteract={() => focusExercise(entry.entry.id)}
                         onPick={(set) => {
                           if (gate()) return;
-                          if (editing && !commit(editing)) return;
+                          if (!commitTyping()) return;
                           closeEditors();
                           if (set.content.completedAt === null) focusSet(entry.entry.id, set.id);
                         }}
                         onCell={(set, metric) => {
                           if (!gate()) open(entry, set, metric, "list");
                         }}
-                        onLog={(set, setIndex) => {
-                          if (!gate()) logOne(entry, set, setIndex);
+                        onLog={(set) => {
+                          if (!gate()) logOne(set);
                         }}
                         onUnlog={(set) => {
                           if (!gate()) unlogOne(entry, set);
@@ -1798,7 +1994,7 @@ export default function ActiveWorkoutScreen() {
                           )
                         }
                         onReplace={() => {
-                          if (editing && !commit(editing)) return;
+                          if (!commitTyping()) return;
                           closeEditors();
                           Keyboard.dismiss();
                           setPicker({
@@ -1861,7 +2057,7 @@ export default function ActiveWorkoutScreen() {
                           <ChevronIcon direction="right" color={c.fg} size={18} />
                         </Tap>
                       )}
-                    </View>
+                    </Animated.View>
                   );
                 })}
                 {tree.entries.length === 0 && (
@@ -1920,6 +2116,9 @@ export default function ActiveWorkoutScreen() {
               { paddingBottom: Math.max(insets.bottom, space.md) + space.sm },
             ]}
           >
+            {shownPop && !removed && (
+              <RecordPop key={shownPop.setId} reached={shownPop} unit={unit} prefs={settings} />
+            )}
             {removed && (
               <UndoToast
                 key={removed.setId}
@@ -2003,6 +2202,7 @@ export default function ActiveWorkoutScreen() {
                     backLabel="Workout"
                     title="Replace exercise"
                     pickVerb="Replace with"
+                    replacing={replacing.exerciseId}
                     // Choosing the exercise being replaced changes nothing, so it isn't marked added.
                     included={tree.entries
                       .filter((e) => e.entry.id !== replacing.entryId)
@@ -2145,6 +2345,7 @@ function Subline({ startedAt, sets, effort }: { startedAt: string; sets: string;
 }
 
 function EntryCard({
+  recordSets,
   notes,
   noteComments,
   headingRef,
@@ -2200,7 +2401,14 @@ function EntryCard({
   onAddSet,
   onTimer,
   onSyncResolved,
+  volumeKg,
+  countWarmups,
+  distancePrefs,
+  animate,
+  onFolded,
 }: {
+  /** The personal records each set holds so far, by set id. */
+  recordSets: ReadonlyMap<string, readonly WorkoutRecord[]>;
   notes: CardNotes | undefined;
   noteComments: ReadonlyMap<string, NoteComment[]> | undefined;
   headingRef: RefCallback<ComponentRef<typeof View>>;
@@ -2269,6 +2477,14 @@ function EntryCard({
   onAddSet: () => void;
   onTimer: (set: LiveSet) => void;
   onSyncResolved: (set: LiveSet) => void;
+  /** The volume of the exercise's counted sets, for its folded card. */
+  volumeKg: number;
+  countWarmups: boolean;
+  distancePrefs: DistancePreferences;
+  /** Whether a change of size animates (not for a card out of sight above the view). */
+  animate: boolean;
+  /** Told whether the card is folded as it shows, before a new size is laid out. */
+  onFolded: (folded: boolean) => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -2313,276 +2529,420 @@ function EntryCard({
     );
   });
   const complete = done === entry.sets.length && entry.sets.length > 0;
+  // A finished exercise folds to one line. Opened again, it stays open until folded, or until it
+  // is finished once more after a set is undone or added.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (!complete) setOpened(false);
+  }, [complete]);
+  const [notesBusy, setNotesBusy] = useState(false);
+  // Anything open on the card, or a problem shown on it, keeps it unfolded until it is done with.
+  const inUse =
+    notesBusy ||
+    problem !== null ||
+    menu !== null ||
+    removal.asking ||
+    entry.sets.some(
+      ({ id, needsSyncReview }) =>
+        needsSyncReview ||
+        id === editing?.setId ||
+        id === rirRowId ||
+        id === rirTyping?.setId ||
+        id === editorSetId ||
+        id === swipedId,
+    );
+  const folded = complete && !opened && !inUse;
+  // Focus goes along to what takes the place of the control used: the line after a fold that
+  // follows a press on the card (opening or folding it, logging or removing its last open set,
+  // saving a note), its title after opening it. A fold from the dock leaves focus there.
+  const line = useRef<ComponentRef<typeof View>>(null);
+  const title = useRef<ComponentRef<typeof View>>(null);
+  const refocus = useRef(false);
+  const pressedAt = useRef(0);
+  const pressed = () => {
+    pressedAt.current = Date.now();
+  };
+  const openSets = entry.sets.filter(({ content }) => content.completedAt === null).length;
+  const isComplete = useRef(complete);
+  isComplete.current = complete;
+  const notesWereBusy = useRef(false);
+  const onNotesBusy = useCallback((busy: boolean) => {
+    // A note finished on a finished card lets it fold; one saved as the dock logs doesn't count.
+    if (notesWereBusy.current && !busy && isComplete.current) pressedAt.current = Date.now();
+    notesWereBusy.current = busy;
+    setNotesBusy(busy);
+  }, []);
+  useEffect(() => {
+    const followsPress = folded && Date.now() - pressedAt.current < PRESS_FOLLOW_MS;
+    if (!refocus.current && !followsPress) return;
+    refocus.current = false;
+    pressedAt.current = 0;
+    return moveFocus(folded ? line.current : title.current);
+  }, [folded]);
+  // The list hears of each fold before the new size is laid out.
+  useLayoutEffect(() => {
+    onFolded(folded);
+  }, [folded, onFolded]);
   const topOfRange = topOfRepRanges(entry, plan);
   const rangeCount = topOfRange ?? previousTopOfRange;
   const labelLegacyEffort =
     !plan?.effortScale && entry.sets.some(({ content }) => content.rpe != null);
+  const contents = entry.sets.map(({ content }) => content);
+  const foldedLine = folded ? foldedSets(type, contents, unit, distancePrefs) : "";
+  const figure = folded
+    ? foldedFigure(type, contents, volumeKg, { unit, prefs: distancePrefs, countWarmups })
+    : null;
+  const figureText = figure && [figure.amount, figure.unit].filter(Boolean).join(" ");
   return (
-    // A different exercise slides in; its rows start in place and move only as sets change.
-    <Enter style={styles.card}>
-      <StillOnOpen>
-        <View style={styles.cardHead}>
-          {/* The exercise's picture; without one, its number. A finished exercise shows a check. */}
-          <ExerciseThumb
-            exerciseId={entry.entry.content.exerciseId}
-            done={complete}
-            fallback={
-              <Text style={styles.cardIndex}>
-                {complete ? "" : String(index + 1).padStart(2, "0")}
-              </Text>
-            }
-          />
-          <View style={styles.cardTitle}>
-            {/*
-              The whole title area opens the exercise's page. It lies under the name and its line,
-              which don't take touches, so the rest button on that line stays its own target.
-            */}
-            <Tap
-              ref={headingRef}
-              accessibilityRole="link"
-              accessibilityLabel={name}
-              accessibilityHint="Opens the exercise"
-              onPress={onOpen}
-              scaleTo={1}
-              style={styles.cardLink}
-            />
-            {/* The chevron after the name says it goes somewhere. */}
-            <View
-              style={styles.nameRow}
-              pointerEvents="none"
-              accessibilityElementsHidden
-              importantForAccessibility="no-hide-descendants"
-              aria-hidden
-            >
+    // A different exercise slides in; its rows start in place and move only as sets change. Its
+    // height changes in step with the cards after it as it folds and opens.
+    <Enter style={styles.card} layout={animate ? layout : undefined}>
+      {folded && (
+        <Enter>
+          <Tap
+            ref={(node) => {
+              line.current = node;
+              headingRef(node);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`${name}, done`}
+            accessibilityValue={{
+              text: [foldedLine, figureText, group].filter(Boolean).join(", "),
+            }}
+            accessibilityHint="Shows its sets"
+            accessibilityState={{ expanded: false }}
+            onPress={() => {
+              if (onGate()) return;
+              refocus.current = true;
+              setOpened(true);
+            }}
+            scaleTo={1}
+            style={styles.fold}
+          >
+            <View style={styles.foldMark}>
+              <CheckIcon color={c.bg} size={18} strokeWidth={3} />
+            </View>
+            <View style={styles.foldTitle}>
               <Text style={styles.exercise} numberOfLines={1}>
                 {name}
               </Text>
-              <ChevronIcon direction="right" color={c.fg3} size={15} strokeWidth={2.2} />
-            </View>
-            {/* The rest time sits under the name, so the name keeps the width of the card. */}
-            <View style={styles.cardMeta} pointerEvents="box-none">
-              <Text style={styles.exerciseLine} numberOfLines={1} pointerEvents="none">
-                {[`${done} of ${setCount(entry.sets.length)}`, group].filter(Boolean).join(" · ")}
+              <Text style={styles.foldSets} numberOfLines={1}>
+                {[foldedLine, group].filter(Boolean).join(" · ")}
               </Text>
-              <Tap
-                accessibilityRole="button"
-                accessibilityLabel={`Rest ${restSeconds > 0 ? clock(restSeconds) : "off"} for ${name}. Change it`}
-                onPress={() => interact(onRest)}
-                style={styles.restHit}
-              >
-                <View style={styles.chip}>
-                  <TimerIcon color={c.fg2} size={13} />
-                  <Text style={styles.chipText}>
-                    {restSeconds > 0 ? clock(restSeconds) : "Off"}
-                  </Text>
-                </View>
-              </Tap>
             </View>
-          </View>
-          <Tap
-            ref={more.ref}
-            accessibilityRole="button"
-            accessibilityLabel={`Manage ${name}`}
-            accessibilityState={{ expanded: menu !== null }}
-            onPress={() => interact(() => more.measure(setMenu))}
-            style={[styles.chipIcon, styles.cardMore]}
-          >
-            <MoreIcon color={c.fg2} size={18} />
+            {figure && (
+              <View style={styles.foldFigure}>
+                <Text style={styles.foldAmount}>{figure.amount}</Text>
+                {!!figure.unit && <Text style={styles.foldUnit}>{figure.unit.toUpperCase()}</Text>}
+              </View>
+            )}
+            <ChevronIcon direction="down" color={c.fg3} size={15} strokeWidth={2.2} />
           </Tap>
-        </View>
-        {rangeCount !== null && (
-          <Text style={styles.rangeResult}>
-            {topOfRange === null ? "Last time · " : ""}
-            {`Top of range in all ${setCount(rangeCount)}`}
-          </Text>
-        )}
-        {menu && (
-          <PopoverMenu
-            anchor={menu}
-            label={`${name} options`}
-            onClose={() => setMenu(null)}
-            items={[
-              {
-                label: "Move up",
-                icon: (ink) => <ArrowIcon direction="up" color={ink} size={18} />,
-                disabled: index === 0,
-                onPress: () => move(-1, moveExercise),
-              },
-              {
-                label: "Move down",
-                icon: (ink) => <ArrowIcon direction="down" color={ink} size={18} />,
-                disabled: index === count - 1,
-                onPress: () => move(1, moveExercise),
-              },
-              {
-                label: "Replace",
-                icon: (ink) => <SwapIcon color={ink} size={18} />,
-                // A logged set belongs to the exercise it was done as.
-                disabled: done > 0,
-                ...(done > 0 && { hint: "Undo logged sets to replace" }),
-                onPress: onReplace,
-              },
-              {
-                label: "Remove",
-                icon: (ink) => <TrashIcon color={ink} size={18} />,
-                destructive: true,
-                apart: true,
-                onPress: removal.ask,
-              },
-            ]}
-          />
-        )}
-        {removal.asking && (
-          <ActionSheet
-            message={`${name} and its sets will be removed from this workout.`}
-            action="Remove exercise"
-            keep="Keep it"
-            busy={removal.busy}
-            busyLabel="Removing…"
-            onConfirm={removal.confirm}
-            onClose={removal.cancel}
-          />
-        )}
-        {problem && !problem.foot && (
-          <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
-            {problem.message}
-          </Text>
-        )}
-        <ExerciseCardNotes
-          // A draft belongs to its exercise: replacing the exercise leaves it behind.
-          key={entry.entry.content.exerciseId}
-          exerciseId={entry.entry.content.exerciseId}
-          exerciseName={name}
-          workoutId={entry.entry.content.workoutId}
-          notes={notes}
-          commentsById={noteComments}
-          live
-          onInteract={onInteract}
-        />
-        <View style={styles.sets}>
-          <View style={styles.headRow}>
-            <Text style={[styles.headCell, styles.setCol, styles.center]}>SET</Text>
-            <Text style={[styles.headCell, styles.prevCol]}>PREVIOUS</Text>
-            {metrics.map((m) =>
-              m === "distance" ? (
-                <Tap
-                  key={m}
-                  style={[valueWidth(metrics, m, showRir), styles.unitButton]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Distance in ${distanceSuffix(distanceUnit)}. Switch to ${distanceSuffix(otherDistanceUnit)}`}
-                  onPress={() => {
-                    onInteract();
-                    if (invalidDistance) {
-                      setShowDistanceError(true);
-                      return;
-                    }
-                    setShowDistanceError(false);
-                    onChooseDistanceUnit(otherDistanceUnit);
-                  }}
-                >
-                  <Text style={[styles.headCell, styles.center]}>
-                    {HEADINGS[m](unit, distanceUnit)} ⇄
-                  </Text>
-                </Tap>
-              ) : (
-                <Text
-                  key={m}
-                  style={[styles.headCell, styles.center, valueWidth(metrics, m, showRir)]}
-                >
-                  {HEADINGS[m](unit, distanceUnit)}
+        </Enter>
+      )}
+      {/* Folded, the card stays as it was under its line, so nothing being typed on it is lost. */}
+      <View style={folded && styles.hidden}>
+        <StillOnOpen>
+          <View style={styles.cardHead}>
+            {/* The exercise's picture; without one, its number. A finished exercise shows a check. */}
+            <ExerciseThumb
+              exerciseId={entry.entry.content.exerciseId}
+              done={complete}
+              fallback={
+                <Text style={styles.cardIndex}>
+                  {complete ? "" : String(index + 1).padStart(2, "0")}
                 </Text>
-              ),
-            )}
-            {showRir && (
-              <Text
-                aria-label={
-                  labelLegacyEffort ? "Effort" : effortScale === "rir" ? "Reps in reserve" : "RPE"
-                }
-                style={[styles.headCell, styles.center, styles.rirCol]}
+              }
+            />
+            <View style={styles.cardTitle}>
+              {/*
+              The whole title area opens the exercise's page. It lies under the name and its line,
+              which don't take touches, so the rest button on that line stays its own target.
+            */}
+              <Tap
+                ref={(node) => {
+                  title.current = node;
+                  if (!folded) headingRef(node);
+                }}
+                accessibilityRole="link"
+                accessibilityLabel={name}
+                accessibilityHint="Opens the exercise"
+                onPress={onOpen}
+                scaleTo={1}
+                style={styles.cardLink}
+              />
+              {/* The chevron after the name says it goes somewhere. */}
+              <View
+                style={styles.nameRow}
+                pointerEvents="none"
+                accessibilityElementsHidden
+                importantForAccessibility="no-hide-descendants"
+                aria-hidden
               >
-                {labelLegacyEffort ? "Effort" : effortLabel(effortScale)}
-              </Text>
-            )}
-            <Text style={[styles.headCell, styles.center, styles.doneCol]}>DONE</Text>
+                <Text style={styles.exercise} numberOfLines={1}>
+                  {name}
+                </Text>
+                <ChevronIcon direction="right" color={c.fg3} size={15} strokeWidth={2.2} />
+              </View>
+              {/* The rest time sits under the name, so the name keeps the width of the card. */}
+              <View style={styles.cardMeta} pointerEvents="box-none">
+                <Text style={styles.exerciseLine} numberOfLines={1} pointerEvents="none">
+                  {[`${done} of ${setCount(entry.sets.length)}`, group].filter(Boolean).join(" · ")}
+                </Text>
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel={`Rest ${restSeconds > 0 ? clock(restSeconds) : "off"} for ${name}. Change it`}
+                  onPress={() => interact(onRest)}
+                  style={styles.restHit}
+                >
+                  <View style={styles.chip}>
+                    <TimerIcon color={c.fg2} size={13} />
+                    <Text style={styles.chipText}>
+                      {restSeconds > 0 ? clock(restSeconds) : "Off"}
+                    </Text>
+                  </View>
+                </Tap>
+              </View>
+            </View>
+            <Tap
+              ref={more.ref}
+              accessibilityRole="button"
+              accessibilityLabel={`Manage ${name}`}
+              accessibilityState={{ expanded: menu !== null }}
+              onPress={() => interact(() => more.measure(setMenu))}
+              style={[styles.chipIcon, styles.cardMore]}
+            >
+              <MoreIcon color={c.fg2} size={18} />
+            </Tap>
           </View>
-          {showDistanceError && invalidDistance && (
-            <Text accessibilityRole="alert" style={styles.fieldError}>
-              Finish entering the distance before switching units.
+          {rangeCount !== null && (
+            <Text style={styles.rangeResult}>
+              {topOfRange === null ? "Last time · " : ""}
+              {`Top of range in all ${setCount(rangeCount)}`}
             </Text>
           )}
-          {entry.sets.map((set, i) =>
-            set.needsSyncReview ? (
-              <SetSyncReview
-                key={set.id}
-                id={set.id}
-                entryId={entry.entry.id}
-                workoutId={workoutId}
-                label={labelOf(entry, i)}
-                onResolved={() => onSyncResolved(set)}
-              />
-            ) : (
-              <SetRow
-                key={set.id}
-                rowRef={(node) => rowRef(set.id, node)}
-                controlRef={(node) => controlRef(set.id, node)}
-                set={set}
-                label={labelOf(entry, i)}
-                number={numbers[i] ?? 0}
-                isCurrent={set.id === currentSetId}
-                metrics={metrics}
-                unit={unit}
-                distanceUnit={distanceUnit}
-                plan={plan}
-                effortScale={setEffortScale(set.content, plan?.effortScale)}
-                labelLegacyEffort={labelLegacyEffort}
-                showTargets={showTargets}
-                ready={ready}
-                running={readSetStopwatch(store, workoutId, set.id)?.startedAt}
-                editing={editing?.setId === set.id ? editing : null}
-                problem={fieldProblem?.setId === set.id ? fieldProblem.message : null}
-                views={metrics.map((m) => viewOf(set, i, m))}
-                previous={previousLine(i)}
-                previousSet={previousSet(i)}
-                showRir={showRir}
-                canStoreRir={canStoreRir(set)}
-                rirOpen={rirRowId === set.id}
-                rirTyped={rirTyping?.setId === set.id ? rirTyping : null}
-                rirPicks={rirRowId === set.id ? rirPicks(set) : null}
-                editorOpen={editorSetId === set.id}
-                swiped={swipedId === set.id}
-                canSwipe={canSwipe}
-                onSwipe={(open) => onSwipe(set, open)}
-                onRemove={() => onRemoveSet(set)}
-                onPick={() => onPick(set)}
-                onCell={(metric) => onCell(set, metric)}
-                onRirCell={() => onRirCell(set)}
-                onLog={() => onLog(set, i)}
-                onUnlog={() => onUnlog(set)}
-                onEdit={() => onEditSet(set)}
-                onTimer={() => {
-                  if (!onGate()) onTimer(set);
-                }}
-              />
-            ),
+          {menu && (
+            <PopoverMenu
+              anchor={menu}
+              label={`${name} options`}
+              onClose={() => setMenu(null)}
+              items={[
+                {
+                  label: "Move up",
+                  icon: (ink) => <ArrowIcon direction="up" color={ink} size={18} />,
+                  disabled: index === 0,
+                  onPress: () => move(-1, moveExercise),
+                },
+                {
+                  label: "Move down",
+                  icon: (ink) => <ArrowIcon direction="down" color={ink} size={18} />,
+                  disabled: index === count - 1,
+                  onPress: () => move(1, moveExercise),
+                },
+                {
+                  label: "Replace",
+                  icon: (ink) => <SwapIcon color={ink} size={18} />,
+                  // A logged set belongs to the exercise it was done as.
+                  disabled: done > 0,
+                  ...(done > 0 && { hint: "Undo logged sets to replace" }),
+                  onPress: onReplace,
+                },
+                {
+                  label: "Remove",
+                  icon: (ink) => <TrashIcon color={ink} size={18} />,
+                  destructive: true,
+                  apart: true,
+                  onPress: removal.ask,
+                },
+              ]}
+            />
           )}
-          {legacyRoutine && <Text style={styles.target}>Original routine targets unknown</Text>}
-        </View>
-        {/* The full-width footer moves down as a new row appears. */}
-        <Animated.View layout={layout}>
-          {problem?.foot && (
+          {removal.asking && (
+            <ActionSheet
+              message={`${name} and its sets will be removed from this workout.`}
+              action="Remove exercise"
+              keep="Keep it"
+              busy={removal.busy}
+              busyLabel="Removing…"
+              onConfirm={removal.confirm}
+              onClose={removal.cancel}
+            />
+          )}
+          {problem && !problem.foot && (
             <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
               {problem.message}
             </Text>
           )}
-          <Tap accessibilityRole="button" onPress={() => interact(onAddSet)} style={styles.addSet}>
-            <PlusIcon color={c.fg2} size={15} />
-            <Text style={styles.addSetLabel}>Add set</Text>
-          </Tap>
-        </Animated.View>
-      </StillOnOpen>
+          <ExerciseCardNotes
+            // A draft belongs to its exercise: replacing the exercise leaves it behind.
+            key={entry.entry.content.exerciseId}
+            exerciseId={entry.entry.content.exerciseId}
+            exerciseName={name}
+            workoutId={entry.entry.content.workoutId}
+            notes={notes}
+            commentsById={noteComments}
+            live
+            onInteract={onInteract}
+            onBusy={onNotesBusy}
+          />
+          <View style={styles.sets}>
+            <View style={styles.headRow}>
+              <Text style={[styles.headCell, styles.setCol, styles.center]}>SET</Text>
+              <Text style={[styles.headCell, styles.prevCol]}>PREVIOUS</Text>
+              {metrics.map((m) =>
+                m === "distance" ? (
+                  <Tap
+                    key={m}
+                    style={[valueWidth(metrics, m, showRir), styles.unitButton]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Distance in ${distanceSuffix(distanceUnit)}. Switch to ${distanceSuffix(otherDistanceUnit)}`}
+                    onPress={() => {
+                      onInteract();
+                      if (invalidDistance) {
+                        setShowDistanceError(true);
+                        return;
+                      }
+                      setShowDistanceError(false);
+                      onChooseDistanceUnit(otherDistanceUnit);
+                    }}
+                  >
+                    <Text style={[styles.headCell, styles.center]}>
+                      {HEADINGS[m](unit, distanceUnit)} ⇄
+                    </Text>
+                  </Tap>
+                ) : (
+                  <Text
+                    key={m}
+                    style={[styles.headCell, styles.center, valueWidth(metrics, m, showRir)]}
+                  >
+                    {HEADINGS[m](unit, distanceUnit)}
+                  </Text>
+                ),
+              )}
+              {showRir && (
+                <Text
+                  aria-label={
+                    labelLegacyEffort ? "Effort" : effortScale === "rir" ? "Reps in reserve" : "RPE"
+                  }
+                  style={[styles.headCell, styles.center, styles.rirCol]}
+                >
+                  {labelLegacyEffort ? "Effort" : effortLabel(effortScale)}
+                </Text>
+              )}
+              <Text style={[styles.headCell, styles.center, styles.doneCol]}>DONE</Text>
+            </View>
+            {showDistanceError && invalidDistance && (
+              <Text accessibilityRole="alert" style={styles.fieldError}>
+                Finish entering the distance before switching units.
+              </Text>
+            )}
+            {entry.sets.map((set, i) =>
+              set.needsSyncReview ? (
+                <SetSyncReview
+                  key={set.id}
+                  id={set.id}
+                  entryId={entry.entry.id}
+                  workoutId={workoutId}
+                  label={labelOf(entry, i)}
+                  onResolved={() => onSyncResolved(set)}
+                />
+              ) : (
+                <SetRow
+                  key={set.id}
+                  rowRef={(node) => rowRef(set.id, node)}
+                  controlRef={(node) => controlRef(set.id, node)}
+                  set={set}
+                  records={recordSets.get(set.id)}
+                  label={labelOf(entry, i)}
+                  number={numbers[i] ?? 0}
+                  isCurrent={set.id === currentSetId}
+                  metrics={metrics}
+                  unit={unit}
+                  distanceUnit={distanceUnit}
+                  plan={plan}
+                  effortScale={setEffortScale(set.content, plan?.effortScale)}
+                  labelLegacyEffort={labelLegacyEffort}
+                  showTargets={showTargets}
+                  ready={ready}
+                  running={readSetStopwatch(store, workoutId, set.id)?.startedAt}
+                  editing={editing?.setId === set.id ? editing : null}
+                  problem={fieldProblem?.setId === set.id ? fieldProblem.message : null}
+                  views={metrics.map((m) => viewOf(set, i, m))}
+                  previous={previousLine(i)}
+                  previousSet={previousSet(i)}
+                  showRir={showRir}
+                  canStoreRir={canStoreRir(set)}
+                  rirOpen={rirRowId === set.id}
+                  rirTyped={rirTyping?.setId === set.id ? rirTyping : null}
+                  rirPicks={rirRowId === set.id ? rirPicks(set) : null}
+                  editorOpen={editorSetId === set.id}
+                  swiped={swipedId === set.id}
+                  canSwipe={canSwipe}
+                  onSwipe={(open) => onSwipe(set, open)}
+                  onRemove={() => {
+                    if (set.content.completedAt === null && openSets === 1) pressed();
+                    onRemoveSet(set);
+                  }}
+                  onPick={() => onPick(set)}
+                  onCell={(metric) => onCell(set, metric)}
+                  onRirCell={() => onRirCell(set)}
+                  onLog={() => {
+                    if (openSets === 1) pressed();
+                    onLog(set, i);
+                  }}
+                  onUnlog={() => onUnlog(set)}
+                  onEdit={() => onEditSet(set)}
+                  onTimer={() => {
+                    if (!onGate()) onTimer(set);
+                  }}
+                />
+              ),
+            )}
+            {legacyRoutine && <Text style={styles.target}>Original routine targets unknown</Text>}
+          </View>
+          {/* The full-width footer moves down as a new row appears. */}
+          <Animated.View layout={layout}>
+            {problem?.foot && (
+              <Text accessibilityRole="alert" style={[styles.problem, styles.cardProblem]}>
+                {problem.message}
+              </Text>
+            )}
+            <View style={styles.cardFoot}>
+              <Tap
+                accessibilityRole="button"
+                onPress={() => interact(onAddSet)}
+                style={styles.addSet}
+              >
+                <PlusIcon color={c.fg2} size={15} />
+                <Text style={styles.addSetLabel}>Add set</Text>
+              </Tap>
+              {/* A finished exercise opened again folds back from its foot. */}
+              {complete && opened && !inUse && (
+                <Tap
+                  accessibilityRole="button"
+                  accessibilityLabel={`Fold ${name}`}
+                  accessibilityState={{ expanded: true }}
+                  onPress={() => {
+                    if (onGate()) return;
+                    refocus.current = true;
+                    setOpened(false);
+                  }}
+                  style={[styles.addSet, styles.foldButton]}
+                >
+                  <ChevronIcon direction="up" color={c.fg2} size={15} strokeWidth={2.2} />
+                  <Text style={styles.addSetLabel}>Fold</Text>
+                </Tap>
+              )}
+            </View>
+          </Animated.View>
+        </StillOnOpen>
+      </View>
     </Enter>
   );
 }
+
+/** How soon after a press on a card its fold counts as following that press. */
+const PRESS_FOLLOW_MS = 1500;
 
 /**
  * How wide a value column is: weights a little wider than reps, one field wider still, and all a
@@ -2599,6 +2959,7 @@ function SetRow({
   rowRef,
   controlRef,
   set,
+  records,
   label,
   number,
   isCurrent,
@@ -2638,6 +2999,8 @@ function SetRow({
   /** The set's own control, its number. */
   controlRef: (node: ComponentRef<typeof View> | null) => void;
   set: LiveSet;
+  /** The personal records this set holds so far. */
+  records: readonly WorkoutRecord[] | undefined;
   label: string;
   number: number;
   isCurrent: boolean;
@@ -2680,6 +3043,9 @@ function SetRow({
   const styles = useStyles(sheet);
   const c = useColors();
   const isDone = set.content.completedAt !== null;
+  const held = isDone && !!records?.length;
+  // The values that set a record are in brass.
+  const recordIn = new Set(held ? records.map((record) => recordColumn(record.metric)) : []);
   // Paint the check on contact. Only a completed tap can log a set or start its rest.
   const [checking, setChecking] = useState(false);
   const showCheck = isDone || checking;
@@ -2753,6 +3119,17 @@ function SetRow({
               >
                 <SetChip type={set.content.type} number={number} highlighted={highlighted} />
               </Tap>
+              {held && (
+                <View
+                  accessible
+                  accessibilityLabel={`Set ${label}: personal record`}
+                  // Beside the chip, without narrowing its tap area or taking the touch.
+                  pointerEvents="none"
+                  style={styles.recordMark}
+                >
+                  <RecordMark small />
+                </View>
+              )}
             </View>
             <Text style={[styles.prev, styles.prevCol]} numberOfLines={1}>
               {previous}
@@ -2785,6 +3162,7 @@ function SetRow({
                         styles.value,
                         view.firm && !view.missing && styles.valueFirm,
                         isDone && styles.valueFirm,
+                        recordIn.has(metric) && !on && styles.valueRecord,
                         view.missing && styles.missing,
                         on && editing.fresh && !view.firm && styles.valueHint,
                       ]}
@@ -3028,6 +3406,30 @@ const sheet = themedStyles((c) => ({
     borderColor: c.line,
     overflow: "hidden",
   },
+  hidden: { display: "none" },
+  // A finished exercise, folded: a bone check, its name over its sets, and its volume.
+  fold: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    minHeight: 64,
+    paddingVertical: 12,
+    paddingLeft: 12,
+    paddingRight: 14,
+  },
+  foldMark: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: c.fg,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  foldTitle: { flex: 1, minWidth: 0, gap: 3 },
+  foldSets: { ...type.meta, color: c.fg2 },
+  foldFigure: { alignItems: "flex-end" },
+  foldAmount: { ...numeral(20), color: c.fg },
+  foldUnit: { ...type.labelSmall, color: c.fg3, marginTop: 2 },
   // The name lines up with the top of the picture. Centred, the rest button's tall target under
   // it pushed the name above the picture.
   cardHead: {
@@ -3137,6 +3539,9 @@ const sheet = themedStyles((c) => ({
   cellRuleWithTarget: { bottom: 16 },
   value: { ...numeral(24, "300"), color: c.fg3 },
   valueFirm: { color: c.fg },
+  valueRecord: { color: c.record },
+  // A badge on the chip's corner, clear of the previous values beside it.
+  recordMark: { position: "absolute", left: 35, top: 9 },
   valueHint: { color: c.fg2 },
   missing: { ...font.bodySemi, fontSize: 12, color: c.alert, textDecorationLine: "underline" },
   caret: { width: 2, height: 24, marginLeft: 2, backgroundColor: c.fg },
@@ -3163,7 +3568,9 @@ const sheet = themedStyles((c) => ({
     backgroundColor: c.s2,
     borderRadius: radius.chip,
   },
+  cardFoot: { flexDirection: "row" },
   addSet: {
+    flex: 1,
     marginTop: 4,
     minHeight: 46,
     borderTopWidth: 1,
@@ -3174,6 +3581,7 @@ const sheet = themedStyles((c) => ({
     gap: 7,
   },
   addSetLabel: { ...type.action, color: c.fg2 },
+  foldButton: { borderLeftWidth: 1, borderLeftColor: c.line },
   secondary: {
     minHeight: 52,
     borderRadius: radius.button,

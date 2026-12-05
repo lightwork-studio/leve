@@ -9,6 +9,7 @@ import {
   setAccountDeletionState,
 } from "../src/account/account-deletion.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
+import { forgetMcpAccess } from "../src/sync/mcp-section.tsx";
 import {
   chooseBuiltInServer,
   chooseOwnServer,
@@ -114,6 +115,10 @@ let host: HTMLDivElement;
 let root: Root;
 let requests: { url: string; body: unknown }[];
 let answer: () => Response;
+/** The server's MCP discovery document, or null for a server that doesn't offer MCP. */
+let discovery: Record<string, unknown> | null;
+let discoveryAsked: number;
+const MCP = "https://sync.leve.example/.well-known/oauth-protected-resource/mcp";
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   keychain.reset();
@@ -127,6 +132,9 @@ beforeEach(() => {
   offered.own = true;
   offered.builtIn = true;
   requests = [];
+  forgetMcpAccess();
+  discoveryAsked = 0;
+  discovery = { resource: "https://sync.leve.example/mcp", scopes_supported: ["leve:read"] };
   answer = () =>
     new Response(
       JSON.stringify({
@@ -137,6 +145,12 @@ beforeEach(() => {
       }),
     );
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === MCP) {
+      discoveryAsked += 1;
+      return discovery
+        ? new Response(JSON.stringify(discovery))
+        : new Response(JSON.stringify({ error: { code: "unavailable" } }), { status: 503 });
+    }
     requests.push({ url, body: JSON.parse(String(init?.body)) });
     return answer();
   });
@@ -603,4 +617,106 @@ it("keeps a Leve account's data deleted when a retry to finish the deletion fail
   await confirmDeletion();
   expect(screen()).toContain("Sign in again, then delete your account.");
   expect(accountDeletionState("user_1")).toBe("deleted");
+});
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+it("shows the MCP connector URL while the phone syncs with a signed-in Leve account", async () => {
+  const { Share } = await import("react-native");
+  const share = vi
+    .spyOn(Share, "share")
+    .mockResolvedValue({ action: "sharedAction", activityType: undefined });
+  clerk.signedIn = true;
+  await render();
+  await settle();
+  expect(screen()).toContain("AI assistants");
+  expect(screen()).toContain("https://sync.leve.example/mcp");
+  expect(screen()).toContain("They can't change anything.");
+  await tap("Copy or share URL");
+  expect(share).toHaveBeenCalledWith({ message: "https://sync.leve.example/mcp" });
+
+  // A server that lets approved assistants write says so.
+  forgetMcpAccess();
+  discovery = {
+    resource: "https://sync.leve.example/mcp",
+    scopes_supported: ["leve:read", "leve:write"],
+  };
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await render();
+  await settle();
+  expect(screen()).toContain("and change them if you allow it.");
+  share.mockRestore();
+});
+
+it("hides the MCP section, without asking the server, unless Leve is the signed-in destination", async () => {
+  // Sync off.
+  await render();
+  await settle();
+  // A legacy Leve binding whose sign-in ran out.
+  Object.assign(bound, { server: "https://sync.leve.example", account: clerk.userId });
+  await render();
+  await settle();
+  expect(screen()).toContain("Sign-in needed");
+  // A paired server, with the Leve sign-in kept for switching back.
+  clerk.signedIn = true;
+  chooseOwnServer({ server: "https://sync.home.example", account: "a", device: "d", token: "t" });
+  await render();
+  await settle();
+  expect(screen()).toContain("Idle");
+  expect(screen()).not.toContain("AI assistants");
+  expect(discoveryAsked).toBe(0);
+});
+
+it("hides the MCP section when the server doesn't offer MCP or names another server", async () => {
+  clerk.signedIn = true;
+  discovery = null;
+  await render();
+  await settle();
+  expect(discoveryAsked).toBe(1);
+  expect(screen()).toContain("Sync on");
+  expect(screen()).not.toContain("AI assistants");
+
+  forgetMcpAccess();
+  discovery = { resource: "https://mcp.elsewhere.example/mcp", scopes_supported: ["leve:read"] };
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await render();
+  await settle();
+  expect(discoveryAsked).toBe(2);
+  expect(screen()).not.toContain("AI assistants");
+  expect(screen()).not.toContain("elsewhere");
+});
+
+it("removes the MCP section once the Leve account is deleted", async () => {
+  clerk.signedIn = true;
+  await render();
+  await settle();
+  expect(screen()).toContain("AI assistants");
+  await act(async () => setAccountDeletionState(clerk.userId, "deleted"));
+  expect(screen()).toContain("Account deleted");
+  expect(screen()).not.toContain("AI assistants");
+});
+
+it("asks again on the next visit when the server didn't offer MCP the last time", async () => {
+  clerk.signedIn = true;
+  discovery = null;
+  await render();
+  await settle();
+  expect(screen()).not.toContain("AI assistants");
+  // MCP comes back (or the outage ends): the next time Settings opens, it shows.
+  discovery = { resource: "https://sync.leve.example/mcp", scopes_supported: ["leve:read"] };
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await render();
+  await settle();
+  expect(discoveryAsked).toBe(2);
+  expect(screen()).toContain("AI assistants");
+  // An offer is kept for the launch.
+  await act(() => root.unmount());
+  root = createRoot(host);
+  await render();
+  await settle();
+  expect(discoveryAsked).toBe(2);
+  expect(screen()).toContain("AI assistants");
 });

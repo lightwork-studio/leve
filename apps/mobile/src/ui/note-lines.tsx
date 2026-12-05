@@ -1,6 +1,6 @@
 import { LIMITS } from "@leve/core";
-import { useEffect, useRef, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { type ComponentRef, type Ref, useEffect, useRef, useState } from "react";
+import { Platform, Text, TextInput, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
 import { hasUnread, isUnread, markSeen, useSeenComments } from "../data/note-seen.ts";
@@ -46,13 +46,41 @@ export interface NoteAdd {
   unpinnedHint: string;
   /** Every note written here is pinned, as on an exercise's own screen. */
   alwaysPinned?: boolean;
-  /** Saves the note; a thrown error shows under the field and keeps the text. */
-  onSave: (text: string, pinned: boolean) => void;
+  /**
+   * Saves the note, when Save is pressed or when the lifter leaves the field (`left`), as by
+   * tapping elsewhere; a thrown error shows under the field and keeps the text.
+   */
+  onSave: (text: string, pinned: boolean, left: boolean) => void;
 }
 
 /** The message to show for something that couldn't be saved. */
 function problemText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
+}
+
+/**
+ * On the web, a mouse press on a field's own controls leaves the caret in the field, so pressing
+ * them isn't leaving it. Keyboard focus still moves to them.
+ */
+const keepFieldFocused =
+  Platform.OS === "web"
+    ? { onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() }
+    : {};
+
+/**
+ * Whether a blur hands the focus to one of these elements. Only the web says where the focus
+ * went; on a phone it is left for good.
+ */
+function focusMovesInto(event: unknown, ...within: unknown[]) {
+  const next = (event as { nativeEvent?: { relatedTarget?: unknown } } | undefined)?.nativeEvent
+    ?.relatedTarget;
+  if (!next) return false;
+  return within.some(
+    (element) =>
+      element === next ||
+      (typeof (element as Node | null)?.contains === "function" &&
+        (element as Node).contains(next as Node)),
+  );
 }
 
 /**
@@ -68,6 +96,7 @@ export function NoteLines({
   boxed = "auto",
   variant = "inset",
   onInteract,
+  onBusy,
 }: {
   kind: NoteKind;
   notes: readonly NoteLine[];
@@ -77,11 +106,19 @@ export function NoteLines({
   /** "inset" sits inside a card, like an exercise's; "card" is a card of its own on the screen. */
   variant?: "inset" | "card";
   onInteract?: () => void;
+  /** Told whether a note is being written, edited or answered, with nothing saved yet. */
+  onBusy?: (busy: boolean) => void;
 }) {
   const styles = useStyles(sheet);
   const [writing, setWriting] = useState(false);
   // One note is edited at a time.
   const [editing, setEditing] = useState<string | null>(null);
+  const [replying, setReplying] = useState<ReadonlySet<string>>(new Set());
+  const busy = writing || editing !== null || replying.size > 0;
+  useEffect(() => {
+    onBusy?.(busy);
+  }, [busy, onBusy]);
+  useEffect(() => () => onBusy?.(false), [onBusy]);
   if (!notes.length && !add) return null;
   const box = boxed === "always" || notes.length > 0 || writing;
   return (
@@ -96,6 +133,15 @@ export function NoteLines({
             onInteract?.();
             setEditing(on ? note.id : null);
           }}
+          onReplying={(on) =>
+            setReplying((before) => {
+              if (before.has(note.id) === on) return before;
+              const next = new Set(before);
+              if (on) next.add(note.id);
+              else next.delete(note.id);
+              return next;
+            })
+          }
           onInteract={onInteract}
         />
       ))}
@@ -114,12 +160,15 @@ function NoteItem({
   note,
   editing,
   onEdit,
+  onReplying,
   onInteract,
 }: {
   kind: NoteKind;
   note: NoteLine;
   editing: boolean;
   onEdit: (on: boolean) => void;
+  /** Told whether a reply is being typed under this note. */
+  onReplying: (replying: boolean) => void;
   onInteract?: () => void;
 }) {
   const styles = useStyles(sheet);
@@ -430,7 +479,10 @@ function NoteItem({
           note={note}
           unread={(comment) => fresh.has(comment.id) || isUnread(comment, seen)}
           onError={setError}
-          onReplying={setReplying}
+          onReplying={(on) => {
+            setReplying(on);
+            onReplying(on);
+          }}
         />
       )}
       {error !== "" && (
@@ -543,12 +595,16 @@ function GrowingInput({
   autoFocus = false,
   value,
   onChange,
+  onBlur,
+  ref,
 }: {
   label: string;
   placeholder?: string;
   autoFocus?: boolean;
   value: string;
   onChange: (value: string) => void;
+  onBlur?: (event: unknown) => void;
+  ref?: Ref<ComponentRef<typeof TextInput>>;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -559,6 +615,7 @@ function GrowingInput({
   );
   return (
     <TextInput
+      ref={ref}
       accessibilityLabel={label}
       {...(placeholder ? { placeholder, placeholderTextColor: c.fg3 } : {})}
       autoFocus={autoFocus}
@@ -575,6 +632,7 @@ function GrowingInput({
       }
       value={value}
       onChangeText={onChange}
+      {...(onBlur ? { onBlur } : {})}
       style={[styles.input, { height }]}
     />
   );
@@ -588,20 +646,30 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
   const [error, setError] = useState("");
   const writing = text.trim() !== "";
   const pin = add.alwaysPinned || pinned;
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const actions = useRef<ComponentRef<typeof View>>(null);
   const change = (next: string) => {
     setText(next);
     setError("");
     onWriting(next.trim() !== "");
   };
-  const save = () => {
+  const save = (left: boolean) => {
     if (!writing) return;
     try {
-      add.onSave(text, pin);
+      add.onSave(text, pin, left);
       change("");
       setPinned(false);
     } catch (cause) {
       setError(problemText(cause, "Couldn't save the note."));
     }
+  };
+  // Leaving the field saves what was written, so a note needs no press on Save. Tabbing between
+  // the field and its Pin and Save on the web isn't leaving it.
+  const blurField = (event: unknown) => {
+    if (!focusMovesInto(event, actions.current)) save(true);
+  };
+  const blurAction = (event: unknown) => {
+    if (!focusMovesInto(event, input.current, actions.current)) save(true);
   };
   return (
     <View>
@@ -614,16 +682,19 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           placeholder={add.alwaysPinned ? "Add a pinned note" : "Add a note"}
           value={text}
           onChange={change}
+          onBlur={blurField}
+          ref={input}
         />
       </View>
       {writing && (
-        <View style={styles.actions}>
+        <View ref={actions} {...keepFieldFocused} style={styles.actions}>
           {add.pinTo !== null && !add.alwaysPinned && (
             <Tap
               accessibilityRole="switch"
               accessibilityLabel={`Pin to ${add.pinTo}`}
               accessibilityState={{ checked: pinned }}
               onPress={() => setPinned(!pinned)}
+              onBlur={blurAction}
               style={[styles.pin, pinned && styles.pinOn]}
             >
               <PinIcon color={pinned ? c.bg : c.fg2} size={12} />
@@ -636,7 +707,8 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           <Tap
             accessibilityRole="button"
             accessibilityLabel={`Save ${add.label.toLowerCase()}`}
-            onPress={save}
+            onPress={() => save(false)}
+            onBlur={blurAction}
             style={styles.save}
           >
             <Text style={styles.saveText}>Save</Text>

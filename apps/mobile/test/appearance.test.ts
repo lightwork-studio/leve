@@ -39,6 +39,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "Scroll",
+    PanResponder: { create: () => ({ panHandlers: {} }) },
   };
 });
 // Animated styles are worked out at once, at the value they settle on.
@@ -267,7 +268,7 @@ it("draws the dock's set, kg and reps labels and values in both palettes", async
             step: "2.5",
             steps: 33,
             editing: false,
-            onStep: noop,
+            onStep: () => true,
             onEdit: noop,
           },
           {
@@ -278,7 +279,7 @@ it("draws the dock's set, kg and reps labels and values in both palettes", async
             unit: "reps",
             steps: 8,
             editing: false,
-            onStep: noop,
+            onStep: () => true,
             onEdit: noop,
           },
         ],

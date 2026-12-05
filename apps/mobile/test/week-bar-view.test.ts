@@ -58,12 +58,7 @@ vi.mock("react-native-reanimated", () => ({
 }));
 vi.mock("../src/ui/motion.ts", () => ({ easeOut: null }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 40 }) }));
-vi.mock("react-native-svg", () => ({
-  default: "Svg",
-  Circle: "Circle",
-  Line: "Line",
-  Polyline: "Polyline",
-}));
+vi.mock("../src/ui/popover-menu.tsx", () => ({ PopoverMenu: "PopoverMenu" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("../src/ui/record-mark.tsx", () => ({ RecordMark: "RecordMark" }));
 vi.mock("../src/ui/haptics.ts", () => ({ haptic: { select: vi.fn() } }));
@@ -84,10 +79,22 @@ const day = (i: number, over: Partial<WeekBarDay> = {}): WeekBarDay => {
     future: i > 3,
     workouts: [],
     strength: null,
+    uncompared: [],
     habit: [false, false, false, false],
     ...over,
   };
 };
+/** A day's strength from its lifts' changes, biggest gain first, as the model gives it. */
+const lifts = (percent: number, ...changes: [string, number, boolean?][]) => ({
+  percent,
+  lifts: changes.length,
+  changes: changes.map(([name, change, record = false]) => ({
+    exerciseId: name.toLowerCase(),
+    name,
+    percent: change,
+    record,
+  })),
+});
 const workout = (id: string, title: string, monogram: string, records = 0) => ({
   id,
   title,
@@ -100,20 +107,28 @@ const week: Week = {
     day(0, {
       workouts: [workout("a", "Upper Body A", "UA", 2)],
       habit: [true, true, true, true],
-      strength: { percent: 4.4, lifts: 3 },
+      strength: lifts(4.4, ["Squat", 6, true], ["Row", 4.4], ["Bench", -0.5]),
+      uncompared: [
+        { exerciseId: "curl", name: "Curl", first: true },
+        { exerciseId: "plank", name: "Plank", first: false },
+      ],
     }),
     // The first Full Body session, so there are no comparable lifts.
-    day(1, { workouts: [workout("d", "Full Body", "FB")] }),
+    day(1, {
+      workouts: [workout("d", "Full Body", "FB")],
+      uncompared: [{ exerciseId: "goblet", name: "Goblet Squat", first: true }],
+    }),
     day(2, {
       workouts: [workout("b", "Lower Body", "LB"), workout("c", "Evening Run", "ER")],
       habit: [false, true, false, true],
-      strength: { percent: -1, lifts: 1 },
+      strength: lifts(-1, ["Deadlift", -1]),
     }),
     day(3),
     day(4),
     day(5),
     day(6),
   ],
+  strength: { percent: 2.1, lifts: 4 },
 };
 
 /** Just this week, as the bar gets it before there is a workout from an earlier one. */
@@ -224,34 +239,83 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
       "Sunday 15, trained 0 of the 4 weeks before",
     ]);
 
-    // Progress: only comparable workout days have a dot or can be picked.
-    await act(() => tree?.update(h(WeekBar, { weeks, mode: "progress", action: null })));
+    // Progress: a tick per lift under each comparable day, and the week's change on top.
+    const onExercise = vi.fn();
+    await act(() =>
+      tree?.update(h(WeekBar, { weeks, mode: "progress", action: null, onExercise })),
+    );
     const chartRow = root.find(
       (n) => isType(n, "AnimatedView") && "accessibilityElementsHidden" in n.props,
     );
     await act(() =>
       chartRow.props.onLayout({ nativeEvent: { layout: { width: 330, height: 48 } } }),
     );
-    expect(text(root)[1]).toBe("Strength −1%");
+    expect(text(root)[1]).toBe("Strength +2.1%");
     expect(labels().slice(0, 3)).toEqual([
-      "Monday 9, estimated strength up 4.4% since last time, 3 lifts",
+      "Monday 9, estimated strength up 4.4% since last time, 2 of 3 lifts up",
       "Tuesday 10, no comparable lifts",
-      "Wednesday 11, estimated strength down 1% since last time, 1 lift",
+      "Wednesday 11, estimated strength down 1% since last time, 0 of 1 lift up",
     ]);
     expect(head()).toBe("This week · 9–15 Nov");
-    const dots = () => root.findAll((n) => isType(n, "Circle"));
-    expect(dots().map((d) => d.props.cx)).toEqual([21, 117]);
-    expect(dots().map((d) => d.props.r)).toEqual([1.5, 2.5]);
-    expect(root.findAll((n) => isType(n, "Tap"))).toHaveLength(2);
-    const monday = root.find(
-      (n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"),
-    );
-    await act(() => monday.props.onPress());
-    expect(head()).toBe("Mon 9 · 3 lifts");
-    expect(text(root)[1]).toBe("Strength +4.4%");
-    expect(dots().map((d) => d.props.r)).toEqual([2.5, 1.5]);
-    await act(() => monday.props.onPress());
+    // Each tick is the bar inside a box as tall as the mark row: up from the middle for a gain,
+    // down for a drop, full height from a 3% change, brass for a record.
+    const ticks = (label: string) =>
+      root
+        .find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith(label))
+        .findAll((n) => isType(n, "View") && n.props.style?.position === "absolute")
+        .filter((n) => n.props.style.left === 0)
+        .map(({ props: { style } }) => [style.top, style.height, style.backgroundColor]);
+    expect(ticks("Monday")).toEqual([
+      [0, 7, "#E3B341"],
+      [0, 7, "#A9AEB8"],
+      [7, 2.5, "#858B96"],
+    ]);
+    expect(ticks("Wednesday")).toEqual([[7, 2.5, "#858B96"]]);
+    // Tuesday has lifts though none compares, so it opens too.
+    expect(root.findAll((n) => isType(n, "Tap"))).toHaveLength(3);
+
+    // Tapping a day opens every lift done under it: the compared ones best first, then those with
+    // nothing to compare with. A lift opens its exercise. The line on top keeps the week.
+    const monday = () =>
+      root.find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"));
+    expect(root.findAll((n) => isType(n, "PopoverMenu"))).toHaveLength(0);
+    await act(() => monday().props.onPress());
+    const menu = root.find((n) => isType(n, "PopoverMenu"));
+    const date = (d: number) =>
+      new Date(2026, 10, d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    expect(menu.props.title).toBe(`Monday · ${date(9)}`);
+    expect(menu.props.meta).toBe("2 of 3 lifts up · +4.4%");
+    const rows = (items: { label: string; value: string; hint?: string; apart?: boolean }[]) =>
+      items.map((i) => [i.label, i.value, i.hint ?? null, !!i.apart]);
+    expect(rows(menu.props.items)).toEqual([
+      ["Squat", "+6%", "Set a record", false],
+      ["Row", "+4.4%", null, false],
+      ["Bench", "−0.5%", null, false],
+      ["Curl", "New", "First time", true],
+      ["Plank", "–", "Nothing to compare with", false],
+    ]);
+    await act(() => menu.props.items[4].onPress());
+    expect(onExercise).toHaveBeenCalledWith("plank");
+    expect(monday().props.accessibilityState).toEqual({ selected: true, expanded: true });
     expect(head()).toBe("This week · 9–15 Nov");
+    expect(text(root)[1]).toBe("Strength +2.1%");
+    await act(() => menu.props.items[1].onPress());
+    expect(onExercise).toHaveBeenCalledWith("row");
+    await act(() => menu.props.onClose());
+    expect(root.findAll((n) => isType(n, "PopoverMenu"))).toHaveLength(0);
+    expect(monday().props.accessibilityState).toEqual({ selected: false, expanded: false });
+
+    // A day with nothing to compare still lists its lifts.
+    await act(() =>
+      root
+        .find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Tuesday"))
+        .props.onPress(),
+    );
+    const tuesday = root.find((n) => isType(n, "PopoverMenu"));
+    expect(tuesday.props.title).toBe(`Tuesday · ${date(10)}`);
+    expect(tuesday.props.meta).toBe("Nothing to compare yet");
+    expect(rows(tuesday.props.items)).toEqual([["Goblet Squat", "New", "First time", true]]);
+    await act(() => tuesday.props.onClose());
 
     await act(() =>
       tree?.update(h(WeekBar, { weeks, mode: "progress", action: null, folded: true })),
@@ -259,14 +323,14 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
     const foldedDots = root.find(
       (n) => isType(n, "AnimatedView") && n.props["aria-hidden"] && !n.props.onLayout,
     );
+    // Folded: each compared day's median tick (brass when a lift set a record), a dot for the rest.
     expect(
-      foldedDots
-        .findAll((n) => isType(n, "View"))
-        .map((n) => {
-          const style = Object.assign({}, ...n.props.style);
-          return style.opacity !== 0;
-        }),
-    ).toEqual([true, false, true, false, false, false, false]);
+      foldedDots.children.map((n) => {
+        if (typeof n === "string") return n;
+        const bar = n.findAll((m) => isType(m, "View") && m.props.style?.position === "absolute");
+        return bar.length > 0 ? `tick ${bar[0]?.props.style.backgroundColor}` : "dot";
+      }),
+    ).toEqual(["tick #E3B341", "dot", "tick #858B96", "dot", "dot", "dot", "dot"]);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();
@@ -404,13 +468,15 @@ const pastWeek = (first: Date, over: Record<number, Partial<WeekBarDay>> = {}): 
       future: false,
       workouts: [],
       strength: null,
+      uncompared: [],
       habit: [false, false, false, false],
       ...over[i],
     };
   }),
+  strength: over[0]?.strength ? { percent: 5, lifts: 2 } : null,
 });
 const lastWeek = pastWeek(new Date(2026, 10, 2), {
-  0: { workouts: [workout("p", "Push day", "PD", 1)], strength: { percent: 5, lifts: 2 } },
+  0: { workouts: [workout("p", "Push day", "PD", 1)], strength: lifts(5, ["Bench", 5]) },
   4: { workouts: [workout("l", "Legs", "LE")] },
 });
 const twoBack = pastWeek(new Date(2026, 9, 26), { 2: { workouts: [workout("q", "Pull", "PU")] } });
@@ -616,7 +682,7 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
     await act(() => tree?.update(h(Shared, { today, mode: "progress" })));
     const summary = root.find((n) => n.props.accessibilityLabel?.startsWith("Strength "));
     expect(text(summary)).toEqual(["+5%"]);
-    expect(summary.props.accessibilityLabel).toBe("Strength +5% compared with last time, 2 lifts");
+    expect(summary.props.accessibilityLabel).toBe("Strength +5% over the week, 2 lifts");
     expect(pill()).toHaveLength(1);
 
     // The shown week is the bar's, kept across tabs, until a new day brings it back to this week.
@@ -687,6 +753,64 @@ it("settles the week on the web where a scroll reaches a page edge", async () =>
   } finally {
     await act(() => tree?.unmount());
     platform.OS = "ios";
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a busy day's column to six ticks, its biggest drops among them, and lists every lift", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tree: ReactTestRenderer | undefined;
+  // Monday: five gains, three drops and a lift that stayed level.
+  const busy: Week = {
+    ...week,
+    days: week.days.map((d, i) =>
+      i === 0
+        ? {
+            ...d,
+            strength: lifts(
+              2,
+              ["A", 9],
+              ["B", 8],
+              ["C", 7],
+              ["D", 6],
+              ["E", 5],
+              ["F", 0],
+              ["G", -1],
+              ["H", -1.5],
+              ["I", -3],
+            ),
+            uncompared: [],
+          }
+        : d,
+    ),
+  };
+  try {
+    await act(() => {
+      tree = create(
+        h(WeekBar, { weeks: { ...weeks, week: () => busy }, mode: "progress", action: null }),
+      );
+    });
+    const root = (tree as ReactTestRenderer).root;
+    const monday = () =>
+      root.find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"));
+    // Each tick's top and height: three full gains (from 3%), then the three drops.
+    const ticks = monday()
+      .findAll((n) => isType(n, "View") && n.props.style?.position === "absolute")
+      .filter((n) => n.props.style.left === 0)
+      .map(({ props: { style } }) => [style.top, style.height]);
+    expect(ticks).toEqual([
+      [0, 7],
+      [0, 7],
+      [0, 7],
+      [7, 2.5],
+      [7, 3.5],
+      [7, 7],
+    ]);
+    await act(() => monday().props.onPress());
+    const menu = root.find((n) => isType(n, "PopoverMenu"));
+    expect(menu.props.items.map((i: { label: string }) => i.label)).toEqual([..."ABCDEFGHI"]);
+  } finally {
+    await act(() => tree?.unmount());
     vi.unstubAllGlobals();
   }
 });
