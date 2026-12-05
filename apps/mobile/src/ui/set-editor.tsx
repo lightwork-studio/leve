@@ -3,12 +3,7 @@ import { useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../data/app-data.tsx";
-import {
-  addHistoricalSet,
-  canRecordSetReserve,
-  removeWorkoutSet,
-  updateSet,
-} from "../data/workout-actions.ts";
+import { canRecordSetReserve, removeWorkoutSet, updateSet } from "../data/workout-actions.ts";
 import {
   effortField,
   effortLabel,
@@ -16,7 +11,7 @@ import {
   parseEffort,
   setEffortScale,
 } from "../model/effort.ts";
-import { correctionValues, type Draft, resolveLog, storedValue } from "../model/log-values.ts";
+import { correctionValues, type Draft, storedValue } from "../model/log-values.ts";
 import type { WithId, WorkoutSet } from "../model/types.ts";
 import { font, radius, space, type } from "../theme.ts";
 import { DestructiveButton } from "./action-sheet.tsx";
@@ -34,7 +29,6 @@ export function SetEditor({
   rowLabel,
   exerciseType,
   focusMetric,
-  addToWorkout,
   scope,
   unit: currentUnit,
   distanceUnit: currentDistanceUnit,
@@ -46,7 +40,6 @@ export function SetEditor({
   exerciseType: string;
   scope?: "active-workout";
   focusMetric?: SetMetric | undefined;
-  addToWorkout?: string;
   unit: WeightUnit;
   distanceUnit: SetDistanceUnit;
   onClose: () => void;
@@ -56,7 +49,7 @@ export function SetEditor({
   const { change, store } = useAppData();
   const [opened] = useState(() => {
     const parent = store.get("workout_exercise", set.content.workoutExerciseId)?.content ?? null;
-    const workoutId = addToWorkout ?? parent?.workoutId;
+    const workoutId = parent?.workoutId;
     const plan =
       typeof workoutId === "string" ? store.get("workout", workoutId)?.content?.initialPlan : null;
     const scale =
@@ -96,43 +89,13 @@ export function SetEditor({
   const missingLabel = cleared === "duration" ? "time" : "reps";
   const save = () => {
     try {
-      let values: Partial<WorkoutSet>;
-      if (addToWorkout) {
-        const result = resolveLog({
-          set: set.content,
-          metrics: columns.map((col) => col.metric),
-          draft,
-          previous: undefined,
-          target: undefined,
-          unit,
-          distanceUnit,
-        });
-        if ("error" in result) throw Error(result.error);
-        values = result.values;
-      } else {
-        values = correctionValues(draft, unit, distanceUnit);
-      }
+      const values: Partial<WorkoutSet> = correctionValues(draft, unit, distanceUnit);
       if (reserve !== undefined) {
         values[effortField(effortScale)] = parseEffort(reserve, effortScale);
       }
       if (kind !== opened.values.type) values.type = kind;
-      if (addToWorkout || Object.keys(values).length)
-        change((store) => {
-          if (addToWorkout) {
-            addHistoricalSet(
-              store,
-              addToWorkout,
-              opened.exerciseType,
-              {
-                id: set.id,
-                content: { ...set.content, ...values },
-              },
-              opened.parent,
-            );
-            return;
-          }
-          updateSet(store, set.id, values, opened);
-        }, scope);
+      if (Object.keys(values).length)
+        change((store) => updateSet(store, set.id, values, opened), scope);
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -148,20 +111,16 @@ export function SetEditor({
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + space.xl }]}
         >
           <Text style={styles.meta}>
-            {opened.exercise}
-            {!addToWorkout && ` · Set ${opened.rowLabel}`}
+            {opened.exercise} · Set {opened.rowLabel}
           </Text>
           <Text accessibilityRole="header" style={styles.title}>
-            {addToWorkout ? "Add set" : "Edit set"}
+            Edit set
           </Text>
-          {addToWorkout && (
-            <Text style={styles.meta}>This set uses the workout’s finish time.</Text>
-          )}
           <Text style={styles.label}>Set type</Text>
           <SetTypeChoices value={kind} onChange={setKind} />
           {/* A rep-counted set's values sit side by side, reps in reserve third. */}
           <View style={countsReps && styles.cells}>
-            {(addToWorkout || opened.values.completedAt !== null) &&
+            {opened.values.completedAt !== null &&
               columns.map(({ metric, heading }) => {
                 const label =
                   metric === "distance"
@@ -212,32 +171,26 @@ export function SetEditor({
           )}
           <Tap accessibilityRole="button" onPress={save} style={[styles.action, styles.selected]}>
             <Text style={[styles.label, styles.selectedLabel]}>
-              {addToWorkout
-                ? "Save set"
-                : cleared
-                  ? `Save without ${missingLabel}`
-                  : "Save changes"}
+              {cleared ? `Save without ${missingLabel}` : "Save changes"}
             </Text>
           </Tap>
           <Tap accessibilityRole="button" onPress={onClose} style={styles.action}>
             <Text style={styles.label}>Cancel</Text>
           </Tap>
-          {!addToWorkout && (
-            <DestructiveButton
-              label="Remove set"
-              message={`Set ${opened.rowLabel} of ${opened.exercise} will be removed from this workout.`}
-              keep="Keep it"
-              busyLabel="Removing…"
-              onConfirm={() => {
-                try {
-                  change((store) => removeWorkoutSet(store, set.id, opened), scope);
-                  onClose();
-                } catch (err) {
-                  setError((err as Error).message);
-                }
-              }}
-            />
-          )}
+          <DestructiveButton
+            label="Remove set"
+            message={`Set ${opened.rowLabel} of ${opened.exercise} will be removed from this workout.`}
+            keep="Keep it"
+            busyLabel="Removing…"
+            onConfirm={() => {
+              try {
+                change((store) => removeWorkoutSet(store, set.id, opened), scope);
+                onClose();
+              } catch (err) {
+                setError((err as Error).message);
+              }
+            }}
+          />
         </ScrollView>
         <SheetOutline />
       </View>
