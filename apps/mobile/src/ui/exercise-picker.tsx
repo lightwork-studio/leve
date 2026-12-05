@@ -62,7 +62,10 @@ type PickerProps = {
   presentation?: "sheet" | "page";
   /** The way out of the list: "Cancel" in a sheet; in a page, where Back returns ("Workout"). */
   backLabel?: string;
-  onClose: () => void;
+  /** Leaving from the list, with the exercises selected so far. */
+  onClose: (selected: PickerExercise[]) => void;
+  /** Shown with every page, such as an action sheet asking before the picker closes. */
+  children?: ReactNode;
 } & (
   | {
       onPick: (exercise: BuiltInExercise) => void;
@@ -93,6 +96,7 @@ export function ExercisePicker({
   onPickMany,
   next,
   selectionLimit,
+  children,
 }: PickerProps) {
   const multi = !!onPickMany || !!next;
   const styles = useStyles(sheet);
@@ -186,7 +190,7 @@ export function ExercisePicker({
   };
   const [page, setPage] = useState<keyof typeof PAGE_TITLES>("browse");
   const back = () => {
-    if (page === "browse") onClose();
+    if (page === "browse") onClose(selected);
     else {
       setFocused(false);
       setPage("browse");
@@ -207,6 +211,7 @@ export function ExercisePicker({
         footer={footer}
       >
         {body}
+        {children}
       </PickerFrame>
     );
   }
@@ -409,6 +414,7 @@ export function ExercisePicker({
           }}
         />
       )}
+      {children}
     </PickerFrame>
   );
 }
