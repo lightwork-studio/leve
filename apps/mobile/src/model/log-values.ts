@@ -104,9 +104,10 @@ export function previousValue(previous: PreviousSet | undefined, metric: SetMetr
 }
 
 /**
- * The values a set is logged with (provisional rule): what was typed, else the stored value, else last time's value at
- * that position, else the routine's target. Refuses text it can't read and values the contract
- * doesn't allow, so nothing invalid reaches the store.
+ * The values a set is logged with (provisional rule): what was typed, else the stored value, else
+ * `previous` (last time's value at that position, or a value `setDefaults` carries from an earlier
+ * set), else the routine's target. Refuses text it can't read and values the contract doesn't
+ * allow, so nothing invalid reaches the store.
  */
 export function resolveLog(options: {
   set: WorkoutSet;

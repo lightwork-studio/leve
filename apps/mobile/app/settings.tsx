@@ -65,6 +65,7 @@ import { Group } from "../src/ui/group.tsx";
 import { haptic } from "../src/ui/haptics.ts";
 import { RestDialog } from "../src/ui/live/rest-dialog.tsx";
 import { Banner } from "../src/ui/notice.tsx";
+import { PREVIOUS_HINT, SampleSetSheet, TARGETS_HINT } from "../src/ui/sample-set-sheet.tsx";
 import { BackButton, TabTitle } from "../src/ui/screen.tsx";
 import { Tap } from "../src/ui/tap.tsx";
 import { themedStyles, useStyles } from "../src/ui/themed.ts";
@@ -164,6 +165,8 @@ export default function SettingsScreen() {
   const [importingRoutine, setImportingRoutine] = useState(false);
   const [trackRir, setTrackRir] = useTrackRir();
   const showTargets = useShowTargets();
+  /** Whether the sheet showing a sample set is open. */
+  const [sampleSetOpen, setSampleSetOpen] = useState(false);
   const restAlert = useRestAlertSetting();
   const notificationsBlocked = useNotificationsBlocked();
   const appearance = useAppearanceSetting();
@@ -443,14 +446,14 @@ export default function SettingsScreen() {
             <Group label="Workout">
               <ChoiceRow
                 label="Previous values"
-                hint="Last time's values for each set"
+                hint={PREVIOUS_HINT}
                 value={settings.previousValues}
                 choices={PREVIOUS_CHOICES}
                 onChoose={(value) => save({ previousValues: value })}
               />
               <ToggleRow
                 label="Show targets"
-                hint="Routine goals under set values, weight until first logged"
+                hint={TARGETS_HINT}
                 on={showTargets}
                 onChange={saveShowTargets}
                 divider
@@ -473,6 +476,12 @@ export default function SettingsScreen() {
                   divider
                 />
               )}
+              <ActionRow
+                label="See a sample set"
+                hint="How these settings show in a workout"
+                divider
+                onPress={() => setSampleSetOpen(true)}
+              />
             </Group>
 
             <Group label="Rest timer">
@@ -687,6 +696,21 @@ export default function SettingsScreen() {
             busyLabel="Starting again…"
             onConfirm={fresh.confirm}
             onClose={fresh.cancel}
+          />
+        )}
+        {sampleSetOpen && (
+          <SampleSetSheet
+            previousValues={settings.previousValues}
+            showTargets={showTargets}
+            unit={settings.weightUnit}
+            onPreviousValues={(value) => save({ previousValues: value })}
+            onShowTargets={saveShowTargets}
+            problem={saveProblem}
+            onDismissProblem={() => {
+              setProblem(null);
+              optimistic.dismiss();
+            }}
+            onClose={() => setSampleSetOpen(false)}
           />
         )}
         {sample.asking && (

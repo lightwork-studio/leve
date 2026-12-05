@@ -1,11 +1,12 @@
 import type { WeightUnit } from "@leve/core";
 import { useMemo, useRef, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Text, View } from "react-native";
 import { measurementClock } from "../model/measurement-clock.ts";
 import { numeral, radius, space, touch, type } from "../theme.ts";
 import { Button } from "./buttons.tsx";
 import { FieldError, TextField } from "./field.tsx";
 import { Tap } from "./tap.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 interface LocalEntry {
