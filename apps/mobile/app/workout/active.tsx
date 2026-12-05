@@ -8,6 +8,7 @@ import {
 import { router, useNavigation } from "expo-router";
 import {
   type ComponentRef,
+  memo,
   type ReactNode,
   type RefCallback,
   type RefObject,
@@ -187,6 +188,7 @@ import { showToast } from "../../src/ui/notice.tsx";
 import { type Anchor, PopoverMenu, useAnchor } from "../../src/ui/popover-menu.tsx";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
 import { revealInList, revealUnlessShown, showsEnough } from "../../src/ui/reveal.ts";
+import { sameData } from "../../src/ui/same-data.ts";
 import { SetChip, setNumbers } from "../../src/ui/set-chip.tsx";
 import { SetSyncReview } from "../../src/ui/set-sync-review.tsx";
 import { recordColumn } from "../../src/ui/set-table.tsx";
@@ -3069,7 +3071,57 @@ function valueWidth(metrics: readonly SetMetric[], metric: SetMetric, rir = fals
   return { width: metric === "weight" ? 72 : 64 };
 }
 
-function SetRow({
+/** A set row's handlers: always the latest ones, though the row may not have redrawn since. */
+const SET_ROW_HANDLERS = [
+  "rowRef",
+  "controlRef",
+  "onSwipe",
+  "onRemove",
+  "onPick",
+  "onCell",
+  "onRirCell",
+  "onLog",
+  "onUnlog",
+  "onEdit",
+  "onTimer",
+] as const satisfies readonly (keyof SetRowProps)[];
+type SetRowProps = Parameters<typeof SetRowBody>[0];
+
+/**
+ * A set's row, redrawn only when what it shows changes. Every change to the workout reads its sets
+ * afresh and redraws the screen, so without this logging one set redrew every row of every
+ * exercise. Its handlers reach the screen's latest ones through a ref, so a row that skipped a
+ * redraw still acts on the workout as it is now.
+ */
+function SetRow(props: SetRowProps) {
+  const latest = useRef(props);
+  latest.current = props;
+  const handlers = useMemo(
+    () =>
+      Object.fromEntries(
+        SET_ROW_HANDLERS.map((key) => [
+          key,
+          (...args: unknown[]) => (latest.current[key] as (...args: unknown[]) => void)(...args),
+        ]),
+      ) as Pick<SetRowProps, (typeof SET_ROW_HANDLERS)[number]>,
+    [],
+  );
+  return <QuietSetRow {...props} {...handlers} />;
+}
+
+const quiet = new Set<string>(SET_ROW_HANDLERS);
+/** Whether a row would draw the same: its handlers aside, its props hold the same data. */
+function sameSetRow(before: SetRowProps, after: SetRowProps): boolean {
+  for (const key of Object.keys(after) as (keyof SetRowProps)[]) {
+    if (quiet.has(key)) continue;
+    if (!sameData(before[key], after[key])) return false;
+  }
+  return Object.keys(before).length === Object.keys(after).length;
+}
+
+const QuietSetRow = memo(SetRowBody, sameSetRow);
+
+function SetRowBody({
   rowRef,
   controlRef,
   set,

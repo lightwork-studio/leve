@@ -543,6 +543,51 @@ describe("the workout row", () => {
     }
   });
 
+  it("redraws only the rows a logged set changes, and they still act on the workout as it is", async () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    const ohp = addExercise(store, workout, EXERCISES.ohp, 0);
+    // Two sets each (an exercise comes with its first).
+    addSet(store, bench);
+    addSet(store, ohp);
+    for (const id of [bench, ohp])
+      for (const set of store.list("workout_set", { parentId: id }))
+        updateSet(store, set.id, { weightKg: 40, reps: 8 });
+    const ohpSets = () => store.list("workout_set", { parentId: ohp });
+    const ui = await mount();
+    // Each exercise's rows, in order: their checks, and the props each was last drawn with.
+    const checks = () =>
+      ui.root.findAll(
+        (node) =>
+          typeof node.type === "string" &&
+          node.props.accessibilityRole === "checkbox" &&
+          /^(Log|Undo logged) set \d+$/.test(node.props.accessibilityLabel ?? ""),
+      );
+    const before = checks().map((check) => check.props);
+    expect(before).toHaveLength(4);
+    await act(() => before[0]?.onPress());
+    const after = checks().map((check) => check.props);
+    // Bench set 1 is logged and set 2 becomes the current set; the press's rows stay as drawn.
+    expect(after[0]?.accessibilityLabel).toBe("Undo logged set 1");
+    expect(after[1]).not.toBe(before[1]);
+    expect(after[2]).toBe(before[2]);
+    expect(after[3]).toBe(before[3]);
+    // A row that wasn't redrawn acts on the screen as it is now. Bench set 2 slides open, which
+    // the press's rows don't show; a tap on the press's check, as last drawn, only closes it.
+    const swipes = ui.root.findAll(
+      (node) => typeof node.props.onOpen === "function" && "enabled" in node.props,
+    );
+    await act(() => swipes[1]?.props.onOpen(true));
+    expect(checks()[3]?.props).toBe(after[3]);
+    await act(() => after[3]?.onPress());
+    expect(ohpSets()[1]?.content?.completedAt).toBeNull();
+    expect(swipes[1]?.props.open).toBe(false);
+    // The next tap logs it.
+    await act(() => after[3]?.onPress());
+    expect(ohpSets()[1]?.content?.completedAt).toEqual(expect.any(String));
+    expect(checks()[3]?.props.accessibilityLabel).toBe("Undo logged set 2");
+  });
+
   it("counts logged sets only, half for secondary muscles, warm-ups as Settings says", async () => {
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 0);
