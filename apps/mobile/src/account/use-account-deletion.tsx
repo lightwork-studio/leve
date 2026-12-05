@@ -22,6 +22,7 @@ import {
   DELETION_FAILED,
   DeletionProblem,
   requestAccountDeletion,
+  SIGN_IN_AGAIN,
   setAccountDeletionState,
 } from "./account-deletion.ts";
 
@@ -30,6 +31,11 @@ export const DELETED_NOTE =
 /** Deleted while sync is off, or while the phone syncs somewhere else: that goes on. */
 export const DELETED_LOCAL_NOTE = "Your Leve account is deleted. Your workouts stay on this phone.";
 const STILL_SIGNING_OUT = "Leve is still signing out. Try again in a moment.";
+/** No answer while deleting with sync off: nothing later finds out, so the person can check. */
+const NO_ANSWER_HERE =
+  "Leve couldn't tell whether your account was deleted. Check the connection and try again: if no Leve account uses your Apple ID any more, it's deleted.";
+/** A 401 with sync off: every try signs in afresh. */
+const SIGN_IN_FAILED_HERE = "Leve couldn't confirm your sign-in. Try again.";
 
 export interface AccountDeletion {
   /**
@@ -101,10 +107,18 @@ export function useAccountDeletion({
     // Sync stops meanwhile. If no answer comes back, sync finds out later whether it worked.
     // An earlier attempt may still be unsettled: this one failing can't settle it.
     const earlier = accountBeingDeleted();
+    // Only one deletion is remembered, and it only matters for the account the phone's data
+    // belongs to: another account's unsettled deletion whose data is still here stays remembered.
+    const data = store.syncState();
+    const keepEarlier =
+      earlier !== null &&
+      earlier !== account &&
+      data.server === syncServerUrl &&
+      data.account === earlier;
     // A retry after the data went keeps it gone, whatever this attempt does.
     const before = accountDeletionState(account);
     setAccountDeletionState(account, "deleting");
-    setAccountBeingDeleted(account);
+    setAccountBeingDeleted(keepEarlier ? earlier : account);
     try {
       const token = await getToken({ skipCache: true });
       if (!token) throw new DeletionProblem(DELETION_FAILED);
@@ -163,7 +177,12 @@ export function useAccountDeletion({
         // The app is still signing out an earlier session: nothing happened.
         if (!held) throw new DeletionProblem(STILL_SIGNING_OUT);
       },
-      (error) => (error instanceof DeletionProblem ? error.message : DELETION_FAILED),
+      (error) => {
+        if (!(error instanceof DeletionProblem)) return DELETION_FAILED;
+        if (signIn && error.deleted === "unknown") return NO_ANSWER_HERE;
+        if (signIn && error.message === SIGN_IN_AGAIN) return SIGN_IN_FAILED_HERE;
+        return error.message;
+      },
     );
 
   return {
