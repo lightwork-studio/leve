@@ -50,6 +50,8 @@ function laidOutTop(element: HTMLElement, list: Element): number | null {
     const parent = node.offsetParent;
     if (parent === list) return top;
     if (!(parent instanceof HTMLElement)) return null;
+    // Offsets start inside a parent's border, but the parent's own offset is to its border.
+    top += parent.clientTop;
     node = parent;
   }
 }
