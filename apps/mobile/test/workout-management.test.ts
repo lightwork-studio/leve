@@ -3968,7 +3968,8 @@ it("opens the selected exercise’s earlier sets from training without logging i
   await press("Plank");
   expect(pushRoute).toHaveBeenCalledWith({
     pathname: "/exercise/[id]",
-    params: { id: EXERCISES.plank.id, activeEntryId: plank },
+    // Above the live workout: presented as a cover, without a way to Settings.
+    params: { id: EXERCISES.plank.id, activeEntryId: plank, aboveModal: "1" },
   });
   expect(host.querySelector("section")?.hidden).toBe(true);
   expect(host.textContent).toContain("Previous core session");
@@ -4743,7 +4744,7 @@ describe("the logging dock and the number pad", () => {
       await press("Workout notes, 0, review sync issue");
       expect(pushRoute).toHaveBeenLastCalledWith({
         pathname: "/workout/notes/[id]",
-        params: { id: workout },
+        params: { id: workout, aboveModal: "1" },
       });
       expect(restDialog()).toBeNull();
     } finally {

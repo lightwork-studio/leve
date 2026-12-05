@@ -3,6 +3,7 @@ import { type ReactElement, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { font, gutter, touch, type } from "../theme.ts";
+import { isAboveModal } from "../ui/above-modal.ts";
 import { Button } from "../ui/buttons.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { shortDay } from "../ui/format.ts";
@@ -88,8 +89,8 @@ export function useSyncNote(): SyncNote | null {
 const NO_SETTINGS = new Set(["/settings", "/workout/active", "/workout/finish"]);
 
 /**
- * Whether Settings is out of reach here: on the paths above, or on a screen presented as a modal
- * because it was opened from the live workout (`overModal`).
+ * Whether Settings is out of reach here: on the paths above, or on a screen opened from the live
+ * workout (`overModal`).
  */
 const settingsOutOfReach = (pathname: string, overModal: boolean) =>
   overModal || NO_SETTINGS.has(pathname);
@@ -287,20 +288,18 @@ const OWN_NOTE = new Set(["(tabs)", "workout/active", "workout/finish"]);
 
 /**
  * Every other screen, with the note as a line at its top while there is one, so it moves with the
- * screen. For the stack's `screenLayout`. A screen with a presentation of its own was opened above
- * the live workout's modal (see AppStack), so its line doesn't lead to Settings.
+ * screen. For the stack's `screenLayout`. On a screen opened from the live workout (see
+ * `ABOVE_MODAL`), the line doesn't lead to Settings.
  */
 export function SyncLineLayout({
   route,
-  options,
   children,
 }: {
-  route: { name: string };
-  options?: { presentation?: string };
+  route: { name: string; params?: object };
   children: ReactElement;
 }) {
   if (OWN_NOTE.has(route.name)) return children;
-  return <WithSyncLine overModal={options?.presentation !== undefined}>{children}</WithSyncLine>;
+  return <WithSyncLine overModal={isAboveModal(route)}>{children}</WithSyncLine>;
 }
 
 /** The line's height until it has been measured: a touch target and its hairline. */

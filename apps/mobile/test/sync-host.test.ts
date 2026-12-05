@@ -39,6 +39,7 @@ import {
   writeLastSynced,
 } from "../src/sync/sync-preferences.ts";
 import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts";
+import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
@@ -1819,14 +1820,12 @@ it("drops an action that only opens Settings on Settings and while a workout is 
 });
 
 it("offers no way to Settings on a screen opened from the live workout", async () => {
-  // As the stack calls the layout: a screen pushed above the live workout's modal has a
-  // presentation of its own (see AppStack), the same screen opened from the tabs has none.
+  // As the stack calls the layout, with the route: the live workout marks the screens it opens.
   const layout = SyncLineLayout as (props: {
-    route: { name: string };
-    options?: { presentation?: string };
+    route: { name: string; params?: object };
     children?: ReactElement;
   }) => ReactElement;
-  const exercise = (presentation?: string) =>
+  const exercise = (fromWorkout: boolean) =>
     act(() =>
       root.render(
         h(
@@ -1835,21 +1834,26 @@ it("offers no way to Settings on a screen opened from the live workout", async (
           h(SyncHost),
           h(
             layout,
-            { route: { name: "exercise/[id]" }, options: presentation ? { presentation } : {} },
+            {
+              route: {
+                name: "exercise/[id]",
+                params: { id: "bench", ...(fromWorkout ? ABOVE_MODAL : {}) },
+              },
+            },
             h(Screen),
           ),
         ),
       ),
     );
   route.path = "/exercise/bench";
-  await exercise("fullScreenModal");
+  await exercise(true);
   await act(async () => setSyncPaused(true));
   await tap("Sync paused");
   expect(screen()).toContain("Resume");
   expect(screen()).not.toContain("Sync settings");
   await tap("Close");
   // Opened from the tabs, the same screen still leads to Settings.
-  await exercise();
+  await exercise(false);
   await tap("Sync paused");
   await tap("Sync settings");
   expect(route.pushed).toEqual(["/settings"]);
@@ -1861,14 +1865,14 @@ it("offers no way to Settings on a screen opened from the live workout", async (
   data.server = "https://sync.test";
   setSignedOutOnPurpose(true);
   clerk.signedIn = false;
-  await exercise("fullScreenModal");
+  await exercise(true);
   expect(screen()).toContain("Signed out");
   expect(document.querySelector("[aria-label='Sign in']")).toBeNull();
   await tap("Signed out");
   expect(screen()).not.toContain("Sync settings");
   await tap("Close");
   expect(route.pushed).toEqual([]);
-  await exercise();
+  await exercise(false);
   await tap("Sign in");
   expect(route.pushed).toEqual(["/settings"]);
 });

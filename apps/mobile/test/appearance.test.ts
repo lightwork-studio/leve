@@ -204,45 +204,32 @@ it("matches the native transition background to Settings even when the system st
   expect(background()).toBe(palettes.paper.bg);
   await act(() => saveAppearanceSetting("dark"));
   expect(background()).toBe(palettes.dark.bg);
-  // The options each route gets, as the stack works them out for a route on top of `below`.
-  const options = (name: string, below: string[] = ["(tabs)"]) => {
-    const routes = [...below, name].map((routeName, i) => ({ key: `${i}`, name: routeName }));
-    const route = routes.at(-1);
-    return screen.root.findByProps({ name }).props.options({
-      route,
-      navigation: { getState: () => ({ routes }) },
-    });
-  };
+  // The options each route gets, as the stack works them out from its route.
+  const options = (name: string, params?: object) =>
+    screen.root.findByProps({ name }).props.options({ route: { key: name, name, params } });
   expect(options("workout/active")).toMatchObject({
     presentation: "transparentModal",
     contentStyle: { backgroundColor: "transparent" },
     gestureEnabled: false,
   });
   // Opened above the live workout, the summary still covers the whole screen, not a page sheet.
-  for (const below of [["(tabs)"], ["(tabs)", "workout/active"]])
-    expect(options("workout/finish", below)).toMatchObject({
-      presentation: "fullScreenModal",
-      animation: "slide_from_bottom",
-      gestureEnabled: false,
-    });
-  expect(options("settings")).not.toHaveProperty("presentation");
-  // A pushed screen slides in from the side and swipes back, unless the live workout is below it:
-  // then it comes up the way the summary does, and a native page sheet never frames it.
-  expect(options("exercise/[id]")).toEqual({ animation: "default", gestureEnabled: true });
-  expect(options("exercise/[id]", ["(tabs)", "workout/active"])).toEqual({
+  expect(options("workout/finish")).toMatchObject({
     presentation: "fullScreenModal",
     animation: "slide_from_bottom",
     gestureEnabled: false,
   });
-  // Still so with another pushed screen between, and above the summary.
-  expect(options("exercise/[id]", ["(tabs)", "workout/active", "settings"])).toHaveProperty(
-    "presentation",
-    "fullScreenModal",
-  );
-  expect(options("settings", ["(tabs)", "workout/finish"])).toHaveProperty(
-    "presentation",
-    "fullScreenModal",
-  );
+  expect(options("settings")).not.toHaveProperty("presentation");
+  // A pushed screen slides in from the side and swipes back, unless the live workout opened it:
+  // then it comes up the way the summary does, and a native page sheet never frames it.
+  expect(options("exercise/[id]", { id: "bench" })).toEqual({
+    animation: "default",
+    gestureEnabled: true,
+  });
+  expect(options("exercise/[id]", { id: "bench", aboveModal: "1" })).toEqual({
+    presentation: "fullScreenModal",
+    animation: "slide_from_bottom",
+    gestureEnabled: false,
+  });
   await act(() => saveAppearanceSetting("system"));
   expect(background()).toBe(palettes.paper.bg);
   await act(() => system.set("dark"));
