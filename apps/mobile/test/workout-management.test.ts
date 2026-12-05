@@ -3188,6 +3188,84 @@ it("logs several missed sets of an exercise in History on the Log sets page, ask
   expect(store.list("workout_set", { parentId: entry })).toHaveLength(4);
 });
 
+it("copies one set at a time from the session before for an exercise in History that has sets", async () => {
+  const editField = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw Error(`Missing field ${label}`);
+    await act(() => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const fieldValue = (label: string) =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+  const copy = async () => {
+    const button = Array.from(host.querySelectorAll("button")).find((candidate) =>
+      candidate.getAttribute("aria-label")?.startsWith("Copy Bench Press from"),
+    );
+    if (!button) throw Error("Missing copy from the session before");
+    await act(() => button.click());
+  };
+  /** A finished bench session, with each set's weight and type. */
+  const session = (sets: [number, "warmup" | "normal"][]) => {
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, EXERCISES.bench, 0);
+    for (const [index, [weightKg, type]] of sets.entries()) {
+      const set =
+        index === 0 ? store.list("workout_set", { parentId: entry })[0]?.id : addSet(store, entry);
+      if (!set) throw Error("Missing set");
+      if (type === "warmup") updateSet(store, set, { type });
+      logSet(store, set, { weightKg, reps: 10 });
+    }
+    finishWorkout(store, workout, { countForRoutine: false });
+    return workout;
+  };
+  session([
+    [40, "warmup"],
+    [70, "normal"],
+    [75, "normal"],
+    [72, "normal"],
+  ]);
+  const workout = session([
+    [40, "warmup"],
+    [80, "normal"],
+  ]);
+  detailId = workout;
+  await act(() => root.render(h(WorkoutDetailScreen)));
+
+  await press("Add set to Bench Press");
+  expect(host.textContent).toContain("Before this:");
+  // Two sets are logged, so Copy fills in only the third set from last time, not all four.
+  await copy();
+  expect(fieldValue("Bench Press set 3 KG")).toBe("75");
+  expect(fieldValue("Bench Press set 4 KG")).toBeUndefined();
+  // Another Copy keeps what was typed and adds the next set; past the end it repeats the last.
+  await editField("Bench Press set 3 KG", "77");
+  await copy();
+  await copy();
+  expect([
+    fieldValue("Bench Press set 3 KG"),
+    fieldValue("Bench Press set 4 KG"),
+    fieldValue("Bench Press set 5 KG"),
+    fieldValue("Bench Press set 6 KG"),
+  ]).toEqual(["77", "72", "72", undefined]);
+  await press("Save · 3 sets");
+  expect(
+    readWorkoutTree(store, workout)?.entries[0]?.sets.map(({ content }) => [
+      content.position,
+      content.type,
+      content.weightKg,
+      content.reps,
+    ]),
+  ).toEqual([
+    [1, "warmup", 40, 10],
+    [2, "normal", 80, 10],
+    [3, "normal", 77, 10],
+    [4, "normal", 72, 10],
+    [5, "normal", 72, 10],
+  ]);
+});
+
 it("appends after intervening changes and keeps repeated saves and stale exercises from adding rows", () => {
   const id = beginWorkout(store);
   const entry = addExercise(store, id, EXERCISES.bench, 30);
