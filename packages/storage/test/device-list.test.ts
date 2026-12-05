@@ -224,6 +224,12 @@ describe.each(Object.entries(engines))("on %s", (_name, open) => {
     expect(store.activeWorkout()?.id).toBeUndefined();
     store.put("workout", "w-b", running);
     expect(store.activeWorkout()).toEqual(store.get("workout", "w-b"));
+    expect(store.runningWorkouts()).toEqual([store.get("workout", "w-b")]);
+
+    // A second one synced in from another device: both run, the first in list order is active.
+    store.put("workout", "w-0", running);
+    expect(store.runningWorkouts().map((record) => record.id)).toEqual(["w-0", "w-b"]);
+    expect(store.activeWorkout()?.id).toBe("w-0");
 
     // Only the unfinished ones are read, not the 300 finished ones.
     const { db } = store;
@@ -235,6 +241,9 @@ describe.each(Object.entries(engines))("on %s", (_name, open) => {
       return result;
     };
     store.activeWorkout();
+    expect(rows).toBeLessThan(10);
+    rows = 0;
+    store.runningWorkouts();
     db.all = all;
     expect(rows).toBeLessThan(10);
     store.close();

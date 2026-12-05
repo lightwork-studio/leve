@@ -1,4 +1,5 @@
-import { openDeviceStore, verifyDeviceRecords } from "@leve/storage";
+import type { Submission, SubmissionResult } from "@leve/contract";
+import { type DeviceStore, openDeviceStore, verifyDeviceRecords } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
 import { expect, it, vi } from "vitest";
@@ -985,6 +986,104 @@ it("keeps the running workout when the replacement can't be written, or another 
   expect(() => beginRoutineWorkout(store, "seed-routine-pull")).toThrow(
     "Another workout is running. Finish or discard it first.",
   );
+});
+
+let revision = 1000;
+/** Uploads everything waiting, a batch at a time, answering as `answer` says or else accepting. */
+function upload(
+  store: DeviceStore,
+  answer: (submission: Submission) => SubmissionResult | undefined = () => undefined,
+) {
+  for (;;) {
+    const outgoing = store.prepareSubmissions("1.0");
+    if (!outgoing.length) return;
+    store.applyPushResults(
+      outgoing.map(
+        ({ submission }) =>
+          answer(submission) ?? {
+            status: "accepted",
+            submissionId: submission.submissionId,
+            revision: ++revision,
+          },
+      ),
+    );
+  }
+}
+
+it("keeps a running workout whose sync is in conflict instead of swapping it for a routine", async () => {
+  const store = await open();
+  const pushId = beginWorkout(store, "seed-routine-push");
+  upload(store);
+  const synced = store.get("workout", pushId)?.content;
+  if (!synced) throw Error("Missing workout");
+  // Renamed here while another device renamed it too: the upload comes back in conflict.
+  store.put("workout", pushId, { ...synced, title: "Push, heavy" });
+  upload(store, (submission) =>
+    submission.kind === "workout"
+      ? {
+          status: "conflict",
+          submissionId: submission.submissionId,
+          reason: "stale",
+          current: {
+            state: "live",
+            kind: "workout",
+            id: pushId,
+            revision: ++revision,
+            content: { ...synced, title: "Push, light" },
+          },
+        }
+      : undefined,
+  );
+  expect(store.activeWorkout()).toMatchObject({ id: pushId, status: "conflict" });
+
+  // Reviewed as it stands, so only the conflict refuses: the person must settle it first.
+  const reviewed = workoutDeletionSnapshot(store, pushId);
+  const before = store.list("workout").length;
+  expect(() => replaceReviewedActiveWorkout(store, pushId, reviewed, "seed-routine-pull")).toThrow(
+    "The active workout changed. Review it before discarding.",
+  );
+  expect(store.activeWorkout()).toMatchObject({ id: pushId, status: "conflict" });
+  expect(store.list("workout")).toHaveLength(before);
+  expect(readWorkoutTree(store, pushId)?.entries).toHaveLength(5);
+});
+
+it("keeps a running workout another device has finished instead of swapping it for a routine", async () => {
+  const store = await open();
+  const pushId = beginWorkout(store, "seed-routine-push");
+  upload(store);
+  const synced = store.get("workout", pushId);
+  if (!synced?.content || !synced.server) throw Error("Missing workout");
+  // Renamed here, and the rename is still uploading when the iPad's finish arrives: the workout
+  // runs here, ended on the server, and has no conflict to review yet.
+  store.put("workout", pushId, { ...synced.content, title: "Push, heavy" });
+  expect(store.prepareSubmissions("1.0")).toHaveLength(1);
+  const cursor = store.syncState().cursor ?? 0;
+  store.applyPull(
+    [
+      {
+        state: "live",
+        kind: "workout",
+        id: pushId,
+        revision: synced.server.revision + 1,
+        content: { ...synced.content, endedAt: new Date().toISOString() },
+      },
+    ],
+    cursor + 1,
+  );
+  const active = store.activeWorkout();
+  expect(active?.id).toBe(pushId);
+  expect(active).toMatchObject({ inFlight: true, problem: null });
+  expect(active?.status).not.toBe("conflict");
+  expect(active?.server?.content?.endedAt).toEqual(expect.any(String));
+
+  const reviewed = workoutDeletionSnapshot(store, pushId);
+  const before = store.list("workout").length;
+  expect(() => replaceReviewedActiveWorkout(store, pushId, reviewed, "seed-routine-pull")).toThrow(
+    "The active workout changed. Review it before discarding.",
+  );
+  expect(store.activeWorkout()?.id).toBe(pushId);
+  expect(store.list("workout")).toHaveLength(before);
+  expect(readWorkoutTree(store, pushId)?.entries).toHaveLength(5);
 });
 
 function never(): never {
