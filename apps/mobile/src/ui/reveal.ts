@@ -22,6 +22,31 @@ export function revealInList(element: HTMLElement, block: "start" | "nearest") {
   if (by !== 0) list.scrollTop += by;
 }
 
+/**
+ * Brings an element to the top of its list, as `revealInList(element, "start")` does, unless the
+ * list already shows enough (see `showsEnough`) of the `extent` px from the element's top down,
+ * such as the card it heads. While the list is still scrolling, pass where it is scrolling to as
+ * `offset`, to judge what it will show there. Browsers only.
+ */
+export function revealUnlessShown(element: HTMLElement, extent: number, offset?: number) {
+  if (element.getClientRects().length === 0) return;
+  const list = scrollingAncestor(element);
+  if (!list) return;
+  const at = offset ?? list.scrollTop;
+  const top = element.getBoundingClientRect().top - viewportTop(list) + list.scrollTop - at;
+  if (!showsEnough(top, extent, list.clientHeight)) list.scrollTop = at + top;
+}
+
+/**
+ * Whether a list `view` px tall shows enough of something `height` px tall whose top is `top` px
+ * below the top of what the list shows: all of it, or at least a third of the list. A sliver at
+ * either edge doesn't count.
+ */
+export function showsEnough(top: number, height: number, view: number): boolean {
+  const seen = Math.min(top + height, view) - Math.max(top, 0);
+  return seen >= Math.min(height, view / 3);
+}
+
 /** The top of what the list shows, inside its border. */
 function viewportTop(list: Element) {
   const document = list.ownerDocument;

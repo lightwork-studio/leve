@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it } from "vitest";
-import { revealInList } from "../src/ui/reveal.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { revealInList, revealUnlessShown, showsEnough } from "../src/ui/reveal.ts";
 
 /** Lays an element out at `top` (relative to the window) with `height`, as a browser would. */
 function place(element: Element, top: number, height: number) {
@@ -98,4 +98,67 @@ it("leaves everything alone for an element that isn't shown", () => {
   revealInList(target, "nearest");
   expect(list.scrollTop).toBe(50);
   expect(page.scrollTop).toBe(0);
+});
+
+describe("bringing a card to the top unless enough of it shows", () => {
+  // The list is 600 tall and starts 100 down the window; the card is 300 tall.
+  it("brings a card below or above the list to its top", () => {
+    const { page, list, target } = setUp();
+    place(target, 900, 40);
+    revealUnlessShown(target, 300);
+    expect(list.scrollTop).toBe(800);
+
+    place(target, -400, 40);
+    revealUnlessShown(target, 300);
+    expect(list.scrollTop).toBe(300);
+    expect(page.scrollTop).toBe(0);
+  });
+
+  it("counts a sliver at the edge of the list as not shown", () => {
+    const { list, target } = setUp();
+    // 40 of its 300 show at the foot of the list.
+    place(target, 660, 40);
+    revealUnlessShown(target, 300);
+    expect(list.scrollTop).toBe(560);
+  });
+
+  it("leaves the list alone while the whole card, or a third of the list, shows", () => {
+    const { list, target } = setUp();
+    list.scrollTop = 50;
+    place(target, 350, 40);
+    revealUnlessShown(target, 300);
+    // Its top is above the list, but it fills it.
+    place(target, -200, 40);
+    revealUnlessShown(target, 1000);
+    // Its top 200 show at the foot of the list.
+    place(target, 500, 40);
+    revealUnlessShown(target, 300);
+    expect(list.scrollTop).toBe(50);
+  });
+});
+
+it("judges a card where a list still scrolling ends up", () => {
+  const { list, target } = setUp();
+  // The list is at 0 on its way to 400, and the card is 500 down the list.
+  place(target, 600, 40);
+  revealUnlessShown(target, 300, 400);
+  // There it shows, so the list's scroll goes on undisturbed.
+  expect(list.scrollTop).toBe(0);
+  // A card 1000 down doesn't show there: it is brought to the top.
+  place(target, 1100, 40);
+  revealUnlessShown(target, 300, 400);
+  expect(list.scrollTop).toBe(1000);
+});
+
+it("judges how much of something a list shows", () => {
+  expect(showsEnough(0, 300, 600)).toBe(true);
+  expect(showsEnough(300, 300, 600)).toBe(true);
+  expect(showsEnough(400, 300, 600)).toBe(true);
+  expect(showsEnough(401, 300, 600)).toBe(false);
+  expect(showsEnough(-100, 300, 600)).toBe(true);
+  expect(showsEnough(-101, 300, 600)).toBe(false);
+  expect(showsEnough(700, 300, 600)).toBe(false);
+  expect(showsEnough(-900, 2000, 600)).toBe(true);
+  expect(showsEnough(100, 50, 600)).toBe(true);
+  expect(showsEnough(570, 50, 600)).toBe(false);
 });
