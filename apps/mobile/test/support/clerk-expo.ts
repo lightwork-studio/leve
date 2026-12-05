@@ -90,6 +90,15 @@ export function useAuth() {
   };
 }
 
+/** The Clerk instance: the user of the active session, read when asked. */
+export function useClerk() {
+  return {
+    get user() {
+      return clerk.loaded && clerk.signedIn ? { id: clerk.userId } : null;
+    },
+  };
+}
+
 export function useUser() {
   if (!clerk.signedIn || clerk.userLoading) return { user: clerk.signedIn ? undefined : null };
   return { user: clerkUser() };
