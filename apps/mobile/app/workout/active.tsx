@@ -621,7 +621,6 @@ export default function ActiveWorkoutScreen() {
     pending.write();
   };
   const undoSoon = (setId: string, settled: () => void) => {
-    if (pendingUndo.current?.setId === setId) return;
     writeUndo();
     const write = () => {
       settled();
@@ -629,8 +628,10 @@ export default function ActiveWorkoutScreen() {
     };
     pendingUndo.current = { setId, write, cancel: afterFeedback(writeUndo) };
   };
-  // Leaving the screen any other way than minimising (which writes it) drops it with the row.
-  useEffect(() => () => pendingUndo.current?.cancel(), []);
+  // Leaving the screen writes it too: its check already showed it undone.
+  const undoOnLeave = useRef(writeUndo);
+  undoOnLeave.current = writeUndo;
+  useEffect(() => () => undoOnLeave.current(), []);
   /**
    * Comes first in every tap: a row slid open closes, and that is all the tap does; otherwise a
    * removal can no longer be undone. Returns whether the tap is used up.
@@ -1173,6 +1174,7 @@ export default function ActiveWorkoutScreen() {
     });
   };
   keys.current = (event) => {
+    writeUndo();
     // The picker covers the sets: typing goes to it, not to a set behind it.
     if (picking) return;
     const target = event.target as HTMLElement | null;
@@ -1784,7 +1786,15 @@ export default function ActiveWorkoutScreen() {
   const top = Math.max(insets.top, space.sm);
   const screen = (
     <StillOnOpen>
-      <View style={[styles.ground, { paddingTop: top }]}>
+      <View
+        // Any touch on the screen writes an undo still waiting for its frame first, whatever it
+        // lands on, so it applies after the undo, as tapped.
+        onStartShouldSetResponderCapture={() => {
+          writeUndo();
+          return false;
+        }}
+        style={[styles.ground, { paddingTop: top }]}
+      >
         {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
         <View {...outOfReach(picking)}>
           <SyncLineOverSheet top={top} />

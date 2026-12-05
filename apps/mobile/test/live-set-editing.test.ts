@@ -430,9 +430,36 @@ describe("the workout row", () => {
     await ui.press("Log set 1");
     await ui.press("Undo logged set 1");
     await ui.press("Log set 2");
-    await act(() => vi.advanceTimersByTime(100));
+    // Written by the next tap, before its own change.
     expect(sets()[0]?.completedAt).toBeNull();
     expect(sets()[1]?.completedAt).toEqual(expect.any(String));
+  });
+
+  it("writes a waiting undo as soon as any touch lands on the screen, or the screen goes", async () => {
+    const { sets } = benchWorkout();
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    logSet(store, sets()[1]?.id ?? "", { weightKg: 60, reps: 8 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ui = await mount();
+    const ground = ui.root.find(
+      (node) =>
+        typeof node.type === "string" &&
+        typeof node.props.onStartShouldSetResponderCapture === "function",
+    );
+    await ui.press("Undo logged set 1");
+    expect(sets()[0]?.completedAt).not.toBeNull();
+    // A touch on a pad key, the dock or anything else: it doesn't take the touch, only writes.
+    let taken = true;
+    await act(() => {
+      taken = ground.props.onStartShouldSetResponderCapture();
+    });
+    expect(taken).toBe(false);
+    expect(sets()[0]?.completedAt).toBeNull();
+    // Leaving the screen writes one still waiting: its check already showed it undone.
+    await ui.press("Undo logged set 2");
+    await act(() => screen?.unmount());
+    screen = undefined;
+    expect(sets()[1]?.completedAt).toBeNull();
   });
 
   it("keeps the check when the tap only closes a slid-open row", async () => {

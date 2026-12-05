@@ -144,14 +144,14 @@ function LiveWorkout() {
       });
     }, 0);
   });
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    ended.current = false;
+    return () => {
       // A frame still waiting must not bring back the activity this ends.
       ended.current = true;
       if (scheduled.current !== null) clearTimeout(scheduled.current);
       void widgets?.session.publish(null);
-    },
-    [],
-  );
+    };
+  }, []);
   return null;
 }
