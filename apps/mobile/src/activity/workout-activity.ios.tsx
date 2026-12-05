@@ -113,7 +113,9 @@ function LiveWorkout() {
     };
   }, []);
   const lastRevision = useRef(-1);
-  useLayoutEffect(() => {
+  // After the paint: building and sending the frame on every change of the workout would otherwise
+  // hold back the screen that made the change (a logged set, say) until the activity had its frame.
+  useEffect(() => {
     latestStore.current = player?.store;
     if (!widgets) return;
     const frame = workoutFrame(

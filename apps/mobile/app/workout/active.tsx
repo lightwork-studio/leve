@@ -112,6 +112,7 @@ import { SyncLine, SyncLineOverSheet } from "../../src/sync/sync-note.tsx";
 import { font, gutter, numeral, radius, space, touch, type } from "../../src/theme.ts";
 import { ABOVE_MODAL } from "../../src/ui/above-modal.ts";
 import { ActionSheet, DestructiveButton, useConfirmation } from "../../src/ui/action-sheet.tsx";
+import { afterFeedback } from "../../src/ui/after-feedback.ts";
 import { CommitButton } from "../../src/ui/commit-button.tsx";
 import { Enter, StillOnOpen } from "../../src/ui/enter.tsx";
 import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
@@ -3114,7 +3115,11 @@ function SetRow({
   const recordIn = new Set(held ? records.map((record) => recordColumn(record.metric)) : []);
   // Paint the check on contact. Only a completed tap can log a set or start its rest.
   const [checking, setChecking] = useState(false);
-  const showCheck = isDone || checking;
+  // Clear the check at once on undo, and give that a frame to paint before the write, which
+  // redraws the whole workout.
+  const [unchecking, setUnchecking] = useState(false);
+  const unlogging = useRef<(() => void) | null>(null);
+  const showCheck = (isDone && !unchecking) || checking;
   // On the web the tap arrives as a click after the finger lifts. Keep the check painted until
   // then, so it doesn't vanish before the set is logged. A tap that never completes clears it.
   const releasing = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3125,6 +3130,7 @@ function SetRow({
   useEffect(
     () => () => {
       if (releasing.current !== null) clearTimeout(releasing.current);
+      unlogging.current?.();
     },
     [],
   );
@@ -3308,8 +3314,16 @@ function SetRow({
                 onPress={() => {
                   stopReleasing();
                   setChecking(false);
-                  if (isDone) onUnlog();
-                  else onLog();
+                  if (!isDone) return onLog();
+                  // A second tap before the undo is written does nothing more.
+                  if (unlogging.current) return;
+                  setUnchecking(true);
+                  unlogging.current = afterFeedback(() => {
+                    unlogging.current = null;
+                    // Refused (a row slid open closes first, say), the check comes back.
+                    setUnchecking(false);
+                    onUnlog();
+                  });
                 }}
                 style={styles.checkHit}
                 {...removable}

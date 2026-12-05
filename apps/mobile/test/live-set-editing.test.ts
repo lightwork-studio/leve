@@ -250,8 +250,15 @@ async function mount(nodeMock: (element: ReactElement) => object = nativeView) {
         node.findAll((child) => child.type === Text && child.props.children === text).length > 0,
     );
   const pressText = (text: string) => act(() => byText(text).props.onPress());
+  /** Undoes a logged set: its check clears at once and the undo is written a frame later. */
+  const undo = async (label: string) => {
+    await press(label);
+    // Without frames (as here), the write waits for afterFeedback's fallback.
+    if (vi.isFakeTimers()) await act(() => vi.advanceTimersByTime(100));
+    else await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+  };
   const rerender = () => act(() => screen?.update(createElement(ActiveWorkoutScreen)));
-  return { root, all, control, has, press, pressTogether, byText, pressText, rerender };
+  return { root, all, control, has, press, pressTogether, byText, pressText, undo, rerender };
 }
 
 /** What the list's cell shows. */
@@ -379,6 +386,48 @@ describe("the workout row", () => {
     expect(alerts(ui)).toContain("Save refused");
   });
 
+  it("clears the check of an undone set at once, then writes the undo once, a frame later", async () => {
+    const { sets } = benchWorkout();
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ui = await mount();
+    const button = () => ui.control(sets()[0]?.completedAt ? "Undo logged set 1" : "Log set 1");
+    const mark = () => button().findAll((node) => (node.type as unknown) === "Icon");
+    expect(mark()).toHaveLength(1);
+    const undo = button().props.onPress;
+    await act(() => {
+      undo();
+      // A second tap before the write does nothing more.
+      undo();
+    });
+    // Painted before the write, which redraws the whole workout.
+    expect(mark()).toHaveLength(0);
+    expect(sets()[0]?.completedAt).not.toBeNull();
+    await act(() => vi.advanceTimersByTime(100));
+    expect(sets()[0]?.completedAt).toBeNull();
+    expect(mark()).toHaveLength(0);
+    expect(ui.has("Log set 1")).toBe(true);
+  });
+
+  it("puts the check back when the undo is refused because a row was slid open", async () => {
+    const { sets } = benchWorkout();
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ui = await mount();
+    // Set 2's row slides open: the next tap only closes it.
+    const rows = ui.root.findAll(
+      (node) => typeof node.props.onOpen === "function" && "enabled" in node.props,
+    );
+    await act(() => rows[1]?.props.onOpen(true));
+    await ui.press("Undo logged set 1");
+    await act(() => vi.advanceTimersByTime(100));
+    expect(sets()[0]?.completedAt).not.toBeNull();
+    const mark = ui
+      .control("Undo logged set 1")
+      .findAll((node) => (node.type as unknown) === "Icon");
+    expect(mark).toHaveLength(1);
+  });
+
   it("keeps the check on the web from release until the click logs it", async () => {
     const { sets } = benchWorkout();
     const platform = Platform.OS;
@@ -398,7 +447,7 @@ describe("the workout row", () => {
       await act(() => vi.advanceTimersByTime(1000));
       expect(mark()).toHaveLength(1);
       // A touch that never becomes a click withdraws the check soon after release.
-      await ui.press("Undo logged set 1");
+      await ui.undo("Undo logged set 1");
       await act(() => button().props.onPressIn());
       await act(() => button().props.onPressOut());
       expect(mark()).toHaveLength(1);
@@ -1315,7 +1364,7 @@ describe("reps in reserve", () => {
     expect(prompt(ui, 2)).toBe(false);
     await ui.press("Log set 3 of Bench Press");
     expect(prompt(ui, 3)).toBe(true);
-    await ui.press("Undo logged set 3");
+    await ui.undo("Undo logged set 3");
     expect(prompt(ui, 3)).toBe(false);
     expect(sets().map((s) => s.repsInReserve)).toEqual([null, null, null]);
   });
@@ -1833,7 +1882,7 @@ describe("records while training", () => {
     expect(pops().map((pop) => pop.props.reached.setId)).toEqual([sets()[0]?.id]);
 
     // Undoing set 1 hands its records to set 2, without a pop-up for a record it already had.
-    await ui.press("Undo logged set 1");
+    await ui.undo("Undo logged set 1");
     expect(ui.has("Set 1: personal record")).toBe(false);
     expect(ui.has("Set 2: personal record")).toBe(true);
     expect(announced).toHaveLength(1);
