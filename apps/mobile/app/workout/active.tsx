@@ -110,6 +110,7 @@ import { countsTowardTotals } from "../../src/model/volume.ts";
 import type { ExerciseCardNotes as CardNotes } from "../../src/model/workout-notes.ts";
 import { SyncLine, SyncLineOverSheet } from "../../src/sync/sync-note.tsx";
 import { font, gutter, numeral, radius, space, touch, type } from "../../src/theme.ts";
+import { ABOVE_MODAL } from "../../src/ui/above-modal.ts";
 import { ActionSheet, DestructiveButton, useConfirmation } from "../../src/ui/action-sheet.tsx";
 import { CommitButton } from "../../src/ui/commit-button.tsx";
 import { Enter, StillOnOpen } from "../../src/ui/enter.tsx";
@@ -1878,7 +1879,7 @@ export default function ActiveWorkoutScreen() {
                         setRestFor(null);
                         router.push({
                           pathname: "/workout/notes/[id]",
-                          params: { id: tree.workout.id },
+                          params: { id: tree.workout.id, ...ABOVE_MODAL },
                         });
                       } else setNotesOpen(!notesOpen);
                     }}
@@ -2047,6 +2048,7 @@ export default function ActiveWorkoutScreen() {
                             params: {
                               id: entry.entry.content.exerciseId,
                               activeEntryId: entry.entry.id,
+                              ...ABOVE_MODAL,
                             },
                           });
                         }}
