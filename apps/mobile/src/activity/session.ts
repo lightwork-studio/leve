@@ -38,7 +38,12 @@ export interface WorkoutDisplay {
   /** Leve's Appearance setting, so the activity matches the app rather than only the system. */
   appearance: AppearanceSetting;
 }
-export type WorkoutContent = WorkoutDisplay & { token: string; openUrl?: string };
+export type WorkoutContent = WorkoutDisplay & {
+  token: string;
+  openUrl?: string;
+  /** Set by the native intent when it could not confirm a Log tap. */
+  logNeedsReview?: boolean;
+};
 export interface WorkoutActivity {
   getId(): string;
   update(content: WorkoutContent, staleDate?: Date): Promise<void>;

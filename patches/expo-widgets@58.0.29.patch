@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..c0e325e578ba3e91bf9703ba62cb1e38ec59ad5a 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..2f642ac5b94c156cd4984f5541348f271d420d07 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -72,28 +72,23 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..c0e325e578ba3e91bf9703ba62cb1e38
  
    @Parameter(title: "source")
    var source: String?
-@@ -118,13 +121,88 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
-     self.target = target
+@@ -119,6 +122,36 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
    }
  
--  func perform() async throws -> some IntentResult {
-+  func perform() async throws -> some IntentResult & OpensIntent {
-+    var response = IntentResultContainer<Never, ReviewLeveWorkout, Never, Never>.result(opensIntent: ReviewLeveWorkout())
+   func perform() async throws -> some IntentResult {
 +    // Buttons rendered before the update can still call the old intent.
 +    if let target, let action = LeveRestAction(target: target) {
 +      if let source {
 +        await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +      }
-+      response.opensIntent = nil
-+      return response
++      return .result()
 +    }
 +    // −1 and +1 change the activity alone. They must never reach Log's inbox below.
 +    if let target, let action = LeveRepsAction(target: target) {
 +      if let source {
 +        await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +      }
-+      response.opensIntent = nil
-+      return response
++      return .result()
 +    }
 +    if let source, let target, target.hasPrefix("leve1.") {
 +      let inbox = LeveActivityInbox.shared
@@ -106,22 +101,18 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..c0e325e578ba3e91bf9703ba62cb1e38
 +        }
 +        WidgetsEvents.shared.sendNotification(type: .userEvent, data: tap.event)
 +      }
-+      guard applied else {
-+        return response
++      if !applied {
++        await LeveLiveActivityRest.shared.offerLogReview(source: source, target: target)
 +      }
-+      response.opensIntent = nil
-+      return response
++      return .result()
 +    }
      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
        "source": source as Any,
        "target": target as Any,
-       "timestamp": Int(Date().timeIntervalSince1970 * 1000)
-     ])
- 
-+    response.opensIntent = nil
-+    return response
-+  }
-+}
+@@ -128,3 +161,33 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+     return .result()
+   }
+ }
 +
 +struct LeveRestTimerIntent: LiveActivityIntent {
 +  static var title: LocalizedStringResource = "Adjust workout rest"
@@ -152,16 +143,6 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..c0e325e578ba3e91bf9703ba62cb1e38
 +  }
 +}
 +
-+struct ReviewLeveWorkout: AppIntent {
-+  static var title: LocalizedStringResource = "Review workout"
-+  static var isDiscoverable: Bool = false
-+  static var openAppWhenRun: Bool = true
-+
-+  func perform() async throws -> some IntentResult {
-+    WidgetsEvents.shared.sendNotification(type: .userEvent, data: ["source": "LeveReviewWorkout"])
-     return .result()
-   }
- }
 diff --git a/ios/Widgets/Buttons.swift b/ios/Widgets/Buttons.swift
 index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b41d49db30 100644
 --- a/ios/Widgets/Buttons.swift
@@ -213,10 +194,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..095b27668f44967267d4eb56540cfdcf90902954
+index 0000000000000000000000000000000000000000..032eb9ed06aed43f598eb8faa8918f8c5cf4a6f1
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,353 @@
+@@ -0,0 +1,362 @@
 +import Foundation
 +
 +// LiveActivityIntent runs in the containing app process. Keep only the opaque button
@@ -307,7 +288,7 @@ index 0000000000000000000000000000000000000000..095b27668f44967267d4eb56540cfdcf
 +      results.removeValue(forKey: id)
 +    }
 +    // Give a scene-less runtime time to load the bundle and open the store. A timeout
-+    // keeps the opaque ticket available for the foreground handoff.
++    // keeps the opaque ticket available for when the person opens Leve.
 +    guard consumerStarted || waitForStartup else { return false }
 +    let attempts = waitForStartup ? 80 : 20
 +    for _ in 0..<attempts {
@@ -318,7 +299,7 @@ index 0000000000000000000000000000000000000000..095b27668f44967267d4eb56540cfdcf
 +    return false
 +  }
 +
-+  // False requests foreground delivery. Keep the ticket until the app consumes it.
++  // False means the intent cannot confirm a save. Keep the ticket until the app consumes it.
 +  func deliver(
 +    source: String, target: String, waitForStartup: Bool = false, notify: (LeveActivityTap) async -> Void
 +  ) async -> Bool {
@@ -471,6 +452,15 @@ index 0000000000000000000000000000000000000000..095b27668f44967267d4eb56540cfdcf
 +  return delta == leveShownRepsDelta(props)
 +}
 +
++// Show Review only for the set and adjustment whose save could not be confirmed. A late
++// response must leave a newer set, rep adjustment or running rest alone.
++func markLeveLogForReview(target: String, props: inout [String: Any], now: Double) -> Bool {
++  guard props["logNeedsReview"] as? Bool != true,
++        canLogLeveActivity(target: target, props: props, now: now) else { return false }
++  props["logNeedsReview"] = true
++  return true
++}
++
 +// −1 and +1 beside Log: they move the reps Log records, on the activity alone, without Leve.
 +enum LeveRepsAction: String {
 +  case fewer, extra
@@ -572,10 +562,10 @@ index 0000000000000000000000000000000000000000..095b27668f44967267d4eb56540cfdcf
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..05c48243a9ebe73c3298c525763e61eb7f7bad71
+index 0000000000000000000000000000000000000000..bf26dc6908ee50cc701d6abcbbf725cc33afcb87
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,132 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -648,6 +638,23 @@ index 0000000000000000000000000000000000000000..05c48243a9ebe73c3298c525763e61eb
 +      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
 +      let stale = leveRepsStaleDate(activity.content.staleDate, now: Date())
 +      await activity.update(ActivityContent(state: state, staleDate: stale))
++    }
++  }
++
++  func offerLogReview(source: String, target: String) async {
++    await run {
++      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
++            activity.activityState == .active || activity.activityState == .stale,
++            activity.content.state.name == "LeveWorkout",
++            var props = Self.decode(activity.content.state.props) else { return }
++      if let key = props["restKey"] as? String {
++        LeveRestOverride.shared.change(for: key)?.apply(to: &props)
++      }
++      let now = Date()
++      guard markLeveLogForReview(target: target, props: &props, now: now.timeIntervalSince1970 * 1000),
++            let encoded = Self.encode(props) else { return }
++      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
++      await activity.update(ActivityContent(state: state, staleDate: nil))
 +    }
 +  }
 +

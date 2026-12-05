@@ -150,7 +150,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         p.openUrl ??
         (p.finish ? "leve-preview:///workout/finish" : "leve-preview:///workout/active")
       }
-      label={p.finish ? "Finish" : "Open"}
+      label={p.logNeedsReview ? "Review" : p.finish ? "Finish" : "Open"}
       modifiers={[foregroundStyle(orange)]}
     />
   );
@@ -178,6 +178,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("+15", `${restTicket}:more`, nudge, fg)}
         {control("Skip", `${restTicket}:skip`, fg, bg)}
       </HStack>
+    ) : p.logNeedsReview ? (
+      open
     ) : p.canLog && hasReps ? (
       // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The widget
       // extension applies them to the activity without opening Leve.

@@ -23,7 +23,7 @@ export function activityDelivery(
     draining = draining
       .then(async () => {
         await ready;
-        // A failed native inbox write still opens the workout, even if reads also fail.
+        // Surface a failed inbox write when Leve is open, even if reads also fail.
         if (foreground() && inbox.takeLeveReviewRequest()) review();
         const deferred: string[] = [];
         for (const tap of await inbox.pendingLeveActivityTaps()) {

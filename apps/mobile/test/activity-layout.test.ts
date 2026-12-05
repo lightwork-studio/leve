@@ -544,6 +544,15 @@ function adjusted(change: Partial<WorkoutContent>) {
   }
 }
 
+it("offers an explicit Review link after Log could not confirm the save", () => {
+  const view = adjusted({ logNeedsReview: true, repsDelta: 2 });
+  for (const slot of [view.banner, view.expandedBottom]) {
+    expect(controls(slot)).toEqual(["Review"]);
+    expect(destinations(slot)).toEqual(["leve-dev:///workout/active"]);
+    expect(targets(slot)).toEqual([]);
+  }
+});
+
 it.each([
   [0, "log"],
   [2, "log+2"],

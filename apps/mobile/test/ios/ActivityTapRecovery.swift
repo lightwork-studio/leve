@@ -13,7 +13,7 @@ struct ActivityTapRecovery {
       LeveRestOverride(defaults: restDefaults).store(skipped)
       for target in ["unchanged:log", "edited:log"] {
         let applied = await inbox.deliver(source: "system-activity", target: target) { _ in }
-        precondition(!applied) // Opens the foreground scene. The files must still be there.
+        precondition(!applied) // The files must still be there when the person opens Leve.
       }
     case "recover":
       // The next launch finds the skip under the rest's key, and only there.
@@ -39,6 +39,7 @@ struct ActivityTapRecovery {
       restDefaults.removePersistentDomain(forName: restSuite)
       verifyRestActions()
       verifyLogDeadline()
+      verifyLogReview()
       verifyRepsActions()
       verifyRepsOverride()
       let cold = LeveActivityInbox(root: root)
@@ -135,6 +136,29 @@ struct ActivityTapRecovery {
     props.removeValue(forKey: "repsDelta")
     precondition(canLogLeveActivity(target: "\(ticket):log", props: props, now: 110_000))
     precondition(!canLogLeveActivity(target: "\(ticket):log-1", props: props, now: 110_000))
+  }
+
+  static func verifyLogReview() {
+    let ticket = "leve1.process.1.0.digest"
+    let target = "\(ticket):log+2"
+    let shown: [String: Any] = [
+      "canLog": true, "token": ticket, "restEnd": 0.0, "reps": 8, "repsDelta": 2
+    ]
+    for changed in [
+      ["token": "leve1.process.2.0.digest"],
+      ["repsDelta": 3],
+      ["restEnd": 120_000.0],
+    ] as [[String: Any]] {
+      var props = shown.merging(changed) { _, value in value }
+      precondition(!markLeveLogForReview(target: target, props: &props, now: 100_000))
+      precondition(props["logNeedsReview"] == nil)
+    }
+
+    var props = shown
+    precondition(markLeveLogForReview(target: target, props: &props, now: 100_000))
+    precondition(props["logNeedsReview"] as? Bool == true)
+    // A timed-out save can still finish using the original ticket.
+    precondition(canLogLeveActivity(target: target, props: props, now: 100_000))
   }
 
   static func verifyRepsActions() {
