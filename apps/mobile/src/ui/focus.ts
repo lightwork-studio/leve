@@ -60,16 +60,22 @@ export function moveFocus(target: HostInstance | null | undefined): () => void {
  * without scrolling any page around the app: on a page that shows the app in a frame (the web
  * demo), focus() also scrolled that page to bring the field into view. Only the list the field
  * sits in moves, as far as it takes to show it. Retries each frame while the field is still being
- * shown, like moveFocus. Returns a function that stops a focus still waiting.
+ * shown, like moveFocus, and calls `onFocused` once it takes. Returns a function that stops a
+ * focus still waiting.
  */
-export function focusOpenedField(element: HTMLElement | null | undefined): () => void {
+export function focusOpenedField(
+  element: HTMLElement | null | undefined,
+  onFocused?: () => void,
+): () => void {
   if (!element) return () => {};
   let frame = 0;
   let request = 0;
   const attempt = () => {
     element.focus({ preventScroll: true });
-    if (element.ownerDocument.activeElement === element) revealInList(element, "nearest");
-    else if (frame++ < WEB_FOCUS_FRAMES) request = requestAnimationFrame(attempt);
+    if (element.ownerDocument.activeElement === element) {
+      revealInList(element, "nearest");
+      onFocused?.();
+    } else if (frame++ < WEB_FOCUS_FRAMES) request = requestAnimationFrame(attempt);
   };
   attempt();
   return () => cancelAnimationFrame(request);

@@ -142,7 +142,11 @@ export default function HistoryScreen() {
   const openSearch = useCallback(() => {
     closeDay();
     list.current?.getScrollResponder()?.scrollTo({ y: 0, animated: !reduced });
-    search.current?.focus();
+    // A browser would also scroll every page around the app to the field, such as the landing
+    // page around the web demo. The list's own scroll brings it into view.
+    if (Platform.OS === "web") {
+      (search.current as unknown as HTMLElement | null)?.focus({ preventScroll: true });
+    } else search.current?.focus();
   }, [reduced, closeDay]);
   const paddingBottom = useTabBottomPadding();
   const { paddingTop, scrollProps } = useTabScroll();

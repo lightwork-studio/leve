@@ -30,10 +30,15 @@ export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
     },
     [ref],
   );
-  // Only when the field appears, as autoFocus does.
+  // Only when the field appears, as autoFocus does: not again when React shows it again without
+  // mounting it anew, such as a Suspense boundary revealing it.
   const focusOnOpen = useRef(web && !!autoFocus).current;
+  const opened = useRef(false);
   useLayoutEffect(() => {
-    if (focusOnOpen) return focusOpenedField(node.current as unknown as HTMLElement | null);
+    if (!focusOnOpen || opened.current) return;
+    return focusOpenedField(node.current as unknown as HTMLElement | null, () => {
+      opened.current = true;
+    });
   }, [focusOnOpen]);
   return (
     <NativeTextInput

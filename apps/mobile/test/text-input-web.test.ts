@@ -12,6 +12,8 @@ const boxes = new Map<Element, DOMRect>();
 /** Every focus() call with the options it was given. */
 const focusCalls: (FocusOptions | undefined)[] = [];
 const realFocus = HTMLElement.prototype.focus;
+/** Whether the browser lets a field take focus yet: not while an entrance still hides it. */
+let focusable = true;
 
 function size(element: HTMLElement, clientHeight: number, scrollHeight: number) {
   Object.defineProperty(element, "clientHeight", { configurable: true, value: clientHeight });
@@ -40,7 +42,7 @@ beforeEach(() => {
     options?: FocusOptions,
   ) {
     focusCalls.push(options);
-    realFocus.call(this, options);
+    if (focusable) realFocus.call(this, options);
   });
   // The landing page around the demo scrolls, and so does the workout list inside the app.
   page = document.createElement("div");
@@ -62,6 +64,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
   boxes.clear();
   focusCalls.length = 0;
+  focusable = true;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -121,4 +124,57 @@ it("still hands the field to a ref passed in", async () => {
     root.render(h(TextInput, { ref, autoFocus: true, accessibilityLabel: "Note", value: "" })),
   );
   expect(ref.current).toBe(field());
+});
+
+it("keeps trying while the field is still being shown, then shows it in its list", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  vi.stubGlobal("cancelAnimationFrame", () => {});
+  focusable = false;
+  placeField(680);
+  await act(() =>
+    root.render(h(TextInput, { autoFocus: true, accessibilityLabel: "Folder name", value: "" })),
+  );
+  expect(document.activeElement).not.toBe(field());
+  expect(list.scrollTop).toBe(0);
+  // The entrance starts and the field shows.
+  focusable = true;
+  await act(() => frames.shift()?.(0));
+  expect(document.activeElement).toBe(field());
+  expect(focusCalls.every((options) => options?.preventScroll === true)).toBe(true);
+  expect(page.scrollTop).toBe(0);
+  expect(list.scrollTop).toBe(20);
+});
+
+it("keeps the cursor where the field asks for it and selects text on focus", async () => {
+  placeField(200);
+  // The note editor opens with the cursor after the text.
+  await act(() =>
+    root.render(
+      h(TextInput, {
+        autoFocus: true,
+        accessibilityLabel: "Edit note",
+        value: "Elbows tucked",
+        selection: { start: 13, end: 13 },
+      }),
+    ),
+  );
+  const note = field() as HTMLInputElement;
+  expect(document.activeElement).toBe(note);
+  expect([note.selectionStart, note.selectionEnd]).toEqual([13, 13]);
+  await act(() => root.render(h("div")));
+  // The bodyweight editor opens with its value selected, to type over.
+  await act(() =>
+    root.render(
+      h(TextInput, {
+        autoFocus: true,
+        selectTextOnFocus: true,
+        accessibilityLabel: "Bodyweight in kg",
+        value: "72.5",
+      }),
+    ),
+  );
+  const weight = field() as HTMLInputElement;
+  expect(document.activeElement).toBe(weight);
+  expect([weight.selectionStart, weight.selectionEnd]).toEqual([0, 4]);
 });
