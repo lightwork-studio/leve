@@ -831,7 +831,7 @@ it("never makes an account to delete when no Leve account uses the Apple ID", as
   expect(syncing.sessions).toEqual([]);
   expect(accountBeingDeleted()).toBe("user_1");
   expect(bound).toMatchObject({ account: "user_1", forgotten: 0 });
-  expect(screen()).toContain("No Leve account uses this Apple ID, so nothing was deleted.");
+  expect(screen()).toContain("No Leve account uses this Apple ID, so there's nothing to delete.");
   expect(screen()).not.toContain("Your Leve account is deleted.");
 });
 

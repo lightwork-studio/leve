@@ -100,7 +100,7 @@ as off and paused first, then signs in with Apple only to the account that alrea
 ID (it never makes one), deletes it as above and signs out again, however that ends. No sync
 session runs for that sign-in, so nothing on the phone is uploaded. If no answer comes back, the
 phone says it can't tell, and trying again shows whether an account still uses the Apple ID. The
-phone keeps the request and settles it the next time anyone signs in to Leve sync on it.
+phone keeps the request and settles it once Leve sync is back on and signed in.
 
 Syncing runs while the app is open: when it starts, shortly after each change, when it comes back
 to the front, and otherwise waiting on the server for changes from other devices. Being offline and

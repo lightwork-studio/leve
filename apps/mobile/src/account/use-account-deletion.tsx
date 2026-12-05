@@ -31,9 +31,9 @@ export const DELETED_NOTE =
 /** Deleted while sync is off, or while the phone syncs somewhere else: that goes on. */
 export const DELETED_LOCAL_NOTE = "Your Leve account is deleted. Your workouts stay on this phone.";
 const STILL_SIGNING_OUT = "Leve is still signing out. Try again in a moment.";
-/** No answer while deleting with sync off: nothing later finds out, so the person can check. */
+/** No answer while deleting with sync off: nothing finds out while sync is off, so the person can check. */
 const NO_ANSWER_HERE =
-  "Leve couldn't tell whether your account was deleted. Check the connection and try again: if no Leve account uses your Apple ID any more, it's deleted.";
+  "Leve couldn't tell whether your account was deleted. Try again: if no Leve account uses your Apple ID any more, it's deleted.";
 /** A 401 with sync off: every try signs in afresh. */
 const SIGN_IN_FAILED_HERE = "Leve couldn't confirm your sign-in. Try again.";
 

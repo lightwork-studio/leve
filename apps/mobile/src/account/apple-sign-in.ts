@@ -7,7 +7,7 @@ import { randomUUID } from "expo-crypto";
 /** Clerk wanted more than Apple gave it, so no account was made. */
 const INCOMPLETE =
   "Leve couldn't finish setting up the account. Nothing was changed; try again later.";
-const NO_ACCOUNT = "No Leve account uses this Apple ID, so nothing was deleted.";
+const NO_ACCOUNT = "No Leve account uses this Apple ID, so there's nothing to delete.";
 
 /** A problem whose message is already meant for people. */
 export class AccountProblem extends Error {}
