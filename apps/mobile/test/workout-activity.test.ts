@@ -418,6 +418,7 @@ it.each(["same", "changed", "expired"] as const)(
 it("opens the requested foreground review even when the native inbox cannot be read", async () => {
   const { session } = harness();
   const review = vi.fn();
+  const clearLeveLogReview = vi.fn(async () => {});
   const delivery = activityDelivery(
     session,
     {
@@ -426,12 +427,39 @@ it("opens the requested foreground review even when the native inbox cannot be r
       },
       finishLeveActivityTap: vi.fn(),
       takeLeveReviewRequest: () => true,
+      clearLeveLogReview,
     },
     () => true,
     review,
   );
   await delivery.publish(frame());
   expect(review).toHaveBeenCalledOnce();
+  // Log comes back on the Lock Screen only once the waiting taps can be handled.
+  expect(clearLeveLogReview).not.toHaveBeenCalled();
+});
+
+it("still hands waiting taps to review when the Lock Screen Review can't be cleared", async () => {
+  const { session } = harness();
+  const review = vi.fn();
+  const finishLeveActivityTap = vi.fn(async () => {});
+  const delivery = activityDelivery(
+    session,
+    {
+      pendingLeveActivityTaps: async () => [
+        { id: "tap", source: "x", target: "y", timestamp: Date.now(), reviewOnly: true },
+      ],
+      finishLeveActivityTap,
+      takeLeveReviewRequest: () => false,
+      clearLeveLogReview: async () => {
+        throw Error("unavailable");
+      },
+    },
+    () => true,
+    review,
+  );
+  await delivery.publish(frame());
+  expect(review).toHaveBeenCalledOnce();
+  expect(finishLeveActivityTap).toHaveBeenCalledExactlyOnceWith("tap", false, true);
 });
 
 describe("shared frame publisher", () => {

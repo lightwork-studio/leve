@@ -562,7 +562,11 @@ it("keeps the native Log intent background-only even when delivery fails", () =>
   expect(intent).toContain("static var openAppWhenRun: Bool = false");
   expect(intent).toContain("static var supportedModes: IntentModes { .background }");
   expect(intent).toMatch(/func perform\(\) async throws -> some IntentResult \{/);
-  expect(intent).not.toMatch(/opensIntent|requestToContinueInForeground/i);
+  expect(intent).not.toMatch(
+    /opensIntent|requestToContinueInForeground|continueInForeground|ForegroundContinuableIntent/i,
+  );
+  // A conformance added in an extension would also let the intent bring Leve forward.
+  expect(source).not.toMatch(/extension\s+LiveActivityUserInteraction\b/);
 });
 
 it.each([
