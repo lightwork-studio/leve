@@ -51,7 +51,10 @@ export interface NextKey {
   to: string | null;
 }
 
-/** A gym-sized number pad: digits, the field's ± step, delete, and Next. */
+/**
+ * A gym-sized number pad: digits, the field's ± step, delete, and Next. Keys press as the finger
+ * lands, so a burst typed with two thumbs keeps every key (see `Tap`'s `pressOnTouch`).
+ */
 export function Keypad({
   metric,
   step,
@@ -77,6 +80,7 @@ export function Keypad({
   const c = useColors();
   const digit = (key: PadKey) => (
     <Tap
+      pressOnTouch
       key={key}
       accessibilityRole="button"
       accessibilityLabel={key}
@@ -89,6 +93,7 @@ export function Keypad({
   );
   const fn = (label: string, content: ReactNode, onPress: () => void) => (
     <Tap
+      pressOnTouch
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
@@ -122,6 +127,7 @@ export function Keypad({
       <View style={styles.padRow}>
         {decimal ? (
           <Tap
+            pressOnTouch
             accessibilityRole="button"
             accessibilityLabel="Decimal point"
             onPress={() => onKey(".")}
@@ -135,6 +141,7 @@ export function Keypad({
         )}
         {digit("0")}
         <Tap
+          pressOnTouch
           accessibilityRole="button"
           accessibilityLabel={next.to ? `Next: ${next.to}` : "Done"}
           onPress={onNext}
