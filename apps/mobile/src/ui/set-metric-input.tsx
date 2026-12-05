@@ -1,5 +1,6 @@
 import type { SetMetric } from "@leve/core";
-import { TextInput, type TextInputProps } from "react-native";
+import type { TextInputProps } from "react-native";
+import { TextInput } from "./text-input.tsx";
 
 export function SetMetricInput({ metric, ...props }: TextInputProps & { metric: SetMetric }) {
   return (

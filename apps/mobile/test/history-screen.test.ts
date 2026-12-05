@@ -1230,7 +1230,8 @@ it("keeps the month controls on screen, greyed out, while there is only one mont
     expect(focus).not.toHaveBeenCalled();
     await act(() => search.props.onPress());
     expect(scrollTo).toHaveBeenCalledWith({ y: 0, animated: true });
-    expect(focus).toHaveBeenCalledOnce();
+    // Without scrolling the page around the app, such as the landing page around the web demo.
+    expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
   } finally {
     await act(() => screen.unmount());
     vi.unstubAllGlobals();

@@ -7,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   type TextInputProps,
   View,
 } from "react-native";
@@ -20,6 +19,7 @@ import { CheckIcon, CloseIcon } from "./icons.tsx";
 import { popupCard } from "./popup.tsx";
 import { Shake } from "./shake.tsx";
 import { Tap } from "./tap.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 /**

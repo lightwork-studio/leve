@@ -1,4 +1,5 @@
 import { AccessibilityInfo, type HostInstance, Platform } from "react-native";
+import { revealInList } from "./reveal.ts";
 
 /** How long a browser keeps trying to focus something that is still being shown (see below). */
 const WEB_FOCUS_FRAMES = 30;
@@ -49,6 +50,32 @@ export function moveFocus(target: HostInstance | null | undefined): () => void {
     if (document.activeElement !== element && frame++ < WEB_FOCUS_FRAMES) {
       request = requestAnimationFrame(attempt);
     }
+  };
+  attempt();
+  return () => cancelAnimationFrame(request);
+}
+
+/**
+ * Focuses a text field that has just appeared, in a browser, as React's autoFocus would but
+ * without scrolling any page around the app: on a page that shows the app in a frame (the web
+ * demo), focus() also scrolled that page to bring the field into view. Only the list the field
+ * sits in moves, as far as it takes to show it. Retries each frame while the field is still being
+ * shown, like moveFocus, and calls `onFocused` once it takes. Returns a function that stops a
+ * focus still waiting.
+ */
+export function focusOpenedField(
+  element: HTMLElement | null | undefined,
+  onFocused?: () => void,
+): () => void {
+  if (!element) return () => {};
+  let frame = 0;
+  let request = 0;
+  const attempt = () => {
+    element.focus({ preventScroll: true });
+    if (element.ownerDocument.activeElement === element) {
+      revealInList(element, "nearest");
+      onFocused?.();
+    } else if (frame++ < WEB_FOCUS_FRAMES) request = requestAnimationFrame(attempt);
   };
   attempt();
   return () => cancelAnimationFrame(request);
