@@ -113,6 +113,7 @@ import { SyncLine, SyncLineOverSheet } from "../../src/sync/sync-note.tsx";
 import { font, gutter, numeral, radius, space, touch, type } from "../../src/theme.ts";
 import { ABOVE_MODAL } from "../../src/ui/above-modal.ts";
 import { ActionSheet, DestructiveButton, useConfirmation } from "../../src/ui/action-sheet.tsx";
+import { afterFeedback } from "../../src/ui/after-feedback.ts";
 import { CommitButton } from "../../src/ui/commit-button.tsx";
 import { Enter, StillOnOpen } from "../../src/ui/enter.tsx";
 import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
@@ -608,10 +609,37 @@ export default function ActiveWorkoutScreen() {
     return run(fn, at);
   };
   /**
+   * An undo tapped on a set's check. Its check clears at once and the undo is written a frame later,
+   * as the write redraws the whole workout. Anything done meanwhile writes it first, so taps still
+   * apply in the order they were made.
+   */
+  const pendingUndo = useRef<{ setId: string; cancel: () => void; write: () => void } | null>(null);
+  const latestUnlog = useRef<(setId: string) => void>(() => {});
+  const writeUndo = () => {
+    const pending = pendingUndo.current;
+    if (!pending) return;
+    pendingUndo.current = null;
+    pending.cancel();
+    pending.write();
+  };
+  const undoSoon = (setId: string, settled: () => void) => {
+    writeUndo();
+    const write = () => {
+      settled();
+      latestUnlog.current(setId);
+    };
+    pendingUndo.current = { setId, write, cancel: afterFeedback(writeUndo) };
+  };
+  // Leaving the screen writes it too: its check already showed it undone.
+  const undoOnLeave = useRef(writeUndo);
+  undoOnLeave.current = writeUndo;
+  useEffect(() => () => undoOnLeave.current(), []);
+  /**
    * Comes first in every tap: a row slid open closes, and that is all the tap does; otherwise a
    * removal can no longer be undone. Returns whether the tap is used up.
    */
   const gate = (): boolean => {
+    writeUndo();
     if (swiped) {
       setSwiped(null);
       return true;
@@ -624,6 +652,7 @@ export default function ActiveWorkoutScreen() {
    * the tap, so the lifter stays where the problem shows instead of leaving it behind.
    */
   const gateLeaving = (): boolean => {
+    writeUndo();
     if (swiped) {
       setSwiped(null);
       return true;
@@ -702,6 +731,7 @@ export default function ActiveWorkoutScreen() {
   );
   /** Minimises the workout, unless a correction being typed can't be saved: then it stays, saying why. */
   const minimise = (): boolean => {
+    writeUndo();
     if (!commitTyping()) return false;
     setRestFor(null);
     settleRemoval(true);
@@ -983,6 +1013,7 @@ export default function ActiveWorkoutScreen() {
     return !at || commit(at);
   };
   const open = (entry: Entry, shownSet: LiveSet, metric: SetMetric, from: Editing["from"]) => {
+    writeUndo();
     const at = editingNow.current;
     if (at && !(at.setId === shownSet.id && at.metric === metric) && !commit(at)) return;
     const set = findNow(shownSet.id)?.set ?? shownSet;
@@ -1146,6 +1177,7 @@ export default function ActiveWorkoutScreen() {
     });
   };
   keys.current = (event) => {
+    writeUndo();
     // The picker covers the sets: typing goes to it, not to a set behind it.
     if (picking) return;
     const target = event.target as HTMLElement | null;
@@ -1173,6 +1205,7 @@ export default function ActiveWorkoutScreen() {
 
   // ---- Logging ----
   const logOne = (shown: LiveSet) => {
+    writeUndo();
     if (!ready) return;
     if (!commitTyping()) return;
     const found = findNow(shown.id);
@@ -1237,6 +1270,10 @@ export default function ActiveWorkoutScreen() {
       const { [set.id]: _, ...remaining } = d;
       return remaining;
     });
+  };
+  latestUnlog.current = (setId) => {
+    const found = findNow(setId);
+    if (found && found.set.content.completedAt !== null) unlogOne(found.entry, found.set);
   };
 
   // ---- A set's editor, and removing ----
@@ -1751,7 +1788,15 @@ export default function ActiveWorkoutScreen() {
   const top = Math.max(insets.top, space.sm);
   const screen = (
     <StillOnOpen>
-      <View style={[styles.ground, { paddingTop: top }]}>
+      <View
+        // Any touch on the screen writes an undo still waiting for its frame first, whatever it
+        // lands on, so it applies after the undo, as tapped.
+        onStartShouldSetResponderCapture={() => {
+          writeUndo();
+          return false;
+        }}
+        style={[styles.ground, { paddingTop: top }]}
+      >
         {/* This screen covers the app's own sync note: a question waiting, sync paused. */}
         <View {...outOfReach(picking)}>
           <SyncLineOverSheet top={top} />
@@ -2029,8 +2074,10 @@ export default function ActiveWorkoutScreen() {
                         onLog={(set) => {
                           if (!gate()) logOne(set);
                         }}
-                        onUnlog={(set) => {
-                          if (!gate()) unlogOne(entry, set);
+                        onUnlog={(set, settled) => {
+                          if (gate()) return false;
+                          undoSoon(set.id, settled);
+                          return true;
                         }}
                         onChooseDistanceUnit={(chosen) =>
                           chooseDistanceUnit(entry.entry.id, chosen)
@@ -2533,7 +2580,8 @@ function EntryCard({
   onPick: (set: LiveSet) => void;
   onCell: (set: LiveSet, metric: SetMetric) => void;
   onLog: (set: LiveSet, setIndex: number) => void;
-  onUnlog: (set: LiveSet) => void;
+  /** Undoes a logged set, unless the tap is used up; `settled` once it is written or refused. */
+  onUnlog: (set: LiveSet, settled: () => void) => boolean;
   onChooseDistanceUnit: (unit: SetDistanceUnit) => void;
   onRest: () => void;
   /** Opens the exercise's page (after the gate for leaving the screen). */
@@ -2958,7 +3006,7 @@ function EntryCard({
                     if (openSets === 1) pressed();
                     onLog(set, i);
                   }}
-                  onUnlog={() => onUnlog(set)}
+                  onUnlog={(settled) => onUnlog(set, settled)}
                   onEdit={() => onEditSet(set)}
                   onTimer={() => {
                     if (!onGate()) onTimer(set);
@@ -3154,7 +3202,7 @@ function SetRowBody({
   onCell: (metric: SetMetric) => void;
   onRirCell: () => void;
   onLog: () => void;
-  onUnlog: () => void;
+  onUnlog: (settled: () => void) => boolean;
   onEdit: () => void;
   onTimer: () => void;
 }) {
@@ -3166,7 +3214,11 @@ function SetRowBody({
   const recordIn = new Set(held ? records.map((record) => recordColumn(record.metric)) : []);
   // Paint the check on contact. Only a completed tap can log a set or start its rest.
   const [checking, setChecking] = useState(false);
-  const showCheck = isDone || checking;
+  // Clear the check at once on undo; the screen writes it a frame later.
+  const [unchecking, setUnchecking] = useState(false);
+  // Read by taps of one burst, which all see the same render.
+  const undoing = useRef(false);
+  const showCheck = (isDone && !unchecking) || checking;
   // On the web the tap arrives as a click after the finger lifts. Keep the check painted until
   // then, so it doesn't vanish before the set is logged. A tap that never completes clears it.
   const releasing = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3360,8 +3412,17 @@ function SetRowBody({
                 onPress={() => {
                   stopReleasing();
                   setChecking(false);
-                  if (isDone) onUnlog();
-                  else onLog();
+                  if (!isDone) return onLog();
+                  // A second tap before the undo is written does nothing more. Refused when
+                  // written, the check comes back.
+                  if (undoing.current) return;
+                  const settled = () => {
+                    undoing.current = false;
+                    setUnchecking(false);
+                  };
+                  if (!onUnlog(settled)) return;
+                  undoing.current = true;
+                  setUnchecking(true);
                 }}
                 style={styles.checkHit}
                 {...removable}
