@@ -102,6 +102,19 @@ export function show(
   return String(value);
 }
 
+/** Last time's values for a set as the Previous column shows them ("62.5 × 8"), or "–". */
+export function previousText(
+  previous: PreviousSet | undefined,
+  type: string,
+  unit: WeightUnit,
+  distanceUnit: SetDistanceUnit,
+): string {
+  if (!previous) return "–";
+  return metricsOf(type)
+    .map((m) => show(m, previousValue(previous, m), unit, distanceUnit) || "–")
+    .join(" × ");
+}
+
 /** A stored value as a number in the units it is shown in. */
 function shownNumber(
   metric: SetMetric,

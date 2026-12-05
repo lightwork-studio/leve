@@ -321,6 +321,53 @@ it("changes the other settings from their rows", async () => {
   expect(readSettings(store).countWarmups).toBe(!before);
 });
 
+it("opens a sample set that follows Previous values and Show targets as they change", async () => {
+  await render();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await press("See a sample set");
+  const sheet = () => {
+    const dialog = document.querySelector<HTMLElement>('[aria-label="Sample set"]');
+    if (!dialog) throw Error("Missing the sample set sheet");
+    return dialog;
+  };
+  const inSheet = (label: string) => {
+    const control = sheet().querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    if (!control) throw Error(`Missing ${label} in the sheet`);
+    return control;
+  };
+  // The first time shows the routine's start with its goals; once logged, last time leads.
+  expect(sheet().textContent).toContain("Push day · 60 kg × 8–10");
+  expect(sheet().textContent).toContain("from Upper day · Thu");
+  expect(sheet().textContent).toContain("62.5 × 8");
+  // The routine's line, then the rep goal under both rows.
+  const repGoals = () => (sheet().textContent ?? "").split("8–10").length - 1;
+  expect(repGoals()).toBe(3);
+
+  await act(async () => inSheet("Show targets").click());
+  await render();
+  expect(repGoals()).toBe(1);
+  // The same setting as the row behind the sheet.
+  expect(byLabel("Show targets")?.getAttribute("aria-checked")).toBe("false");
+
+  await act(async () => {
+    inSheet("Previous values, Any workout").click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  const same = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (option) => option.textContent === "Same routine",
+  );
+  await act(async () => same?.click());
+  await render();
+  expect(readSettings(store).previousValues).toBe("same_routine");
+  expect(sheet().textContent).toContain("from Push day · Mon");
+  expect(sheet().textContent).toContain("60 × 10");
+  expect(sheet().textContent).not.toContain("62.5");
+
+  await act(async () => inSheet("Close").click());
+  await render();
+  expect(document.querySelector('[aria-label="Sample set"]')).toBeNull();
+});
+
 // Each row's group is the nearest section heading above it.
 const sectionOf = (label: string) => {
   const row = byLabel(label);
