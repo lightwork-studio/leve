@@ -446,6 +446,13 @@ describe("the workout row", () => {
         typeof node.type === "string" &&
         typeof node.props.onStartShouldSetResponderCapture === "function",
     );
+    // It wraps the whole sheet: the list, the dock and the pad it opens.
+    expect(ground.findAll((n) => n.props.accessibilityLabel === "Undo logged set 1")).not.toEqual(
+      [],
+    );
+    expect(
+      ground.findAll((n) => n.props.accessibilityLabel === "Log set 3 of Bench Press"),
+    ).not.toEqual([]);
     await ui.press("Undo logged set 1");
     expect(sets()[0]?.completedAt).not.toBeNull();
     // A touch on a pad key, the dock or anything else: it doesn't take the touch, only writes.
@@ -460,6 +467,30 @@ describe("the workout row", () => {
     await act(() => screen?.unmount());
     screen = undefined;
     expect(sets()[1]?.completedAt).toBeNull();
+  });
+
+  it("brings the check back and says why when the undo can't be written", async () => {
+    const { sets } = benchWorkout();
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const ui = await mount();
+    const mark = () =>
+      ui.control("Undo logged set 1").findAll((node) => (node.type as unknown) === "Icon");
+    vi.spyOn(store, "put").mockImplementationOnce(() => {
+      throw new Error("The phone's storage is full.");
+    });
+    await ui.press("Undo logged set 1");
+    expect(mark()).toHaveLength(0);
+    await act(() => vi.advanceTimersByTime(100));
+    expect(sets()[0]?.completedAt).not.toBeNull();
+    expect(mark()).toHaveLength(1);
+    expect(
+      ui.root.findAll(
+        (node) =>
+          typeof node.props.children === "string" &&
+          node.props.children.includes("storage is full"),
+      ).length,
+    ).toBeGreaterThan(0);
   });
 
   it("keeps the check when the tap only closes a slid-open row", async () => {
