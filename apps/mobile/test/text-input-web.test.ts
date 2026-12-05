@@ -176,5 +176,7 @@ it("keeps the cursor where the field asks for it and selects text on focus", asy
   );
   const weight = field() as HTMLInputElement;
   expect(document.activeElement).toBe(weight);
+  // React Native for Web selects the text in a timer after focus, as Safari needs.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
   expect([weight.selectionStart, weight.selectionEnd]).toEqual([0, 4]);
 });
