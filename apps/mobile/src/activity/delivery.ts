@@ -6,6 +6,7 @@ export interface ActivityTapInbox {
   >;
   finishLeveActivityTap(id: string, applied: boolean, reviewed: boolean): Promise<void>;
   takeLeveReviewRequest(): boolean;
+  clearLeveLogReview?(): Promise<void>;
   canLogLeveActivity?(source: string, target: string): boolean;
 }
 
@@ -23,8 +24,12 @@ export function activityDelivery(
     draining = draining
       .then(async () => {
         await ready;
-        // Surface a failed inbox write when Leve is open, even if reads also fail.
-        if (foreground() && inbox.takeLeveReviewRequest()) review();
+        if (foreground()) {
+          // Surface a failed inbox write even if reads also fail. Opening the workout lets the
+          // person retry Log from the Lock Screen without editing the set first.
+          if (inbox.takeLeveReviewRequest()) review();
+          await inbox.clearLeveLogReview?.();
+        }
         const deferred: string[] = [];
         for (const tap of await inbox.pendingLeveActivityTaps()) {
           await ready;

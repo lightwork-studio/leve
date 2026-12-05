@@ -373,6 +373,7 @@ it.each(["same", "changed", "expired"] as const)(
     const acknowledgements = vi.fn();
     let active = false;
     const review = vi.fn();
+    const clearLeveLogReview = vi.fn(async () => {});
     const inbox = {
       pendingLeveActivityTaps: async () => records.slice(),
       async finishLeveActivityTap(id: string, applied: boolean, reviewed: boolean) {
@@ -381,6 +382,7 @@ it.each(["same", "changed", "expired"] as const)(
         else tap.reviewOnly = true;
       },
       takeLeveReviewRequest: () => false,
+      clearLeveLogReview,
     };
     const after = frame();
     if (scenario === "changed") after.binding = "set-A/version-2/50x10";
@@ -395,6 +397,7 @@ it.each(["same", "changed", "expired"] as const)(
     await restored.publish(after);
     expect(acknowledgements).toHaveBeenCalledExactlyOnceWith("tap", scenario === "same", false);
     expect(review).not.toHaveBeenCalled();
+    expect(clearLeveLogReview).not.toHaveBeenCalled();
     active = true;
     // Rejecting a recovered ticket while in the background survives another process exit.
     const reopened = activityDelivery(
@@ -405,6 +408,7 @@ it.each(["same", "changed", "expired"] as const)(
     );
     await reopened.publish(frame());
     expect(records).toHaveLength(0);
+    expect(clearLeveLogReview).toHaveBeenCalledOnce();
     expect(review).toHaveBeenCalledTimes(scenario === "same" ? 0 : 1);
     if (scenario !== "same") expect(acknowledgements).toHaveBeenLastCalledWith("tap", false, true);
     expect(after.act).toHaveBeenCalledTimes(scenario === "same" ? 1 : 0);
