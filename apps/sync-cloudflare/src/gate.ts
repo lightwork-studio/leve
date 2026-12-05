@@ -44,8 +44,6 @@ export interface GateEnv {
    * Access tokens must name it as their audience. Without it MCP is off.
    */
   MCP_RESOURCE_URL?: string;
-  /** Only the string "true" enables MCP writes. */
-  MCP_WRITES_ENABLED?: string;
   /**
    * Requests per signed-in account: its phones' sync keyed on the account id, its MCP clients on
    * `mcp:` and the id, so a looping agent can't hold back sync. Without the binding, accounts
@@ -337,8 +335,7 @@ function protectedResourceMetadata(request: Request, env: GateEnv): Response {
     JSON.stringify({
       resource: mcp.resource,
       authorization_servers: [env.CLERK_ISSUER],
-      scopes_supported:
-        env.MCP_WRITES_ENABLED === "true" ? [SCOPES.read, SCOPES.write] : [SCOPES.read],
+      scopes_supported: [SCOPES.read, SCOPES.write],
       bearer_methods_supported: ["header"],
       resource_name: "Leve",
     }),

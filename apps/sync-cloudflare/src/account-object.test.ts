@@ -578,10 +578,14 @@ describe("consent to keep the account's data here", () => {
     expect(await hello(object)).toMatchObject(refused);
   });
 
-  it("refuses agents' writes, not their reads, until the owner agreed", async () => {
-    const one = account({ ...SECRETS, MCP_WRITES_ENABLED: "true" });
+  it("refuses agents' writes until the owner agreed, and without the write scope", async () => {
+    const one = account(SECRETS);
     const object = one.start();
-    const mcp = async (name: string, args: Record<string, unknown>) => {
+    const mcp = async (
+      name: string,
+      args: Record<string, unknown>,
+      scopes = "leve:read leve:write",
+    ) => {
       const response = await object.fetch(
         new Request("https://sync.test/mcp", {
           method: "POST",
@@ -590,7 +594,7 @@ describe("consent to keep the account's data here", () => {
             accept: "application/json, text/event-stream",
             [ACCOUNT_HEADER]: ACCOUNT,
             [CLIENT_HEADER]: "coach",
-            "x-leve-scopes": "leve:read leve:write",
+            "x-leve-scopes": scopes,
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
@@ -600,6 +604,8 @@ describe("consent to keep the account's data here", () => {
           }),
         }),
       );
+      // A read-only client is refused before the tool runs.
+      if (response.status === 403) return { status: "forbidden" };
       // One answer, as a server-sent event.
       const data = (await response.text())
         .split("\n")
@@ -627,8 +633,16 @@ describe("consent to keep the account's data here", () => {
 
     await agree(object);
     const lineage = (await hello(object)).body.lineage as string;
+    const titles = async () =>
+      JSON.stringify(await mcp("list_workouts", {}, "leve:read")).includes("From the agent");
+    // Writes are always offered, but a client the owner granted only reading can't use them.
+    expect(await mcp("create_record", { ...create, lineage }, "leve:read")).not.toMatchObject({
+      status: "accepted",
+    });
+    expect(await titles()).toBe(false);
     expect(await mcp("create_record", { ...create, lineage })).toMatchObject({
       status: "accepted",
     });
+    expect(await titles()).toBe(true);
   });
 });

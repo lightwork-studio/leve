@@ -53,7 +53,7 @@ describe("the sync Worker's deploy secrets", () => {
         APPLE_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n",
         CLOUDFLARE_API_TOKEN: "never-this",
         CLERK_JWT_KEY: "never-a-stale-copy",
-        MCP_WRITES_ENABLED: "true",
+        MCP_CLIENT_NAMES: "{}",
       }),
     ).toEqual({
       CLERK_ISSUER: "https://clerk.example.com",
@@ -130,20 +130,20 @@ describe("the sync Worker's deploy secrets", () => {
     ).rejects.toThrow(/disagree/);
   });
 
-  it("requires leve:read in the issuer's discovery document for MCP, and warns without leve:write", async () => {
+  it("requires leve:read and leve:write in the issuer's discovery document for MCP", async () => {
     expect(LEVE_SCOPES).toEqual(SCOPES);
     const both = fakeFetch(200, { scopes_supported: ["openid", "leve:read", "leve:write"] });
-    expect(await checkMcpScopes("https://clerk.example.com", both.fetcher)).toEqual([]);
+    await checkMcpScopes("https://clerk.example.com", both.fetcher);
     expect(both.calls[0]?.url).toBe(
       "https://clerk.example.com/.well-known/oauth-authorization-server",
     );
     expect(both.calls[0]?.init?.redirect).toBe("error");
     expect(new Headers(both.calls[0]?.init?.headers).get("authorization")).toBeNull();
 
-    const readOnly = fakeFetch(200, { scopes_supported: ["leve:read"] });
-    expect(await checkMcpScopes("https://clerk.example.com", readOnly.fetcher)).toEqual([
-      expect.stringContaining("doesn't advertise leve:write"),
-    ]);
+    const readOnly = fakeFetch(200, { scopes_supported: ["openid", "leve:read"] });
+    await expect(checkMcpScopes("https://clerk.example.com", readOnly.fetcher)).rejects.toThrow(
+      "MCP is on, but the issuer doesn't advertise leve:write",
+    );
     for (const scopes of [["leve:readx", "leve:write"], undefined, "leve:read leve:write"]) {
       await expect(
         checkMcpScopes(
@@ -168,27 +168,22 @@ describe("the sync Worker's deploy secrets", () => {
   });
 
   it("checks the scopes before reading the key only when the deploy turns MCP on", async () => {
-    const body = { keys: [jwk], scopes_supported: ["leve:read"] };
+    const body = { keys: [jwk], scopes_supported: ["leve:read", "leve:write"] };
     const issuer = { CLERK_ISSUER: "https://clerk.example.com" };
     const withMcp = fakeFetch(200, body);
-    const warnings: string[] = [];
     await writeSecretsFile(
       tempFile(),
       { ...issuer, MCP_RESOURCE_URL: "https://sync.example.com/mcp" },
       withMcp.fetcher,
-      (message) => warnings.push(message),
     );
     expect(withMcp.calls.map((call) => call.url)).toEqual([
       "https://clerk.example.com/.well-known/oauth-authorization-server",
       "https://clerk.example.com/.well-known/jwks.json",
     ]);
-    expect(warnings).toEqual([expect.stringContaining("leve:write")]);
 
     // MCP off, as after its kill switch: phone sync deploys whatever the scopes.
     const withoutMcp = fakeFetch(200, { keys: [jwk] });
-    await writeSecretsFile(tempFile(), issuer, withoutMcp.fetcher, () => {
-      throw new Error("no warning expected");
-    });
+    await writeSecretsFile(tempFile(), issuer, withoutMcp.fetcher);
     expect(withoutMcp.calls.map((call) => call.url)).toEqual([
       "https://clerk.example.com/.well-known/jwks.json",
     ]);
@@ -198,9 +193,9 @@ describe("the sync Worker's deploy secrets", () => {
       writeSecretsFile(
         path,
         { ...issuer, MCP_RESOURCE_URL: "https://sync.example.com/mcp" },
-        fakeFetch(200, { keys: [jwk], scopes_supported: [] }).fetcher,
+        fakeFetch(200, { keys: [jwk], scopes_supported: ["leve:read"] }).fetcher,
       ),
-    ).rejects.toThrow(/leve:read/);
+    ).rejects.toThrow(/leve:write/);
     expect(() => readFileSync(path)).toThrow();
   });
 
