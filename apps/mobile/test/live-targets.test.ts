@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { emptyWorkoutSet } from "../src/model/live.ts";
+import { emptyWorkoutSet, routineTarget } from "../src/model/live.ts";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
-import type { WorkoutSet } from "../src/model/types.ts";
-import { type FieldView, fieldView, logValues, valuesLine } from "../src/ui/live/set-fields.ts";
+import type { PlanTarget, WorkoutPlan, WorkoutSet } from "../src/model/types.ts";
+import {
+  type FieldView,
+  fieldView,
+  logValues,
+  setDefaults,
+  valuesLine,
+} from "../src/ui/live/set-fields.ts";
 import { dockTarget, exerciseAfterLog } from "../src/ui/live/targets.ts";
+import type { SetDrafts } from "../src/ui/use-workout-inputs.ts";
 
 const done = "2026-11-20T10:00:00.000Z";
 const entry = (
@@ -116,6 +123,189 @@ describe("a field of a set", () => {
 
   it("asks for reps when nothing says how many were done", () => {
     expect(logValues({ ...base, previous: undefined })).toMatchObject({ missing: "reps" });
+  });
+});
+
+describe("a value carried forward from an earlier set", () => {
+  /** A one-exercise routine with these set targets, as a workout started from it keeps it. */
+  const plan = (targets: Partial<PlanTarget>[], useRepRange = false): WorkoutPlan => ({
+    title: "Routine",
+    exercises: [
+      {
+        exerciseId: "bench",
+        exerciseName: "Bench Press",
+        exerciseType: "weight_reps",
+        restSeconds: 90,
+        supersetId: null,
+        useRepRange,
+        sets: targets.map((target) => ({
+          type: "normal",
+          weightKg: null,
+          reps: null,
+          repRangeMin: null,
+          repRangeMax: null,
+          durationSeconds: null,
+          ...target,
+        })),
+      },
+    ],
+  });
+  /** The workout's sets: one per routine target, then `added` sets the routine doesn't have. */
+  const setsFor = (routine: WorkoutPlan | null, count: number, added = 0) =>
+    entry("bench", "Bench Press", [
+      ...Array.from({ length: count }, (_, i) => ({
+        type: routine?.exercises[0]?.sets[i]?.type ?? ("normal" as const),
+        planSlot: routine ? { exercise: 0, set: i } : null,
+      })),
+      ...Array.from({ length: added }, () => ({})),
+    ]);
+  /** What each set shows for weight and reps, and what Log would record for it. */
+  const shown = (
+    routine: WorkoutPlan | null,
+    bench: ReturnType<typeof entry>,
+    drafts: SetDrafts,
+    history: (Parameters<typeof setDefaults>[4] | undefined)[] = [],
+  ) =>
+    bench.sets.map((set, index) => {
+      const options = {
+        set: set.content,
+        type: "weight_reps",
+        unit: "kg" as const,
+        distanceUnit: "m" as const,
+        draft: drafts[set.id],
+        timer: undefined,
+        previous: setDefaults(bench, index, drafts, "kg", history[index], routine),
+        target: routineTarget(routine, set.content),
+      };
+      const view = (metric: "weight" | "reps") =>
+        fieldView({ ...options, metric, ready: true }).text;
+      const logged = logValues(options);
+      return {
+        shows: `${view("weight")} × ${view("reps")}`,
+        logs: logged && "values" in logged ? logged.values : logged,
+      };
+    });
+  const showsOf = (rows: ReturnType<typeof shown>) => rows.map((row) => row.shows);
+
+  it("fills the later sets of a flat routine, and Log records what they show", () => {
+    const routine = plan([1, 2, 3].map(() => ({ weightKg: 60, reps: 8 })));
+    const bench = setsFor(routine, 3);
+    const rows = shown(routine, bench, { bench1: { weight: "65", reps: "10" } });
+    expect(showsOf(rows)).toEqual(["65 × 10", "65 × 10", "65 × 10"]);
+    expect(rows.map((row) => row.logs)).toEqual([1, 2, 3].map(() => ({ weightKg: 65, reps: 10 })));
+  });
+
+  it("leaves each set of a pyramid on its own targets, and Log records them", () => {
+    const routine = plan([
+      { weightKg: 60, reps: 10 },
+      { weightKg: 70, reps: 8 },
+      { weightKg: 80, reps: 6 },
+    ]);
+    const bench = setsFor(routine, 3);
+    const rows = shown(routine, bench, { bench1: { weight: "62.5", reps: "12" } });
+    expect(showsOf(rows)).toEqual(["62.5 × 12", "70 × 8", "80 × 6"]);
+    expect(rows.map((row) => row.logs)).toEqual([
+      { weightKg: 62.5, reps: 12 },
+      { weightKg: 70, reps: 8 },
+      { weightKg: 80, reps: 6 },
+    ]);
+  });
+
+  it("compares each field on its own: one weight for every set, reps that fall", () => {
+    const routine = plan([12, 10, 8].map((reps) => ({ weightKg: 60, reps })));
+    const bench = setsFor(routine, 3);
+    expect(showsOf(shown(routine, bench, { bench1: { weight: "65", reps: "11" } }))).toEqual([
+      "65 × 11",
+      "65 × 10",
+      "65 × 8",
+    ]);
+  });
+
+  it("keeps a warm-up's value out of working sets, which still carry among themselves", () => {
+    const routine = plan([
+      { type: "warmup", weightKg: 40, reps: 10 },
+      { weightKg: 60, reps: 8 },
+      { weightKg: 60, reps: 8 },
+    ]);
+    const bench = setsFor(routine, 3);
+    // The value passes the first working set by, and still doesn't reach the second.
+    expect(showsOf(shown(routine, bench, { bench1: { weight: "45" } }))).toEqual([
+      "45 × 10",
+      "60 × 8",
+      "60 × 8",
+    ]);
+    expect(
+      showsOf(shown(routine, bench, { bench1: { weight: "45" }, bench2: { weight: "62.5" } })),
+    ).toEqual(["45 × 10", "62.5 × 8", "62.5 × 8"]);
+    // A logged warm-up is held to the same rule.
+    const warmup = bench.sets[0];
+    if (!warmup) throw new Error("Missing warm-up");
+    warmup.content = { ...warmup.content, weightKg: 45, reps: 10, completedAt: done };
+    expect(showsOf(shown(routine, bench, {}))).toEqual(["45 × 10", "60 × 8", "60 × 8"]);
+  });
+
+  it("reaches a later set with the same target past one with another", () => {
+    const routine = plan(
+      [{ weightKg: 60 }, { weightKg: 70 }, { weightKg: 60 }].map((t) => ({
+        ...t,
+        reps: 5,
+      })),
+    );
+    const bench = setsFor(routine, 3);
+    expect(showsOf(shown(routine, bench, { bench1: { weight: "65" } }))).toEqual([
+      "65 × 5",
+      "70 × 5",
+      "65 × 5",
+    ]);
+  });
+
+  it("compares a rep range as a whole", () => {
+    const routine = plan(
+      [
+        { repRangeMin: 8, repRangeMax: 12 },
+        { repRangeMin: 8, repRangeMax: 12 },
+        { repRangeMin: 8, repRangeMax: 10 },
+      ],
+      true,
+    );
+    const bench = setsFor(routine, 3);
+    expect(showsOf(shown(routine, bench, { bench1: { reps: "11" } }))).toEqual([
+      "– × 11",
+      "– × 11",
+      "– × 8",
+    ]);
+  });
+
+  it("fills sets the routine has no target for, as without a routine", () => {
+    const routine = plan([{ weightKg: 60, reps: 8 }]);
+    const added = setsFor(routine, 1, 2);
+    // The routine's reps are a target, not a typed value, so only the weight carries.
+    expect(showsOf(shown(routine, added, { bench1: { weight: "62.5" } }))).toEqual([
+      "62.5 × 8",
+      "62.5 × –",
+      "62.5 × –",
+    ]);
+    const free = setsFor(null, 3);
+    expect(showsOf(shown(null, free, { bench1: { weight: "62.5", reps: "6" } }))).toEqual([
+      "62.5 × 6",
+      "62.5 × 6",
+      "62.5 × 6",
+    ]);
+  });
+
+  it("keeps last time's values first, whatever the targets", () => {
+    const routine = plan([1, 2, 3].map(() => ({ weightKg: 60, reps: 8 })));
+    const bench = setsFor(routine, 3);
+    const last = {
+      weightKg: 57.5,
+      reps: 9,
+      durationSeconds: null,
+      distanceMeters: null,
+      count: null,
+    };
+    expect(
+      showsOf(shown(routine, bench, { bench1: { weight: "65" } }, [last, last, undefined])),
+    ).toEqual(["65 × 9", "57.5 × 9", "65 × 8"]);
   });
 });
 

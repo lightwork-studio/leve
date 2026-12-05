@@ -33,20 +33,26 @@ import type { WorkoutContent } from "./session.ts";
 
 function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   "widget";
+  // The ink: bone in the dark appearance, graphite on paper.
   const bone = "#F3F1EC";
   const graphite = "#171A20";
+  // The grounds are the app's screen backgrounds (`sheet.bg` and `graphite.bg` in
+  // design/surface-colors.ts), so the banner matches the app. A widget function is sent to the
+  // extension as source and can't import them; a test holds these to the shared values.
+  const paperGround = "#EEEBE4";
+  const darkGround = "#101217";
   const orange = "#FF5A32";
   // Text on vermilion, as in the app: near-black in either appearance.
   const commitInk = "#1B0A03";
   const resting = p.restEnd > Date.now() && !env.isStale;
   // Leve's Appearance setting decides, as in the app; "system" follows the system's scheme, as
   // does an activity started before the setting was sent. The rest timer is inverted, as the
-  // app's is: bone in the dark appearance, graphite on paper.
+  // app's is: the paper ground in the dark appearance, the dark ground in the light one.
   const fixed = p.appearance === "light" || p.appearance === "dark";
   const light = (fixed ? p.appearance : env.colorScheme) === "light";
   const paper = resting !== light;
   const ink = paper ? graphite : bone;
-  const ground = paper ? bone : graphite;
+  const ground = paper ? paperGround : darkGround;
   const fraction = p.total ? p.done / p.total : 0;
   // The countdown should show a changed deadline immediately, without a content fade.
   const timerTransition = contentTransition("identity");
@@ -150,7 +156,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         p.openUrl ??
         (p.finish ? "leve-preview:///workout/finish" : "leve-preview:///workout/active")
       }
-      label={p.finish ? "Finish" : "Open"}
+      label={p.logReviewTarget ? "Review" : p.finish ? "Finish" : "Open"}
       modifiers={[foregroundStyle(orange)]}
     />
   );
@@ -166,10 +172,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
   // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
   // appearance; the island's is always black, so its buttons take the dark ground's colours.
-  const controlsOn = (onBone: boolean) => {
-    const fg = onBone ? graphite : bone;
-    const bg = onBone ? bone : graphite;
-    const nudge = onBone ? "#D6D5D1" : "#34363B";
+  const controlsOn = (onPaper: boolean) => {
+    const fg = onPaper ? graphite : bone;
+    const bg = onPaper ? paperGround : darkGround;
+    const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
     return !p.interactive ? (
       open
     ) : resting ? (
@@ -178,7 +184,9 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("+15", `${restTicket}:more`, nudge, fg)}
         {control("Skip", `${restTicket}:skip`, fg, bg)}
       </HStack>
-    ) : p.canLog && hasReps ? (
+    ) : !p.canLog || p.logReviewTarget ? (
+      open
+    ) : hasReps ? (
       // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The widget
       // extension applies them to the activity without opening Leve.
       <HStack spacing={5}>
@@ -186,10 +194,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("+1", `${logTarget}:extra`, nudge, fg, "One rep more")}
         {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
       </HStack>
-    ) : p.canLog ? (
-      control("Log", `${logTarget}:log`, orange, commitInk)
     ) : (
-      open
+      control("Log", `${logTarget}:log`, orange, commitInk)
     );
   };
   // Between sets the exercise leads, with its values beside Log. While resting the countdown

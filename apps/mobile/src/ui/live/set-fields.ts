@@ -7,7 +7,7 @@ import {
   type WeightUnit,
   weightFromKg,
 } from "@leve/core";
-import type { PreviousSet } from "../../model/live.ts";
+import { type PreviousSet, routineTarget } from "../../model/live.ts";
 import {
   measurementName,
   missingMeasurements,
@@ -17,7 +17,7 @@ import {
   storedValue,
   targetValue,
 } from "../../model/log-values.ts";
-import type { PlanTarget, WorkoutSet } from "../../model/types.ts";
+import type { PlanTarget, WorkoutPlan, WorkoutSet } from "../../model/types.ts";
 import {
   distanceInput,
   distanceSuffix,
@@ -27,7 +27,7 @@ import {
 } from "../format.ts";
 import type { Measurement } from "../use-set-stopwatch.ts";
 import type { SetDrafts } from "../use-workout-inputs.ts";
-import type { Entry } from "./targets.ts";
+import type { Entry, LiveSet } from "./targets.ts";
 
 // What a set's fields show on the logging screen, and the values a set is logged with. The list,
 // the dock and the minimised workout all read them from here, so they always agree.
@@ -44,11 +44,21 @@ export interface Correction {
   draft: SetDraft;
 }
 
+/** What a routine plans for a carried field: the weight, or the reps or rep range. */
+function plannedKey(target: Target, metric: "weight" | "reps"): string | null {
+  if (metric === "weight") return target?.weightKg != null ? String(target.weightKg) : null;
+  const reps = [target?.reps ?? null, target?.repRangeMin ?? null, target?.repRangeMax ?? null];
+  return reps.every((n) => n === null) ? null : reps.join("/");
+}
+
 /**
  * Last time's matching set leads each field. Where it has no weight or reps, the field carries
  * forward from earlier sets of this exercise instead: from the nearest earlier set with the field
  * typed or stored, through any unlogged sets left empty in between, so one value fills every empty
- * set after it. A logged set ends the search.
+ * set after it. A logged set ends the search. A routine's own target for the field wins over a
+ * carried value, unless the set the value came from had that same target: a value typed into a
+ * warm-up stays out of working sets with targets of their own, while one typed into a set of a
+ * flat routine fills the sets after it. A set without a target for the field takes the value.
  */
 export function setDefaults(
   entry: Entry,
@@ -56,11 +66,18 @@ export function setDefaults(
   drafts: SetDrafts,
   unit: WeightUnit,
   history: PreviousSet | undefined,
+  plan: WorkoutPlan | null,
   correction?: Correction,
 ): PreviousSet | undefined {
   const prior = entry.sets[index - 1];
   if (!prior || prior.needsSyncReview) return history;
+  const own = entry.sets[index];
   const carry = (metric: "weight" | "reps") => {
+    const planned = own ? plannedKey(routineTarget(plan, own.content), metric) : null;
+    const from = (set: LiveSet, value: number | null) =>
+      planned === null || plannedKey(routineTarget(plan, set.content), metric) === planned
+        ? value
+        : null;
     for (let at = index - 1; at >= 0; at--) {
       const set = entry.sets[at];
       if (!set || set.needsSyncReview) return null;
@@ -71,11 +88,11 @@ export function setDefaults(
           : undefined
         : drafts[set.id];
       const typed = parseTyped(metric, draft?.[metric] ?? "", draft?.weightUnit ?? unit);
-      if (typeof typed === "number") return typed;
+      if (typeof typed === "number") return from(set, typed);
       // Text that can't be read yet (being typed, or left wrong) stops the search too.
       if (typed === "invalid") return null;
       const stored = storedValue(set.content, metric);
-      if (stored !== null || logged) return stored;
+      if (stored !== null || logged) return from(set, stored);
     }
     return null;
   };
@@ -100,6 +117,19 @@ export function show(
   if (metric === "distance") return distanceInput(value, distanceUnit);
   if (metric === "duration") return durationLabel(value);
   return String(value);
+}
+
+/** Last time's values for a set as the Previous column shows them ("62.5 × 8"), or "–". */
+export function previousText(
+  previous: PreviousSet | undefined,
+  type: string,
+  unit: WeightUnit,
+  distanceUnit: SetDistanceUnit,
+): string {
+  if (!previous) return "–";
+  return metricsOf(type)
+    .map((m) => show(m, previousValue(previous, m), unit, distanceUnit) || "–")
+    .join(" × ");
 }
 
 /** A stored value as a number in the units it is shown in. */
@@ -209,7 +239,8 @@ export interface FieldView {
 /**
  * A field of a set as the list and the dock show it. Logged sets show what was logged. Unlogged
  * sets show what was typed, else a suggestion: the stored value, last time's, an earlier set's
- * input, then the routine's target (the order Log uses when nothing is typed).
+ * input where `setDefaults` carries it, then the routine's target (the order Log uses when nothing
+ * is typed).
  */
 export function fieldView(options: {
   set: WorkoutSet;

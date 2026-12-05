@@ -36,7 +36,7 @@ export function playerWithoutScene(store: DeviceStore) {
     distanceUnits,
     focusExercise: selection.focusExercise,
     resume: () => {
-      // The native intent can open the workout for review if this tap cannot be saved.
+      // The activity offers Review if the native intent can't confirm this tap.
     },
   });
 }

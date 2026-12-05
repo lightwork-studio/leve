@@ -85,7 +85,7 @@ import {
   setProgress,
   topOfRepRanges,
 } from "../../src/model/live.ts";
-import { correctionValues, parseTyped, previousValue } from "../../src/model/log-values.ts";
+import { correctionValues, parseTyped } from "../../src/model/log-values.ts";
 import type { WorkoutRecord } from "../../src/model/progress.ts";
 import {
   currentPop,
@@ -111,6 +111,7 @@ import { countsTowardTotals } from "../../src/model/volume.ts";
 import type { ExerciseCardNotes as CardNotes } from "../../src/model/workout-notes.ts";
 import { SyncLine, SyncLineOverSheet } from "../../src/sync/sync-note.tsx";
 import { font, gutter, numeral, radius, space, touch, type } from "../../src/theme.ts";
+import { ABOVE_MODAL } from "../../src/ui/above-modal.ts";
 import { ActionSheet, DestructiveButton, useConfirmation } from "../../src/ui/action-sheet.tsx";
 import { CommitButton } from "../../src/ui/commit-button.tsx";
 import { Enter, StillOnOpen } from "../../src/ui/enter.tsx";
@@ -158,8 +159,8 @@ import {
   fieldView,
   logValues,
   metricsOf,
+  previousText,
   setDefaults,
-  show,
   targetCaption,
   typedNumber,
   valuesLine,
@@ -185,7 +186,7 @@ import { goHome } from "../../src/ui/navigation.ts";
 import { showToast } from "../../src/ui/notice.tsx";
 import { type Anchor, PopoverMenu, useAnchor } from "../../src/ui/popover-menu.tsx";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
-import { revealInList } from "../../src/ui/reveal.ts";
+import { revealInList, revealUnlessShown, showsEnough } from "../../src/ui/reveal.ts";
 import { sameData } from "../../src/ui/same-data.ts";
 import { SetChip, setNumbers } from "../../src/ui/set-chip.tsx";
 import { SetSyncReview } from "../../src/ui/set-sync-review.tsx";
@@ -264,6 +265,8 @@ const UNDO_READING_MS = 10 * UNDO_MS;
 const REMOVAL_KEPT = "A removed set changed, so it was kept.";
 /** Said instead when it couldn't be deleted for another reason. */
 const REMOVAL_NOT_DELETED = "A removed set couldn't be deleted, so it was kept.";
+/** How many frames bringing a log's next exercise into view waits for a card folding to lay out. */
+const FOLD_WAIT_FRAMES = 10;
 
 /** A screen reader's way to remove a set, on every part of its row. */
 const REMOVE_ACTIONS = [{ name: "remove", label: "Remove set" }];
@@ -376,17 +379,70 @@ export default function ActiveWorkoutScreen() {
     const frame = requestAnimationFrame(revealPendingCard);
     return () => cancelAnimationFrame(frame);
   }, [picking, revealPendingCard]);
+  /** How tall the list's view is, as it last said. */
+  const viewHeight = useRef(0);
+  /**
+   * Scrolls the list so an exercise's card starts at its top. With `unlessShown`, it stays put
+   * while the list shows enough of the card (see `showsEnough`), judged at `offset` when given: where
+   * the list is scrolling to.
+   */
+  const revealExercise = (id: string, unlessShown?: { offset?: number }) => {
+    const heading = headings.current.get(id);
+    if (Platform.OS === "web" && heading) {
+      // An earlier card may have grown without resizing this heading.
+      const element = heading as unknown as HTMLElement;
+      if (unlessShown)
+        revealUnlessShown(element, cardHeights.current.get(id) ?? 0, unlessShown.offset);
+      else revealInList(element, "start");
+      return;
+    }
+    if (unlessShown) {
+      const top = cardPositions.current.get(id);
+      const height = cardHeights.current.get(id);
+      if (top === undefined || height === undefined || viewHeight.current <= 0) return;
+      const offset = unlessShown.offset ?? scrollY.current;
+      if (showsEnough(top - offset, height, viewHeight.current)) return;
+    }
+    revealCard.current = id;
+    revealPendingCard();
+  };
+  /**
+   * The exercise a log has just selected, to bring into view once the list shows the log, and
+   * where the list is scrolling to meanwhile when a card that folded moved it (see onLayout).
+   */
+  const logReveal = useRef<{ id: string; offset?: number } | null>(null);
+  const logRevealFrame = useRef<number | undefined>(undefined);
+  const revealLogged = (frames = 0) => {
+    logRevealFrame.current = undefined;
+    const pending = logReveal.current;
+    if (!pending) return;
+    // A card folding with the log moves the cards after it and may scroll the list to keep the
+    // lifter's place. That comes first, so this judges where everything ends up and doesn't
+    // scroll against it. Only for a few frames, in case a fold is never laid out.
+    if (folding.current.size > 0 && frames < FOLD_WAIT_FRAMES) {
+      logRevealFrame.current = requestAnimationFrame(() => revealLogged(frames + 1));
+      return;
+    }
+    logReveal.current = null;
+    revealExercise(pending.id, { offset: pending.offset });
+  };
+  // After every showing (no deps), so a log waits for the list to show it.
+  useEffect(() => {
+    if (logReveal.current && logRevealFrame.current === undefined)
+      logRevealFrame.current = requestAnimationFrame(() => revealLogged());
+  });
+  useEffect(
+    () => () => {
+      if (logRevealFrame.current !== undefined) cancelAnimationFrame(logRevealFrame.current);
+    },
+    [],
+  );
   /** Brings an exercise's card to the top of the list and selects it. */
   const jumpTo = (id: string) => {
     const heading = headings.current.get(id);
     if (Platform.OS !== "web") Keyboard.dismiss();
-    if (Platform.OS === "web" && heading) {
-      // An earlier card may have grown without resizing this heading.
-      revealInList(heading as unknown as HTMLElement, "start");
-    } else {
-      revealCard.current = id;
-      revealPendingCard();
-    }
+    logReveal.current = null;
+    revealExercise(id);
     focusExercise(id);
     cancelFocus.current?.();
     cancelFocus.current = moveFocus(heading);
@@ -799,6 +855,7 @@ export default function ActiveWorkoutScreen() {
       drafts,
       unit,
       previous?.get(entry.entry.id)?.sets[index],
+      initialPlan,
       correction,
     );
   };
@@ -1148,7 +1205,10 @@ export default function ActiveWorkoutScreen() {
     setRirPicker(null);
     setRirTyping(null);
     setFieldProblem(null);
-    focusExercise(exerciseAfterLog(tree, entry.entry.id));
+    const next = exerciseAfterLog(tree, entry.entry.id);
+    focusExercise(next);
+    // In a superset the next exercise may be off screen: it is brought into view once laid out.
+    logReveal.current = next === entry.entry.id ? null : { id: next };
     haptic.tap();
     afterLog(store, tree.workout.id, entry, set.id, setDrafts);
     // Asked about this set now; a question about an earlier one goes unanswered.
@@ -1389,14 +1449,13 @@ export default function ActiveWorkoutScreen() {
       })),
       unit,
     );
-  const previousLine = (entry: Entry, setIndex: number) => {
-    const prev = previous?.get(entry.entry.id)?.sets[setIndex];
-    if (!prev) return "–";
-    const distanceUnit = distanceUnitOf(entry);
-    return metricsOf(entry.entry.content.exerciseType)
-      .map((m) => show(m, previousValue(prev, m), unit, distanceUnit) || "–")
-      .join(" × ");
-  };
+  const previousLine = (entry: Entry, setIndex: number) =>
+    previousText(
+      previous?.get(entry.entry.id)?.sets[setIndex],
+      entry.entry.content.exerciseType,
+      unit,
+      distanceUnitOf(entry),
+    );
 
   const typing = rirTyping ? find(rirTyping.setId) : null;
   const editorFound = setEditor ? find(setEditor) : null;
@@ -1799,6 +1858,9 @@ export default function ActiveWorkoutScreen() {
             onScroll={({ nativeEvent }) => {
               scrollY.current = nativeEvent.contentOffset.y;
             }}
+            onLayout={({ nativeEvent }) => {
+              viewHeight.current = nativeEvent.layout.height;
+            }}
             contentContainerStyle={styles.scrollContent}
           >
             {/* What is there when the screen opens is just there; only later changes move. */}
@@ -1819,7 +1881,7 @@ export default function ActiveWorkoutScreen() {
                         setRestFor(null);
                         router.push({
                           pathname: "/workout/notes/[id]",
-                          params: { id: tree.workout.id },
+                          params: { id: tree.workout.id, ...ABOVE_MODAL },
                         });
                       } else setNotesOpen(!notesOpen);
                     }}
@@ -1857,8 +1919,11 @@ export default function ActiveWorkoutScreen() {
                             nativeEvent.layout.height,
                             scrollY.current,
                           );
-                          if (to)
+                          if (to) {
                             scroll.current?.scrollTo({ y: to.y, animated: !to.still && !reduced });
+                            // A log's next exercise is judged where this scroll ends.
+                            if (logReveal.current) logReveal.current.offset = to.y;
+                          }
                         }
                         if (!picking && revealCard.current === id) revealPendingCard();
                       }}
@@ -1985,6 +2050,7 @@ export default function ActiveWorkoutScreen() {
                             params: {
                               id: entry.entry.content.exerciseId,
                               activeEntryId: entry.entry.id,
+                              ...ABOVE_MODAL,
                             },
                           });
                         }}

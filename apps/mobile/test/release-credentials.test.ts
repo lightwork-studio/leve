@@ -40,3 +40,28 @@ it("publishes only with every credential, skips without any, and rejects a parti
 
   expect(spawnSync("bash", [script], { encoding: "utf8" }).status).toBe(2);
 });
+
+it("fails instead of skipping when the job requires its credentials", () => {
+  // Upstream's production sync deploy: missing secrets must stop the release, not skip it.
+  const missing = check({
+    RELEASE_CREDENTIALS_REQUIRED: "true",
+    TEST_RELEASE_TOKEN: "",
+    TEST_RELEASE_ACCOUNT: "",
+  });
+  expect(missing.status).toBe(1);
+  expect(missing.stdout).toBe("");
+  expect(missing.stderr).toContain("TEST_RELEASE_TOKEN TEST_RELEASE_ACCOUNT");
+
+  const ready = check({
+    RELEASE_CREDENTIALS_REQUIRED: "true",
+    TEST_RELEASE_TOKEN: "token",
+    TEST_RELEASE_ACCOUNT: "account",
+  });
+  expect(ready.status).toBe(0);
+  expect(ready.stdout).toBe("true\n");
+
+  // A fork's expression evaluates to false, which keeps the skip.
+  const fork = check({ RELEASE_CREDENTIALS_REQUIRED: "false" });
+  expect(fork.status).toBe(0);
+  expect(fork.stdout).toBe("false\n");
+});
