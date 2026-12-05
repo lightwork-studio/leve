@@ -192,7 +192,7 @@ const { reveal } = vi.hoisted(() => ({ reveal: vi.fn() }));
 vi.mock("../src/ui/reveal.ts", async (load) => {
   const actual = await load<typeof import("../src/ui/reveal.ts")>();
   reveal.mockImplementation(actual.revealInList);
-  return { revealInList: reveal };
+  return { ...actual, revealInList: reveal };
 });
 vi.mock("../src/ui/enter.tsx", () => ({
   Enter: ({ children }: { children: ReactNode }) => children,
