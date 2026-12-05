@@ -4582,6 +4582,50 @@ describe("the logging dock and the number pad", () => {
     ]);
   });
 
+  it("keeps a routine's own targets in later sets, carrying only into sets with the same", async () => {
+    const routine = createRoutine(
+      store,
+      "Pyramid",
+      null,
+      [
+        {
+          id: "bench",
+          exercise: EXERCISES.bench,
+          sets: [
+            { id: "warmup", type: "warmup", values: { weight: "40", reps: "10" } },
+            { id: "light", values: { weight: "60", reps: "8" } },
+            { id: "top1", values: { weight: "70", reps: "6" } },
+            { id: "top2", values: { weight: "70", reps: "6" } },
+          ],
+        },
+      ],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    const bench = readWorkoutTree(store, workout)?.entries[0]?.entry.id ?? "";
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    const row = (set: string) => [fieldText(`kg for set ${set}`), fieldText(`reps for set ${set}`)];
+    await typeInto("kg for set W", "45");
+    await press("Done typing");
+    // The warm-up's weight stays out of the working sets, which plan weights of their own.
+    expect([row("W"), row("1"), row("2"), row("3")]).toEqual([
+      ["45", "10"],
+      ["60", "8"],
+      ["70", "6"],
+      ["70", "6"],
+    ]);
+    await typeInto("kg for set 2", "72.5");
+    await press("Done typing");
+    expect(row("3")).toEqual(["72.5", "6"]);
+    for (const set of ["W", "1", "2", "3"]) await press(`Log set ${set}`);
+    expect(sets(bench).map(({ weightKg, reps }) => [weightKg, reps])).toEqual([
+      [45, 10],
+      [60, 8],
+      [72.5, 6],
+      [72.5, 6],
+    ]);
+  });
+
   it("logs the dock's set with its steppers, then shows only the rest until it is skipped", async () => {
     benchBefore(2);
     const workout = beginWorkout(store);

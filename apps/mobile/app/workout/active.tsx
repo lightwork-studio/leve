@@ -853,6 +853,7 @@ export default function ActiveWorkoutScreen() {
       drafts,
       unit,
       previous?.get(entry.entry.id)?.sets[index],
+      initialPlan,
       correction,
     );
   };
