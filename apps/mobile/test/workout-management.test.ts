@@ -3397,9 +3397,11 @@ it("asks before Cancel drops sets typed for exercises added to a finished workou
   expect(host.querySelector('[role="dialog"][aria-label="Discard sets"]')).toBeNull();
   expect(picker()).not.toBeNull();
   await press("Next, 2 exercises");
-  expect(host.querySelector<HTMLInputElement>('input[aria-label="Plank set 1 TIME"]')?.value).toBe(
-    "45",
-  );
+  expect(
+    ["Bench Press set 1 REPS", "Plank set 1 TIME"].map(
+      (label) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value,
+    ),
+  ).toEqual(["8", "45"]);
 
   // Only the chosen exercises' sets count: Plank's are kept aside once it's deselected.
   await press("Exercises");

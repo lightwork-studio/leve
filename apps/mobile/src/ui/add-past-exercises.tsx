@@ -106,6 +106,8 @@ export function AddPastExercises({
     if (!typed) return onClose();
     haptic.warning();
     setDiscarding(typed);
+    // The sheet stays where it is, and comes back up if it was dragged down.
+    return false;
   };
   const recordsEffort = canRecordSetReserve(store, effortScale);
   const saved = useRef(false);

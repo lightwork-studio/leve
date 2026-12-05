@@ -62,8 +62,11 @@ type PickerProps = {
   presentation?: "sheet" | "page";
   /** The way out of the list: "Cancel" in a sheet; in a page, where Back returns ("Workout"). */
   backLabel?: string;
-  /** Leaving from the list, with the exercises selected so far. */
-  onClose: (selected: PickerExercise[]) => void;
+  /**
+   * Leaving from the list, with the exercises selected so far. Returning false keeps the picker
+   * open, for one that asks first.
+   */
+  onClose: (selected: PickerExercise[]) => unknown;
   /** Shown with every page, such as an action sheet asking before the picker closes. */
   children?: ReactNode;
 } & (
@@ -190,11 +193,9 @@ export function ExercisePicker({
   };
   const [page, setPage] = useState<keyof typeof PAGE_TITLES>("browse");
   const back = () => {
-    if (page === "browse") onClose(selected);
-    else {
-      setFocused(false);
-      setPage("browse");
-    }
+    if (page === "browse") return onClose(selected);
+    setFocused(false);
+    setPage("browse");
   };
 
   const count = (n: number) => `${n} ${n === 1 ? "exercise" : "exercises"}`;
@@ -437,7 +438,7 @@ function PickerFrame({
   backLabel: string;
   /** Whether Back leaves the picker, rather than going back to its list. */
   leaves: boolean;
-  onBack: () => void;
+  onBack: () => unknown;
   action?: ReactNode;
   footer?: ReactNode;
   children: ReactNode;
