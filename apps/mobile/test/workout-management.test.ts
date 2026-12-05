@@ -523,6 +523,12 @@ async function press(label: string, nth = 0) {
   await act(() => button.click());
 }
 
+/** Undoes a logged set from its check, and waits for the frame after which the undo is written. */
+async function undoLogged(set: number) {
+  await press(`Undo logged set ${set}`);
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)));
+}
+
 /** Confirms a destructive action in the action sheet it opened. */
 async function confirmAction(action: string) {
   const sheet = host.querySelector(`[role="dialog"][aria-label="${action}"]`);
@@ -1769,7 +1775,7 @@ it("cancels rest when undoing its set and keeps rest when undoing an earlier set
   await press("Log set 1");
   await press("Log set 2");
   await render();
-  await press("Undo logged set 1");
+  await undoLogged(1);
   await render();
   const more = host.querySelector<HTMLButtonElement>('[aria-label="15 seconds more"]');
   if (!more) throw Error("Undoing a different set cleared the timer");
@@ -1778,7 +1784,7 @@ it("cancels rest when undoing its set and keeps rest when undoing an earlier set
     more.click();
   });
   expect(host.textContent).toContain("2:00");
-  await press("Undo logged set 2");
+  await undoLogged(2);
   await render();
   expect(host.textContent).not.toContain("Skip");
 });
@@ -1827,7 +1833,7 @@ it("folds a finished exercise to one line, opens it again, and folds it once it 
 
   // A set undone unfolds it for good; finished again, it folds again.
   await press("Bench Press, done");
-  await press("Undo logged set 2");
+  await undoLogged(2);
   await render();
   expect(button("Bench Press, done")).toBeNull();
   expect(button("Fold Bench Press")).toBeNull();
@@ -2120,7 +2126,7 @@ it("drops an unfinished entry when undoing a set logged while the workout was mi
   await press("Minimise workout");
   change((db) => logSet(db, set.id, { weightKg: 80, reps: 8 }), "active-workout");
   await render();
-  await press("Undo logged set 1");
+  await undoLogged(1);
   await render();
   // Not the 70 typed before: the stored 80 is suggested.
   expect(fieldText("kg for set 1")).toBe("80");
