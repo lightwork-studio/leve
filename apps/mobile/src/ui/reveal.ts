@@ -22,6 +22,50 @@ export function revealInList(element: HTMLElement, block: "start" | "nearest") {
   if (by !== 0) list.scrollTop += by;
 }
 
+/**
+ * Brings an element to the top of its list, as `revealInList(element, "start")` does, unless the
+ * list already shows enough (see `showsEnough`) of the `extent` px from the element's top down,
+ * such as the card it heads. While the list is still scrolling, pass where it is scrolling to as
+ * `offset`, to judge what it will show there. Browsers only.
+ */
+export function revealUnlessShown(element: HTMLElement, extent: number, offset?: number) {
+  if (element.getClientRects().length === 0) return;
+  const list = scrollingAncestor(element);
+  if (!list) return;
+  const at = offset ?? list.scrollTop;
+  const top =
+    (laidOutTop(element, list) ??
+      element.getBoundingClientRect().top - viewportTop(list) + list.scrollTop) - at;
+  if (!showsEnough(top, extent, list.clientHeight)) list.scrollTop = at + top;
+}
+
+/**
+ * Where an element is laid out in its list's content, leaving out transforms: a card still sliding
+ * into its new place counts where it lands. Null when the list isn't among its offset parents.
+ */
+function laidOutTop(element: HTMLElement, list: Element): number | null {
+  let top = 0;
+  for (let node: HTMLElement = element; ; ) {
+    top += node.offsetTop;
+    const parent = node.offsetParent;
+    if (parent === list) return top;
+    if (!(parent instanceof HTMLElement)) return null;
+    // Offsets start inside a parent's border, but the parent's own offset is to its border.
+    top += parent.clientTop;
+    node = parent;
+  }
+}
+
+/**
+ * Whether a list `view` px tall shows enough of something `height` px tall whose top is `top` px
+ * below the top of what the list shows: all of it, or at least a third of the list. A sliver at
+ * either edge doesn't count.
+ */
+export function showsEnough(top: number, height: number, view: number): boolean {
+  const seen = Math.min(top + height, view) - Math.max(top, 0);
+  return seen >= Math.min(height, view / 3);
+}
+
 /** The top of what the list shows, inside its border. */
 function viewportTop(list: Element) {
   const document = list.ownerDocument;

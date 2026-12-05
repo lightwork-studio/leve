@@ -1908,3 +1908,121 @@ describe("records while training", () => {
     expect(ui.root.findAllByType(RecordPop)).toHaveLength(0);
   });
 });
+
+describe("bringing a superset's next exercise into view after a log", () => {
+  /** A bench and squat superset with `bench` and `squat` sets, each ready to log. */
+  function superset(bench: number, squat: number) {
+    const workout = beginWorkout(store);
+    for (const [exercise, count] of [
+      [EXERCISES.bench, bench],
+      [EXERCISES.squat, squat],
+    ] as const) {
+      const id = addExercise(store, workout, exercise, 0);
+      while (store.list("workout_set", { parentId: id }).length < count) addSet(store, id);
+      for (const row of store.list("workout_set", { parentId: id }))
+        updateSet(store, row.id, { weightKg: 60, reps: 8 });
+      const row = store.get("workout_exercise", id);
+      if (!row?.content) throw Error("Missing entry");
+      store.put("workout_exercise", id, { ...row.content, supersetId: 0 });
+    }
+  }
+
+  /** Frames asked for, run only when the test says a frame has passed. */
+  let frames: ((time: number) => void)[] = [];
+  const nextFrame = () =>
+    act(() => {
+      for (const run of frames.splice(0)) run(0);
+    });
+
+  /** The screen on a phone, with the list 500 tall and scrolled to `scrollY`. */
+  async function open(scrollY: number) {
+    frames = [];
+    vi.stubGlobal("requestAnimationFrame", (run: (time: number) => void) => frames.push(run));
+    const scrollTo = vi.fn();
+    const ui = await mount((element) => ({ ...nativeView(element), scrollTo }));
+    const list = ui.root.find((node) => (node.type as unknown) === "Scroll");
+    const cards = ui.root.findAll(
+      (node) =>
+        (node.type as unknown) === "View" && !!node.props.onLayout && "layout" in node.props,
+    );
+    expect(cards).toHaveLength(2);
+    const at = (index: number, y: number, height: number) =>
+      act(() =>
+        cards[index]?.props.onLayout({ nativeEvent: { layout: { x: 0, y, width: 390, height } } }),
+      );
+    const scrollTo$ = (y: number) =>
+      act(() => list.props.onScroll({ nativeEvent: { contentOffset: { x: 0, y } } }));
+    await act(() =>
+      list.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 500 } } }),
+    );
+    await scrollTo$(scrollY);
+    await nextFrame();
+    scrollTo.mockClear();
+    return { ui, at, scrolled: scrollTo$, scrollTo };
+  }
+
+  it("scrolls to the next exercise when it is off screen, below or above", async () => {
+    superset(2, 2);
+    const { ui, at, scrolled, scrollTo } = await open(0);
+    await at(0, 60, 700);
+    await at(1, 772, 300);
+    await ui.press("Log set 1 of Bench Press");
+    expect(scrollTo).not.toHaveBeenCalled();
+    await nextFrame();
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 772, animated: false });
+
+    await scrolled(772);
+    scrollTo.mockClear();
+    await ui.press("Log set 1 of Squat");
+    await nextFrame();
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 60, animated: false });
+  });
+
+  it("leaves the list where it is while enough of the next exercise shows", async () => {
+    superset(2, 2);
+    const { ui, at, scrollTo } = await open(0);
+    await at(0, 60, 228);
+    // The top 200 of its 300 show at the foot of the list.
+    await at(1, 300, 300);
+    await ui.press("Log set 1 of Bench Press");
+    await nextFrame();
+    expect(ui.has("Log set 1 of Squat")).toBe(true);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("waits for a card folding to keep the lifter's place, and judges from where that ends", async () => {
+    superset(1, 2);
+    const { ui, at, scrollTo } = await open(400);
+    // Bench runs from above the view into it, and squat starts below it.
+    await at(0, 60, 900);
+    await at(1, 972, 300);
+    await ui.press("Log set 1 of Bench Press");
+    expect(ui.has("Bench Press, done")).toBe(true);
+    await nextFrame();
+    expect(scrollTo).not.toHaveBeenCalled();
+    // Bench folds to its line, so the list goes back to it, and squat moves up under it.
+    await at(0, 60, 56);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 60, animated: false });
+    await at(1, 128, 300);
+    await nextFrame();
+    expect(ui.has("Log set 1 of Squat")).toBe(true);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't scroll when the log keeps to the same exercise", async () => {
+    superset(2, 1);
+    const [done] = store
+      .list("workout_exercise")
+      .filter((row) => row.content?.exerciseName === "Squat")
+      .flatMap((row) => store.list("workout_set", { parentId: row.id }));
+    logSet(store, done?.id ?? "", { weightKg: 60, reps: 8 });
+    // Bench is above the view, but squat is finished, so bench stays selected.
+    const { ui, at, scrollTo } = await open(300);
+    await at(0, 60, 200);
+    await at(1, 272, 56);
+    await ui.press("Log set 1 of Bench Press");
+    await nextFrame();
+    expect(ui.has("Log set 2 of Bench Press")).toBe(true);
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
