@@ -420,6 +420,9 @@ it.each(
       [banner, ground],
       [view.expandedBottom, "#000000"],
     ] as const) {
+      // A link without its own colour would take the system's tint, so each link sets one.
+      for (const link of collect(slot, (n) => n.type === "Link"))
+        expect(modifier(link, "foregroundStyle")).toMatch(/^#[0-9A-F]{6}$/i);
       const inks = collect(slot, (n) => n.type === "Text" || n.type === "Link")
         .filter((n) => n.props.children !== ".")
         .map((n) => modifier(n, "foregroundStyle") as string | undefined)
