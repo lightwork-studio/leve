@@ -60,6 +60,7 @@ export function readSettings(store: DeviceStore): Settings {
     defaultRestSeconds: defaults.defaultRestSeconds,
     countWarmups: defaults.countWarmups,
     previousValues: defaults.previousValues,
+    autoUpdateRoutineValues: defaults.autoUpdateRoutineValues,
     ...content,
     trackRepsInReserve: content?.trackRepsInReserve === true,
   };

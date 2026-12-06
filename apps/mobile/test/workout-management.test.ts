@@ -1794,9 +1794,9 @@ it("offers to update the routine from Finish only when the workout differs, and 
   version++;
   await act(() => root.render(h(FinishScreen)));
   const toggle = host.querySelector('[role="switch"][aria-label="Update Push"]');
-  expect(toggle?.getAttribute("aria-checked")).toBe("false");
+  // On, as the Update routines setting starts it.
+  expect(toggle?.getAttribute("aria-checked")).toBe("true");
   expect(host.textContent).toContain("1 more set");
-  await press("Update Push");
   await press("Save workout");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
@@ -1830,7 +1830,9 @@ it("stops a Finish save once when the routine changed after its update was turne
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 70, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  await press("Update Push");
+  expect(
+    host.querySelector('[role="switch"][aria-label="Update Push"]')?.getAttribute("aria-checked"),
+  ).toBe("true");
   // Edited on another device while the summary is open.
   const planned = store.get("routine", routine)?.content;
   if (!planned) throw Error("Missing routine");
@@ -1863,7 +1865,11 @@ it("stops a Finish save once when the routine changed after its update was turne
   expect(toasts.at(-1)).toBe("Workout added to History");
 });
 
-it("leaves the routine as it was when Finish saves without its update", async () => {
+it.each([
+  ["turned off on the summary", true],
+  ["off in Settings", false],
+])("leaves the routine as it was when Finish saves with its update %s", async (_, setting) => {
+  saveSettings(store, { autoUpdateRoutineValues: setting });
   const routine = createRoutine(
     store,
     "Push",
@@ -1883,7 +1889,11 @@ it("leaves the routine as it was when Finish saves without its update", async ()
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 70, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  expect(host.querySelector('[aria-label="Update Push"]')).not.toBeNull();
+  const toggle = () =>
+    host.querySelector('[role="switch"][aria-label="Update Push"]')?.getAttribute("aria-checked");
+  expect(toggle()).toBe(String(setting));
+  if (setting) await press("Update Push");
+  expect(toggle()).toBe("false");
   await press("Save workout");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));

@@ -97,7 +97,10 @@ export default function FinishScreen() {
   }>();
   const [editingTime, setEditingTime] = useState(false);
   const [countForRoutine, setCountForRoutine] = useState(true);
-  const [updateRoutine, setUpdateRoutine] = useState(false);
+  // Starts as the setting says; it only applies when the workout differs from its routine.
+  const [updateRoutine, setUpdateRoutine] = useState(
+    () => data?.settings.autoUpdateRoutineValues ?? false,
+  );
   const [pinNote, setPinNote] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -119,6 +122,12 @@ export default function FinishScreen() {
     () => (data ? routineUpdate(store, data.tree.workout.id) : null),
     [store, version, data],
   );
+  // Whether the update was offered on this summary: an update on by default that never applied
+  // (no routine, nothing changed) doesn't stop saving.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (routineChange) offered.current = true;
+  }, [routineChange]);
 
   const back = () => {
     if (scheduledSave.current) return;
@@ -178,8 +187,9 @@ export default function FinishScreen() {
       change((store) => {
         // Worked out again from the workout as it is now, and saved with it. When the routine
         // can't take it anymore (it changed meanwhile, say), saving stops once to say so.
-        const update = updateRoutine ? routineUpdate(store, tree.workout.id) : null;
-        if (updateRoutine && !update) throw new RoutineUpdateRefused();
+        const wanted = updateRoutine && (offered.current || !!routineChange);
+        const update = wanted ? routineUpdate(store, tree.workout.id) : null;
+        if (wanted && !update) throw new RoutineUpdateRefused();
         finishWorkout(
           store,
           tree.workout.id,
