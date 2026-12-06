@@ -203,10 +203,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..ac7486f5a7f5aeb9fe58dc7c6f8793c165c0f16d
+index 0000000000000000000000000000000000000000..ae15c8735a03e4c5e37155721a4fd63d245e8318
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,454 @@
 +import Foundation
 +import os
 +
@@ -324,6 +324,8 @@ index 0000000000000000000000000000000000000000..ac7486f5a7f5aeb9fe58dc7c6f8793c1
 +      // Needs the actor, so it runs once the wait above is registered.
 +      Task { await self.resumeReceipt(id, with: nil) }
 +    }
++    // An answer can land between the timeout or cancel resuming the wait and this line.
++    if applied == nil, let late = results[id] { return late }
 +    // A cancelled intent with no answer yet asks for a review when Leve opens, as deliver's catch does.
 +    if applied == nil { try Task.checkCancellation() }
 +    return applied ?? false
