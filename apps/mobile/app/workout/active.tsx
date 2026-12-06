@@ -49,11 +49,13 @@ import {
   addSet,
   canRecordSetReserve,
   exerciseRemovalSnapshot,
+  leaveWorkoutSuperset,
   logSet,
   moveWorkoutExercise,
   removeWorkoutExercise,
   replaceWorkoutExercise,
   setExerciseRest,
+  supersetWithPrevious,
   unlogSet,
   updateSet,
   WorkoutActionError,
@@ -105,7 +107,7 @@ import {
   typeRir,
   typeRpe,
 } from "../../src/model/rir.ts";
-import { supersetMemberships } from "../../src/model/supersets.ts";
+import { roundRestIndex, supersetMemberships } from "../../src/model/supersets.ts";
 import type { NoteComment, WorkoutPlan } from "../../src/model/types.ts";
 import { countsTowardTotals } from "../../src/model/volume.ts";
 import type { ExerciseCardNotes as CardNotes } from "../../src/model/workout-notes.ts";
@@ -134,11 +136,13 @@ import {
   CheckIcon,
   ChevronIcon,
   ForwardIcon,
+  LinkIcon,
   MoreIcon,
   PlusIcon,
   SwapIcon,
   TimerIcon,
   TrashIcon,
+  UnlinkIcon,
 } from "../../src/ui/icons.tsx";
 import { SheetKeyboardAccessory } from "../../src/ui/keyboard-accessory.tsx";
 import {
@@ -179,6 +183,7 @@ import {
   labelOf,
   pendingAsk,
   previousForWorkout,
+  restAfterLog,
 } from "../../src/ui/live/targets.ts";
 import { UndoToast } from "../../src/ui/live/undo-toast.tsx";
 import { layout } from "../../src/ui/motion.ts";
@@ -798,7 +803,16 @@ export default function ActiveWorkoutScreen() {
       METRICS_BY_TYPE[entry.content.exerciseType as ExerciseType]?.includes("duration"),
     );
   const effort = workoutEffort(summary, unit, plannedTimedSession);
-  const groups = supersetMemberships(tree.entries.map(({ entry }) => entry.content.supersetId));
+  const groupIds = tree.entries.map(({ entry }) => entry.content.supersetId);
+  const groups = supersetMemberships(groupIds);
+  /** The rest after an exercise's sets: in a superset, after each round (its last member's). */
+  const restOf = (entryId: string) => {
+    const index = tree.entries.findIndex(({ entry }) => entry.id === entryId);
+    if (index < 0) return 0;
+    return tree.entries[roundRestIndex(groupIds, index)]?.entry.content.restSeconds ?? 0;
+  };
+  const groupOf = (entryId: string) =>
+    groups[tree.entries.findIndex(({ entry }) => entry.id === entryId)]?.label;
   const progress = setProgress(tree);
   const finished = (entry: (typeof tree.entries)[number]) =>
     entry.sets.length > 0 && entry.sets.every((set) => set.content.completedAt !== null);
@@ -1243,7 +1257,7 @@ export default function ActiveWorkoutScreen() {
     // In a superset the next exercise may be off screen: it is brought into view once laid out.
     logReveal.current = next === entry.entry.id ? null : { id: next };
     haptic.tap();
-    afterLog(store, tree.workout.id, entry, set.id, setDrafts);
+    afterLog(store, tree.workout.id, set.id, restAfterLog(tree, entry.entry.id, next), setDrafts);
     // Asked about this set now; a question about an earlier one goes unanswered.
     askedDuringRest.current = false;
     setRirAsk(
@@ -1776,6 +1790,7 @@ export default function ActiveWorkoutScreen() {
       </View>
     ) : null;
   const restEntry = restFor ? tree.entries.find((e) => e.entry.id === restFor.entryId) : undefined;
+  const restGroup = restEntry && groupOf(restEntry.entry.id);
   const runningRest =
     restFor?.running && rest && rest.source.entryId === restFor.entryId ? rest : null;
 
@@ -2008,6 +2023,36 @@ export default function ActiveWorkoutScreen() {
                         index={index}
                         count={tree.entries.length}
                         group={group?.label}
+                        rest={restOf(entry.entry.id)}
+                        previousName={
+                          group ? undefined : tree.entries[index - 1]?.entry.content.exerciseName
+                        }
+                        onPair={() => {
+                          const previous = tree.entries[index - 1];
+                          if (!previous) return;
+                          attempt(
+                            (db) =>
+                              supersetWithPrevious(
+                                db,
+                                tree.workout.id,
+                                entry.entry.id,
+                                previous.entry.id,
+                              ),
+                            { entryId: entry.entry.id },
+                          );
+                        }}
+                        onLeave={() =>
+                          attempt(
+                            (db) =>
+                              leaveWorkoutSuperset(
+                                db,
+                                tree.workout.id,
+                                entry.entry.id,
+                                entry.entry.content.supersetId ?? null,
+                              ),
+                            { entryId: entry.entry.id },
+                          )
+                        }
                         entry={entry}
                         unit={unit}
                         distanceUnit={distanceUnitOf(entry)}
@@ -2086,7 +2131,7 @@ export default function ActiveWorkoutScreen() {
                           setRestFor({
                             entryId: entry.entry.id,
                             running: false,
-                            originalSeconds: entry.entry.content.restSeconds,
+                            originalSeconds: restOf(entry.entry.id),
                           })
                         }
                         onOpen={() => {
@@ -2286,9 +2331,7 @@ export default function ActiveWorkoutScreen() {
                         setRestFor({
                           entryId: fullRest.source.entryId,
                           running: true,
-                          originalSeconds:
-                            tree.entries.find((e) => e.entry.id === fullRest.source.entryId)?.entry
-                              .content.restSeconds ?? 0,
+                          originalSeconds: restOf(fullRest.source.entryId),
                         })
                     : undefined
                 }
@@ -2391,15 +2434,15 @@ export default function ActiveWorkoutScreen() {
         </Animated.View>
         {restFor && restEntry && (
           <RestDialog
-            title={restEntry.entry.content.exerciseName}
+            title={restGroup ?? restEntry.entry.content.exerciseName}
             note={
               runningRest
-                ? "This rest, and the next ones for this exercise"
-                : "After each set of this exercise"
+                ? `This rest, and the next ones for this ${restGroup ? "superset" : "exercise"}`
+                : restGroup
+                  ? "After each round of this superset"
+                  : "After each set of this exercise"
             }
-            initialSeconds={
-              runningRest ? runningRest.totalSeconds : restEntry.entry.content.restSeconds
-            }
+            initialSeconds={runningRest ? runningRest.totalSeconds : restOf(restEntry.entry.id)}
             left={
               runningRest ? clock(restProgress(runningRest, Date.now()).left / 1000) : undefined
             }
@@ -2471,6 +2514,8 @@ function EntryCard({
   index,
   count,
   group,
+  rest,
+  previousName,
   entry,
   unit,
   distanceUnit,
@@ -2511,6 +2556,8 @@ function EntryCard({
   onRest,
   onOpen,
   onMove,
+  onPair,
+  onLeave,
   onReplace,
   onRemove,
   onAddSet,
@@ -2536,6 +2583,10 @@ function EntryCard({
   index: number;
   count: number;
   group: string | undefined;
+  /** The rest after this exercise's sets: in a superset, after each round. */
+  rest: number;
+  /** The exercise just before, which this one can make a superset with (none while in one). */
+  previousName: string | undefined;
   entry: Entry;
   unit: Unit;
   distanceUnit: SetDistanceUnit;
@@ -2587,6 +2638,8 @@ function EntryCard({
   /** Opens the exercise's page (after the gate for leaving the screen). */
   onOpen: () => void;
   onMove: (direction: -1 | 1) => boolean;
+  onPair: () => void;
+  onLeave: () => void;
   /** Offers other exercises to do in this one's place. */
   onReplace: () => void;
   onRemove: (reviewed: ReturnType<typeof exerciseRemovalSnapshot>) => void;
@@ -2634,7 +2687,7 @@ function EntryCard({
   const done = entry.sets.filter((s) => s.content.completedAt !== null).length;
   const numbers = setNumbers(entry.sets);
   const name = entry.entry.content.exerciseName;
-  const restSeconds = entry.entry.content.restSeconds;
+  const restSeconds = rest;
   const [showDistanceError, setShowDistanceError] = useState(false);
   const invalidDistance = entry.sets.some(({ id, content, needsSyncReview }) => {
     if (content.completedAt !== null || needsSyncReview) return false;
@@ -2807,7 +2860,7 @@ function EntryCard({
                 </Text>
                 <Tap
                   accessibilityRole="button"
-                  accessibilityLabel={`Rest ${restSeconds > 0 ? clock(restSeconds) : "off"} for ${name}. Change it`}
+                  accessibilityLabel={`Rest ${restSeconds > 0 ? clock(restSeconds) : "off"} ${group ? `after each round of ${group}` : `for ${name}`}. Change it`}
                   onPress={() => interact(onRest)}
                   style={styles.restHit}
                 >
@@ -2843,6 +2896,23 @@ function EntryCard({
               label={`${name} options`}
               onClose={() => setMenu(null)}
               items={[
+                ...(group
+                  ? [
+                      {
+                        label: "Leave superset",
+                        icon: (ink: string) => <UnlinkIcon color={ink} size={18} />,
+                        onPress: onLeave,
+                      },
+                    ]
+                  : previousName !== undefined
+                    ? [
+                        {
+                          label: `Superset with ${previousName}`,
+                          icon: (ink: string) => <LinkIcon color={ink} size={18} />,
+                          onPress: onPair,
+                        },
+                      ]
+                    : []),
                 {
                   label: "Move up",
                   icon: (ink) => <ArrowIcon direction="up" color={ink} size={18} />,

@@ -3,7 +3,7 @@ import type { DeviceStore } from "@leve/storage";
 import { restTimer } from "../../data/rest-timer.ts";
 import { type PreviousExercise, previousExercise, setLabel, setNumbers } from "../../model/live.ts";
 import type { WorkoutTree } from "../../model/past-workouts.ts";
-import { supersetMemberships } from "../../model/supersets.ts";
+import { roundRestIndex, supersetMembers, supersetMemberships } from "../../model/supersets.ts";
 import type { Settings, WorkoutPlan } from "../../model/types.ts";
 import type { DistancePreferences } from "../format.ts";
 import { clearSetStopwatch } from "../use-set-stopwatch.ts";
@@ -142,12 +142,26 @@ export function exerciseAfterLog(tree: WorkoutTree, entryId: string): string {
   return entryId;
 }
 
-/** After a set is logged: its rest starts, and what was typed for it is cleared. */
+/**
+ * The rest after a set is logged, given the exercise selected next (see exerciseAfterLog). In a
+ * superset there is no rest on the way to the next member of a round (0, which also ends a rest
+ * still running); once the round is over it is the round's rest, that of its last member.
+ */
+export function restAfterLog(tree: WorkoutTree, entryId: string, next: string): number {
+  const groupIds = tree.entries.map(({ entry }) => entry.content.supersetId);
+  const index = tree.entries.findIndex(({ entry }) => entry.id === entryId);
+  if (index < 0) return 0;
+  const onward = tree.entries.findIndex(({ entry }) => entry.id === next);
+  if (onward > index && supersetMembers(groupIds, index).includes(onward)) return 0;
+  return tree.entries[roundRestIndex(groupIds, index)]?.entry.content.restSeconds ?? 0;
+}
+
+/** After a set is logged: its rest (see restAfterLog) starts, and what was typed for it is cleared. */
 export function afterLog(
   store: DeviceStore,
   workoutId: string,
-  entry: Entry,
   setId: string,
+  restSeconds: number,
   setDrafts: UpdateSetDrafts,
 ) {
   clearSetStopwatch(store, workoutId, setId);
@@ -155,7 +169,7 @@ export function afterLog(
     const { [setId]: _, ...rest } = drafts;
     return rest;
   });
-  restTimer.start(store, workoutId, setId, entry.entry.content.restSeconds);
+  restTimer.start(store, workoutId, setId, restSeconds);
 }
 
 /**

@@ -42,7 +42,7 @@ import {
   sharedProgress,
   workoutDetail,
 } from "../src/data/read.ts";
-import { restTimer } from "../src/data/rest-timer.ts";
+import { readWorkoutRest, restTimer } from "../src/data/rest-timer.ts";
 import { createRoutine, writePlan } from "../src/data/routine-actions.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { saveShowTargets } from "../src/data/show-targets.ts";
@@ -59,6 +59,7 @@ import {
   moveWorkoutExercise,
   removeWorkoutExercise,
   removeWorkoutSet,
+  supersetWithPrevious,
   updateSet,
 } from "../src/data/workout-actions.ts";
 import { writeWorkoutNote } from "../src/data/workout-notes.ts";
@@ -225,6 +226,8 @@ vi.mock("../src/ui/motion.ts", () => ({
 vi.mock("../src/ui/icons.tsx", () => ({
   ArrowIcon: () => null,
   SwapIcon: () => null,
+  LinkIcon: () => null,
+  UnlinkIcon: () => null,
   TrashIcon: () => null,
   HistoryIcon: () => null,
   ProgressIcon: () => null,
@@ -1212,13 +1215,14 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
     "true",
   );
   expect(rows()).toEqual([
+    ["Superset with Bench Press", true],
     ["Move up", true],
     ["Move down", false],
     ["Replace", false],
     ["Remove", true],
   ]);
   expect(menu()?.querySelector("img")).toBeNull();
-  vi.spyOn(store, "put").mockImplementationOnce(() => {
+  vi.spyOn(store, "putMany").mockImplementationOnce(() => {
     throw Error("Move refused");
   });
   await press("Move up");
@@ -1241,6 +1245,7 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
   // Focus follows the exercise to its new place.
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Manage Plank");
   await press("Manage Plank");
+  // First in the workout, it has nothing before it to make a superset with.
   expect(rows()).toEqual([
     ["Move up", false],
     ["Move down", true],
@@ -4699,6 +4704,47 @@ it("shows each superset on the live and completed cards independently of its tem
   ).toEqual(expected);
 });
 
+it("makes and leaves a superset from the ⋯ menu, resting once per round", async () => {
+  const workout = beginWorkout(store);
+  const bench = addExercise(store, workout, EXERCISES.bench, 90);
+  const row = addExercise(store, workout, EXERCISES.row, 60);
+  for (const entry of [bench, row])
+    for (const set of store.list("workout_set", { parentId: entry }))
+      if (set.content) store.put("workout_set", set.id, { ...set.content, weightKg: 50, reps: 8 });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const supersets = () =>
+    [bench, row].map((id) => store.get("workout_exercise", id)?.content?.supersetId);
+  const chips = () =>
+    Array.from(host.querySelectorAll('button[aria-label^="Rest "]')).map((chip) =>
+      chip.getAttribute("aria-label"),
+    );
+  await render();
+  await press("Manage Barbell Row");
+  await press("Superset with Bench Press");
+  await render();
+  const [first, second] = supersets();
+  expect(first).not.toBeNull();
+  expect(second).toBe(first);
+  // Both cards show the rest after the round, Row's.
+  expect(chips()).toEqual([
+    "Rest 1:00 after each round of Superset 1. Change it",
+    "Rest 1:00 after each round of Superset 1. Change it",
+  ]);
+  // Bench leads on to Row with no rest; Row ends the round and the rest starts.
+  await press("Log set 1", 0);
+  expect(readWorkoutRest(store, workout)).toBeNull();
+  await press("Log set 1", 0);
+  expect(readWorkoutRest(store, workout)?.totalSeconds).toBe(60);
+  await press("Manage Bench Press");
+  await press("Leave superset");
+  await render();
+  expect(supersets()).toEqual([null, null]);
+  expect(chips()).toEqual([
+    "Rest 1:30 for Bench Press. Change it",
+    "Rest 1:00 for Barbell Row. Change it",
+  ]);
+});
+
 it("jumps between the entries of a superset in workout order without checking off sets", async () => {
   const workout = beginWorkout(store);
   const first = addExercise(store, workout, EXERCISES.bench, 60);
@@ -5232,6 +5278,37 @@ describe("the minimised workout", () => {
       reps: 8,
       completedAt: expect.any(String),
     });
+  });
+
+  it("rests once per round of a superset when logging from outside the workout", () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 90);
+    const row = addExercise(store, workout, EXERCISES.row, 60);
+    supersetWithPrevious(store, workout, row, bench);
+    for (const entry of [bench, row])
+      for (const set of store.list("workout_set", { parentId: entry }))
+        updateSet(store, set.id, { weightKg: 50, reps: 8 });
+    const player = () => {
+      const live = liveData(store);
+      return buildWorkoutPlayer({
+        store,
+        change,
+        live,
+        history: readAllWorkoutTrees(store),
+        rest: null,
+        target: live ? dockTarget(live.tree, currentEntryIndex(live.tree)) : null,
+        drafts: {},
+        setDrafts: () => {},
+        distanceUnits: {},
+        focusExercise: () => {},
+        resume: () => {},
+      });
+    };
+    expect(player()?.log()).toBe(true);
+    expect(readWorkoutRest(store, workout)).toBeNull();
+    expect(player()?.target?.entry.entry.id).toBe(row);
+    expect(player()?.log()).toBe(true);
+    expect(readWorkoutRest(store, workout)?.totalSeconds).toBe(60);
   });
 
   it("logs a few reps fewer or more than the target, and refuses a nudge too far", () => {
