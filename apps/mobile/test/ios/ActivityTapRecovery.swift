@@ -87,6 +87,8 @@ struct ActivityTapRecovery {
         preconditionFailure("A failed write cannot deliver a tap")
       }
       precondition(!applied && UserDefaults.standard.bool(forKey: "LeveReviewWorkout"))
+      try await verifyPromptReceipts(root: root.appendingPathComponent("receipts"))
+      verifyLayoutCache()
     default:
       preconditionFailure("Unexpected test phase")
     }
@@ -97,6 +99,84 @@ struct ActivityTapRecovery {
   static let skipped = LeveRestChange(key: "rest-1", start: 0, end: 0)
   static let repsSuite = "LeveActivityTapRecovery.reps"
   static let repsDefaults = UserDefaults(suiteName: repsSuite)!
+
+  // The intent learns the app's answer as soon as the app has it: five Logs answered after 5 ms
+  // each take well under the 100 ms a single poll used to wait. An unanswered Log still gives up.
+  static func verifyPromptReceipts(root: URL) async throws {
+    let inbox = LeveActivityInbox(root: root)
+    _ = try await inbox.pending() // The app is running and reading the inbox.
+    let started = ContinuousClock.now
+    for index in 0..<5 {
+      let tap = try await inbox.enqueue(source: "activity", target: "prompt-\(index):log")
+      let answer = Task {
+        try await Task.sleep(nanoseconds: 5_000_000)
+        try await inbox.finish(id: tap.id.uuidString, applied: index != 2, reviewed: index == 2)
+      }
+      let applied = try await inbox.result(for: tap.id)
+      precondition(applied == (index != 2))
+      try await answer.value
+    }
+    let elapsed = ContinuousClock.now - started
+    precondition(elapsed < .milliseconds(300), "Receipts took \(elapsed)")
+
+    let unanswered = try await inbox.enqueue(source: "activity", target: "unanswered:log")
+    let waiting = ContinuousClock.now
+    let applied = try await inbox.result(for: unanswered.id)
+    precondition(!applied && ContinuousClock.now - waiting >= .milliseconds(1_900))
+    // A late answer after the timeout changes nothing and keeps the ticket handled.
+    try await inbox.finish(id: unanswered.id.uuidString, applied: true, reviewed: false)
+    let left = try await inbox.pending()
+    precondition(left.isEmpty)
+  }
+
+  // The presentations of one update share a layout run per environment, for a second at most.
+  static func verifyLayoutCache() {
+    let cache = LeveLayoutCache<[String: Any]>(capacity: 2)
+    var runs = 0
+    let make = { () -> [String: Any]? in
+      runs += 1
+      return ["banner": runs]
+    }
+    let light = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["colorScheme": "light", "isStale": false]
+    )
+    let lightAgain = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["isStale": false, "colorScheme": "light"]
+    )
+    let dark = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["colorScheme": "dark", "isStale": false]
+    )
+    let stale = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["colorScheme": "light", "isStale": true]
+    )
+    let nextSet = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":2}",
+      environment: ["colorScheme": "light", "isStale": false]
+    )
+    precondition(light == lightAgain && light != dark && light != stale && light != nextSet)
+
+    let start = ContinuousClock.now
+    precondition(cache.value(for: light, now: start, make: make)?["banner"] as? Int == 1)
+    precondition(cache.value(for: lightAgain, now: start, make: make)?["banner"] as? Int == 1)
+    precondition(cache.value(for: dark, now: start, make: make)?["banner"] as? Int == 2)
+    precondition(cache.value(for: light, now: start, make: make)?["banner"] as? Int == 1)
+    precondition(runs == 2)
+    // Only the latest two are kept: the next set's run pushes out the oldest.
+    precondition(cache.value(for: nextSet, now: start, make: make)?["banner"] as? Int == 3)
+    precondition(cache.value(for: dark, now: start, make: make)?["banner"] as? Int == 2)
+    precondition(cache.value(for: light, now: start, make: make)?["banner"] as? Int == 4)
+    // The layout reads the clock, so a result lasts a second.
+    precondition(cache.value(for: light, now: start + .milliseconds(999), make: make)?["banner"] as? Int == 4)
+    precondition(cache.value(for: light, now: start + .seconds(1), make: make)?["banner"] as? Int == 5)
+    // A failed run isn't kept.
+    precondition(cache.value(for: stale, now: start + .seconds(1)) { nil } == nil)
+    precondition(cache.value(for: stale, now: start + .seconds(1), make: make)?["banner"] as? Int == 6)
+    precondition(runs == 6)
+  }
 
   static func verifyLogDeadline() {
     let button = "leve1.process.1.90000.digest:log"

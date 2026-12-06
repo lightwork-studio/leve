@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7b3246324 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..b94e38ab38cb736b58c7e0e2cd9fe42afc2f2ef9 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -72,7 +72,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7
  
    @Parameter(title: "source")
    var source: String?
-@@ -119,6 +122,37 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -119,6 +122,42 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
    }
  
    func perform() async throws -> some IntentResult {
@@ -92,6 +92,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7
 +    }
 +    if let source, let target, target.hasPrefix("leve1.") {
 +      let startedAt = ContinuousClock.now
++      LeveActivityTiming.stage("log process age", LeveActivityTiming.processAge())
 +      let inbox = LeveActivityInbox.shared
 +      let startsRuntime = await inbox.needsConsumer()
 +      let applied = await inbox.deliver(source: source, target: target, waitForStartup: startsRuntime) { tap in
@@ -102,6 +103,10 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7
 +        }
 +        WidgetsEvents.shared.sendNotification(type: .userEvent, data: tap.event)
 +      }
++      LeveActivityTiming.stage(
++        "log \(startsRuntime ? "cold" : "warm") \(applied ? "applied" : "unconfirmed")",
++        LeveActivityTiming.ms(since: startedAt)
++      )
 +      if !applied {
 +        await LeveLiveActivityRest.shared.offerLogReview(source: source, target: target, startedAt: startedAt)
 +      }
@@ -110,7 +115,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7
      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
        "source": source as Any,
        "target": target as Any,
-@@ -128,3 +162,33 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -128,3 +167,36 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
      return .result()
    }
  }
@@ -135,11 +140,14 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7
 +  }
 +
 +  func perform() async throws -> some IntentResult {
++    let startedAt = ContinuousClock.now
++    LeveActivityTiming.stage("button process age", LeveActivityTiming.processAge())
 +    if let source, let target, let action = LeveRestAction(target: target) {
 +      await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +    } else if let source, let target, let action = LeveRepsAction(target: target) {
 +      await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +    }
++    LeveActivityTiming.stage("button total", LeveActivityTiming.ms(since: startedAt))
 +    return .result()
 +  }
 +}
@@ -195,11 +203,12 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7cda93e8f9
+index 0000000000000000000000000000000000000000..062e3ced741dacf8ee07bfc93aef1cecc5ab8df8
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,444 @@
 +import Foundation
++import os
 +
 +// LiveActivityIntent runs in the containing app process. Keep only the opaque button
 +// ticket in its private Application Support directory, before notifying JavaScript.
@@ -226,6 +235,8 @@ index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7c
 +  private var consumerStarted = false
 +  private var waiting = Set<UUID>()
 +  private var results: [UUID: Bool] = [:]
++  // The intent waiting on each tap, resumed by finish() or its timeout, whichever comes first.
++  private var receipts: [UUID: CheckedContinuation<Bool?, Never>] = [:]
 +
 +  private func directory() throws -> URL {
 +    let manager = FileManager.default
@@ -278,7 +289,14 @@ index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7c
 +      // The rejection must survive the intent process and must never be retried as a write.
 +      try manager.moveItem(at: url, to: marker)
 +    }
-+    if waiting.contains(uuid) { results[uuid] = applied }
++    if waiting.contains(uuid) {
++      results[uuid] = applied
++      resumeReceipt(uuid, with: applied)
++    }
++  }
++
++  private func resumeReceipt(_ id: UUID, with applied: Bool?) {
++    receipts.removeValue(forKey: id)?.resume(returning: applied)
 +  }
 +
 +  func needsConsumer() -> Bool { !consumerStarted }
@@ -291,13 +309,17 @@ index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7c
 +    // Give a scene-less runtime time to load the bundle and open the store. A timeout
 +    // keeps the opaque ticket available for when the person opens Leve.
 +    guard consumerStarted || waitForStartup else { return false }
-+    let attempts = waitForStartup ? 80 : 20
-+    for _ in 0..<attempts {
-+      if let applied = results[id] { return applied }
-+      try await Task.sleep(nanoseconds: 100_000_000)
-+    }
 +    if let applied = results[id] { return applied }
-+    return false
++    // finish() resumes the wait as soon as the app has the answer, rather than at the next poll.
++    let timeout: UInt64 = waitForStartup ? 8_000_000_000 : 2_000_000_000
++    let timer = Task {
++      try? await Task.sleep(nanoseconds: timeout)
++      guard !Task.isCancelled else { return }
++      await self.resumeReceipt(id, with: nil)
++    }
++    defer { timer.cancel() }
++    let applied = await withCheckedContinuation { receipts[id] = $0 }
++    return applied ?? false
 +  }
 +
 +  // False means the intent cannot confirm a save. Keep the ticket until the app consumes it.
@@ -564,12 +586,77 @@ index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7c
 +    }
 +  }
 +}
++
++// Timings for the lock-screen buttons, to read in Console.app (subsystem "leve.activity"). Only
++// fixed stage names and durations are logged: never a ticket, a workout or a set's values.
++enum LeveActivityTiming {
++  static let log = Logger(subsystem: "leve.activity", category: "timing")
++
++  /// Milliseconds since `start`.
++  static func ms(since start: ContinuousClock.Instant) -> Double {
++    let parts = (ContinuousClock.now - start).components
++    return Double(parts.seconds) * 1000 + Double(parts.attoseconds) / 1e15
++  }
++
++  /// How long this process has been running, in milliseconds: a few hundred means iOS launched
++  /// Leve for the tap.
++  static func processAge() -> Double {
++    var info = kinfo_proc()
++    var size = MemoryLayout<kinfo_proc>.stride
++    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
++    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return -1 }
++    let started = info.kp_proc.p_starttime
++    let launch = Double(started.tv_sec) * 1000 + Double(started.tv_usec) / 1000
++    return Date().timeIntervalSince1970 * 1000 - launch
++  }
++
++  static func stage(_ name: String, _ ms: Double) {
++    log.notice("\(name, privacy: .public) \(ms, format: .fixed(precision: 1), privacy: .public) ms")
++  }
++}
++
++// Each Live Activity presentation evaluates the layout with its own environment, and iOS draws
++// every presentation on each update. Several share one environment (the island's regions do), so
++// keep the latest few results rather than run the layout's JavaScript once per region. A result
++// lasts a second: the layout also reads the clock (whether the rest is still running), and the
++// presentations of one update are drawn well within that.
++final class LeveLayoutCache<Value>: @unchecked Sendable {
++  private let lock = NSLock()
++  private let capacity: Int
++  private let lifetime: Duration
++  private var entries: [(key: String, made: ContinuousClock.Instant, value: Value)] = []
++
++  init(capacity: Int = 4, lifetime: Duration = .seconds(1)) {
++    self.capacity = capacity
++    self.lifetime = lifetime
++  }
++
++  /// The value made for `key` within its lifetime, or a new one. A nil from `make` is not kept.
++  func value(for key: String, now: ContinuousClock.Instant = .now, make: () -> Value?) -> Value? {
++    lock.lock()
++    defer { lock.unlock() }
++    entries.removeAll { now - $0.made >= lifetime }
++    if let entry = entries.first(where: { $0.key == key }) {
++      return entry.value
++    }
++    guard let value = make() else { return nil }
++    entries.append((key, now, value))
++    if entries.count > capacity { entries.removeFirst() }
++    return value
++  }
++
++  /// A key for the layout's inputs. Environment values are strings, booleans and numbers.
++  static func key(name: String, layout: String, props: String?, environment: [String: Any]) -> String {
++    let env = environment.keys.sorted().map { key in "\(key)=\(environment[key].map { "\($0)" } ?? "nil")" }
++    return [name, layout, props ?? "", env.joined(separator: ";")].joined(separator: "\u{0}")
++  }
++}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a6a2c243f
+index 0000000000000000000000000000000000000000..1a0f0fd3e9065b3752aaea0d968294dd7f552204
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,164 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -580,11 +667,16 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +  private var reviewConsumedAt: ContinuousClock.Instant?
 +
 +  // ActivityKit updates suspend. Order button presses and React publications across that await.
-+  private func run(_ operation: @escaping @Sendable () async -> Void) async {
++  // Logs how long each operation waited behind earlier ones and how long it took.
++  private func run(_ label: String, _ operation: @escaping @Sendable () async -> Void) async {
 +    let previous = tail
++    let queued = ContinuousClock.now
 +    let next = Task {
 +      await previous?.value
++      let started = ContinuousClock.now
++      LeveActivityTiming.stage("\(label) queue", LeveActivityTiming.ms(since: queued))
 +      await operation()
++      LeveActivityTiming.stage("\(label) work", LeveActivityTiming.ms(since: started))
 +    }
 +    tail = next
 +    await next.value
@@ -601,7 +693,7 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +  }
 +
 +  func interact(source: String, target: String, action: LeveRestAction) async {
-+    await run {
++    await run("rest") {
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
 +            activity.activityState == .active,
 +            activity.content.state.name == "LeveWorkout",
@@ -614,9 +706,15 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +      change.apply(to: &props)
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRestOverride.shared.store(change)
-+      await LeveRestAlert.follow(change)
 +      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
++      let updating = ContinuousClock.now
 +      await activity.update(ActivityContent(state: state, staleDate: change.staleDate))
++      LeveActivityTiming.stage("rest update", LeveActivityTiming.ms(since: updating))
++      // The alert follows once the activity shows the change. It stays in this queue, so a second
++      // press can't reschedule it from a pending alert the first press is still replacing.
++      let following = ContinuousClock.now
++      await LeveRestAlert.follow(change)
++      LeveActivityTiming.stage("rest alert", LeveActivityTiming.ms(since: following))
 +      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
 +        "source": source, "target": "LeveRestChanged", "timestamp": Int(Date().timeIntervalSince1970 * 1000)
 +      ])
@@ -627,7 +725,7 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +  // when Log reaches it or the app opens. Once a rest runs out on the Lock Screen, iOS marks the
 +  // activity stale (its stale date is the rest's end) and the buttons show, so they work then too.
 +  func interact(source: String, target: String, action: LeveRepsAction) async {
-+    await run {
++    await run("reps") {
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
 +            activity.activityState == .active || activity.activityState == .stale,
 +            activity.content.state.name == "LeveWorkout",
@@ -650,7 +748,7 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +  func offerLogReview(source: String, target: String, startedAt: ContinuousClock.Instant) async {
 +    // A Log that was already waiting when the workout opened has been handed to the app.
 +    if let reviewConsumedAt, startedAt <= reviewConsumedAt { return }
-+    await run {
++    await run("review") {
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
 +            activity.activityState == .active || activity.activityState == .stale,
 +            activity.content.state.name == "LeveWorkout",
@@ -668,7 +766,7 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +
 +  func clearLogReview() async {
 +    reviewConsumedAt = ContinuousClock.now
-+    await run {
++    await run("clear review") {
 +      for activity in Activity<LiveActivityAttributes>.activities {
 +        let content = activity.content
 +        guard content.state.name == "LeveWorkout",
@@ -682,7 +780,7 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +  }
 +
 +  func update(activity: Activity<LiveActivityAttributes>, props: String?, staleDate: Date?) async {
-+    await run {
++    await run("publish") {
 +      var encoded = props
 +      var stale = staleDate
 +      if var values = Self.decode(props) {
@@ -757,6 +855,54 @@ index 0000000000000000000000000000000000000000..a63523183f0407c4f34a79268c8e4ce0
 +    }
 +  }
 +}
+diff --git a/ios/Widgets/Utils.swift b/ios/Widgets/Utils.swift
+index 76b2199c2d3f879463fed5d2bd49038b0428a2e7..0bcf15a6c5ffaa9cd154dd9bdc9a618f091eea1c 100644
+--- a/ios/Widgets/Utils.swift
++++ b/ios/Widgets/Utils.swift
+@@ -76,21 +76,33 @@ public func evaluateLayout(
+   }
+ }
+ 
++// Leve: every presentation of an update asks for the nodes. Run the layout once per environment.
++private let liveActivityNodeCache = LeveLayoutCache<[String: Any]>()
++
+ func getLiveActivityNodes(forName name: String, props: String? = nil, environment: [String: Any]) -> [String: Any] {
+   let layout = WidgetsStorage.getString(forKey: "__expo_widgets_live_activity_\(name)_layout") ?? ""
+-  let propsDict = props.flatMap { props in
+-    props.data(using: .utf8).flatMap {
+-      try? JSONSerialization.jsonObject(with: $0, options: []) as? [String: Any]
++  let key = LeveLayoutCache<[String: Any]>.key(name: name, layout: layout, props: props, environment: environment)
++  var failure: [String: Any] = [:]
++  let nodes = liveActivityNodeCache.value(for: key) { () -> [String: Any]? in
++    let started = ContinuousClock.now
++    let propsDict = props.flatMap { props in
++      props.data(using: .utf8).flatMap {
++        try? JSONSerialization.jsonObject(with: $0, options: []) as? [String: Any]
++      }
+     }
+-  }
+ 
+-  switch evaluateWidgetLayout(layout: layout, props: propsDict, environment: environment) {
+-  case .success(let result):
+-    return result
+-  case .failure(let error):
+-    print("[ExpoWidgets] Layout evaluation failed: \(error.message)")
+-    return ["banner": createRedBox(message: error.message)]
++    switch evaluateWidgetLayout(layout: layout, props: propsDict, environment: environment) {
++    case .success(let result):
++      LeveActivityTiming.stage("layout", LeveActivityTiming.ms(since: started))
++      return result
++    case .failure(let error):
++      print("[ExpoWidgets] Layout evaluation failed: \(error.message)")
++      // Not kept: the next presentation tries again.
++      failure = ["banner": createRedBox(message: error.message)]
++      return nil
++    }
+   }
++  return nodes ?? failure
+ }
+ 
+ public func getWidgetEnvironment(environment: EnvironmentValues) -> [String: Any] {
 diff --git a/ios/Widgets/ViewRenderer.swift b/ios/Widgets/ViewRenderer.swift
 index 68e376fdd5a4a1b088f6e2e28b0babb285feec12..836ef0b0e9bb9029d5e6dbf567f9d3fef571195d 100644
 --- a/ios/Widgets/ViewRenderer.swift
@@ -882,10 +1028,10 @@ index 4d135c4e4eb1f846315654ed9d835a935d120d42..c2734644807f3b6d229f459e5b3c2dda
        LiveActivityBanner(context: context, nodes: nodes)
      } else if let node = nodes["banner"] as? [String: Any] {
 diff --git a/ios/WidgetsModule.swift b/ios/WidgetsModule.swift
-index 285136b3774e531b35c1a3e832506f93f61654be..743bef07a8cda5eab34f008766914bcc15185ce4 100644
+index 285136b3774e531b35c1a3e832506f93f61654be..2a45e9d3fbad9c78103b7e454be5441a86223939 100644
 --- a/ios/WidgetsModule.swift
 +++ b/ios/WidgetsModule.swift
-@@ -59,6 +59,49 @@ public final class WidgetsModule: Module {
+@@ -59,6 +59,54 @@ public final class WidgetsModule: Module {
        }
      }
  
@@ -930,6 +1076,11 @@ index 285136b3774e531b35c1a3e832506f93f61654be..743bef07a8cda5eab34f008766914bcc
 +    }
 +    AsyncFunction("finishLeveActivityTap") { (id: String, applied: Bool, reviewed: Bool) async throws in
 +      try await LeveActivityInbox.shared.finish(id: id, applied: applied, reviewed: reviewed)
++    }
++
++    // Stage timings from Leve's JavaScript for a lock-screen tap. Stage names are fixed strings.
++    Function("logLeveActivityTiming") { (stage: String, ms: Double) in
++      LeveActivityTiming.stage(stage, ms)
 +    }
 +
      Function("reloadAllWidgets") {
