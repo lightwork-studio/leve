@@ -1,9 +1,7 @@
-import { copyFileSync, mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { copyFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { openDeviceStore } from "../src/device-store.ts";
-import { readStorageMeta } from "../src/meta.ts";
-import { accountDatabasePath, ServerStorage } from "../src/server-store.ts";
 import {
   dumpFile,
   engine,
@@ -13,8 +11,9 @@ import {
 } from "../src/test-support/fixtures.ts";
 import { readDeviceFile } from "../src/test-support/logical.ts";
 
-// Backups written by v1.0.0, the first release that keeps real data (fixtures/v1.0.0/capture.ts).
-// Every later release must open them without losing or changing what they hold.
+// The phone backup written by v1.0.0, the first release that keeps real data
+// (fixtures/v1.0.0/capture.ts). Every later release must open it without losing or changing what
+// it holds. The servers' v1.0.0 backups are tested in packages/sync and apps/sync-node.
 
 afterEach(removeTempDirs);
 
@@ -29,20 +28,10 @@ function layoutOf(path: string): string[] {
  * The tables and indexes a new install gets. An opened v1.0.0 database must end up with the same
  * layout, so a schema change without a new storage version and migration fails here.
  */
-async function freshLayout(side: "device" | "server"): Promise<string[]> {
-  const directory = tempDir();
-  if (side === "device") {
-    const path = join(directory, "fresh.db");
-    (await openDeviceStore({ engine, path, appVersion: "compatibility-test" })).close();
-    return layoutOf(path);
-  }
-  const storage = new ServerStorage({ engine, directory, appVersion: "compatibility-test" });
-  try {
-    await storage.account("fresh");
-  } finally {
-    await storage.close();
-  }
-  return layoutOf(accountDatabasePath(directory, "fresh"));
+async function freshLayout(): Promise<string[]> {
+  const path = join(tempDir(), "fresh.db");
+  (await openDeviceStore({ engine, path, appVersion: "compatibility-test" })).close();
+  return layoutOf(path);
 }
 
 /**
@@ -132,7 +121,7 @@ it("opens the v1.0.0 phone backup and keeps every record, upload and sync positi
   }
 
   expectEveryValueKept(before, path);
-  expect(layoutOf(path)).toEqual(await freshLayout("device"));
+  expect(layoutOf(path)).toEqual(await freshLayout());
   const reopened = readDeviceFile(path);
   expect(reopened.unsyncedWork).toBe(true);
   expect(reopened.records).toEqual(original.records);
@@ -144,78 +133,4 @@ it("opens the v1.0.0 phone backup and keeps every record, upload and sync positi
     ["sub-s-live", "put", null],
     ["sub-w-live", "put", null],
   ]);
-});
-
-const SERVER_RECORDS = [
-  { kind: "workout", id: "strength", revision: 1, state: "live" },
-  { kind: "workout_exercise", id: "bench-entry", revision: 2, state: "live" },
-  {
-    kind: "workout_set",
-    id: "bench-set",
-    revision: 3,
-    state: "live",
-    content: { weightKg: 102.05, reps: 5, repsInReserve: 0 },
-  },
-  { kind: "body_measurement", id: "removed-measurement", revision: 4, state: "deleted" },
-];
-
-it("opens a v1.0.0 account database in place with its history, deletions and receipts", async () => {
-  const directory = tempDir();
-  const path = accountDatabasePath(directory, "account");
-  mkdirSync(dirname(path), { recursive: true });
-  copyFileSync(fixture("server.sqlite"), path);
-  const before = dumpFile(path);
-  const storage = new ServerStorage({ engine, directory, appVersion: "compatibility-test" });
-  try {
-    const account = await storage.account("account");
-    expect(account.lineage()).toBe("v1-account-history");
-    expect(account.headRevision()).toBe(4);
-    expect(account.changesAfter(0, 10).records).toMatchObject(SERVER_RECORDS);
-    expect(account.transaction((tx) => tx.receipt("first-bench-set"))).toMatchObject({
-      id: "bench-set",
-      revision: 3,
-      digest: "a".repeat(64),
-      wroteRevision: true,
-    });
-  } finally {
-    await storage.close();
-  }
-  expectEveryValueKept(before, path);
-  expect(layoutOf(path)).toEqual(await freshLayout("server"));
-});
-
-it("restores a v1.0.0 server backup with its records, deletion markers and receipts", async () => {
-  const path = join(tempDir(), "backup.db");
-  copyFileSync(fixture("server.sqlite"), path);
-  const source = engine.open(path, { readOnly: true });
-  try {
-    expect(readStorageMeta(source)).toMatchObject({ storageVersion: 4, appVersion: "1.0.0" });
-  } finally {
-    source.close();
-  }
-  const storage = new ServerStorage({
-    engine,
-    directory: tempDir(),
-    appVersion: "compatibility-test",
-  });
-  try {
-    const live = await storage.account("account");
-    expect(live.lineage()).not.toBe("v1-account-history");
-    const result = await storage.restoreAccount("account", path, {
-      randomId: () => "restored-history",
-    });
-    expect(result.replaced).not.toBeNull();
-    const restored = await storage.account("account");
-    expect(restored.lineage()).toBe("restored-history");
-    expect(restored.restoredFrom()).toEqual({ lineage: "v1-account-history", restorePoint: 4 });
-    expect(restored.changesAfter(0, 10).records).toMatchObject(SERVER_RECORDS);
-    expect(restored.transaction((tx) => tx.receipt("first-bench-set"))).toMatchObject({
-      id: "bench-set",
-      revision: 3,
-      digest: "a".repeat(64),
-      wroteRevision: true,
-    });
-  } finally {
-    await storage.close();
-  }
 });

@@ -464,6 +464,10 @@ to them are released.
   restoring the pre-upgrade snapshots with the restore command every release includes (see
   [Server restores](#server-restores)); the older server refuses databases that a newer one has
   upgraded.
+- The self-hosted server's `accounts.db` (its accounts, paired phones and open pairing codes) has a
+  layout version of its own; v1.0.0 writes version 1. A later layout upgrades it in place, keeps
+  every value and keeps every paired phone signed in. A server refuses an `accounts.db` written by
+  a newer one.
 
 ## Accounts, local mode, backups and import
 
@@ -589,7 +593,8 @@ code exists.
   not the implementation's helpers.
 - **Storage upgrades:** realistic fixtures from every shipped data-bearing storage version, written
   by that release's code and kept under the frozen paths, opened by the phone, the self-hosted
-  server and the managed server; crash
+  server and the managed server, and the self-hosted server's `accounts.db` from every shipped
+  layout; crash
   injection (real process termination) while snapshotting, during the upgrade, between commit and
   verification, and during restore; refusing newer storage, including the WAL and hot-journal cases
   above; restoring the snapshot when verification fails; a rehearsed restore on a throwaway database.

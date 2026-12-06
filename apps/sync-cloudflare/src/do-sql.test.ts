@@ -6,6 +6,11 @@ import { WRITTEN_REVISIONS_HEADER } from "@leve/sync";
 import { HOSTED_LIMITS, SyncService } from "@leve/sync/server";
 import { describe, expect, it } from "vitest";
 import {
+  FIRST_LINEAGE,
+  LOST_REPLY,
+  RESTORED_LINEAGE,
+} from "../../../packages/sync/test/fixtures/v1.0.0/values.ts";
+import {
   ACCOUNT_LIMITS,
   openAccountDatabase,
   readSyncBody,
@@ -200,40 +205,38 @@ describe("reading a sync request", () => {
 describe("an account database written by v1.0.0", () => {
   // The managed server opens the same account databases as the self-hosted one. A server storage
   // version after v1.0.0 needs an upgrade path here before it ships, or this fails.
-  it("opens with its history, deletion markers and receipts, and keeps syncing", async () => {
+  it("opens with its history, deletions, receipts and restore, and keeps syncing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "leve-v1-account-"));
     const object = fakeObjectStorage(join(dir, "account.sqlite"));
     try {
       copyFileSync(
-        new URL("../../../packages/storage/test/fixtures/v1.0.0/server.sqlite", import.meta.url),
+        new URL("../../../packages/sync/test/fixtures/v1.0.0/server.sqlite", import.meta.url),
         join(dir, "account.sqlite"),
       );
       const store = openAccountDatabase(durableObjectConnection(object.storage, meter()), false);
       if (!store) throw new Error("the v1.0.0 account was not found");
-      expect(store.lineage()).toBe("v1-account-history");
-      expect(store.transaction((tx) => tx.receipt("first-bench-set"))).toMatchObject({
-        id: "bench-set",
-        revision: 3,
-        wroteRevision: true,
-      });
+      expect(store.lineage()).toBe(RESTORED_LINEAGE);
+      expect(store.restoredFrom()).toEqual({ lineage: FIRST_LINEAGE, restorePoint: 18 });
       const service = new SyncService({ storage: { account: async () => store } });
       const pull = await service.pull("a", {
         release: "1.0",
-        lineage: "v1-account-history",
+        lineage: RESTORED_LINEAGE,
         cursor: 0,
       });
-      expect(pull.body).toMatchObject({
-        cursor: 4,
-        changes: [
-          { kind: "workout", id: "strength", revision: 1, state: "live" },
-          { kind: "workout_exercise", id: "bench-entry", revision: 2, state: "live" },
-          { kind: "workout_set", id: "bench-set", revision: 3, content: { reps: 5 } },
-          { kind: "body_measurement", id: "removed-measurement", revision: 4, state: "deleted" },
-        ],
+      const changes = (pull.body as { cursor: number; changes: { kind: string }[] }).changes;
+      expect(pull.body).toMatchObject({ cursor: 22 });
+      expect(new Set(changes.map((change) => change.kind)).size).toBe(13);
+
+      // The upload whose reply the phone never got gets the same answer again.
+      const replay = await service.push("a", {
+        release: "1.0",
+        lineage: RESTORED_LINEAGE,
+        submissions: [LOST_REPLY],
       });
+      expect(replay.body).toMatchObject({ results: [{ status: "accepted", revision: 22 }] });
       const push = await service.push("a", {
         release: "1.0",
-        lineage: "v1-account-history",
+        lineage: RESTORED_LINEAGE,
         submissions: [
           {
             submissionId: "after-upgrade",
@@ -245,7 +248,7 @@ describe("an account database written by v1.0.0", () => {
           },
         ],
       });
-      expect(push.body).toMatchObject({ results: [{ status: "accepted", revision: 5 }] });
+      expect(push.body).toMatchObject({ results: [{ status: "accepted", revision: 23 }] });
     } finally {
       object.close();
       rmSync(dir, { recursive: true, force: true });
