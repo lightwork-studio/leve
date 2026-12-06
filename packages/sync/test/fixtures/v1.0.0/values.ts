@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { PutSubmission } from "@leve/contract";
 
@@ -96,24 +97,33 @@ export const ALREADY_APPLIED: Submission = {
   baseRevision: 3,
 };
 
-/** Written by an AI assistant over MCP, as the MCP write tools submit them. */
+/** The submission id the MCP write tools derive from an assistant's request id. */
+const mcpSubmissionId = (clientId: string, requestId: string) =>
+  createHash("sha256")
+    .update(JSON.stringify(["leve-mcp", "receipt", clientId, requestId]))
+    .digest("hex");
+const MCP_CLIENT = "v1-coach-client";
+
+/**
+ * Written by an AI assistant over MCP, as the `add_comment` and `update_record` tools submit them:
+ * a comment the server attributes to the assistant, and a patch of one field.
+ */
 export const MCP_CREATE: PutSubmission = {
   op: "put",
-  submissionId: "mcp-coach-request-1",
+  submissionId: mcpSubmissionId(MCP_CLIENT, "coach-request-1"),
   kind: "workout_note_comment",
   id: "mcp-comment-1",
   baseRevision: null,
   content: {
-    agent: null,
-    createdAt: "2026-11-12T08:00:00.000Z",
     noteId: "note-1",
     text: "Add a back-off set after the top set",
+    createdAt: "2026-11-12T08:00:00.000Z",
   },
 };
 export const MCP_AUTHOR = "Coach";
 export const MCP_PATCH: PutSubmission = {
   op: "put",
-  submissionId: "mcp-coach-request-2",
+  submissionId: mcpSubmissionId(MCP_CLIENT, "coach-request-2"),
   kind: "workout_note",
   id: "note-1",
   baseRevision: 10,

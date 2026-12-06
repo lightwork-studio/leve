@@ -228,77 +228,83 @@ describe("an account database written by v1.0.0", () => {
   // path there before it ships, and this test is what checks that it loses nothing.
   it("opens with every record, deletion, receipt and its restore, and keeps syncing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "leve-v1-account-"));
-    const path = join(dir, "account.sqlite");
-    copyFileSync(
-      new URL("../../../packages/sync/test/fixtures/v1.0.0/server.sqlite", import.meta.url),
-      path,
-    );
-    const before = rowsOf(path);
-    const object = fakeObjectStorage(path);
     try {
-      const store = openAccountDatabase(durableObjectConnection(object.storage, meter()), false);
-      if (!store) throw new Error("the v1.0.0 account was not found");
-      expect(store.lineage()).toBe(RESTORED_LINEAGE);
-      expect(store.restoredFrom()).toEqual({ lineage: FIRST_LINEAGE, restorePoint: 18 });
-      expect(store.transaction((tx) => tx.receipt(LOST_REPLY.submissionId as string))).toEqual(
-        expect.objectContaining({ id: LOST_REPLY.id, revision: HEAD, wroteRevision: true }),
+      const path = join(dir, "account.sqlite");
+      copyFileSync(
+        new URL("../../../packages/sync/test/fixtures/v1.0.0/server.sqlite", import.meta.url),
+        path,
       );
-      const service = new SyncService({
-        storage: { account: async () => store },
-        now: () => new Date("2026-11-13T00:00:00.000Z"),
-      });
-      const pull = await service.pull("a", {
-        release: "1.0",
-        lineage: RESTORED_LINEAGE,
-        cursor: 0,
-      });
-      expect(pull.body).toEqual({
-        release: "1.0",
-        cursor: HEAD,
-        hasMore: false,
-        changes: changesOf(before.records ?? []),
-      });
-      expect((pull.body as { changes: unknown[] }).changes).toMatchObject(RECORDS);
+      const before = rowsOf(path);
+      const object = fakeObjectStorage(path);
+      try {
+        const store = openAccountDatabase(durableObjectConnection(object.storage, meter()), false);
+        if (!store) throw new Error("the v1.0.0 account was not found");
+        expect(store.lineage()).toBe(RESTORED_LINEAGE);
+        expect(store.restoredFrom()).toEqual({ lineage: FIRST_LINEAGE, restorePoint: 18 });
+        expect(store.transaction((tx) => tx.receipt(LOST_REPLY.submissionId as string))).toEqual(
+          expect.objectContaining({ id: LOST_REPLY.id, revision: HEAD, wroteRevision: true }),
+        );
+        const service = new SyncService({
+          storage: { account: async () => store },
+          now: () => new Date("2026-11-13T00:00:00.000Z"),
+        });
+        const pull = await service.pull("a", {
+          release: "1.0",
+          lineage: RESTORED_LINEAGE,
+          cursor: 0,
+        });
+        expect(pull.body).toEqual({
+          release: "1.0",
+          cursor: HEAD,
+          hasMore: false,
+          changes: changesOf(before.records ?? []),
+        });
+        expect((pull.body as { changes: unknown[] }).changes).toMatchObject(RECORDS);
 
-      // The upload whose reply the phone never got gets the same answer again, from its receipt.
-      const replay = await service.push("a", {
-        release: "1.0",
-        lineage: RESTORED_LINEAGE,
-        submissions: [LOST_REPLY],
-      });
-      expect(replay.body).toMatchObject({ results: [{ status: "accepted", revision: HEAD }] });
-      expect(replay.writtenRevisions).toBe("1");
+        // The upload whose reply the phone never got gets the same answer again, from its receipt.
+        const replay = await service.push("a", {
+          release: "1.0",
+          lineage: RESTORED_LINEAGE,
+          submissions: [LOST_REPLY],
+        });
+        expect(replay.body).toMatchObject({ results: [{ status: "accepted", revision: HEAD }] });
+        expect(replay.writtenRevisions).toBe("1");
+      } finally {
+        object.close();
+      }
+      const after = rowsOf(path);
+      for (const [table, rows] of Object.entries(before)) {
+        if (table === "storage_meta") continue;
+        // A later layout may add columns, but it keeps each v1.0.0 value.
+        expect(after[table], table).toMatchObject(rows);
+      }
+      const reopened = fakeObjectStorage(path);
+      try {
+        const store = openAccountDatabase(
+          durableObjectConnection(reopened.storage, meter()),
+          false,
+        );
+        if (!store) throw new Error("the v1.0.0 account was not found again");
+        const service = new SyncService({ storage: { account: async () => store } });
+        const push = await service.push("a", {
+          release: "1.0",
+          lineage: RESTORED_LINEAGE,
+          submissions: [
+            {
+              submissionId: "after-upgrade",
+              op: "put",
+              kind: "workout",
+              id: "w-next",
+              baseRevision: null,
+              content: workout,
+            },
+          ],
+        });
+        expect(push.body).toMatchObject({ results: [{ status: "accepted", revision: HEAD + 1 }] });
+      } finally {
+        reopened.close();
+      }
     } finally {
-      object.close();
-    }
-    const after = rowsOf(path);
-    for (const [table, rows] of Object.entries(before)) {
-      if (table === "storage_meta") continue;
-      // A later layout may add columns, but it keeps each v1.0.0 value.
-      expect(after[table], table).toMatchObject(rows);
-    }
-    const reopened = fakeObjectStorage(path);
-    try {
-      const store = openAccountDatabase(durableObjectConnection(reopened.storage, meter()), false);
-      if (!store) throw new Error("the v1.0.0 account was not found again");
-      const service = new SyncService({ storage: { account: async () => store } });
-      const push = await service.push("a", {
-        release: "1.0",
-        lineage: RESTORED_LINEAGE,
-        submissions: [
-          {
-            submissionId: "after-upgrade",
-            op: "put",
-            kind: "workout",
-            id: "w-next",
-            baseRevision: null,
-            content: workout,
-          },
-        ],
-      });
-      expect(push.body).toMatchObject({ results: [{ status: "accepted", revision: HEAD + 1 }] });
-    } finally {
-      reopened.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });

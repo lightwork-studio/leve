@@ -27,11 +27,14 @@ function copyOfBackup(): string {
   return path;
 }
 
-it("opens the v1.0.0 accounts database in place and keeps every account, phone and code", () => {
+it.each([
+  ["in WAL mode", true],
+  ["in the default journal mode", false],
+])("opens the v1.0.0 accounts database %s and keeps every account, phone and code", (_, wal) => {
   const path = copyOfBackup();
   const before = dumpFile(path);
   expect(before.meta).toEqual([{ id: 1, version: 1 }]);
-  Accounts.open({ engine, path, wal: true, now: () => new Date(LATER) }).close();
+  Accounts.open({ engine, path, wal, now: () => new Date(LATER) }).close();
 
   const after = dumpFile(path);
   for (const [table, rows] of Object.entries(before)) {

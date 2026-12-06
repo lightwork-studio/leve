@@ -125,7 +125,8 @@ it("answers the phone and the assistant that wrote it as v1.0.0 did, and keeps s
       results: [{ status: "accepted", submissionId: LOST_REPLY.submissionId, revision: HEAD }],
     });
     expect(replay.writtenRevisions).toBe("1");
-    // Receipts that wrote no revision answer the same way again.
+    // A resend v1.0.0 answered without writing gets that answer again; deletes never carry the
+    // written-revision flag.
     const deletion = afterRestore.find((s) => s.op === "delete");
     const repeats = await push([ALREADY_APPLIED, deletion]);
     expect(repeats.body).toMatchObject({
@@ -135,7 +136,9 @@ it("answers the phone and the assistant that wrote it as v1.0.0 did, and keeps s
       ],
     });
     expect(repeats.writtenRevisions).toBe("00");
-    // An assistant retries its MCP writes: an attributed create and a patch.
+    // An assistant retries its MCP writes, an attributed create and a patch: their digests still
+    // match their receipts. (Without the receipts they would land on the already-applied answer,
+    // which the receipt checks below and the raw comparison in the next test rule out.)
     expect(
       await service.submit(ACCOUNT, "1.0", [MCP_CREATE], {
         lineage: RESTORED_LINEAGE,
@@ -149,7 +152,16 @@ it("answers the phone and the assistant that wrote it as v1.0.0 did, and keeps s
         agent: {},
       }),
     ).toMatchObject([{ status: "accepted", revision: 23 }]);
-    expect((await storage.account(ACCOUNT)).headRevision()).toBe(HEAD);
+    const account = await storage.account(ACCOUNT);
+    expect(account.headRevision()).toBe(HEAD);
+    const receipt = (submission: { submissionId?: unknown }) =>
+      account.transaction((tx) => tx.receipt(submission.submissionId as string));
+    expect(receipt(MCP_CREATE)).toMatchObject({ revision: 22, wroteRevision: true });
+    expect(receipt(MCP_PATCH)).toMatchObject({ revision: 23, wroteRevision: true });
+    expect(receipt(ALREADY_APPLIED)).toMatchObject({ revision: 10 });
+    expect(receipt(ALREADY_APPLIED)).not.toHaveProperty("wroteRevision");
+    expect(receipt({ submissionId: "v1-delete-folder" })).toMatchObject({ revision: 19 });
+    expect(receipt({ submissionId: "v1-delete-folder" })).not.toHaveProperty("wroteRevision");
 
     // A full download gives every record exactly as stored, content included.
     const pull = await service.pull(ACCOUNT, {

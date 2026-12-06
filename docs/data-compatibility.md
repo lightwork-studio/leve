@@ -467,8 +467,9 @@ to them are released.
 - The self-hosted server's `accounts.db` (its accounts, paired phones and open pairing codes) has a
   layout version of its own; v1.0.0 writes version 1. A later layout upgrades it in place under the
   rules above (snapshot first, one transaction, verification, the snapshot restored when
-  verification fails, and the restore steps can put it back), keeps every value and keeps every
-  paired phone signed in. A server refuses an `accounts.db` written by a newer one.
+  verification fails, and the [restore steps](../apps/sync-node/README.md#restoring-accountsdb) can
+  put it back), keeps every value and keeps every paired phone signed in. A server refuses an
+  `accounts.db` written by a newer one.
 
 ## Accounts, local mode, backups and import
 
@@ -595,7 +596,7 @@ code exists.
 - **Storage upgrades:** realistic fixtures from every shipped data-bearing storage version, written
   by that release's code and kept under the frozen paths, opened by the phone, the self-hosted
   server and the managed server, and the self-hosted server's `accounts.db` from every shipped
-  layout; crash
+  layout. Everything below applies to `accounts.db` upgrades too: crash
   injection (real process termination) while snapshotting, during the upgrade, between commit and
   verification, and during restore; refusing newer storage, including the WAL and hot-journal cases
   above; restoring the snapshot when verification fails; a rehearsed restore on a throwaway database.
