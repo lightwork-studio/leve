@@ -33,11 +33,12 @@ type PlanSet = PlanExercise["sets"][number];
  * nothing would change.
  *
  * An exercise the routine planned keeps its id, name and rep mode; a set it planned keeps its id,
- * rep range and effort target. Sets and exercises the workout added are planned as logged, without
- * an effort target. A rep-range exercise keeps its ranges (and the reps planned before them) and
- * takes only the other values, and a
- * set added to it takes the range of the set before it. Unlogged sets are left out, and so is an
- * exercise without a logged set, as saving does.
+ * rep range and effort target. An exercise whose planned sets all went is still matched to an
+ * unused plan entry of the same exercise. Sets and exercises the workout added are planned as
+ * logged, without an effort target. A rep-range exercise keeps its ranges (and the reps planned
+ * before them) and takes only the other values, and a set added to it takes the range of the set
+ * before it. Unlogged sets are left out, and so is an exercise without a logged set, as saving
+ * does.
  */
 export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpdate | null {
   const tree = readWorkoutTree(store, workoutId);
@@ -50,23 +51,39 @@ export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpd
   if (hasSyncIssues(store, tree)) return null;
 
   const names = customExerciseNames(store);
-  const usedExercises = new Set<number>();
+  const saved = tree.entries.filter(({ sets }) =>
+    sets.some(({ content }) => content.completedAt !== null),
+  );
+  // Each saved exercise's plan entry: first by its sets' targets, then by exercise.
+  const fits = (index: number | undefined, entry: (typeof saved)[number]["entry"]) =>
+    index !== undefined &&
+    opened[index]?.exerciseId === entry.content.exerciseId &&
+    opened[index]?.exerciseType === entry.content.exerciseType;
+  const slots = new Map<string, number>();
+  const used = new Set<number>();
+  for (const { entry, sets } of saved) {
+    const slot = sets.find(({ content }) => content.planSlot)?.content.planSlot?.exercise;
+    if (slot !== undefined && fits(slot, entry) && !used.has(slot)) {
+      slots.set(entry.id, slot);
+      used.add(slot);
+    }
+  }
+  for (const { entry } of saved) {
+    if (slots.has(entry.id)) continue;
+    const slot = opened.findIndex((_, index) => !used.has(index) && fits(index, entry));
+    if (slot >= 0) {
+      slots.set(entry.id, slot);
+      used.add(slot);
+    }
+  }
+
   const next: StoredPlan = [];
-  for (const { entry, sets } of tree.entries) {
+  for (const { entry, sets } of saved) {
     const logged = sets.filter(({ content }) => content.completedAt !== null);
-    if (!logged.length) continue;
     const { exerciseId, exerciseName, supersetId, restSeconds } = entry.content;
     const exerciseType = entry.content.exerciseType as ExerciseType;
-    const slot = sets.find(({ content }) => content.planSlot)?.content.planSlot?.exercise;
-    const candidate = slot === undefined ? undefined : opened[slot];
-    const planned =
-      slot !== undefined &&
-      !usedExercises.has(slot) &&
-      candidate?.exerciseId === exerciseId &&
-      candidate.exerciseType === exerciseType
-        ? candidate
-        : undefined;
-    if (slot !== undefined && planned) usedExercises.add(slot);
+    const slot = slots.get(entry.id);
+    const planned = slot === undefined ? undefined : opened[slot];
     const useRepRange = planned?.useRepRange ?? false;
     const repBased = isRepBased(exerciseType);
     const usedSets = new Set<number>();

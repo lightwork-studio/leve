@@ -13,6 +13,7 @@ import {
   finishWorkout,
   logSet,
   moveWorkoutExercise,
+  removeWorkoutSet,
   replaceWorkoutExercise,
   setExerciseRest,
   supersetWithPrevious,
@@ -249,4 +250,39 @@ it("keeps a reordered or rested exercise's plan, treats a replaced one as new, a
   expect(saved[2]?.id).not.toBe(planned[1]?.id);
   expect(saved[2]?.sets).toMatchObject([{ weightKg: 20, reps: 15, rpe: null }]);
   expect(store.get("workout", workout)?.content?.routineId).toBeNull();
+});
+
+it("keeps a planned exercise whose planned sets were all replaced, and ranges sets added to a rep-range exercise", () => {
+  const id = push();
+  const planned = routine(id).exercises;
+  const workout = beginWorkout(store, id);
+  const [bench, , lateral] = entries(workout);
+  if (!bench || !lateral) throw new Error("Missing entries");
+  const added = addSet(store, bench.id);
+  for (const set of bench.sets) removeWorkoutSet(store, set);
+  logSet(store, added, { weightKg: 65, reps: 5 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  logSet(store, addSet(store, lateral.id), { weightKg: 8, reps: 10 });
+
+  const update = routineUpdate(store, workout);
+  expect(update?.changes).toEqual(["Removes Barbell Row", "2 more sets", "2 fewer sets"]);
+  expect(update?.next[0]).toMatchObject({
+    id: planned[0]?.id,
+    sets: [{ weightKg: 65, reps: 5, rpe: null }],
+  });
+  expect(update?.next[1]?.sets).toMatchObject([
+    { repRangeMin: 10, repRangeMax: 15 },
+    { repRangeMin: 10, repRangeMax: 15 },
+    { weightKg: 8, reps: null, repRangeMin: 10, repRangeMax: 15 },
+  ]);
+});
+
+it("offers nothing once the routine is deleted", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench] = entries(workout);
+  logSet(store, at(bench?.sets ?? [], 0), { weightKg: 70, reps: 5 });
+  expect(routineUpdate(store, workout)).not.toBeNull();
+  store.delete("routine", id);
+  expect(routineUpdate(store, workout)).toBeNull();
 });
