@@ -35,7 +35,10 @@ beforeEach(async () => {
     curl: addExercise(store, workout, EXERCISES.curl, 45),
   };
 });
-afterEach(() => store.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  store.close();
+});
 
 const names = new Map<string, string>();
 /** The workout as a list: each entry's name, with its superset partners in brackets. */
@@ -85,8 +88,7 @@ describe("making supersets in a running workout", () => {
 
   it("leaves a pair as two exercises on their own", () => {
     supersetWithPrevious(store, workout, ids.row, ids.bench);
-    const shownId = store.get("workout_exercise", ids.bench)?.content?.supersetId ?? null;
-    leaveWorkoutSuperset(store, workout, ids.bench, shownId);
+    leaveWorkoutSuperset(store, workout, ids.bench, groupOf("bench"));
     expect(shown()).toBe("bench row squat curl");
     expect(store.get("workout_exercise", ids.row)?.content?.supersetId).toBeNull();
   });
@@ -109,6 +111,8 @@ describe("making supersets in a running workout", () => {
   });
 
   it("refuses to leave a superset other than the one shown", () => {
+    // Two different numbers, as random picks almost always are.
+    vi.spyOn(Math, "random").mockReturnValueOnce(0.1).mockReturnValueOnce(0.9);
     supersetWithPrevious(store, workout, ids.row, ids.bench);
     const shownId = groupOf("row");
     // Meanwhile another phone took Row out of that superset and into a new one with Squat.
@@ -128,7 +132,6 @@ describe("making supersets in a running workout", () => {
     supersetWithPrevious(store, workout, ids.curl, ids.squat);
     // 500 is taken now, so the middle of what is left is 501.
     expect(groupOf("squat")).toBe(501);
-    vi.restoreAllMocks();
   });
 });
 
