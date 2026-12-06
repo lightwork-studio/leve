@@ -1028,6 +1028,9 @@ export default function ActiveWorkoutScreen() {
   };
   const open = (entry: Entry, shownSet: LiveSet, metric: SetMetric, from: Editing["from"]) => {
     writeUndo();
+    // The pad types into the field, not a note still holding the keyboard: leaving the note
+    // saves it. Even a field that stays open, saying why it can't be saved, is typed on the pad.
+    Keyboard.dismiss();
     const at = editingNow.current;
     if (at && !(at.setId === shownSet.id && at.metric === metric) && !commit(at)) return;
     const set = findNow(shownSet.id)?.set ?? shownSet;
@@ -1380,6 +1383,7 @@ export default function ActiveWorkoutScreen() {
   const moreRir = (entry: Entry, set: LiveSet) => {
     if (!commitTyping()) return;
     closeEditors();
+    Keyboard.dismiss();
     if (set.content.completedAt === null) focusSet(entry.entry.id, set.id);
     else focusExercise(entry.entry.id);
     const scale = scaleFor(set);
