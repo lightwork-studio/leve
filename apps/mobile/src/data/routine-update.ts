@@ -6,6 +6,7 @@ import { customExerciseNames } from "./custom-exercises.ts";
 import { newId } from "./ids.ts";
 import { readWorkoutTree } from "./read.ts";
 import type { StoredPlan } from "./routine-actions.ts";
+import { hasSyncIssues } from "./routine-from-workout.ts";
 
 /**
  * What finishing a workout would write into the routine it started from, so the routine plans what
@@ -33,7 +34,8 @@ type PlanSet = PlanExercise["sets"][number];
  *
  * An exercise the routine planned keeps its id, name and rep mode; a set it planned keeps its id,
  * rep range and effort target. Sets and exercises the workout added are planned as logged, without
- * an effort target. A rep-range exercise keeps its ranges and takes only the other values, and a
+ * an effort target. A rep-range exercise keeps its ranges (and the reps planned before them) and
+ * takes only the other values, and a
  * set added to it takes the range of the set before it. Unlogged sets are left out, and so is an
  * exercise without a logged set, as saving does.
  */
@@ -45,15 +47,7 @@ export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpd
   if (!record?.content || record.deleted || record.problem || record.fromRestore) return null;
   const opened = record.content.exercises as unknown as StoredPlan;
   if (!jsonEqual(planShape(opened), planShape(workout.initialPlan.exercises))) return null;
-  if (
-    store.get("workout", workoutId)?.problem ||
-    tree.entries.some(
-      ({ entry, sets }) =>
-        store.get("workout_exercise", entry.id)?.problem ||
-        sets.some((set) => set.hasSyncConflict || store.get("workout_set", set.id)?.problem),
-    )
-  )
-    return null;
+  if (hasSyncIssues(store, tree)) return null;
 
   const names = customExerciseNames(store);
   const usedExercises = new Set<number>();
@@ -89,7 +83,8 @@ export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpd
         ...(target ?? { id: newId(), rpe: null }),
         type: set.type,
         weightKg: usesMetric(exerciseType, "weight") ? set.weightKg : null,
-        reps: repBased && !useRepRange ? set.reps : null,
+        // A rep-range set keeps the reps it planned before it had a range, for when it hasn't one.
+        reps: repBased && !useRepRange ? set.reps : (target?.reps ?? null),
         repRangeMin: useRepRange ? (range?.repRangeMin ?? null) : (target?.repRangeMin ?? null),
         repRangeMax: useRepRange ? (range?.repRangeMax ?? null) : (target?.repRangeMax ?? null),
         durationSeconds: usesMetric(exerciseType, "duration") ? set.durationSeconds : null,

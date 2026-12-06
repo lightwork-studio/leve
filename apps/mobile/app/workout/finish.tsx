@@ -55,6 +55,15 @@ import { ExercisesCompared, WorkoutResults } from "../../src/ui/workout-results.
 
 type TextDraft = { original: string; value: string };
 
+/** The update turned on for the routine no longer applies; saving again keeps the routine. */
+class RoutineUpdateRefused extends WorkoutActionError {
+  constructor() {
+    super(
+      "The routine can’t be updated from this workout anymore. Save again to keep it as it is.",
+    );
+  }
+}
+
 /**
  * Finishing a workout: one summary sheet over it. It leads with the records the workout would set
  * (or how it compares with last time), then its figures, the exercises against last time, whether
@@ -110,7 +119,6 @@ export default function FinishScreen() {
     () => (data ? routineUpdate(store, data.tree.workout.id) : null),
     [store, version, data],
   );
-  const updating = updateRoutine && !!routineChange;
 
   const back = () => {
     if (scheduledSave.current) return;
@@ -168,12 +176,10 @@ export default function FinishScreen() {
     let updated: string | null = null;
     try {
       change((store) => {
-        // Worked out again from the workout as it is now, and saved with it.
-        const update = updating ? routineUpdate(store, tree.workout.id) : null;
-        if (updating && !update)
-          throw new WorkoutActionError(
-            "The routine changed while you trained. Review the summary and save again.",
-          );
+        // Worked out again from the workout as it is now, and saved with it. When the routine
+        // can't take it anymore (it changed meanwhile, say), saving stops once to say so.
+        const update = updateRoutine ? routineUpdate(store, tree.workout.id) : null;
+        if (updateRoutine && !update) throw new RoutineUpdateRefused();
         finishWorkout(
           store,
           tree.workout.id,
@@ -192,6 +198,7 @@ export default function FinishScreen() {
         updated = update?.title ?? null;
       });
     } catch (error) {
+      if (error instanceof RoutineUpdateRefused) setUpdateRoutine(false);
       haptic.warning();
       setProblem((error as Error).message);
       setRefusals((n) => n + 1);

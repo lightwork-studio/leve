@@ -1811,6 +1811,58 @@ it("offers to update the routine from Finish only when the workout differs, and 
   expect(toasts.at(-1)).toBe("Workout added to History. Push updated.");
 });
 
+it("stops a Finish save once when the routine changed after its update was turned on", async () => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const id = beginWorkout(store, routine);
+  const set = store.list("workout_set")[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 70, reps: 5 });
+  await act(() => root.render(h(FinishScreen)));
+  await press("Update Push");
+  // Edited on another device while the summary is open.
+  const planned = store.get("routine", routine)?.content;
+  if (!planned) throw Error("Missing routine");
+  const edited = { ...planned, exercises: [] as unknown[] };
+  edited.exercises = [
+    ...(planned.exercises as unknown[]),
+    {
+      id: "added",
+      exerciseId: EXERCISES.row.id,
+      exerciseName: "Barbell Row",
+      exerciseType: "weight_reps",
+      supersetId: null,
+      restSeconds: 90,
+      useRepRange: false,
+      sets: [],
+    },
+  ];
+  store.put("routine", routine, edited as never);
+  version++;
+  await act(() => root.render(h(FinishScreen)));
+  expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+  await press("Save workout");
+  await act(feedback.release);
+  expect(host.textContent).toContain("The routine can’t be updated from this workout anymore.");
+  expect(store.get("workout", id)?.content?.endedAt).toBeNull();
+  await press("Save workout");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  expect(store.get("routine", routine)?.content).toEqual(edited);
+  expect(toasts.at(-1)).toBe("Workout added to History");
+});
+
 it("leaves the routine as it was when Finish saves without its update", async () => {
   const routine = createRoutine(
     store,

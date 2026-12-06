@@ -15,6 +15,7 @@ import {
   moveWorkoutExercise,
   replaceWorkoutExercise,
   setExerciseRest,
+  supersetWithPrevious,
 } from "../src/data/workout-actions.ts";
 import { routineTarget } from "../src/model/live.ts";
 
@@ -155,6 +156,16 @@ it("plans the finished workout in the routine: added, removed and extra sets, ne
 
 it("offers nothing when the workout did what the routine planned", () => {
   const id = push();
+  // The lateral raise was planned for 10 reps before it had a range, and keeps them.
+  const stored = routine(id);
+  store.put("routine", id, {
+    ...stored,
+    exercises: stored.exercises.map((exercise) =>
+      exercise.useRepRange
+        ? { ...exercise, sets: exercise.sets.map((set) => ({ ...set, reps: 10 })) }
+        : exercise,
+    ),
+  } as never);
   const workout = beginWorkout(store, id);
   const [bench, row, lateral] = entries(workout);
   if (!bench || !row || !lateral) throw new Error("Missing entries");
@@ -208,6 +219,7 @@ it("keeps a reordered or rested exercise's plan, treats a replaced one as new, a
   moveWorkoutExercise(store, workout, lateral.id, -1);
   moveWorkoutExercise(store, workout, lateral.id, -1);
   setExerciseRest(store, workout, bench.id, "90");
+  supersetWithPrevious(store, workout, bench.id, lateral.id);
   for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
   logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
   for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
@@ -218,6 +230,7 @@ it("keeps a reordered or rested exercise's plan, treats a replaced one as new, a
     "Removes Barbell Row",
     "New order",
     "New rest times",
+    "New supersets",
   ]);
   if (!update) throw new Error("No update");
   finishWorkout(store, workout, { countForRoutine: false, routineUpdate: update });
@@ -230,6 +243,9 @@ it("keeps a reordered or rested exercise's plan, treats a replaced one as new, a
   ]);
   expect(saved[0]?.id).toBe(planned[2]?.id);
   expect(saved[1]).toMatchObject({ id: planned[0]?.id, restSeconds: 90 });
+  expect(saved[0]?.supersetId).toEqual(expect.any(Number));
+  expect(saved[1]?.supersetId).toBe(saved[0]?.supersetId);
+  expect(saved[2]?.supersetId).toBeNull();
   expect(saved[2]?.id).not.toBe(planned[1]?.id);
   expect(saved[2]?.sets).toMatchObject([{ weightKg: 20, reps: 15, rpe: null }]);
   expect(store.get("workout", workout)?.content?.routineId).toBeNull();
