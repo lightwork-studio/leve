@@ -1030,6 +1030,9 @@ export default function ActiveWorkoutScreen() {
     writeUndo();
     const at = editingNow.current;
     if (at && !(at.setId === shownSet.id && at.metric === metric) && !commit(at)) return;
+    // The pad types into the field, not a note still holding the keyboard: leaving the note
+    // saves it.
+    Keyboard.dismiss();
     const set = findNow(shownSet.id)?.set ?? shownSet;
     const logged = set.content.completedAt !== null;
     if (logged) focusExercise(entry.entry.id);
@@ -1380,6 +1383,7 @@ export default function ActiveWorkoutScreen() {
   const moreRir = (entry: Entry, set: LiveSet) => {
     if (!commitTyping()) return;
     closeEditors();
+    Keyboard.dismiss();
     if (set.content.completedAt === null) focusSet(entry.entry.id, set.id);
     else focusExercise(entry.entry.id);
     const scale = scaleFor(set);

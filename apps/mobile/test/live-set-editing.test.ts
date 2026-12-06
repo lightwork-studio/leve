@@ -56,7 +56,7 @@ vi.mock("react-native", () => ({
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "ios" },
   Keyboard: {
-    dismiss: () => {},
+    dismiss: () => dismissKeyboard(),
     isVisible: () => false,
     addListener: (event: string, callback: () => void) => {
       keyboardEvents.set(event, callback);
@@ -144,6 +144,8 @@ vi.mock("../src/ui/notice.tsx", async (original) => ({
   showToast: (text: string) => toasts.push(text),
 }));
 const keyboardEvents = new Map<string, () => void>();
+/** What closing the keyboard does: on a phone, the field holding it loses focus. */
+let dismissKeyboard = () => {};
 vi.mock("../src/data/queries.ts", () => ({
   useLive: () => liveData(store),
   // Records judged as the app does, against the finished workouts in the store.
@@ -185,6 +187,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   focused = [];
   toasts = [];
+  dismissKeyboard = () => {};
   announced = [];
   screenReader = false;
 });
@@ -1240,6 +1243,54 @@ describe("the dock's own pad", () => {
     // Typing again answers it.
     await ui.press("Delete");
     expect(alerts(ui)).toEqual([]);
+  });
+});
+
+describe("a note still being written when a set's field opens", () => {
+  /** Types a new note for Bench Press, its field keeping the keyboard as a phone's does. */
+  const writeNote = async (ui: Awaited<ReturnType<typeof mount>>, text: string) => {
+    const field = () => ui.control("Note for Bench Press");
+    await act(() => field().props.onChangeText(text));
+    // Closing the keyboard takes the focus from the field, as on a phone.
+    dismissKeyboard = () => {
+      dismissKeyboard = () => {};
+      field().props.onBlur({ nativeEvent: {} });
+    };
+    return field;
+  };
+  const notes = () =>
+    store.list("exercise_note").map((row) => (row.content as { text: string }).text);
+
+  it("closes the note's keyboard and saves the note, so the pad types into the reps", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    const field = await writeNote(ui, "Elbows in");
+    await ui.press("reps for set 1");
+    expect(notes()).toEqual(["Elbows in"]);
+    expect(field().props.value).toBe("");
+    await ui.press("1");
+    await ui.press("2");
+    expect(cell(ui, "reps for set 1")).toBe("12");
+    expect(field().props.value).toBe("");
+    await ui.press("Log set 1");
+    expect(sets()[0]?.reps).toBe(12);
+  });
+
+  it("closes it for the dock's field and the effort pad too", async () => {
+    const { sets } = benchWorkout(2);
+    saveTrackRir(store, true);
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await writeNote(ui, "Grip wider");
+    await ui.press("Type weight");
+    expect(notes()).toEqual(["Grip wider"]);
+    await writeNote(ui, "Slow down");
+    await ui.press("reps in reserve for set 1");
+    await ui.press("5 or more: opens the number pad");
+    expect(notes().sort()).toEqual(["Grip wider", "Slow down"]);
+    await ui.press("3");
+    await ui.press("Done");
+    expect(sets()[0]?.repsInReserve).toBe(3);
   });
 });
 
