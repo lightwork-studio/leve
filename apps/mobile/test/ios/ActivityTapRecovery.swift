@@ -38,6 +38,7 @@ struct ActivityTapRecovery {
       precondition(next.change(for: "rest-2") == extended && next.change(for: "rest-1") == nil)
       restDefaults.removePersistentDomain(forName: restSuite)
       verifyRestActions()
+      verifyTimedTargets()
       verifyLogDeadline()
       verifyLogReview()
       verifyRepsActions()
@@ -262,6 +263,20 @@ struct ActivityTapRecovery {
     repsDefaults.removePersistentDomain(forName: repsSuite)
   }
 
+  // A control drawn for both a rest and the set after it is the rest's until the activity's rest
+  // end, then the set's; an empty side does nothing.
+  static func verifyTimedTargets() {
+    let props: [String: Any] = ["restKey": "rest-1", "restStart": 90_000.0, "restEnd": 150_000.0]
+    let skipOrLog = "leveRest.rest-1:skip|leve1.e.2.150000.digest:log"
+    precondition(leveTimedTarget(skipOrLog, props: props, now: 149_999) == "leveRest.rest-1:skip")
+    precondition(leveTimedTarget(skipOrLog, props: props, now: 150_000) == "leve1.e.2.150000.digest:log")
+    precondition(leveTimedTarget("leveRest.rest-1:less|", props: props, now: 160_000) == "")
+    // A rest skipped on the Lock Screen has ended, so the set's control applies.
+    precondition(leveTimedTarget(skipOrLog, props: ["restEnd": 0.0], now: 100_000) == "leve1.e.2.150000.digest:log")
+    precondition(leveTimedTarget("leveRest.rest-1:skip", props: props, now: 100_000) == nil)
+    precondition(leveTimedTarget("a|b|c", props: props, now: 100_000) == nil)
+  }
+
   static func verifyRestActions() {
     let less = "leveRest.rest-1:less"
     let more = "leveRest.rest-1:more"
@@ -279,6 +294,9 @@ struct ActivityTapRecovery {
     precondition(LeveRestAction.more.change(target: more, props: props, now: 101_000)?.end == 150_000)
     precondition(LeveRestAction.less.change(target: less, props: props, now: 125_000)?.end == 0)
     precondition(LeveRestAction.more.change(target: more, props: props, now: 135_000) == nil)
+    // A rest that ran out while Leve was suspended still leaves the activity on Skip.
+    precondition(LeveRestAction.skip.change(target: skip, props: props, now: 140_000)
+      == LeveRestChange(key: "rest-1", start: 0, end: 0))
     precondition(LeveRestAction.skip.change(target: "leveRest.old:skip", props: props, now: 101_000) == nil)
     precondition(LeveRestAction(target: "leve1.previous-ticket:skip") == .skip)
     precondition(LeveRestAction(target: "leve1.previous-ticket:log") == nil)

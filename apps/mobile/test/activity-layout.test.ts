@@ -3,20 +3,30 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { LiveActivityEnvironment, LiveActivityLayout } from "expo-widgets";
 import { isValidElement } from "react";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { graphite as darkSurfaces, sheet } from "../../../design/surface-colors";
 import { workoutActivity } from "../src/activity/layout.ios.tsx";
 import type { WorkoutContent } from "../src/activity/session.ts";
 
 vi.mock("expo-widgets", () => ({ createLiveActivity: (_name: string, render: unknown) => render }));
-vi.mock("@expo/ui/swift-ui", () =>
-  Object.fromEntries(
-    ["Button", "HStack", "Link", "ProgressView", "Spacer", "Text", "VStack", "ZStack"].map((k) => [
-      k,
-      k,
-    ]),
+vi.mock("@expo/ui/swift-ui", () => ({
+  ...Object.fromEntries(
+    [
+      "Button",
+      "HStack",
+      "Link",
+      "ProgressView",
+      "Rectangle",
+      "Spacer",
+      "Text",
+      "VStack",
+      "ZStack",
+    ].map((k) => [k, k]),
   ),
-);
+  // Components with a slot, as `<Mask.Content>`.
+  Mask: Object.assign(function Mask() {}, { Content: "MaskContent" }),
+  Background: Object.assign(function Background() {}, { Content: "BackgroundContent" }),
+}));
 vi.mock("@expo/ui/swift-ui/modifiers", () =>
   Object.fromEntries(
     [
@@ -26,17 +36,20 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "background",
       "buttonStyle",
       "contentTransition",
+      "contrast",
       "fixedSize",
       "font",
       "foregroundStyle",
       "frame",
       "lineLimit",
+      "luminanceToAlpha",
       "minimumScaleFactor",
       "monospacedDigit",
       "multilineTextAlignment",
       "padding",
       "privacySensitive",
       "progressViewStyle",
+      "scaleEffect",
       "tint",
     ].map((k) => [k, (...args: unknown[]) => ({ $type: k, args })]),
   ),
@@ -84,6 +97,42 @@ function render(
     clock.mockRestore();
   }
 }
+const typeName = (node: unknown) =>
+  isValidElement(node)
+    ? typeof node.type === "string"
+      ? node.type
+      : (node.type as { name?: string }).name
+    : undefined;
+/**
+ * While resting, a slot draws the rest's view and the set's, each through a mask that iOS's timer
+ * switches at the rest's end: the rest's (0) until then, the set's (1) after. Any other slot is
+ * returned as it is.
+ */
+function layer(slot: unknown, which: 0 | 1): unknown {
+  let node = slot as Node;
+  if (typeName(node) === "Background") node = (node.props.children as Node[])[0] as Node;
+  const masks = isValidElement(node) ? (node.props.children as Node[]) : [];
+  if (
+    typeName(node) !== "ZStack" ||
+    !Array.isArray(masks) ||
+    masks.length !== 2 ||
+    !masks.every((mask) => typeName(mask) === "Mask")
+  )
+    return slot;
+  return ((masks[which] as Node).props.children as unknown[])[0];
+}
+/** The view as it shows until the rest's end (0) or after it (1). */
+function shown(view: LiveActivityLayout, which: 0 | 1) {
+  return {
+    ...view,
+    banner: layer(view.banner, which),
+    expandedBottom: layer(view.expandedBottom, which),
+    compactLeading: layer(view.compactLeading, which),
+    minimal: layer(view.minimal, which),
+  } as LiveActivityLayout;
+}
+const atRest = (view: LiveActivityLayout) => shown(view, 0);
+const afterRest = (view: LiveActivityLayout) => shown(view, 1);
 function controls(node: unknown): string[] {
   if (Array.isArray(node)) return node.flatMap(controls);
   if (!isValidElement<{ label?: string; children?: unknown }>(node)) return [];
@@ -107,31 +156,33 @@ it.each([
   (interactive, restEnd, isStale, expected) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
     try {
-      const view = layout(
-        {
-          token: "1",
-          openUrl: "leve-dev:///workout/active",
-          title: "Push",
-          exercise: "Press",
-          set: "Set 2",
-          measurements: "50 kg × 8 reps",
-          compact: "50×8",
-          previous: "",
-          volume: "400 kg",
-          started: 1,
-          total: 3,
-          done: 1,
-          canLog: true,
-          reps: null,
-          repsLead: "",
-          repsDelta: 0,
-          finish: false,
-          restStart: 50_000,
-          restEnd,
-          interactive,
-          appearance: "system",
-        },
-        { colorScheme: "dark", isStale },
+      const view = atRest(
+        layout(
+          {
+            token: "1",
+            openUrl: "leve-dev:///workout/active",
+            title: "Push",
+            exercise: "Press",
+            set: "Set 2",
+            measurements: "50 kg × 8 reps",
+            compact: "50×8",
+            previous: "",
+            volume: "400 kg",
+            started: 1,
+            total: 3,
+            done: 1,
+            canLog: true,
+            reps: null,
+            repsLead: "",
+            repsDelta: 0,
+            finish: false,
+            restStart: 50_000,
+            restEnd,
+            interactive,
+            appearance: "system",
+          },
+          { colorScheme: "dark", isStale },
+        ),
       );
       expect(controls(view.banner)).toEqual(expected);
       expect(controls(view.expandedBottom)).toEqual(expected);
@@ -145,6 +196,15 @@ it.each([
   },
 );
 
+/**
+ * The banner's ground until the rest's end (0) or after it (1). While resting, both are painted
+ * under the cards, each through the mask that switches them; otherwise the card paints its own.
+ */
+function groundOf(banner: unknown, which: 0 | 1) {
+  if (typeName(banner) !== "Background") return modifier(banner, "background");
+  const [, content] = (banner as Node).props.children as [unknown, Node];
+  return modifier(layer(content.props.children, which), "foregroundStyle");
+}
 const bone = "#F3F1EC";
 const graphite = "#171A20";
 // The banner's grounds are the app's screen backgrounds, so it matches the screen it came from.
@@ -163,9 +223,12 @@ it.each([
   "paints the app's screen ground for Appearance %s, a %s system and rest end %s",
   (appearance, scheme, restEnd, ground) => {
     const { banner } = render(restEnd, scheme, appearance);
+    const between = modifier(render(0, scheme, appearance).banner, "background");
     // iOS can shift the background tint on the Lock Screen, so the ground is drawn as well.
-    expect(modifier(banner, "background")).toBe(ground);
-    expect(modifier(banner, "activityBackgroundTint")).toBe(ground);
+    expect(groundOf(banner, 0)).toBe(ground);
+    // From the rest's end the set's ground shows, and it is the tint the activity keeps.
+    expect(groundOf(banner, 1)).toBe(between);
+    expect(modifier(banner, "activityBackgroundTint")).toBe(between);
   },
 );
 
@@ -179,7 +242,7 @@ it("shows the sets done and the set's values in the island between rests", () =>
 });
 
 it("counts the rest down once in the island, in a ring that fits its countdown", () => {
-  const view = render(120_000, "dark");
+  const view = atRest(render(120_000, "dark"));
   for (const slot of [view.compactLeading, view.minimal] as Node[]) {
     expect(slot.type).toBe("ZStack");
     // One VoiceOver element for the ring and its countdown.
@@ -210,7 +273,7 @@ it("counts the rest down once in the island, in a ring that fits its countdown",
 });
 
 it("hides the ring's own countdown through the flag the patched renderer reads", () => {
-  const view = render(120_000, "dark");
+  const view = atRest(render(120_000, "dark"));
   const [ring] = (view.minimal as Node).props.children as [Node];
   const flags = Object.keys(ring.props).filter((key) => key.startsWith("leve"));
   expect(flags).toEqual(["leveHidesValueLabel"]);
@@ -265,14 +328,41 @@ it("uses rest-specific intent targets for lock-screen and island buttons", () =>
     vi.setSystemTime(100_000);
     const env = { colorScheme: "dark", isStale: false } as const;
     const resting = layout({ ...content, restKey: "timer-edit", restEnd: 120_000 }, env);
-    for (const slot of [resting.banner, resting.expandedBottom]) {
-      expect(targets(slot)).toEqual([
-        "leveRest.timer-edit:less",
-        "leveRest.timer-edit:more",
-        "leveRest.timer-edit:skip",
-      ]);
-      expect(destinations(slot)).toEqual([]);
+    // A hidden button can still take a tap, so each place is the rest's control until the rest's
+    // end and the set's after it, in either state, and the patched intent resolves it then.
+    const timed = [
+      "leveRest.timer-edit:less|1:fewer",
+      "leveRest.timer-edit:more|1:extra",
+      "leveRest.timer-edit:skip|1:log",
+    ];
+    for (const view of [atRest(resting), afterRest(resting)]) {
+      for (const slot of [view.banner, view.expandedBottom]) {
+        expect(targets(slot)).toEqual(timed);
+        expect(destinations(slot)).toEqual([]);
+      }
     }
+    // A set without reps has Log alone after the rest; −15 and +15 then do nothing.
+    const timedSet = layout(
+      { ...content, reps: null, repsLead: "", restKey: "timer-edit", restEnd: 120_000 },
+      env,
+    );
+    expect(targets(atRest(timedSet).banner)).toEqual([
+      "leveRest.timer-edit:less|",
+      "leveRest.timer-edit:more|",
+      "leveRest.timer-edit:skip|1:log",
+    ]);
+    expect(targets(afterRest(timedSet).banner)).toEqual(["leveRest.timer-edit:skip|1:log"]);
+    // With no set Log can record, the rest keeps its own controls and Open follows it.
+    const unlogged = layout(
+      { ...content, canLog: false, restKey: "timer-edit", restEnd: 120_000 },
+      env,
+    );
+    expect(targets(atRest(unlogged).banner)).toEqual([
+      "leveRest.timer-edit:less",
+      "leveRest.timer-edit:more",
+      "leveRest.timer-edit:skip",
+    ]);
+    expect(destinations(afterRest(unlogged).banner)).toEqual(["leve-dev:///workout/active"]);
     expect(targets(layout(content, env).banner)).toEqual(["1:fewer", "1:extra", "1:log"]);
   } finally {
     vi.useRealTimers();
@@ -290,20 +380,24 @@ it("uses the actual countdown deadline in Log after a native skip", () => {
 });
 
 it("disables content fades for the countdown and its progress views", () => {
-  const view = render(120_000, "dark");
-  const timers: Node[] = [];
-  const visit = (node: unknown) => {
-    if (Array.isArray(node)) {
-      node.forEach(visit);
-    } else if (isValidElement<{ timerInterval?: unknown; children?: unknown }>(node)) {
-      if (node.props.timerInterval) timers.push(node as Node);
-      visit(node.props.children);
-    }
+  const timersIn = (view: LiveActivityLayout) => {
+    const timers: Node[] = [];
+    const visit = (node: unknown) => {
+      if (Array.isArray(node)) {
+        node.forEach(visit);
+      } else if (isValidElement<{ timerInterval?: unknown; children?: unknown }>(node)) {
+        if (node.props.timerInterval) timers.push(node as Node);
+        visit(node.props.children);
+      }
+    };
+    [view.banner, view.expandedBottom, view.compactLeading, view.minimal].forEach(visit);
+    return timers;
   };
-  [view.banner, view.expandedBottom, view.compactLeading, view.minimal].forEach(visit);
+  const view = render(120_000, "dark");
   // The banner's countdown, the expanded countdown, and each island slot's ring and countdown.
-  expect(timers).toHaveLength(6);
-  for (const timer of timers) expect(modifier(timer, "contentTransition")).toBe("identity");
+  expect(timersIn(atRest(view))).toHaveLength(6);
+  // Those, and the bars that switch the views at the rest's end.
+  for (const timer of timersIn(view)) expect(modifier(timer, "contentTransition")).toBe("identity");
 });
 
 function buttons(node: unknown): Node[] {
@@ -365,7 +459,7 @@ it.each([
 ] as const)(
   "sets the rest buttons apart from the resting ground of the %s appearance",
   (scheme, ground, ink) => {
-    const view = render(120_000, scheme, scheme);
+    const view = atRest(render(120_000, scheme, scheme));
     // −15 and +15 are the ink at 13% over the ground, as in the app; Skip is solid ink, labelled
     // in the ground's colour.
     const nudge = over(ink, ground, 0.13);
@@ -390,18 +484,22 @@ it.each([
 ] as const)(
   "keeps the banner's text legible on its ground in the %s appearance (rest end %s)",
   (scheme, restEnd) => {
-    const { banner } = render(restEnd, scheme, scheme);
-    const ground = modifier(banner, "background") as string;
-    expect(contrast(modifier(banner, "foregroundStyle") as string, ground)).toBeGreaterThanOrEqual(
-      7,
-    );
-    // Every text that sets its own colour, except vermilion, which marks the wordmark's full stop
-    // and an adjusted count beside the ink.
-    const inks = collect(banner, (n) => n.type === "Text")
-      .map((t) => modifier(t, "foregroundStyle") as string | undefined)
-      .filter((c): c is string => !!c && c !== "#FF5A32");
-    expect(inks.length).toBeGreaterThan(0);
-    for (const ink of inks) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+    const view = render(restEnd, scheme, scheme);
+    // While resting, each card against the ground shown with it.
+    for (const which of [0, 1] as const) {
+      const banner = shown(view, which).banner;
+      const ground = groundOf(view.banner, which) as string;
+      expect(
+        contrast(modifier(banner, "foregroundStyle") as string, ground),
+      ).toBeGreaterThanOrEqual(7);
+      // Every text that sets its own colour, except vermilion, which marks the wordmark's full
+      // stop and an adjusted count beside the ink.
+      const inks = collect(banner, (n) => n.type === "Text")
+        .map((t) => modifier(t, "foregroundStyle") as string | undefined)
+        .filter((c): c is string => !!c && c !== "#FF5A32");
+      expect(inks.length).toBeGreaterThan(0);
+      for (const ink of inks) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+    }
   },
 );
 
@@ -427,7 +525,7 @@ const texts = (node: unknown) =>
     .filter(Boolean);
 
 it("counts the rest down once, large, with no bar while resting", () => {
-  const { banner } = render(120_000, "dark");
+  const { banner } = atRest(render(120_000, "dark"));
   const timers = collect(banner, (n) => "timerInterval" in n.props || "date" in n.props);
   // The countdown and the workout's elapsed time; no bar prints the rest a second time.
   expect(timers.map((t) => t.type)).toEqual(["Text", "Text"]);
@@ -443,7 +541,7 @@ it("counts the rest down once, large, with no bar while resting", () => {
 it("leads with the countdown while resting and with the exercise between sets", () => {
   // The row under the header tells the states apart at a glance.
   const second = (end: number) =>
-    ((render(end, "dark").banner as Node).props.children as Node[])[1];
+    ((atRest(render(end, "dark")).banner as Node).props.children as Node[])[1];
   const restRow = second(120_000) as Node;
   expect(restRow.type).toBe("HStack");
   expect("timerInterval" in ((restRow.props.children as Node[])[0] as Node).props).toBe(true);
@@ -547,10 +645,12 @@ it.each([
 ] as const)("offers −1 and +1 beside Log only for %s", (_case, change, expected) => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
   try {
-    const view = layout({ ...content, ...change } as WorkoutContent, {
-      colorScheme: "dark",
-      isStale: false,
-    });
+    const view = atRest(
+      layout({ ...content, ...change } as WorkoutContent, {
+        colorScheme: "dark",
+        isStale: false,
+      }),
+    );
     for (const slot of [view.banner, view.expandedBottom]) expect(controls(slot)).toEqual(expected);
     // In the slot Log has: the Lock Screen gets no extra row.
     const rows = (view.banner as Node).props.children as unknown[];
@@ -683,7 +783,7 @@ it.each([
   [120_000, "dark"],
   [120_000, "light"],
 ] as const)("keeps the island's lines on its leading edge (rest end %s, %s)", (end, scheme) => {
-  const view = render(end, scheme);
+  const view = atRest(render(end, scheme));
   // The last modifier must be a frame of exactly the offered width, aligned leading: with no
   // minimum, a line wider than its region would widen the frame and be centred again.
   const pinned = (node: unknown) => {
@@ -705,4 +805,126 @@ it.each([
   expect(row.map((child) => child.type)).not.toContain("Spacer");
   const [column] = row.filter((child) => child.type === "VStack");
   expect(pinned(column)).toBe(true);
+});
+
+describe("the switch at the rest's end", () => {
+  /** Every pair of views a resting layout switches between, with the masks that switch them. */
+  function switches(view: LiveActivityLayout) {
+    const found: [Node, Node][] = [];
+    const visit = (node: unknown) => {
+      if (Array.isArray(node)) return node.forEach(visit);
+      if (!isValidElement(node)) return;
+      const children = (node.props as Node["props"]).children;
+      if (
+        typeName(node) === "ZStack" &&
+        Array.isArray(children) &&
+        children.length === 2 &&
+        children.every((child) => typeName(child) === "Mask")
+      ) {
+        found.push(children as [Node, Node]);
+      }
+      visit(children);
+    };
+    for (const slot of Object.values(view)) visit(slot);
+    return found;
+  }
+  /** The bar a mask is made of, and the group that turns it into an alpha mask. */
+  function maskOf(mask: Node) {
+    const content = (mask.props.children as Node[])[1] as Node;
+    expect(typeName(content)).toBe("MaskContent");
+    const group = content.props.children as Node;
+    const [ground, bar] = group.props.children as [Node, Node & { props: Record<string, unknown> }];
+    return { group, ground, bar };
+  }
+
+  it("draws the rest until its end and the set from then on, through masks iOS's timer switches", () => {
+    const view = render(120_000, "dark");
+    // The banner's cards and their grounds, the island's bottom, leading and minimal slots, and
+    // the small banner's figure.
+    expect(switches(view)).toHaveLength(6);
+    for (const [until, from] of switches(view)) {
+      for (const [mask, countsDown] of [
+        [until, true],
+        [from, false],
+      ] as const) {
+        const { group, ground, bar } = maskOf(mask);
+        // White on black, with enough contrast that the bar's grey track goes black, as alpha.
+        expect(modifier(group, "contrast")).toBeGreaterThanOrEqual(20);
+        expect(group.props.modifiers?.at(-1)?.$type).toBe("luminanceToAlpha");
+        expect(ground.type).toBe("Rectangle");
+        expect(modifier(ground, "foregroundStyle")).toBe("#000000");
+        expect(bar.type).toBe("ProgressView");
+        expect(modifier(bar, "progressViewStyle")).toBe("linear");
+        expect(modifier(bar, "tint")).toBe("#FFFFFF");
+        expect((modifier(bar, "scaleEffect") as { y: number }).y).toBeGreaterThanOrEqual(500);
+        // Without the bar's own countdown, which the patched renderer hides.
+        expect(bar.props.leveHidesValueLabel).toBe(true);
+        // Full until the rest's last 50 ms, then empty, or the other way round.
+        expect(bar.props.countsDown).toBe(countsDown);
+        expect(bar.props.timerInterval).toEqual({
+          lower: new Date(119_950),
+          upper: new Date(120_000),
+        });
+      }
+    }
+  });
+
+  it.each([
+    ["a set with reps", {}],
+    ["a timed set", { reps: null, repsLead: "" }],
+    ["a set Log can't record", { canLog: false }],
+    ["the last set's rest", { exercise: "All sets logged", set: "", finish: true }],
+  ] as const)("shows %s after the rest as it shows between rests", (_case, change) => {
+    const env = { colorScheme: "light", isStale: false } as const;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      const between = layout({ ...content, ...change } as WorkoutContent, env);
+      const after = afterRest(
+        layout({ ...content, ...change, restEnd: 120_000 } as WorkoutContent, env),
+      );
+      for (const slot of ["banner", "expandedBottom", "compactLeading", "minimal"] as const) {
+        expect(texts(after[slot])).toEqual(texts(between[slot]));
+        expect(controls(after[slot])).toEqual(controls(between[slot]));
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("draws one view, with nothing to switch, between rests and once iOS marks the rest stale", () => {
+    expect(switches(render(0, "dark"))).toEqual([]);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      const stale = layout(
+        { ...content, restEnd: 120_000 },
+        { colorScheme: "dark", isStale: true },
+      );
+      expect(switches(stale)).toEqual([]);
+      expect(controls(stale.banner)).toEqual(["−1", "+1", "Log"]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("resolves a timed control in the patched intent before it is routed", () => {
+    // The installed, patched expo-widgets, as `pod install` will build it.
+    const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+    const intent = readFileSync(join(widgets, "ios", "Widgets", "AppIntent.swift"), "utf8");
+    const perform = intent.match(
+      /struct LiveActivityUserInteraction: LiveActivityIntent \{[\s\S]*?func perform\(\)[\s\S]*?\n {2}\}/,
+    )?.[0];
+    if (!perform) throw Error("Missing the intent's perform");
+    const resolves = perform.indexOf("LeveLiveActivityRest.timedTarget");
+    expect(resolves).toBeGreaterThan(0);
+    // Before any rest, reps or Log handling reads the target.
+    expect(resolves).toBeLessThan(perform.indexOf("LeveRestAction(target:"));
+    expect(resolves).toBeLessThan(perform.indexOf("LeveRepsAction(target:"));
+    expect(resolves).toBeLessThan(perform.indexOf("inbox.deliver"));
+    // A timed target can't be mistaken for a rest or reps control when the button picks its intent,
+    // so it reaches this intent, which resolves it.
+    const tap = readFileSync(join(widgets, "ios", "Widgets", "LeveActivityTap.swift"), "utf8");
+    expect(tap).toMatch(
+      /func leveTimedTarget\(_ target: String, props: \[String: Any\], now: Double\)/,
+    );
+  });
 });

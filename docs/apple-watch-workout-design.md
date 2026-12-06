@@ -41,8 +41,13 @@ arbitrary set edits, undo, notes, exercise browsing, history, Watch-only workout
 - **The rest timer only exists on the phone** (`src/data/rest-timer.ts`). It keeps an absolute
   end time and the source set and completion, and survives minimising the workout. It is saved
   on the phone as it changes, so it carries on after a restart unless it ran out meanwhile. Undo,
-  deletion, finishing or a changed source end it. The activity's stale date is `restEnd`, so
-  the countdown needs no updates and the layout leaves the rest view once `isStale` is set.
+  deletion, finishing or a changed source end it. The countdown needs no updates. While a rest
+  runs, the layout draws the rest view and the next set's view, each through a mask made from a
+  `ProgressView(timerInterval:)` over the rest's last 50 ms, so the activity switches at the
+  rest's end by itself, with Leve suspended. Each button is one place in both views, and its
+  intent decides at the tap whether it is the rest's control or the set's. The activity's stale
+  date is still `restEnd`: iOS marks it stale only minutes later, if at all, and the layout then
+  draws the set view alone.
 - **Nothing alerts when rest ends with the phone pocketed.** The only signal is
   `haptic.success()` in `active.tsx`, which fires only while the app is in the foreground.
   Before 1b Leve had no notifications. This was the largest gap, and the Watch is where it is felt.
@@ -108,7 +113,8 @@ exists.
 | All logged     | `All sets logged`     | `12/12`                 | `Finish on iPhone`     |
 
 The countdown uses `Text(timerInterval:)` and `ProgressView(timerInterval:)`, as the banner
-does. Once `isStale` is set, the layout shows the ready state, as it does today. A
+does. At the rest's end the layout shows the ready state through its timed masks, as it does
+today. A
 `sinceUpdate` check in the layout, for example after 5 minutes without an update during a
 workout, could add "Open Leve to refresh", but only if F1 shows that stale content is actually
 confusing. The small family is shared with CarPlay on supported iOS versions, so the layout

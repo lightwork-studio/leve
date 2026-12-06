@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7b3246324 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..a8fdb634ef8a19fd1963d4c0b260ca737ccfe66a 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -72,10 +72,17 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7
  
    @Parameter(title: "source")
    var source: String?
-@@ -119,6 +122,37 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -119,6 +122,44 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
    }
  
    func perform() async throws -> some IntentResult {
++    // A button drawn for both a rest and the set after it is whichever its time makes it now.
++    var target = self.target
++    if let timed = target, timed.contains("|") {
++      guard let source, let resolved = LeveLiveActivityRest.timedTarget(source: source, target: timed),
++            !resolved.isEmpty else { return .result() }
++      target = resolved
++    }
 +    // Buttons rendered before the update can still call the old intent.
 +    if let target, let action = LeveRestAction(target: target) {
 +      if let source {
@@ -110,7 +117,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..a6d0dd65498ff2cb9fbbedd12b34dde7
      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
        "source": source as Any,
        "target": target as Any,
-@@ -128,3 +162,33 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -128,3 +169,33 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
      return .result()
    }
  }
@@ -195,10 +202,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7cda93e8f9
+index 0000000000000000000000000000000000000000..98c2a05792368e75ff40676aab1ed92a0090c559
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,365 @@
+@@ -0,0 +1,379 @@
 +import Foundation
 +
 +// LiveActivityIntent runs in the containing app process. Keep only the opaque button
@@ -332,17 +339,20 @@ index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7c
 +            (props["token"] as? String).map({ target == "\($0):\(rawValue)" }) == true,
 +          let start = props["restStart"] as? Double,
 +          let end = props["restEnd"] as? Double,
-+          start < end, end > now else { return nil }
++          start < end else { return nil }
 +    switch self {
 +    case .less:
++      guard end > now else { return nil }
 +      // Advance the displayed progress by 15 seconds at the existing pace.
 +      if end - 15_000 > now {
 +        return LeveRestChange(key: key, start: start - 15_000, end: end - 15_000)
 +      }
 +      return LeveRestChange(key: key, start: 0, end: 0)
 +    case .more:
++      guard end > now else { return nil }
 +      return LeveRestChange(key: key, start: start, end: end + 15_000)
 +    case .skip:
++      // Skip still ends a rest that ran out while Leve was suspended, so the activity leaves it.
 +      return LeveRestChange(key: key, start: 0, end: 0)
 +    }
 +  }
@@ -400,6 +410,17 @@ index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7c
 +    }
 +    return latest?.key == key ? latest : nil
 +  }
++}
++
++// A control that is one button until the rest's end and another after it, as the activity's
++// masks show them: "<until>|<after>", either side empty for nothing. Both states are drawn while
++// a rest runs and a hidden button can still take a tap, so the rest's end, as the activity has
++// it, decides which one this tap is. Nil for any other target.
++func leveTimedTarget(_ target: String, props: [String: Any], now: Double) -> String? {
++  let sides = target.split(separator: "|", omittingEmptySubsequences: false)
++  guard sides.count == 2 else { return nil }
++  let end = props["restEnd"] as? Double ?? 0
++  return String(end > now ? sides[0] : sides[1])
 +}
 +
 +// A button's ticket matches the shown one but for its deadline, which the widget rewrites after
@@ -566,10 +587,10 @@ index 0000000000000000000000000000000000000000..710f9c816bd4c0408a9334ba3958fc7c
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a6a2c243f
+index 0000000000000000000000000000000000000000..f30ef9030e950ca44fb20f944312f37f42db7858
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,166 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -600,10 +621,23 @@ index 0000000000000000000000000000000000000000..2c4a31dd0433674a703ad2af0872e19a
 +    return String(data: data, encoding: .utf8)
 +  }
 +
++  // Which button a timed target is now, against the activity's rest end with any lock-screen
++  // change to it. Nil when the activity is gone.
++  static func timedTarget(source: String, target: String) -> String? {
++    guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
++          activity.content.state.name == "LeveWorkout",
++          var props = decode(activity.content.state.props) else { return nil }
++    if let key = props["restKey"] as? String {
++      LeveRestOverride.shared.change(for: key)?.apply(to: &props)
++    }
++    return leveTimedTarget(target, props: props, now: Date().timeIntervalSince1970 * 1000)
++  }
++
 +  func interact(source: String, target: String, action: LeveRestAction) async {
 +    await run {
++      // A rest that ran out leaves the activity stale; Skip still takes it out of the rest.
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
-+            activity.activityState == .active,
++            activity.activityState == .active || activity.activityState == .stale,
 +            activity.content.state.name == "LeveWorkout",
 +            var props = Self.decode(activity.content.state.props) else { return }
 +      if let key = props["restKey"] as? String {
