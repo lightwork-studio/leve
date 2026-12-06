@@ -27,6 +27,7 @@ import {
   privacySensitive,
   progressViewStyle,
   tint,
+  underline,
 } from "@expo/ui/swift-ui/modifiers";
 import { createLiveActivity, type LiveActivityEnvironment } from "expo-widgets";
 import type { WorkoutContent } from "./session.ts";
@@ -41,7 +42,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // extension as source and can't import them; a test holds these to the shared values.
   const paperGround = "#EEEBE4";
   const darkGround = "#101217";
+  // Vermilion fills and marks, as in the app, where it is never the colour of text: on the paper
+  // ground it is about 2.6:1, too faint to read. Text it marks is the ink, underlined in vermilion.
   const orange = "#FF5A32";
+  const marked = underline({ isActive: true, pattern: "solid", color: orange });
   // Text on vermilion, as in the app: near-black in either appearance.
   const commitInk = "#1B0A03";
   const resting = p.restEnd > Date.now() && !env.isStale;
@@ -122,13 +126,13 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const repsDelta = hasReps && typeof p.repsDelta === "number" ? p.repsDelta : 0;
   const adjustedReps = (p.reps ?? 0) + repsDelta;
   const values = repsDelta ? `${p.repsLead}${adjustedReps} reps` : p.measurements;
-  // An adjusted count is printed in vermilion, so it reads as not yet the set's own.
+  // An adjusted count is underlined in vermilion, so it reads as not yet the set's own.
   const metric = resting ? (
     <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
   ) : repsDelta ? (
     <Text modifiers={big}>
       {p.repsLead || null}
-      <Text modifiers={[foregroundStyle(orange)]}>{String(adjustedReps)}</Text>
+      <Text modifiers={[marked]}>{String(adjustedReps)}</Text>
       {" reps"}
     </Text>
   ) : (
@@ -150,14 +154,15 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       ]}
     />
   );
-  const open = (
+  // The ink of the ground the link sits on, underlined in vermilion.
+  const open = (onPaper: boolean) => (
     <Link
       destination={
         p.openUrl ??
         (p.finish ? "leve-preview:///workout/finish" : "leve-preview:///workout/active")
       }
       label={p.logReviewTarget ? "Review" : p.finish ? "Finish" : "Open"}
-      modifiers={[foregroundStyle(orange)]}
+      modifiers={[foregroundStyle(onPaper ? graphite : bone), marked]}
     />
   );
   const restTicket = p.restKey ? `leveRest.${p.restKey}` : p.token;
@@ -177,7 +182,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     const bg = onPaper ? paperGround : darkGround;
     const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
     return !p.interactive ? (
-      open
+      open(onPaper)
     ) : resting ? (
       <HStack spacing={5}>
         {control("−15", `${restTicket}:less`, nudge, fg)}
@@ -185,7 +190,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("Skip", `${restTicket}:skip`, fg, bg)}
       </HStack>
     ) : !p.canLog || p.logReviewTarget ? (
-      open
+      open(onPaper)
     ) : hasReps ? (
       // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The widget
       // extension applies them to the activity without opening Leve.

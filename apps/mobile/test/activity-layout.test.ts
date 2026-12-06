@@ -38,6 +38,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "privacySensitive",
       "progressViewStyle",
       "tint",
+      "underline",
     ].map((k) => [k, (...args: unknown[]) => ({ $type: k, args })]),
   ),
 );
@@ -382,26 +383,53 @@ it.each([
   },
 );
 
-it.each([
-  ["dark", 0],
-  ["light", 0],
-  ["dark", 120_000],
-  ["light", 120_000],
-] as const)(
-  "keeps the banner's text legible on its ground in the %s appearance (rest end %s)",
-  (scheme, restEnd) => {
-    const { banner } = render(restEnd, scheme, scheme);
+// What the banner and the island show besides the usual controls, each in a state that shows it.
+const shown: [string, Partial<WorkoutContent>, number][] = [
+  ["between sets", {}, 0],
+  ["while resting", {}, 120_000],
+  ["with an adjusted count", { repsDelta: 2 }, 0],
+  ["with Open", { interactive: false }, 0],
+  ["with Open while resting", { interactive: false }, 120_000],
+  ["with Finish", { canLog: false, finish: true, set: "" }, 0],
+  ["with Review", { logReviewTarget: "1:log+1", repsDelta: 1 }, 0],
+];
+it.each(
+  (["dark", "light"] as const).flatMap((scheme) =>
+    shown.map(([state, change, restEnd]) => [scheme, state, change, restEnd] as const),
+  ),
+)(
+  "keeps the banner's text legible on its ground in the %s appearance %s",
+  (scheme, _, change, restEnd) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    let view: LiveActivityLayout;
+    try {
+      view = layout(
+        { ...content, ...change, restEnd, appearance: scheme },
+        { colorScheme: scheme, isStale: false },
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    const { banner } = view;
     const ground = modifier(banner, "background") as string;
-    expect(contrast(modifier(banner, "foregroundStyle") as string, ground)).toBeGreaterThanOrEqual(
-      7,
-    );
-    // Every text that sets its own colour, except vermilion, which marks the wordmark's full stop
-    // and an adjusted count beside the ink.
-    const inks = collect(banner, (n) => n.type === "Text")
-      .map((t) => modifier(t, "foregroundStyle") as string | undefined)
-      .filter((c): c is string => !!c && c !== "#FF5A32");
-    expect(inks.length).toBeGreaterThan(0);
-    for (const ink of inks) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+    const ink = modifier(banner, "foregroundStyle") as string;
+    expect(contrast(ink, ground)).toBeGreaterThanOrEqual(7);
+    // Every text and link that sets its own colour, on the banner's ground and on the island's
+    // black. The wordmark's full stop is vermilion: a mark beside the name, not text to read.
+    for (const [slot, on] of [
+      [banner, ground],
+      [view.expandedBottom, "#000000"],
+    ] as const) {
+      // A link without its own colour would take the system's tint, so each link sets one.
+      for (const link of collect(slot, (n) => n.type === "Link"))
+        expect(modifier(link, "foregroundStyle")).toMatch(/^#[0-9A-F]{6}$/i);
+      const inks = collect(slot, (n) => n.type === "Text" || n.type === "Link")
+        .filter((n) => n.props.children !== ".")
+        .map((n) => modifier(n, "foregroundStyle") as string | undefined)
+        .filter((c): c is string => !!c);
+      expect(inks.length).toBeGreaterThan(0);
+      for (const color of inks) expect(contrast(color, on)).toBeGreaterThanOrEqual(4.5);
+    }
   },
 );
 
@@ -598,6 +626,39 @@ it("offers an explicit Review link after Log could not confirm the save", () => 
   }
 });
 
+it.each([
+  ["light", false, graphite],
+  ["dark", false, bone],
+  ["light", true, bone],
+  ["dark", true, graphite],
+] as const)(
+  "prints Open in the ink of its ground in the %s appearance (resting %s), underlined in vermilion",
+  (scheme, resting, ink) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    let view: LiveActivityLayout;
+    try {
+      view = layout(
+        { ...content, interactive: false, restEnd: resting ? 120_000 : 0, appearance: scheme },
+        { colorScheme: scheme, isStale: false },
+      );
+    } finally {
+      clock.mockRestore();
+    }
+    const mark = { isActive: true, pattern: "solid", color: "#FF5A32" };
+    // The island is black whatever the appearance, so its link takes the dark ground's ink.
+    for (const [slot, color] of [
+      [view.banner, ink],
+      [view.expandedBottom, bone],
+    ] as const) {
+      const [link, ...more] = collect(slot, (n) => n.type === "Link");
+      if (!link || more.length) throw Error("Expected one link");
+      expect((link.props as { label?: string }).label).toBe("Open");
+      expect(modifier(link, "foregroundStyle")).toBe(color);
+      expect(modifier(link, "underline")).toEqual(mark);
+    }
+  },
+);
+
 it("keeps the native Log intent background-only even when delivery fails", () => {
   const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
   const source = readFileSync(join(widgets, "ios", "Widgets", "AppIntent.swift"), "utf8");
@@ -629,7 +690,7 @@ it.each([
     ]);
 });
 
-it("shows the adjusted count in vermilion, with the count Log would otherwise record below", () => {
+it("underlines the adjusted count in vermilion, with the count Log would otherwise record below", () => {
   const view = adjusted({ repsDelta: 2, previous: "47.5 kg × 8" });
   for (const slot of [view.banner, view.expandedBottom]) {
     const figure = collect(slot, (n) => n.type === "Text" && textOf(n) === "50 kg × 10 reps");
@@ -638,7 +699,13 @@ it("shows the adjusted count in vermilion, with the count Log would otherwise re
     const [lead, count, unit] = shown.props.children as [string, Node, string];
     expect([lead, unit]).toEqual(["50 kg × ", " reps"]);
     expect(count.props.children).toBe("10");
-    expect(modifier(count, "foregroundStyle")).toBe("#FF5A32");
+    // In the ink around it, underlined in vermilion: vermilion text is too faint on paper.
+    expect(modifier(count, "foregroundStyle")).toBeUndefined();
+    expect(modifier(count, "underline")).toEqual({
+      isActive: true,
+      pattern: "solid",
+      color: "#FF5A32",
+    });
     // The set's usual caption gives way to the count before −1 and +1.
     expect(texts(slot)).toContain("Target 8");
     expect(texts(slot)).not.toContain("set 2 · last 47.5 kg × 8");
