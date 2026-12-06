@@ -1,13 +1,17 @@
 import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { type JsonObject, MAX_REQUEST_BYTES } from "@leve/contract";
 import { WRITTEN_REVISIONS_HEADER } from "@leve/sync";
 import { HOSTED_LIMITS, SyncService } from "@leve/sync/server";
 import { describe, expect, it } from "vitest";
 import {
+  changesOf,
   FIRST_LINEAGE,
+  HEAD,
   LOST_REPLY,
+  RECORDS,
   RESTORED_LINEAGE,
 } from "../../../packages/sync/test/fixtures/v1.0.0/values.ts";
 import {
@@ -202,38 +206,82 @@ describe("reading a sync request", () => {
   });
 });
 
+/** Every row of every table of a database file, read without Leve's code. */
+function rowsOf(path: string): Record<string, Record<string, unknown>[]> {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    const tables = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all()
+      .map((row) => String(row.name));
+    return Object.fromEntries(
+      tables.map((table) => [table, db.prepare(`SELECT * FROM "${table}" ORDER BY 1, 2`).all()]),
+    );
+  } finally {
+    db.close();
+  }
+}
+
 describe("an account database written by v1.0.0", () => {
-  // The managed server opens the same account databases as the self-hosted one. A server storage
-  // version after v1.0.0 needs an upgrade path here before it ships, or this fails.
-  it("opens with its history, deletions, receipts and restore, and keeps syncing", async () => {
+  // The managed server opens the same account databases as the self-hosted one, but upgrades them
+  // in its own code (openAccountDatabase). A server storage version after v1.0.0 needs an upgrade
+  // path there before it ships, and this test is what checks that it loses nothing.
+  it("opens with every record, deletion, receipt and its restore, and keeps syncing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "leve-v1-account-"));
-    const object = fakeObjectStorage(join(dir, "account.sqlite"));
+    const path = join(dir, "account.sqlite");
+    copyFileSync(
+      new URL("../../../packages/sync/test/fixtures/v1.0.0/server.sqlite", import.meta.url),
+      path,
+    );
+    const before = rowsOf(path);
+    const object = fakeObjectStorage(path);
     try {
-      copyFileSync(
-        new URL("../../../packages/sync/test/fixtures/v1.0.0/server.sqlite", import.meta.url),
-        join(dir, "account.sqlite"),
-      );
       const store = openAccountDatabase(durableObjectConnection(object.storage, meter()), false);
       if (!store) throw new Error("the v1.0.0 account was not found");
       expect(store.lineage()).toBe(RESTORED_LINEAGE);
       expect(store.restoredFrom()).toEqual({ lineage: FIRST_LINEAGE, restorePoint: 18 });
-      const service = new SyncService({ storage: { account: async () => store } });
+      expect(store.transaction((tx) => tx.receipt(LOST_REPLY.submissionId as string))).toEqual(
+        expect.objectContaining({ id: LOST_REPLY.id, revision: HEAD, wroteRevision: true }),
+      );
+      const service = new SyncService({
+        storage: { account: async () => store },
+        now: () => new Date("2026-11-13T00:00:00.000Z"),
+      });
       const pull = await service.pull("a", {
         release: "1.0",
         lineage: RESTORED_LINEAGE,
         cursor: 0,
       });
-      const changes = (pull.body as { cursor: number; changes: { kind: string }[] }).changes;
-      expect(pull.body).toMatchObject({ cursor: 22 });
-      expect(new Set(changes.map((change) => change.kind)).size).toBe(13);
+      expect(pull.body).toEqual({
+        release: "1.0",
+        cursor: HEAD,
+        hasMore: false,
+        changes: changesOf(before.records ?? []),
+      });
+      expect((pull.body as { changes: unknown[] }).changes).toMatchObject(RECORDS);
 
-      // The upload whose reply the phone never got gets the same answer again.
+      // The upload whose reply the phone never got gets the same answer again, from its receipt.
       const replay = await service.push("a", {
         release: "1.0",
         lineage: RESTORED_LINEAGE,
         submissions: [LOST_REPLY],
       });
-      expect(replay.body).toMatchObject({ results: [{ status: "accepted", revision: 22 }] });
+      expect(replay.body).toMatchObject({ results: [{ status: "accepted", revision: HEAD }] });
+      expect(replay.writtenRevisions).toBe("1");
+    } finally {
+      object.close();
+    }
+    const after = rowsOf(path);
+    for (const [table, rows] of Object.entries(before)) {
+      if (table === "storage_meta") continue;
+      // A later layout may add columns, but it keeps each v1.0.0 value.
+      expect(after[table], table).toMatchObject(rows);
+    }
+    const reopened = fakeObjectStorage(path);
+    try {
+      const store = openAccountDatabase(durableObjectConnection(reopened.storage, meter()), false);
+      if (!store) throw new Error("the v1.0.0 account was not found again");
+      const service = new SyncService({ storage: { account: async () => store } });
       const push = await service.push("a", {
         release: "1.0",
         lineage: RESTORED_LINEAGE,
@@ -248,9 +296,9 @@ describe("an account database written by v1.0.0", () => {
           },
         ],
       });
-      expect(push.body).toMatchObject({ results: [{ status: "accepted", revision: 23 }] });
+      expect(push.body).toMatchObject({ results: [{ status: "accepted", revision: HEAD + 1 }] });
     } finally {
-      object.close();
+      reopened.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });

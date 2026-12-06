@@ -89,3 +89,19 @@ it("keeps v1.0.0 phones signed in to their own account", async () => {
     accounts.close();
   }
 });
+
+it("keeps a v1.0.0 pairing code working until it runs out", () => {
+  // Sam's code was made at 21:07 on the capture day and works for 15 minutes.
+  const accounts = Accounts.open({
+    engine,
+    path: copyOfBackup(),
+    wal: true,
+    now: () => new Date("2026-11-10T21:10:00.000Z"),
+  });
+  try {
+    expect(accounts.pair(SAM_CODE, "Sam's iPhone")).toMatchObject({ account: SAM.id });
+    expect(accounts.pair(SAM_CODE, "Another phone")).toBeNull();
+  } finally {
+    accounts.close();
+  }
+});

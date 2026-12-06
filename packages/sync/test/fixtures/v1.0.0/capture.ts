@@ -7,6 +7,7 @@ import { accountDatabasePath, ServerStorage, serverStorageDefinition } from "@le
 import { SyncService } from "../../../src/server/index.ts";
 import {
   ACCOUNT,
+  ALREADY_APPLIED,
   APP,
   afterRestore,
   beforeSnapshot,
@@ -14,6 +15,9 @@ import {
   examplePush,
   FIRST_LINEAGE,
   LOST_REPLY,
+  MCP_AUTHOR,
+  MCP_CREATE,
+  MCP_PATCH,
   RESTORED_LINEAGE,
   rolledBack,
   SERVER_APP,
@@ -21,8 +25,9 @@ import {
 
 // Captures an account database the way the v1.0.0 self-hosted server writes it: through the sync
 // service, from phone requests. It holds every 1.0 kind, an update, a deletion with its
-// descendants, and a restore from an earlier backup followed by more writes, one of which the
-// phone never heard back about (LOST_REPLY). Tests open the checked-in file, so later changes to
+// descendants, and a restore from an earlier backup followed by more writes: a resend the server
+// answers without writing, two MCP writes by an assistant, and an upload the phone never heard
+// back about (LOST_REPLY). Tests open the checked-in file, so later changes to
 // the writers can't change the input. The clock and lineage ids are fixed, so the capture is
 // byte-for-byte repeatable.
 const manifest = JSON.parse(
@@ -85,6 +90,26 @@ try {
       lineage: RESTORED_LINEAGE,
       submissions: afterRestore,
     });
+    await accepted(service, {
+      release: "1.0",
+      lineage: RESTORED_LINEAGE,
+      submissions: [ALREADY_APPLIED],
+    });
+    // An AI assistant adds a comment and unpins the note over MCP.
+    const mcp = [
+      ...(await service.submit(ACCOUNT, "1.0", [MCP_CREATE], {
+        lineage: RESTORED_LINEAGE,
+        agent: { name: MCP_AUTHOR },
+      })),
+      ...(await service.submit(ACCOUNT, "1.0", [MCP_PATCH], {
+        lineage: RESTORED_LINEAGE,
+        patch: true,
+        agent: {},
+      })),
+    ];
+    if (mcp.some((result) => result.status !== "accepted")) {
+      throw new Error(`capture: MCP write refused: ${JSON.stringify(mcp)}`);
+    }
     await accepted(service, {
       release: "1.0",
       lineage: RESTORED_LINEAGE,

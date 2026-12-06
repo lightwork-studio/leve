@@ -465,9 +465,10 @@ to them are released.
   [Server restores](#server-restores)); the older server refuses databases that a newer one has
   upgraded.
 - The self-hosted server's `accounts.db` (its accounts, paired phones and open pairing codes) has a
-  layout version of its own; v1.0.0 writes version 1. A later layout upgrades it in place, keeps
-  every value and keeps every paired phone signed in. A server refuses an `accounts.db` written by
-  a newer one.
+  layout version of its own; v1.0.0 writes version 1. A later layout upgrades it in place under the
+  rules above (snapshot first, one transaction, verification, the snapshot restored when
+  verification fails, and the restore steps can put it back), keeps every value and keeps every
+  paired phone signed in. A server refuses an `accounts.db` written by a newer one.
 
 ## Accounts, local mode, backups and import
 

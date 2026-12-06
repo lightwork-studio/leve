@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import type { PutSubmission } from "@leve/contract";
 
 // What the phone sent to make the v1.0.0 account database backup (capture.ts).
 
@@ -85,6 +86,40 @@ export const afterRestore: Submission[] = [
   },
 ];
 
+/**
+ * A phone resends a note edit it made elsewhere: its base is stale, but the content is already
+ * there, so the server accepts it without writing a revision.
+ */
+export const ALREADY_APPLIED: Submission = {
+  ...(examplePush.find((s) => s.kind === "workout_note") as Submission),
+  submissionId: "v1-already-applied",
+  baseRevision: 3,
+};
+
+/** Written by an AI assistant over MCP, as the MCP write tools submit them. */
+export const MCP_CREATE: PutSubmission = {
+  op: "put",
+  submissionId: "mcp-coach-request-1",
+  kind: "workout_note_comment",
+  id: "mcp-comment-1",
+  baseRevision: null,
+  content: {
+    agent: null,
+    createdAt: "2026-11-12T08:00:00.000Z",
+    noteId: "note-1",
+    text: "Add a back-off set after the top set",
+  },
+};
+export const MCP_AUTHOR = "Coach";
+export const MCP_PATCH: PutSubmission = {
+  op: "put",
+  submissionId: "mcp-coach-request-2",
+  kind: "workout_note",
+  id: "note-1",
+  baseRevision: 10,
+  content: { pinned: false },
+};
+
 /** Accepted and stored, but its reply never reached the phone, which sends it again. */
 export const LOST_REPLY: Submission = {
   op: "put",
@@ -99,3 +134,38 @@ export const LOST_REPLY: Submission = {
     initialPlan: { title: "Pull day", effortScale: "rpe", exercises: [] },
   },
 };
+
+/** What the account holds, in revision order: every 1.0 kind, live or deleted. */
+export const RECORDS = [
+  ["body_measurement", "measurement-1", 1, "live"],
+  ["custom_exercise", "custom-1", 2, "live"],
+  ["exercise_note", "exercise-note-1", 3, "live"],
+  ["exercise_note_comment", "exercise-note-comment-1", 4, "live"],
+  ["routine", "routine-1", 5, "live"],
+  ["workout_rest", WORKOUT, 12, "live"],
+  ["workout_set", "0b5c3f1e-6f1a-4c39-9a51-2f5e8d7c1a03", 15, "deleted"],
+  ["workout_exercise", "0b5c3f1e-6f1a-4c39-9a51-2f5e8d7c1a02", 16, "deleted"],
+  ["workout", WORKOUT, 17, "live"],
+  ["settings", "settings", 18, "live"],
+  ["routine_folder", "folder-1", 19, "deleted"],
+  ["workout_note_comment", "note-comment-1", 20, "live"],
+  ["body_measurement", "measurement-2", 21, "live"],
+  ["workout_note_comment", "mcp-comment-1", 22, "live"],
+  ["workout_note", "note-1", 23, "live"],
+  ["workout", LOST_REPLY.id, 24, "live"],
+].map(([kind, id, revision, state]) => ({ kind, id, revision, state }));
+
+/** The account's head revision and receipt count in the backup. */
+export const HEAD = 24;
+export const RECEIPTS = 24;
+
+/** A pull's changes for the stored rows of a `records` table, content included. */
+export function changesOf(rows: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  return [...rows]
+    .sort((a, b) => Number(a.revision) - Number(b.revision))
+    .map(({ kind, id, revision, state, content }) =>
+      state === "live"
+        ? { state, kind, id, revision, content: JSON.parse(String(content)) }
+        : { state, kind, id, revision },
+    );
+}
