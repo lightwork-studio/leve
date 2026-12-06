@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Leve contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { errorResponseSchema, validate } from "@leve/contract";
 import { describe, expect, it } from "vitest";
 import { CONSENT_PATH } from "./consent.ts";
 import {
@@ -9,6 +10,8 @@ import {
   CLIENT_HEADER,
   type GateEnv,
   handleRequest,
+  type RateLimiter,
+  RETRY_AFTER_SECONDS,
   SCOPES_HEADER,
 } from "./gate.ts";
 import { verifySessionToken } from "./session-token.ts";
@@ -127,7 +130,7 @@ function setup(overrides: Partial<GateEnv> = {}) {
       }),
       env,
     );
-  return { send, reached };
+  return { send, reached, env };
 }
 
 describe("signing in to sync", () => {
@@ -499,20 +502,6 @@ describe("signing in to MCP", () => {
     expect(reached).toEqual([]);
   });
 
-  it("advertises write access only when the Worker explicitly enables it", async () => {
-    for (const value of ["false", "TRUE", "true"]) {
-      const { send } = mcpSetup({ MCP_WRITES_ENABLED: value });
-      const response = await send(null, {
-        method: "GET",
-        path: "/.well-known/oauth-protected-resource/mcp",
-      });
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({
-        scopes_supported: value === "true" ? ["leve:read", "leve:write"] : ["leve:read"],
-      });
-    }
-  });
-
   it("refuses tokens that aren't access tokens this instance issued for this server", async () => {
     const { send, reached } = mcpSetup();
     const valid = await signAccess();
@@ -588,7 +577,7 @@ describe("signing in to MCP", () => {
       expect(await response.json()).toEqual({
         resource: RESOURCE,
         authorization_servers: [ISSUER],
-        scopes_supported: ["leve:read"],
+        scopes_supported: ["leve:read", "leve:write"],
         bearer_methods_supported: ["header"],
         resource_name: "Leve",
       });
@@ -627,5 +616,247 @@ describe("signing in to MCP", () => {
       expect((await send(await signAccess())).status).toBe(503);
       expect(reached).toEqual([]);
     }
+  });
+});
+
+// ——— Rate limits ———
+
+/** A rate limiting binding that allows `allowance` requests per key, recording each key asked. */
+function fakeLimiter(allowance: number): { limiter: RateLimiter; keys: string[] } {
+  const counts = new Map<string, number>();
+  const keys: string[] = [];
+  return {
+    keys,
+    limiter: {
+      limit: async ({ key }) => {
+        keys.push(key);
+        const count = (counts.get(key) ?? 0) + 1;
+        counts.set(key, count);
+        return { success: count <= allowance };
+      },
+    },
+  };
+}
+
+async function expectTooMany(response: Response) {
+  expect(response.status).toBe(429);
+  expect(response.headers.get("retry-after")).toBe(String(RETRY_AFTER_SECONDS));
+  const body = await response.json();
+  // Every app build knows this answer: a server that is briefly unavailable.
+  expect(validate(errorResponseSchema, body)).toEqual([]);
+  expect(body).toMatchObject({ error: { code: "unavailable" } });
+}
+
+describe("rate limits", () => {
+  it("answers 429 with Retry-After once an account used its allowance, whichever session asks", async () => {
+    const accounts = fakeLimiter(2);
+    const addresses = fakeLimiter(30);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+    });
+    const phone = await sign({ sid: "sess_phone" });
+    const tablet = await sign({ sid: "sess_tablet" });
+    expect((await send("/sync/hello", phone)).status).toBe(200);
+    expect((await send("/sync/pull", tablet)).status).toBe(200);
+    // A third request from either session is one too many for the account.
+    await expectTooMany(await send("/sync/push", phone));
+    await expectTooMany(await send("/sync/push", await sign({ sid: "sess_new" })));
+    expect(reached).toHaveLength(2);
+    // Keyed on the account, never the token, and signed-in requests leave the address alone.
+    expect(new Set(accounts.keys)).toEqual(new Set(["user_alice"]));
+    expect(addresses.keys).toEqual([]);
+    // Another account has its own allowance.
+    expect((await send("/sync/hello", await sign({ sub: "user_bob" }))).status).toBe(200);
+    expect(reached.at(-1)?.account).toBe("user_bob");
+  });
+
+  it("counts an account's MCP requests apart from its phones' sync", async () => {
+    const accounts = fakeLimiter(1);
+    const { send, reached } = mcpSetup({ ACCOUNT_RATE_LIMIT: accounts.limiter });
+    expect((await send(await signAccess({ sub: "user_alice" }))).status).toBe(200);
+    await expectTooMany(await send(await signAccess({ sub: "user_alice", jti: "oat_2" })));
+    // A looping agent has used up its allowance; the phone still syncs.
+    const phone = await sign({ sub: "user_alice" });
+    expect((await send(phone, { path: "/sync/hello" })).status).toBe(200);
+    await expectTooMany(await send(phone, { path: "/sync/pull" }));
+    expect(reached.map((r) => r.account)).toEqual(["user_alice", "user_alice"]);
+    expect(accounts.keys).toEqual(["mcp:user_alice", "mcp:user_alice", "user_alice", "user_alice"]);
+  });
+
+  it("limits requests without a readable token by address, and other refusals far more loosely", async () => {
+    const accounts = fakeLimiter(120);
+    const addresses = fakeLimiter(2);
+    const publics = fakeLimiter(3);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+      PUBLIC_RATE_LIMIT: publics.limiter,
+    });
+    const from = (ip: string) => ({ "cf-connecting-ip": ip });
+    // Without a readable token: 30 a minute (here 2) per address, before any signature check.
+    expect((await send("/sync/hello", null, from("203.0.113.7"))).status).toBe(401);
+    expect((await send("/sync/hello", "not-a-jwt", from("203.0.113.7"))).status).toBe(401);
+    await expectTooMany(await send("/sync/hello", null, from("203.0.113.7")));
+    // A refused readable token (expired) and an unknown endpoint use the looser allowance.
+    const stale = await sign({ exp: now() - 600, iat: now() - 660, nbf: now() - 665 });
+    expect((await send("/sync/hello", stale, from("203.0.113.7"))).status).toBe(401);
+    expect((await send("/unknown", await sign({}), from("203.0.113.7"))).status).toBe(400);
+    expect((await send("/sync/hello", stale, from("203.0.113.7"))).status).toBe(401);
+    await expectTooMany(await send("/sync/hello", stale, from("203.0.113.7")));
+    // Another address still gets its answer, and a signed-in phone at the first one still syncs.
+    expect((await send("/sync/hello", stale, from("198.51.100.4"))).status).toBe(401);
+    expect((await send("/sync/hello", await sign({}), from("203.0.113.7"))).status).toBe(200);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
+    expect(addresses.keys).toEqual(["203.0.113.7", "203.0.113.7", "203.0.113.7"]);
+    expect(publics.keys).toEqual([
+      "203.0.113.7",
+      "203.0.113.7",
+      "203.0.113.7",
+      "203.0.113.7",
+      "198.51.100.4",
+    ]);
+  });
+
+  it("turns away requests without a readable token before checking any signature", async () => {
+    const addresses = fakeLimiter(0);
+    const accounts = fakeLimiter(120);
+    const { send, reached, env } = setup({
+      IP_RATE_LIMIT: addresses.limiter,
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+    });
+    // Counts every look at the instance's key, which verifying a token needs.
+    let keyReads = 0;
+    Object.defineProperty(env, "CLERK_JWT_KEY", {
+      get: () => {
+        keyReads += 1;
+        return trusted.pem;
+      },
+    });
+    const from = { "cf-connecting-ip": "203.0.113.50" };
+    for (const token of [null, "not-a-jwt", "a.b", "e30.e30.%%%", "bm90.anNvbg.c2ln"]) {
+      await expectTooMany(await send("/sync/push", token, from));
+    }
+    expect(keyReads).toBe(0);
+    // A real token still goes by its account, whatever its address has used up.
+    expect((await send("/sync/hello", await sign({}), from)).status).toBe(200);
+    expect(keyReads).toBeGreaterThan(0);
+    expect(accounts.keys).toEqual(["user_alice"]);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
+  });
+
+  it("limits deleting an account on its own, which sync and MCP never use up", async () => {
+    const accounts = fakeLimiter(0);
+    const deletions = fakeLimiter(5);
+    const addresses = fakeLimiter(1);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      DELETE_RATE_LIMIT: deletions.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+    });
+    const from = { "cf-connecting-ip": "203.0.113.60" };
+    // Phones and agents have used up the account's allowance: sync waits, deletion doesn't.
+    await expectTooMany(await send("/sync/hello", await sign({}), from));
+    // A client that loops deletion with a valid token gets five a minute through, then 429.
+    const answers: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      answers.push((await send(ACCOUNT_DELETE_PATH, await sign({}), from)).status);
+    }
+    expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429, 429]);
+    expect(reached).toHaveLength(5);
+    expect(new Set(deletions.keys)).toEqual(new Set(["delete:user_alice"]));
+    expect(accounts.keys).toEqual(["user_alice"]);
+    // Another account deletes under its own allowance.
+    expect((await send(ACCOUNT_DELETE_PATH, await sign({ sub: "user_bob" }), from)).status).toBe(
+      200,
+    );
+    // Without a readable token, deletion counts against the address first.
+    expect((await send(ACCOUNT_DELETE_PATH, null, from)).status).toBe(401);
+    await expectTooMany(await send(ACCOUNT_DELETE_PATH, "not-a-jwt", from));
+    expect(addresses.keys).toEqual(["203.0.113.60", "203.0.113.60"]);
+  });
+
+  it("keeps an MCP client's sign-in challenge a 401 when its address used up the tokenless allowance", async () => {
+    const addresses = fakeLimiter(0);
+    const publics = fakeLimiter(600);
+    const { send } = mcpSetup({
+      IP_RATE_LIMIT: addresses.limiter,
+      PUBLIC_RATE_LIMIT: publics.limiter,
+    });
+    const headers = { "cf-connecting-ip": "203.0.113.9" };
+    // Many connectors behind one address, which phones' tokenless requests used up. A new
+    // connector's first request has no token; its answer is the sign-in challenge.
+    const probe = await send(null, { headers });
+    expect(probe.status).toBe(401);
+    expect(probe.headers.get("www-authenticate")).toContain(METADATA);
+    expect(addresses.keys).toEqual([]);
+    // Discovery and an expired access token still get their answers, so the client signs in again.
+    const metadata = await send(null, {
+      path: "/.well-known/oauth-protected-resource/mcp",
+      method: "GET",
+      headers,
+    });
+    expect(metadata.status).toBe(200);
+    const expired = await signAccess({ exp: now() - 600, iat: now() - 660, nbf: now() - 665 });
+    const refused = await send(expired, { headers });
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("www-authenticate")).toContain('error="invalid_token"');
+    expect(refused.headers.get("www-authenticate")).toContain(METADATA);
+    expect(publics.keys).toEqual(["203.0.113.9", "203.0.113.9", "203.0.113.9"]);
+    // The higher limit still bounds them.
+    const busy = mcpSetup({ PUBLIC_RATE_LIMIT: fakeLimiter(1).limiter });
+    expect((await busy.send(null, { headers })).status).toBe(401);
+    await expectTooMany(await busy.send(null, { headers }));
+  });
+
+  it("limits recording consent on its own, which sync never uses up", async () => {
+    const accounts = fakeLimiter(0);
+    const actions = fakeLimiter(5);
+    const addresses = fakeLimiter(1);
+    const { send, reached } = setup({
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      DELETE_RATE_LIMIT: actions.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+    });
+    const from = { "cf-connecting-ip": "203.0.113.70" };
+    await expectTooMany(await send("/sync/hello", await sign({}), from));
+    const answers: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      answers.push((await send(CONSENT_PATH, await sign({}), from)).status);
+    }
+    expect(answers).toEqual([200, 200, 200, 200, 200, 429, 429]);
+    expect(reached).toHaveLength(5);
+    expect(new Set(actions.keys)).toEqual(new Set(["consent:user_alice"]));
+    // The session the consent came from reaches the account, as before.
+    expect(reached[0]?.header).toBe("user_alice");
+    // Without a readable token, consent counts against the address first.
+    expect((await send(CONSENT_PATH, null, from)).status).toBe(401);
+    await expectTooMany(await send(CONSENT_PATH, "not-a-jwt", from));
+    expect(addresses.keys).toEqual(["203.0.113.70", "203.0.113.70"]);
+  });
+
+  it("lets the operator through, and every request when a limiter fails", async () => {
+    const accounts = fakeLimiter(0);
+    const { send, reached } = setup({ ACCOUNT_RATE_LIMIT: accounts.limiter });
+    const response = await send("/admin/stats", ADMIN_TOKEN, { [ACCOUNT_HEADER]: "user_alice" });
+    expect(response.status).toBe(200);
+    expect(accounts.keys).toEqual([]);
+
+    const broken: RateLimiter = {
+      limit: async () => {
+        throw new Error("binding unavailable");
+      },
+    };
+    const failing = setup({ ACCOUNT_RATE_LIMIT: broken, IP_RATE_LIMIT: broken });
+    expect((await failing.send("/sync/hello", await sign({}))).status).toBe(200);
+    expect((await failing.send("/sync/hello", null)).status).toBe(401);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
+  });
+
+  it("limits nothing without the bindings, as before", async () => {
+    const { send, reached } = setup();
+    for (let i = 0; i < 5; i++)
+      expect((await send("/sync/hello", await sign({}))).status).toBe(200);
+    expect(reached).toHaveLength(5);
   });
 });

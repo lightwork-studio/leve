@@ -33,20 +33,26 @@ import type { WorkoutContent } from "./session.ts";
 
 function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   "widget";
+  // The ink: bone in the dark appearance, graphite on paper.
   const bone = "#F3F1EC";
   const graphite = "#171A20";
+  // The grounds are the app's screen backgrounds (`sheet.bg` and `graphite.bg` in
+  // design/surface-colors.ts), so the banner matches the app. A widget function is sent to the
+  // extension as source and can't import them; a test holds these to the shared values.
+  const paperGround = "#EEEBE4";
+  const darkGround = "#101217";
   const orange = "#FF5A32";
   // Text on vermilion, as in the app: near-black in either appearance.
   const commitInk = "#1B0A03";
   const resting = p.restEnd > Date.now() && !env.isStale;
   // Leve's Appearance setting decides, as in the app; "system" follows the system's scheme, as
   // does an activity started before the setting was sent. The rest timer is inverted, as the
-  // app's is: bone in the dark appearance, graphite on paper.
+  // app's is: the paper ground in the dark appearance, the dark ground in the light one.
   const fixed = p.appearance === "light" || p.appearance === "dark";
   const light = (fixed ? p.appearance : env.colorScheme) === "light";
   const paper = resting !== light;
   const ink = paper ? graphite : bone;
-  const ground = paper ? bone : graphite;
+  const ground = paper ? paperGround : darkGround;
   const fraction = p.total ? p.done / p.total : 0;
   // The countdown should show a changed deadline immediately, without a content fade.
   const timerTransition = contentTransition("identity");
@@ -110,13 +116,26 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       modifiers={[...small, monospacedDigit(), frame({ width: 62, alignment: "trailing" })]}
     />
   );
+  // How far −1 and +1 have moved the set's reps; the widget extension keeps it until Log. An
+  // activity started by an earlier build has neither field.
+  const hasReps = typeof p.reps === "number";
+  const repsDelta = hasReps && typeof p.repsDelta === "number" ? p.repsDelta : 0;
+  const adjustedReps = (p.reps ?? 0) + repsDelta;
+  const values = repsDelta ? `${p.repsLead}${adjustedReps} reps` : p.measurements;
+  // An adjusted count is printed in vermilion, so it reads as not yet the set's own.
   const metric = resting ? (
     <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
+  ) : repsDelta ? (
+    <Text modifiers={big}>
+      {p.repsLead || null}
+      <Text modifiers={[foregroundStyle(orange)]}>{String(adjustedReps)}</Text>
+      {" reps"}
+    </Text>
   ) : (
     <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
   );
   // Held at their own size, so the details beside them shorten before a label does.
-  const control = (label: string, target: string, fill: string, text: string) => (
+  const control = (label: string, target: string, fill: string, text: string, spoken?: string) => (
     <Button
       label={label}
       target={target}
@@ -127,6 +146,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         font({ size: 15, weight: "semibold", design: "monospaced" }),
         lineLimit(1),
         fixedSize(),
+        ...(spoken ? [accessibilityLabel(spoken)] : []),
       ]}
     />
   );
@@ -136,7 +156,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         p.openUrl ??
         (p.finish ? "leve-preview:///workout/finish" : "leve-preview:///workout/active")
       }
-      label={p.finish ? "Finish" : "Open"}
+      label={p.logReviewTarget ? "Review" : p.finish ? "Finish" : "Open"}
       modifiers={[foregroundStyle(orange)]}
     />
   );
@@ -144,14 +164,18 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // Native timer actions can change the deadline without changing the set's ticket.
   const logTicket = p.token.split(".");
   if (logTicket.length === 5 && logTicket[0] === "leve1") logTicket[3] = String(p.restEnd);
+  const logTarget = logTicket.join(".");
+  // Log carries the adjustment it shows (log, log+2, log-1), so a tap drawn before a later −1 or
+  // +1 can't record a count the activity no longer shows.
+  const logAction = repsDelta ? `log${repsDelta > 0 ? "+" : ""}${repsDelta}` : "log";
   // The rest buttons as in the app: −15 and +15 are the ink at 13% over the ground, labelled in
   // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
   // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
   // appearance; the island's is always black, so its buttons take the dark ground's colours.
-  const controlsOn = (onBone: boolean) => {
-    const fg = onBone ? graphite : bone;
-    const bg = onBone ? bone : graphite;
-    const nudge = onBone ? "#D6D5D1" : "#34363B";
+  const controlsOn = (onPaper: boolean) => {
+    const fg = onPaper ? graphite : bone;
+    const bg = onPaper ? paperGround : darkGround;
+    const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
     return !p.interactive ? (
       open
     ) : resting ? (
@@ -160,18 +184,29 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {control("+15", `${restTicket}:more`, nudge, fg)}
         {control("Skip", `${restTicket}:skip`, fg, bg)}
       </HStack>
-    ) : p.canLog ? (
-      control("Log", `${logTicket.join(".")}:log`, orange, commitInk)
-    ) : (
+    ) : !p.canLog || p.logReviewTarget ? (
       open
+    ) : hasReps ? (
+      // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The widget
+      // extension applies them to the activity without opening Leve.
+      <HStack spacing={5}>
+        {control("−1", `${logTarget}:fewer`, nudge, fg, "One rep fewer")}
+        {control("+1", `${logTarget}:extra`, nudge, fg, "One rep more")}
+        {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
+      </HStack>
+    ) : (
+      control("Log", `${logTarget}:log`, orange, commitInk)
     );
   };
   // Between sets the exercise leads, with its values beside Log. While resting the countdown
   // leads, large, with what comes next under it, and the sets bar steps aside. The two shapes and
   // the inverted ground tell the states apart at a glance, so no label says it's a rest.
+  // While adjusted, the caption keeps the count Log would otherwise record.
   const caption = resting
-    ? [p.set, p.measurements, `${count} sets`].filter(Boolean).join(" · ")
-    : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
+    ? [p.set, values, `${count} sets`].filter(Boolean).join(" · ")
+    : repsDelta
+      ? `Target ${p.reps}`
+      : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
   const name = (
     <Text
       modifiers={[
@@ -228,29 +263,39 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const captionLine = (color: string) => (
     <Text modifiers={[...quiet(color), minimumScaleFactor(0.75)]}>{caption}</Text>
   );
+  // The island clips each region at its edges and centres a line that comes out wider than its
+  // region, so an overflowing line lost its first letter there. A frame of exactly the offered
+  // width (a maximum alone would grow to fit the line) holds the line at its leading edge, so any
+  // overflow goes to the trailing side, where the line truncates. It comes last, so it frames the
+  // line as styled.
+  const leadingEdge = frame({ minWidth: 0, maxWidth: Infinity, alignment: "leading" });
   return {
     compactLeading: disc,
     minimal: disc,
     // The set's values, or the next set's while resting: the ring already counts down.
-    compactTrailing: <Text modifiers={[...small, minimumScaleFactor(0.65)]}>{p.compact}</Text>,
-    expandedLeading: <Text modifiers={small}>{p.title}</Text>,
+    compactTrailing: (
+      <Text modifiers={[...small, minimumScaleFactor(0.65)]}>
+        {repsDelta ? `${p.repsLead}${adjustedReps}` : p.compact}
+      </Text>
+    ),
+    expandedLeading: <Text modifiers={[...small, leadingEdge]}>{p.title}</Text>,
     expandedTrailing: elapsed,
     expandedBottom: (
       <HStack>
         {resting ? (
-          <VStack alignment="leading" spacing={2}>
+          <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
             {metric}
             {next(islandMuted)}
             {captionLine(islandMuted)}
           </VStack>
         ) : (
-          <VStack alignment="leading" spacing={2}>
+          <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
             {name}
             {metric}
             {captionLine(islandMuted)}
           </VStack>
         )}
-        <Spacer />
+        {/* The column already takes the width the buttons leave: a Spacer would split it. */}
         {controlsOn(false)}
       </HStack>
     ),

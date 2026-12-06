@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Leve contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { allows, authenticateBearer, errorReply, SCOPES } from "@leve/sync/server";
+import { RATE_LIMITED_STATUS } from "@leve/contract";
+import { allows, authenticateBearer, bearerToken, errorReply, SCOPES } from "@leve/sync/server";
 import { clerkAgents } from "./access-token.ts";
 import { CONSENT_PATH } from "./consent.ts";
 import { clerkSessions } from "./session-token.ts";
@@ -15,6 +16,17 @@ export const ACCOUNT_HEADER = "x-leve-account";
 export const CLIENT_HEADER = "x-leve-client";
 export const SCOPES_HEADER = "x-leve-scopes";
 const ACCOUNT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/** A Workers rate limiting binding (`ratelimits` in wrangler.jsonc). */
+export interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+/**
+ * How long a client that asked too often waits before asking again, in seconds: the limiters'
+ * whole period, so the window has passed by then.
+ */
+export const RETRY_AFTER_SECONDS = 60;
 
 /** What the gate needs from the Worker's environment. */
 export interface GateEnv {
@@ -32,13 +44,43 @@ export interface GateEnv {
    * Access tokens must name it as their audience. Without it MCP is off.
    */
   MCP_RESOURCE_URL?: string;
-  /** Only the string "true" enables MCP writes. */
-  MCP_WRITES_ENABLED?: string;
+  /**
+   * Requests per signed-in account: its phones' sync keyed on the account id, its MCP clients on
+   * `mcp:` and the id, so a looping agent can't hold back sync. Without the binding, accounts
+   * aren't limited.
+   */
+  ACCOUNT_RATE_LIMIT?: RateLimiter;
+  /**
+   * Phones' requests (sync, deletion, consent) without a readable token, keyed on the client's
+   * address and counted before any signature check. Without the binding, they aren't limited.
+   */
+  IP_RATE_LIMIT?: RateLimiter;
+  /**
+   * Other requests that reach no account (refused tokens, MCP without a token, OAuth discovery,
+   * unknown endpoints),
+   * keyed on the client's address, with a much higher limit: many clients can share an address.
+   * Without the binding, they aren't limited.
+   */
+  PUBLIC_RATE_LIMIT?: RateLimiter;
+  /**
+   * Deleting an account (keyed on `delete:` and the account id) and recording consent (`consent:`
+   * and the id). Each reaches Clerk (deletion also Apple), so they are limited on their own; sync
+   * and MCP traffic never use up these allowances. Without the binding, they aren't limited.
+   */
+  DELETE_RATE_LIMIT?: RateLimiter;
   /**
    * The domain verification token OpenAI's plugin portal shows for this MCP server, served at
    * `/.well-known/openai-apps-challenge`. Without it that path answers 404.
    */
   OPENAI_APPS_CHALLENGE?: string;
+}
+
+/** Where an admitted request goes, and which of the account's allowances it uses, if any. */
+interface Admitted {
+  account: string;
+  extra?: Record<string, string>;
+  /** The limiter and key it counts under, or null for the operator's requests. */
+  limit: { binding: "ACCOUNT_RATE_LIMIT" | "DELETE_RATE_LIMIT"; key: string } | null;
 }
 
 /** Where the signed-in person deletes their own account (see account-object.ts). */
@@ -69,8 +111,77 @@ function sameSecret(given: string, expected: string): boolean {
  * - `/sync/*`, `/account/consent` and `/account/delete` need a Clerk session token; the account is
  *   the signed-in user, so a user can only ever reach (agree for, or delete) their own account.
  * - `/admin/*` needs the operator's token and names the account in `x-leve-account`.
+ *
+ * A request for an account counts against that account's rate limit. A phone's request (sync,
+ * deletion, consent) without a readable token counts against the client's address (30 a minute),
+ * before any signature is checked. Other requests that reach no account (a refused token, MCP
+ * without a token, OAuth discovery, a wrong path) count against the address too, but under a much
+ * higher limit: hosted MCP clients and phones behind carrier NAT share addresses, and their 401
+ * must stay a 401 so they sign in again. Over any limit, the
+ * answer is 429 with Retry-After.
  */
 export async function handleRequest(request: Request, env: GateEnv): Promise<Response> {
+  const address = request.headers.get("cf-connecting-ip") ?? "unknown";
+  // A phone's request that can't be signed in (no token, or one that isn't a JWT at all) counts
+  // against its address before any signature is checked, so a flood of them costs no
+  // verification. MCP isn't counted here: a hosted client's first request has no token by design
+  // (its answer is the sign-in challenge), and many share an address.
+  const path = new URL(request.url).pathname;
+  const unreadable =
+    (path.startsWith("/sync/") || path === ACCOUNT_DELETE_PATH || path === CONSENT_PATH) &&
+    !readableJwt(request.headers.get("authorization"));
+  if (unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
+  const admitted = await admit(request, env);
+  if (admitted instanceof Response) {
+    if (!unreadable && !(await allowed(env.PUBLIC_RATE_LIMIT, address))) return tooManyRequests();
+    return admitted;
+  }
+  const { limit } = admitted;
+  if (limit && !(await allowed(env[limit.binding], limit.key))) {
+    return tooManyRequests();
+  }
+  return forward(request, env, admitted.account, admitted.extra);
+}
+
+/** Whether the bearer token is shaped like a JWT whose header reads as a JSON object. */
+function readableJwt(authorization: string | null): boolean {
+  const parts = bearerToken(authorization).split(".");
+  if (parts.length !== 3 || !parts.every((part) => /^[A-Za-z0-9_-]+$/.test(part))) return false;
+  try {
+    const base64 = (parts[0] as string).replace(/-/g, "+").replace(/_/g, "/");
+    const header: unknown = JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")));
+    return typeof header === "object" && header !== null && !Array.isArray(header);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Asks a limiter whether `key` may make another request. A limiter that fails lets the request
+ * through: it guards cost, and must not take sync down with it.
+ */
+async function allowed(limiter: RateLimiter | undefined, key: string): Promise<boolean> {
+  if (!limiter) return true;
+  try {
+    return (await limiter.limit({ key })).success;
+  } catch (error) {
+    console.error("rate limiter failed", error);
+    return true;
+  }
+}
+
+/** 429 with the protocol's `unavailable` error, which every app build retries quietly. */
+function tooManyRequests(): Response {
+  const response = reply(
+    RATE_LIMITED_STATUS,
+    errorReply("unavailable", "too many requests; try again in a minute").body,
+  );
+  response.headers.set("retry-after", String(RETRY_AFTER_SECONDS));
+  return response;
+}
+
+/** The account a request may reach, or the gate's own answer when it reaches none. */
+async function admit(request: Request, env: GateEnv): Promise<Admitted | Response> {
   const url = new URL(request.url);
   if (url.pathname === METADATA_PATH || url.pathname === `${METADATA_PATH}${MCP_PATH}`) {
     return protectedResourceMetadata(request, env);
@@ -81,6 +192,7 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   const authorization = request.headers.get("authorization");
 
   let account: string;
+  let limited = true;
   const extra: Record<string, string> = {};
   if (
     url.pathname.startsWith("/sync/") ||
@@ -123,6 +235,7 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     const given = authorization?.match(/^Bearer (.+)$/i)?.[1] ?? "";
     if (operator.length < 32 || !sameSecret(given, operator)) return unauthorized();
     account = request.headers.get(ACCOUNT_HEADER) ?? "";
+    limited = false;
     if (!ACCOUNT_ID.test(account)) {
       return reply(
         400,
@@ -133,7 +246,19 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     return reply(400, errorReply("invalid_request", "unknown endpoint").body);
   }
 
-  return forward(request, env, account, extra);
+  if (!limited) return { account, extra, limit: null };
+  return {
+    account,
+    extra,
+    // Deleting the account and recording consent reach Clerk (and Apple) with the Worker's keys:
+    // they have their own small allowance, which a busy phone or agent can't use up.
+    limit:
+      url.pathname === ACCOUNT_DELETE_PATH
+        ? { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` }
+        : url.pathname === CONSENT_PATH
+          ? { binding: "DELETE_RATE_LIMIT", key: `consent:${account}` }
+          : { binding: "ACCOUNT_RATE_LIMIT", key: account },
+  };
 }
 
 /**
@@ -210,8 +335,7 @@ function protectedResourceMetadata(request: Request, env: GateEnv): Response {
     JSON.stringify({
       resource: mcp.resource,
       authorization_servers: [env.CLERK_ISSUER],
-      scopes_supported:
-        env.MCP_WRITES_ENABLED === "true" ? [SCOPES.read, SCOPES.write] : [SCOPES.read],
+      scopes_supported: [SCOPES.read, SCOPES.write],
       bearer_methods_supported: ["header"],
       resource_name: "Leve",
     }),
@@ -232,7 +356,7 @@ function protectedResourceMetadata(request: Request, env: GateEnv): Response {
  * with the scopes they granted. Phones' session tokens aren't accepted here, nor access tokens
  * at `/sync/*`.
  */
-async function handleMcp(request: Request, env: GateEnv): Promise<Response> {
+async function handleMcp(request: Request, env: GateEnv): Promise<Admitted | Response> {
   const mcp = mcpResource(env);
   if (!mcp) return mcpUnavailable();
   const origin = request.headers.get("origin");
@@ -274,11 +398,15 @@ async function handleMcp(request: Request, env: GateEnv): Promise<Response> {
     );
     return response;
   }
-  return forward(request, env, principal.account, {
-    // Encoded: a client id is a URL for metadata-document clients, and headers must stay ASCII.
-    [CLIENT_HEADER]: encodeURIComponent(principal.client.id),
-    [SCOPES_HEADER]: Object.values(SCOPES)
-      .filter((scope) => principal.scopes?.includes(scope))
-      .join(" "),
-  });
+  return {
+    account: principal.account,
+    limit: { binding: "ACCOUNT_RATE_LIMIT", key: `mcp:${principal.account}` },
+    extra: {
+      // Encoded: a client id is a URL for metadata-document clients, and headers must stay ASCII.
+      [CLIENT_HEADER]: encodeURIComponent(principal.client.id),
+      [SCOPES_HEADER]: Object.values(SCOPES)
+        .filter((scope) => principal.scopes?.includes(scope))
+        .join(" "),
+    },
+  };
 }

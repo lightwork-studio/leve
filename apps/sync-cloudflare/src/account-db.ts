@@ -14,11 +14,20 @@ import {
   serverStorageDefinition,
 } from "@leve/storage/server";
 import { WRITTEN_REVISIONS_HEADER } from "@leve/sync";
-import { errorReply, type Reply } from "@leve/sync/server";
+import { type AccountLimits, errorReply, HOSTED_LIMITS, type Reply } from "@leve/sync/server";
 
 // The parts of an account object that don't need the Workers runtime, so they can be tested on Node.
 
 const APP_VERSION = "sync-cloudflare";
+
+/**
+ * Each account's quotas on the managed server, enforced inside its object. Past one, the account
+ * still downloads and deletes; only growth is refused.
+ */
+export const ACCOUNT_LIMITS: AccountLimits = {
+  maxContentBytes: HOSTED_LIMITS.maxContentBytes,
+  maxRecords: HOSTED_LIMITS.maxRecords,
+};
 
 /** Runs `fn` in one transaction of the connection, which must bring its own transaction call. */
 function inTransaction<T>(db: SqlConnection, fn: () => T): T {

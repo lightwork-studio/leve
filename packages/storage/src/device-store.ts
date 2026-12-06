@@ -73,6 +73,11 @@ export interface OutgoingSubmission {
         baseRevision: number | null;
         descendants: { kind: string; id: string; revision: number }[];
       };
+  /**
+   * In flight while the account is full, and holding back a deletion made here (of its record or
+   * of one above it): once it is answered, the deletion can go.
+   */
+  blocking?: true;
 }
 
 export interface SyncState {
@@ -445,6 +450,14 @@ export class DeviceStore {
 
   /** The workout still in progress, which a restart shows again. */
   activeWorkout(): DeviceRecord | null {
+    return this.runningWorkouts()[0] ?? null;
+  }
+
+  /**
+   * Every unfinished workout, in list() order. Usually one, but another device can sync in a
+   * second; the first is the active one.
+   */
+  runningWorkouts(): DeviceRecord[] {
     // SQLite picks the workouts whose shown copy may be unfinished, so finished ones (however many)
     // aren't read; the exact checks below then decide as list() would.
     const candidates = this.db
@@ -454,9 +467,7 @@ export class DeviceStore {
            '$.endedAt') IS NULL`,
       )
       .map(toRecordRow);
-    return (
-      this.#shown("workout", candidates).find((record) => record.content?.endedAt === null) ?? null
-    );
+    return this.#shown("workout", candidates).filter((record) => record.content?.endedAt === null);
   }
 
   #followsParentDeletion(row: RecordRow): boolean {
@@ -1433,6 +1444,20 @@ export class DeviceStore {
     });
   }
 
+  /**
+   * Whether a record was deleted here, or sits below one that was, and that deletion hasn't been
+   * accepted yet.
+   */
+  #blocksDeletion(kind: string, id: string): boolean {
+    let row = this.#row(kind, id);
+    if (row?.localState === "deleted" && row.status === "pending") return true;
+    for (let depth = 0; row?.parentKind && row.parentId && depth < 8; depth++) {
+      row = this.#row(row.parentKind, row.parentId);
+      if (row?.localState === "deleted" && row.status === "pending") return true;
+    }
+    return false;
+  }
+
   #depth(kind: string): number {
     let depth = 0;
     let parent = this.contract.kind(kind).parent;
@@ -1447,33 +1472,86 @@ export class DeviceStore {
    * Uploads to send now: every submission still in flight, unchanged, and new ones for pending
    * records. New submissions are stored before they are returned, so a crash right after sending
    * resends the same submission id and content.
+   *
+   * `full`, while the account is full: only deletions and edits of records the server has, in
+   * flight or new, so they aren't held back behind new records the server refuses. New deletions
+   * come first, then the edits that grow the account least. Other submissions in flight stay as
+   * they are.
    */
-  prepareSubmissions(release: ReleaseId, limit = 100, maxBytes = 800_000): OutgoingSubmission[] {
+  prepareSubmissions(
+    release: ReleaseId,
+    limit = 100,
+    maxBytes = 800_000,
+    { full = false }: { full?: boolean } = {},
+  ): OutgoingSubmission[] {
     return this.#mutate(() => {
       const sync = this.syncState();
       if (sync.refreshFrom) return [];
-      const outgoing: OutgoingSubmission[] = this.db
+      const queued = this.db
         // Resend in the order first queued (parents before children). Timestamps tie within a
         // millisecond and ids are random, so only the insertion order (rowid) keeps that.
         .all("SELECT * FROM submissions ORDER BY rowid")
-        .map(toSubmissionRow)
-        .map((row) => this.#outgoing(row));
-      const inFlight = new Set(outgoing.map((o) => `${o.submission.kind}/${o.submission.id}`));
+        .map(toSubmissionRow);
+      // Every record in flight counts as such, whether or not it goes now.
+      const inFlight = new Set(queued.map((row) => `${row.kind}/${row.id}`));
+      // While the account is full, uploads in flight of a record deleted here, or below one, go
+      // first, new records too: the deletion waits for them, so their answers (or the server's
+      // refusal, which takes them out of flight) must come before it can go.
+      const blocking = full
+        ? queued.filter((row) => row.op === "put" && this.#blocksDeletion(row.kind, row.id))
+        : [];
+      const resent = queued.filter(
+        (row) =>
+          !full || row.op === "delete" || row.baseRevision !== null || blocking.includes(row),
+      );
+      // Then deletions in flight and new ones, before other edits in flight, so an edit the
+      // server keeps refusing can't hold them back. Every submission in flight that goes at all is
+      // resent unchanged.
+      const resentEdits = full
+        ? resent.filter((row) => row.op === "put" && !blocking.includes(row))
+        : [];
+      const outgoing: OutgoingSubmission[] = [
+        ...blocking.map((row) => ({ ...this.#outgoing(row), blocking: true as const })),
+        ...resent
+          .filter((row) => !resentEdits.includes(row) && !blocking.includes(row))
+          .map((row) => this.#outgoing(row)),
+      ];
       const pending = this.db
         .all("SELECT * FROM records WHERE status = 'pending'")
         .map(toRecordRow)
         .filter((row) => !inFlight.has(`${row.kind}/${row.id}`))
         .filter((row) => this.contract.hasKind(row.kind, release));
-      const puts = pending
-        .filter((row) => row.localState === "live")
-        .sort((a, b) => this.#depth(a.kind) - this.#depth(b.kind));
+      const growth = (row: RecordRow) =>
+        jsonBytes(row.localContent) - (row.serverContent ? jsonBytes(row.serverContent) : 0);
+      const puts = full
+        ? pending
+            .filter((row) => row.localState === "live" && row.localBase !== null)
+            .sort((a, b) => growth(a) - growth(b))
+        : pending
+            .filter((row) => row.localState === "live")
+            .sort((a, b) => this.#depth(a.kind) - this.#depth(b.kind));
       const deletes = pending
         .filter((row) => row.localState === "deleted")
         .sort((a, b) => this.#depth(b.kind) - this.#depth(a.kind));
       const batch = new Set(inFlight);
-      let bytes = outgoing.reduce((total, item) => total + jsonBytes(item.submission), 0);
-      for (const row of [...puts, ...deletes]) {
-        if (outgoing.length >= limit || (outgoing.length > 0 && bytes >= maxBytes)) break;
+      // Edits in flight go after the deletions, but count against the limits from the start, so
+      // the batch never grows past them.
+      let reserved = resentEdits.length;
+      let bytes =
+        outgoing.reduce((total, item) => total + jsonBytes(item.submission), 0) +
+        resentEdits.reduce((total, edit) => total + jsonBytes(edit.wireContent) + 256, 0);
+      // Deletions make room, so while the account is full they go first. One is never prepared
+      // while anything below it is in the batch, and edits below it wait for it (see #ready).
+      const queue = full ? [...deletes, ...puts] : [...puts, ...deletes];
+      let edits = full ? deletes.length : Number.POSITIVE_INFINITY;
+      for (const [index, row] of queue.entries()) {
+        if (index === edits) {
+          edits = Number.POSITIVE_INFINITY;
+          for (const edit of resentEdits) outgoing.push(this.#outgoing(edit));
+          reserved = 0;
+        }
+        const count = outgoing.length + reserved;
+        if (count >= limit || (count > 0 && bytes >= maxBytes)) break;
         if (!this.#ready(row, batch)) continue;
         // A legacy wire copy cannot confirm that a restored record matches our local version.
         if (
@@ -1503,6 +1581,10 @@ export class DeviceStore {
         outgoing.push(created);
         bytes += jsonBytes(created.submission);
         batch.add(`${row.kind}/${row.id}`);
+      }
+      // Edits in flight weren't reached above (no new edits, or the batch filled up first).
+      if (edits !== Number.POSITIVE_INFINITY) {
+        for (const edit of resentEdits) outgoing.push(this.#outgoing(edit));
       }
       return outgoing;
     });
@@ -1691,6 +1773,51 @@ export class DeviceStore {
         descendants: row.descendants ?? [],
       },
     };
+  }
+
+  /**
+   * Takes submissions out of flight that a full account's server didn't decide (its
+   * `quota_exceeded` answer names how many it did). Their records stay pending, and the next
+   * upload is made from them as they are then, so a deletion above one can go meanwhile.
+   *
+   * `refused` is the submission the server refused: it was never stored, whatever happened to
+   * earlier attempts, since a stored one would have been answered from its receipt. Any other may
+   * have been stored by an earlier attempt whose answer was lost, so it is dropped like an
+   * abandoned one, keeping that possibility in view; a routine edit dispatched only this once
+   * keeps its starting copy.
+   */
+  releaseSubmissions(submissionIds: readonly string[], refused: string | null): void {
+    this.#mutate(() => {
+      for (const submissionId of submissionIds) {
+        const raw = this.db.get("SELECT * FROM submissions WHERE submission_id = ?", [
+          submissionId,
+        ]);
+        if (!raw) continue;
+        const submission = toSubmissionRow(raw);
+        const row = this.#row(submission.kind, submission.id);
+        if (row && submissionId === refused) {
+          this.db.run("DELETE FROM submissions WHERE submission_id = ?", [submissionId]);
+          // Never stored: a deletion made here meanwhile has nothing to delete on the server.
+          this.#settleUnsentDeletion(row.kind, row.id);
+          continue;
+        }
+        if (row) {
+          const evidence = this.#beforeDroppingSubmission(row, submission, submission.release);
+          const kept =
+            row.routineBase && Number(raw.attempts) > 1
+              ? { ...evidence, routineBase: null }
+              : evidence;
+          if (
+            submission.op === "put" &&
+            submission.baseRevision === null &&
+            row.serverRevision === null
+          )
+            this.#write({ ...kept, seenOnServer: true });
+          else if (kept !== row) this.#write(kept);
+        }
+        this.db.run("DELETE FROM submissions WHERE submission_id = ?", [submissionId]);
+      }
+    });
   }
 
   /**

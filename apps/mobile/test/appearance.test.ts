@@ -39,6 +39,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "Scroll",
+    PanResponder: { create: () => ({ panHandlers: {} }) },
   };
 });
 // Animated styles are worked out at once, at the value they settle on.
@@ -195,6 +196,7 @@ it("matches the native transition background to Settings even when the system st
         { name: "settings", transition: "push" },
         { name: "workout/active", transition: "cover", transparent: true },
         { name: "workout/finish", transition: "cover" },
+        { name: "exercise/[id]", transition: "push" },
       ],
     }),
   );
@@ -202,20 +204,32 @@ it("matches the native transition background to Settings even when the system st
   expect(background()).toBe(palettes.paper.bg);
   await act(() => saveAppearanceSetting("dark"));
   expect(background()).toBe(palettes.dark.bg);
-  const workout = screen.root.findByProps({ name: "workout/active" });
-  expect(workout.props.options).toMatchObject({
+  // The options each route gets, as the stack works them out from its route.
+  const options = (name: string, params?: object) =>
+    screen.root.findByProps({ name }).props.options({ route: { key: name, name, params } });
+  expect(options("workout/active")).toMatchObject({
     presentation: "transparentModal",
     contentStyle: { backgroundColor: "transparent" },
+    gestureEnabled: false,
   });
   // Opened above the live workout, the summary still covers the whole screen, not a page sheet.
-  const finish = screen.root.findByProps({ name: "workout/finish" });
-  expect(finish.props.options).toMatchObject({
+  expect(options("workout/finish")).toMatchObject({
     presentation: "fullScreenModal",
     animation: "slide_from_bottom",
+    gestureEnabled: false,
   });
-  expect(screen.root.findByProps({ name: "settings" }).props.options).not.toHaveProperty(
-    "presentation",
-  );
+  expect(options("settings")).not.toHaveProperty("presentation");
+  // A pushed screen slides in from the side and swipes back, unless the live workout opened it:
+  // then it comes up the way the summary does, and a native page sheet never frames it.
+  expect(options("exercise/[id]", { id: "bench" })).toEqual({
+    animation: "default",
+    gestureEnabled: true,
+  });
+  expect(options("exercise/[id]", { id: "bench", aboveModal: "1" })).toEqual({
+    presentation: "fullScreenModal",
+    animation: "slide_from_bottom",
+    gestureEnabled: false,
+  });
   await act(() => saveAppearanceSetting("system"));
   expect(background()).toBe(palettes.paper.bg);
   await act(() => system.set("dark"));
@@ -267,7 +281,7 @@ it("draws the dock's set, kg and reps labels and values in both palettes", async
             step: "2.5",
             steps: 33,
             editing: false,
-            onStep: noop,
+            onStep: () => true,
             onEdit: noop,
           },
           {
@@ -278,7 +292,7 @@ it("draws the dock's set, kg and reps labels and values in both palettes", async
             unit: "reps",
             steps: 8,
             editing: false,
-            onStep: noop,
+            onStep: () => true,
             onEdit: noop,
           },
         ],

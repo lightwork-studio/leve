@@ -26,7 +26,11 @@ import {
 import { addExerciseNote, workoutExerciseNotes } from "../src/data/exercise-notes.ts";
 import { type BuiltInExercise, builtInExercise, EXERCISES } from "../src/data/exercises.ts";
 import { newId } from "../src/data/ids.ts";
-import { readLiveActivityRest } from "../src/data/live-activity-rest";
+import {
+  clearLiveActivityReps,
+  readLiveActivityReps,
+  readLiveActivityRest,
+} from "../src/data/live-activity-rest";
 import {
   applyAppChange,
   historyData,
@@ -45,7 +49,7 @@ import { saveShowTargets } from "../src/data/show-targets.ts";
 import {
   addExercise,
   addHistoricalExercises,
-  addHistoricalSet,
+  addHistoricalSets,
   addSet,
   beginWorkout,
   discardWorkout,
@@ -73,7 +77,11 @@ import { WorkoutDetailsEditor } from "../src/ui/workout-details-editor.tsx";
 import { feedbackScheduler } from "./support/feedback.ts";
 
 const feedback = feedbackScheduler();
-vi.mock("../src/data/live-activity-rest", () => ({ readLiveActivityRest: vi.fn(() => null) }));
+vi.mock("../src/data/live-activity-rest", () => ({
+  readLiveActivityRest: vi.fn(() => null),
+  readLiveActivityReps: vi.fn(() => null),
+  clearLiveActivityReps: vi.fn(),
+}));
 vi.mock("../src/ui/after-feedback.ts", () => ({
   afterFeedback: (run: () => void) => feedback.afterFeedback(run),
 }));
@@ -184,7 +192,7 @@ const { reveal } = vi.hoisted(() => ({ reveal: vi.fn() }));
 vi.mock("../src/ui/reveal.ts", async (load) => {
   const actual = await load<typeof import("../src/ui/reveal.ts")>();
   reveal.mockImplementation(actual.revealInList);
-  return { revealInList: reveal };
+  return { ...actual, revealInList: reveal };
 });
 vi.mock("../src/ui/enter.tsx", () => ({
   Enter: ({ children }: { children: ReactNode }) => children,
@@ -348,6 +356,7 @@ vi.mock("react-native", () => {
       dataSet,
       accessible,
       accessibilityLabel,
+      style,
       ref,
     }: {
       ref?: React.Ref<HTMLDivElement>;
@@ -356,6 +365,7 @@ vi.mock("react-native", () => {
       dataSet?: { keyboardAccessory?: boolean };
       accessible?: boolean;
       accessibilityLabel?: string;
+      style?: unknown;
     }) =>
       h(
         "div",
@@ -365,6 +375,15 @@ vi.mock("react-native", () => {
           "data-keyboard-accessory": dataSet?.keyboardAccessory,
           "data-accessible": accessible,
           "aria-label": accessibilityLabel,
+          // What a view hides with `display: none` is hidden here too.
+          hidden: [style]
+            .flat(Number.POSITIVE_INFINITY)
+            .some(
+              (part) =>
+                typeof part === "object" &&
+                part !== null &&
+                (part as { display?: unknown }).display === "none",
+            ),
         },
         children,
       ),
@@ -502,6 +521,12 @@ async function press(label: string, nth = 0) {
   )[nth];
   if (!button) throw new Error(`Missing button: ${label}`);
   await act(() => button.click());
+}
+
+/** Undoes a logged set from its check, and waits for the frame after which the undo is written. */
+async function undoLogged(set: number) {
+  await press(`Undo logged set ${set}`);
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)));
 }
 
 /** Confirms a destructive action in the action sheet it opened. */
@@ -1127,8 +1152,8 @@ it.each(["type", "identity"])(
     await show();
     await press("Add set to Bench Press");
     for (const [label, text] of [
-      ["KG", "75"],
-      ["REPS", "6"],
+      ["Bench Press set 2 KG", "75"],
+      ["Bench Press set 2 REPS", "6"],
     ] as const) {
       const el = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
       if (!el) throw Error("Missing input");
@@ -1146,9 +1171,13 @@ it.each(["type", "identity"])(
         : { exerciseId: EXERCISES.row.id }),
     });
     await show();
-    await press("Save set");
+    await press("Save · 1 set");
     expect(store.list("workout_set", { parentId: bench })).toHaveLength(1);
-    expect(host.textContent).toContain("Reopen");
+    expect(host.textContent).toContain("The workout or exercise changed. Reopen it to add sets.");
+    // The typed set is still there to copy elsewhere.
+    expect(
+      host.querySelector<HTMLInputElement>('input[aria-label="Bench Press set 2 KG"]')?.value,
+    ).toBe("75");
   },
 );
 
@@ -1746,7 +1775,7 @@ it("cancels rest when undoing its set and keeps rest when undoing an earlier set
   await press("Log set 1");
   await press("Log set 2");
   await render();
-  await press("Undo logged set 1");
+  await undoLogged(1);
   await render();
   const more = host.querySelector<HTMLButtonElement>('[aria-label="15 seconds more"]');
   if (!more) throw Error("Undoing a different set cleared the timer");
@@ -1755,9 +1784,145 @@ it("cancels rest when undoing its set and keeps rest when undoing an earlier set
     more.click();
   });
   expect(host.textContent).toContain("2:00");
-  await press("Undo logged set 2");
+  await undoLogged(2);
   await render();
   expect(host.textContent).not.toContain("Skip");
+});
+
+it("folds a finished exercise to one line, opens it again, and folds it once it is finished again", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  addSet(store, entry);
+  for (const set of store.list("workout_set", { parentId: entry }))
+    updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const button = (label: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.textContent === label || el.getAttribute("aria-label") === label,
+    ) ?? null;
+  const shown = (label: string) => {
+    const found = button(label);
+    return !!found && !found.closest("[hidden]");
+  };
+  await render();
+  await press("Log set 1");
+  await render();
+  // Not yet finished: the card stays open.
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Undo logged set 1")).toBe(true);
+
+  await press("Log set 2");
+  await render();
+  // Finished: one line with the sets and the volume, and the rows out of sight under it.
+  const line = button("Bench Press, done");
+  expect(line?.getAttribute("aria-expanded")).toBe("false");
+  expect(line?.textContent).toContain("2 × 8 · 40 kg");
+  expect(line?.textContent).toContain("640KG");
+  expect(shown("Undo logged set 1")).toBe(false);
+  expect(shown("Undo logged set 2")).toBe(false);
+  // The next exercise stays as it was.
+  expect(shown("Log set 1")).toBe(true);
+
+  // Opened, it shows its sets until it is folded again.
+  await press("Bench Press, done");
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Undo logged set 2")).toBe(true);
+  await press("Fold Bench Press");
+  expect(shown("Bench Press, done")).toBe(true);
+
+  // A set undone unfolds it for good; finished again, it folds again.
+  await press("Bench Press, done");
+  await undoLogged(2);
+  await render();
+  expect(button("Bench Press, done")).toBeNull();
+  expect(button("Fold Bench Press")).toBeNull();
+  expect(shown("Log set 2")).toBe(true);
+  await press("Log set 2");
+  await render();
+  expect(shown("Bench Press, done")).toBe(true);
+  expect(shown("Undo logged set 2")).toBe(false);
+
+  // Adding a set opens it for that set.
+  await press("Bench Press, done");
+  await press("Add set");
+  await render();
+  expect(button("Bench Press, done")).toBeNull();
+  expect(shown("Log set 3")).toBe(true);
+});
+
+it("takes focus to the folded line after a press on the card, not after the dock", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  const other = addExercise(store, workout, EXERCISES.squat, 90);
+  addSet(store, other);
+  for (const squat of store.list("workout_set", { parentId: other }))
+    updateSet(store, squat.id, { reps: 5, weightKg: 60 });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const line = (name: string) =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.getAttribute("aria-label") === `${name}, done`,
+    );
+  await render();
+  // Logged from its row, the row's control goes under the line: focus moves to the line.
+  await press("Log set 1");
+  await render();
+  expect(line("Bench Press")).toBeDefined();
+  expect(document.activeElement).toBe(line("Bench Press"));
+  // Opened, focus goes to its title; folded, back to the line.
+  await press("Bench Press, done");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Bench Press");
+  await press("Fold Bench Press");
+  expect(document.activeElement).toBe(line("Bench Press"));
+  // A set logged from its row that leaves one open, then the last from the dock: the card
+  // folds, and focus stays where it was.
+  // The dock shows only the rest after a set is logged.
+  await press("Skip");
+  await render();
+  await press("Log set 1");
+  await render();
+  await press("Skip");
+  await render();
+  (document.activeElement as HTMLElement | null)?.blur();
+  await press("Log set 2 of Squat");
+  await render();
+  expect(line("Squat")).toBeDefined();
+  expect(document.activeElement).not.toBe(line("Squat"));
+});
+
+it("keeps a finished exercise open while a note on it is being written, then folds it", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  await render();
+  const note = host.querySelector<HTMLInputElement>('input[aria-label="Note for Bench Press"]');
+  if (!note) throw Error("Missing note field");
+  await act(() => {
+    note.value = "Left elbow twinged";
+    note.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Log set 1");
+  await render();
+  // The unsaved note stays in sight, with its Save, instead of folding away under the line.
+  const folded = () =>
+    Array.from(host.querySelectorAll("button")).find(
+      (el) => el.getAttribute("aria-label") === "Bench Press, done",
+    );
+  expect(folded()).toBeUndefined();
+  expect(note.closest("[hidden]")).toBeNull();
+  await press("Save note for bench press");
+  await render();
+  expect(folded()).toBeDefined();
+  expect(store.list("exercise_note").map(({ content }) => content?.text)).toEqual([
+    "Left elbow twinged",
+  ]);
 });
 
 it("ignores a queued Skip from the previous set after a new rest has started", async () => {
@@ -1961,7 +2126,7 @@ it("drops an unfinished entry when undoing a set logged while the workout was mi
   await press("Minimise workout");
   change((db) => logSet(db, set.id, { weightKg: 80, reps: 8 }), "active-workout");
   await render();
-  await press("Undo logged set 1");
+  await undoLogged(1);
   await render();
   // Not the 70 typed before: the stored 80 is suggested.
   expect(fieldText("kg for set 1")).toBe("80");
@@ -2858,25 +3023,30 @@ it("adds a missed set from a finished workout without changing its timeline or a
   const active = readWorkoutTree(store, current);
   const pending = store.summary();
   await open();
+  const fieldValue = (label: string, value: string) =>
+    act(() => {
+      const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      if (!input) throw Error("Missing " + label);
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const logSets = () => host.querySelector('[role="dialog"][aria-label="Log sets"]');
   await press("Add set to Bench Press");
-  await press("Save set");
-  expect(host.textContent).toContain("Enter reps to log this set.");
+  expect(logSets()).not.toBeNull();
+  // The new set follows the one Bench Press has.
+  await press("Save · 0 sets");
+  expect(host.textContent).toContain("Enter a set for Bench Press.");
+  // With nothing typed, Cancel leaves at once.
   await press("Cancel");
+  expect(logSets()).toBeNull();
   expect(store.summary()).toEqual(pending);
   expect(store.list("workout_set", { parentId: bench })).toHaveLength(1);
   // The exercise entry survives deleting its final set in History.
   await press("Add set to Plank");
-  await press("Save set");
-  expect(host.textContent).toContain("Enter a time to log this set.");
-  const field = host.querySelector<HTMLInputElement>('input[aria-label="Time (m:ss or seconds)"]');
-  if (!field) throw Error("Missing time input");
-  await act(() => {
-    field.value = "1:15";
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await press("Save set");
-  // The set editor has closed: only the fields to write notes are left.
-  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  await fieldValue("Plank set 1 TIME", "1:15");
+  await press("Save · 1 set");
+  expect(logSets()).toBeNull();
+  // Only the fields to write notes are left.
   expect(
     [...host.querySelectorAll("input")].map((input) => input.getAttribute("aria-label")),
   ).toEqual(["Workout note", "Note for Bench Press", "Note for Plank"]);
@@ -2892,19 +3062,13 @@ it("adds a missed set from a finished workout without changing its timeline or a
   });
   expect(workoutDetail(store, detailId)?.summary.sets).toBe(2);
   await press("Add set to Bench Press");
-  const fieldValue = (label: string, value: string) =>
-    act(() => {
-      const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-      if (!input) throw Error("Missing " + label);
-      input.value = value;
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-  await fieldValue("REPS", "5");
-  await fieldValue("Reps in reserve", "0");
-  await press("Save set");
+  await fieldValue("Bench Press set 2 REPS", "5");
+  await fieldValue("Bench Press set 2 reps in reserve", "0");
+  await press("Save · 1 set");
   const benchSets = store.list("workout_set", { parentId: bench });
   expect(benchSets).toHaveLength(2);
   expect(benchSets[1]?.content).toMatchObject({
+    position: 2,
     reps: 5,
     repsInReserve: 0,
     planSlot: null,
@@ -2916,34 +3080,246 @@ it("adds a missed set from a finished workout without changing its timeline or a
   expect(readWorkoutTree(store, current)).toEqual(active);
 });
 
+it("logs several missed sets of an exercise in History on the Log sets page, asking before dropping them", async () => {
+  const editField = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw Error(`Missing field ${label}`);
+    await act(() => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const fieldValue = (label: string) =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+  const logSets = () => host.querySelector('[role="dialog"][aria-label="Log sets"]');
+  /** The page's own Add set, not the one on the card it covers. */
+  const addRow = async () => {
+    const button = logSets()?.querySelector<HTMLButtonElement>(
+      'button[aria-label="Add set to Bench Press"]',
+    );
+    if (!button) throw Error("Missing Add set on the Log sets page");
+    await act(() => button.click());
+  };
+  /** A finished bench session, with each set's weight and type. */
+  const session = (sets: [number, "warmup" | "normal"][]) => {
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, EXERCISES.bench, 0);
+    for (const [index, [weightKg, type]] of sets.entries()) {
+      const set =
+        index === 0 ? store.list("workout_set", { parentId: entry })[0]?.id : addSet(store, entry);
+      if (!set) throw Error("Missing set");
+      if (type === "warmup") updateSet(store, set, { type });
+      logSet(store, set, { weightKg, reps: 10 });
+    }
+    finishWorkout(store, workout, { countForRoutine: false });
+    return { workout, entry };
+  };
+  session([[60, "normal"]]);
+  const { workout, entry } = session([
+    [40, "warmup"],
+    [80, "normal"],
+  ]);
+  detailId = workout;
+  const before = readWorkoutTree(store, workout);
+  const pending = store.summary();
+  await act(() => root.render(h(WorkoutDetailScreen)));
+
+  await press("Add set to Bench Press");
+  expect(logSets()).not.toBeNull();
+  expect(host.textContent).toContain("Before this:");
+  // A warm-up and one working set come first, so the new row is set 3 and working set 2.
+  expect(host.querySelector('[aria-label="Bench Press set 3, Working"]')).not.toBeNull();
+  await editField("Bench Press set 3 KG", "85");
+  await editField("Bench Press set 3 REPS", "6");
+  await addRow();
+  expect(fieldValue("Bench Press set 4 KG")).toBe("85");
+  await editField("Bench Press set 4 REPS", "");
+  await press("Save · 2 sets");
+  expect(host.textContent).toContain("Bench Press, set 4: Enter reps to log this set.");
+  expect(store.summary()).toEqual(pending);
+
+  // Leaving asks first, and keeping on loses nothing.
+  await press("Cancel");
+  expect(host.textContent).toContain("The 2 sets you’ve typed won’t be saved.");
+  await press("Keep editing");
+  expect(logSets()).not.toBeNull();
+  expect([fieldValue("Bench Press set 3 KG"), fieldValue("Bench Press set 3 REPS")]).toEqual([
+    "85",
+    "6",
+  ]);
+  await press("Cancel");
+  await confirmAction("Discard sets");
+  expect(logSets()).toBeNull();
+  expect(store.summary()).toEqual(pending);
+  expect(readWorkoutTree(store, workout)).toEqual(before);
+
+  // Typed sets start afresh; saving adds them all after the sets the exercise has.
+  await press("Add set to Bench Press");
+  expect(fieldValue("Bench Press set 3 KG")).toBe("");
+  await editField("Bench Press set 3 KG", "85");
+  await editField("Bench Press set 3 REPS", "6");
+  await addRow();
+  await editField("Bench Press set 4 REPS", "5");
+  await press("Save · 2 sets");
+  expect(logSets()).toBeNull();
+  const after = readWorkoutTree(store, workout);
+  expect(after?.workout).toEqual(before?.workout);
+  expect(
+    after?.entries[0]?.sets.map(({ content }) => [
+      content.position,
+      content.type,
+      content.weightKg,
+      content.reps,
+    ]),
+  ).toEqual([
+    [1, "warmup", 40, 10],
+    [2, "normal", 80, 10],
+    [3, "normal", 85, 6],
+    [4, "normal", 85, 5],
+  ]);
+  // The new sets take the workout's finish time; the others are untouched.
+  expect(
+    after?.entries[0]?.sets.slice(2).map(({ content }) => [content.completedAt, content.planSlot]),
+  ).toEqual([
+    [before?.workout.content.endedAt, null],
+    [before?.workout.content.endedAt, null],
+  ]);
+  expect(after?.entries[0]?.sets.slice(0, 2)).toEqual(before?.entries[0]?.sets);
+  expect(store.list("workout_set", { parentId: entry })).toHaveLength(4);
+});
+
+it("copies one set at a time from the session before for an exercise in History that has sets", async () => {
+  const editField = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw Error(`Missing field ${label}`);
+    await act(() => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const fieldValue = (label: string) =>
+    host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value;
+  const copy = async () => {
+    const button = Array.from(host.querySelectorAll("button")).find((candidate) =>
+      candidate.getAttribute("aria-label")?.startsWith("Copy Bench Press from"),
+    );
+    if (!button) throw Error("Missing copy from the session before");
+    await act(() => button.click());
+  };
+  /** A finished bench session, with each set's weight and type. */
+  const session = (sets: [number, "warmup" | "normal"][]) => {
+    const workout = beginWorkout(store);
+    const entry = addExercise(store, workout, EXERCISES.bench, 0);
+    for (const [index, [weightKg, type]] of sets.entries()) {
+      const set =
+        index === 0 ? store.list("workout_set", { parentId: entry })[0]?.id : addSet(store, entry);
+      if (!set) throw Error("Missing set");
+      if (type === "warmup") updateSet(store, set, { type });
+      logSet(store, set, { weightKg, reps: 10 });
+    }
+    finishWorkout(store, workout, { countForRoutine: false });
+    return workout;
+  };
+  session([
+    [40, "warmup"],
+    [70, "normal"],
+    [75, "normal"],
+    [72, "normal"],
+  ]);
+  const workout = session([
+    [40, "warmup"],
+    [80, "normal"],
+  ]);
+  detailId = workout;
+  await act(() => root.render(h(WorkoutDetailScreen)));
+
+  await press("Add set to Bench Press");
+  expect(host.textContent).toContain("Before this:");
+  // Two sets are logged, so Copy fills in only the third set from last time, not all four.
+  await copy();
+  expect(fieldValue("Bench Press set 3 KG")).toBe("75");
+  expect(fieldValue("Bench Press set 4 KG")).toBeUndefined();
+  // Another Copy keeps what was typed and adds the next set; past the end it repeats the last.
+  await editField("Bench Press set 3 KG", "77");
+  await copy();
+  await copy();
+  expect([
+    fieldValue("Bench Press set 3 KG"),
+    fieldValue("Bench Press set 4 KG"),
+    fieldValue("Bench Press set 5 KG"),
+    fieldValue("Bench Press set 6 KG"),
+  ]).toEqual(["77", "72", "72", undefined]);
+  await press("Save · 3 sets");
+  expect(
+    readWorkoutTree(store, workout)?.entries[0]?.sets.map(({ content }) => [
+      content.position,
+      content.type,
+      content.weightKg,
+      content.reps,
+    ]),
+  ).toEqual([
+    [1, "warmup", 40, 10],
+    [2, "normal", 80, 10],
+    [3, "normal", 77, 10],
+    [4, "normal", 72, 10],
+    [5, "normal", 72, 10],
+  ]);
+});
+
 it("appends after intervening changes and keeps repeated saves and stale exercises from adding rows", () => {
   const id = beginWorkout(store);
   const entry = addExercise(store, id, EXERCISES.bench, 30);
   const original = readWorkoutTree(store, id)?.entries[0]?.sets[0];
   if (!original) throw Error("Missing fixture set");
-  const missed = { id: "missed", content: { ...original.content, reps: 7 } };
-  const save = () => addHistoricalSet(store, id, EXERCISES.bench.type, missed);
-  expect(save).toThrow("workout or exercise changed");
+  const missed = (setId: string, reps: number | null) => ({
+    id: setId,
+    content: { ...original.content, reps },
+  });
+  const opened = { entryId: entry, exerciseId: EXERCISES.bench.id, exerciseType: "weight_reps" };
+  const save = (...sets: ReturnType<typeof missed>[]) => addHistoricalSets(store, id, opened, sets);
+  expect(() => save(missed("a", 7))).toThrow("workout or exercise changed");
   logSet(store, original.id, { reps: 8 });
   finishWorkout(store, id, { countForRoutine: false });
   updateSet(store, original.id, { position: 1_000_000_000_000_000 });
-  expect(() => addHistoricalSet(store, id, "duration", missed)).toThrow(
-    "workout or exercise changed",
-  );
-  save();
+  const pending = store.summary();
+  const refused: [() => void, string][] = [
+    [
+      () => addHistoricalSets(store, id, { ...opened, exerciseType: "duration" }, [missed("a", 7)]),
+      "workout or exercise changed",
+    ],
+    [
+      () => addHistoricalSets(store, id, { ...opened, exerciseId: "squat" }, [missed("a", 7)]),
+      "workout or exercise changed",
+    ],
+    [
+      () => addHistoricalSets(store, id, { ...opened, entryId: "gone" }, [missed("a", 7)]),
+      "workout or exercise changed",
+    ],
+    [() => save(), "Enter a set for Bench Press."],
+    [() => save(missed("a", 7), missed("a", 6)), "already been saved"],
+    [() => save(missed(original.id, 7)), "already been saved"],
+    // A refused set leaves out the whole save, including the renumbering it needed.
+    [() => save(missed("a", 7), missed("b", null)), "Bench Press, set 3: Enter reps"],
+  ];
+  for (const [attempt, message] of refused) {
+    expect(attempt).toThrow(message);
+    expect(store.summary()).toEqual(pending);
+  }
+  save(missed("a", 7), missed("b", 6));
   expect(
     store
       .list("workout_set", { parentId: entry })
       .map((s) => [s.id, s.content?.position, s.content?.reps]),
   ).toEqual([
     [original.id, 1, 8],
-    ["missed", 2, 7],
+    ["a", 2, 7],
+    ["b", 3, 6],
   ]);
-  expect(save).toThrow("already been saved");
-  expect(store.list("workout_set", { parentId: entry })).toHaveLength(2);
+  expect(() => save(missed("a", 7), missed("b", 6))).toThrow("already been saved");
+  expect(store.list("workout_set", { parentId: entry })).toHaveLength(3);
 });
 
-it("keeps a blank carry draft open and records its distance in the displayed unit", async () => {
+it("keeps the Log sets page open for a blank carry and records its distance in the displayed unit", async () => {
   detailId = beginWorkout(store);
   const entry = addExercise(
     store,
@@ -2957,16 +3333,17 @@ it("keeps a blank carry draft open and records its distance in the displayed uni
   finishWorkout(store, detailId, { countForRoutine: false });
   await act(() => root.render(h(WorkoutDetailScreen)));
   await press("Add set to Carry");
-  await press("Save set");
-  expect(host.textContent).toContain("Enter a weight or distance to log this set.");
+  await press("Save · 0 sets");
+  expect(host.textContent).toContain("Enter a set for Carry.");
+  expect(host.querySelector('[role="dialog"][aria-label="Log sets"]')).not.toBeNull();
   expect(store.list("workout_set", { parentId: entry })).toHaveLength(1);
-  const field = host.querySelector<HTMLInputElement>('input[aria-label="Distance (m)"]');
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Carry set 2 DIST"]');
   if (!field) throw Error("Missing distance");
   await act(() => {
     field.value = "42";
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await press("Save set");
+  await press("Save · 1 set");
   expect(
     store.list("workout_set", { parentId: entry }).map((row) => row.content?.distanceMeters),
   ).toEqual([30, 42]);
@@ -3192,6 +3569,71 @@ it("adds several omitted exercises in History with all their sets, starting from
   ]);
   expect(readWorkoutTree(store, activeId)).toEqual(activeBefore);
   expect(workoutDetail(store, detailId)?.summary.sets).toBe(6);
+});
+
+it("asks before Cancel drops sets typed for exercises added to a finished workout", async () => {
+  const editField = async (label: string, value: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw Error(`Missing field ${label}`);
+    await act(() => {
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const select = async (name: string) => {
+    await editField("Search exercises", name);
+    const row = Array.from(
+      host.querySelectorAll<HTMLButtonElement>('button[role="checkbox"]'),
+    ).find((button) => button.getAttribute("aria-label")?.startsWith(`${name},`));
+    if (!row) throw Error(`Missing ${name} in exercise picker`);
+    await act(() => row.click());
+  };
+  const picker = () => host.querySelector('[role="dialog"][aria-label="Add exercise"]');
+  detailId = beginWorkout(store);
+  const curl = addExercise(store, detailId, EXERCISES.curl, 0);
+  const curlSet = store.list("workout_set", { parentId: curl })[0];
+  if (!curlSet) throw Error("Missing curl set");
+  logSet(store, curlSet.id, { weightKg: 12, reps: 10 });
+  finishWorkout(store, detailId, { countForRoutine: false });
+  const before = readWorkoutTree(store, detailId);
+  const pending = store.summary();
+  await act(() => root.render(h(WorkoutDetailScreen)));
+
+  // Nothing typed yet: Cancel closes at once, even with exercises chosen.
+  await press("Add exercises to this workout");
+  await select("Plank");
+  await press("Cancel");
+  expect(picker()).toBeNull();
+
+  await press("Add exercises to this workout");
+  await select("Bench Press");
+  await select("Plank");
+  await press("Next, 2 exercises");
+  await editField("Bench Press set 1 REPS", "8");
+  await press("Add set to Bench Press");
+  await editField("Plank set 1 TIME", "45");
+  await press("Exercises");
+  await press("Cancel");
+  expect(host.textContent).toContain("The 3 sets you’ve typed won’t be saved.");
+  await press("Keep editing");
+  expect(host.querySelector('[role="dialog"][aria-label="Discard sets"]')).toBeNull();
+  expect(picker()).not.toBeNull();
+  await press("Next, 2 exercises");
+  expect(
+    ["Bench Press set 1 REPS", "Plank set 1 TIME"].map(
+      (label) => host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.value,
+    ),
+  ).toEqual(["8", "45"]);
+
+  // Only the chosen exercises' sets count: Plank's are kept aside once it's deselected.
+  await press("Exercises");
+  await select("Bench Press");
+  await press("Cancel");
+  expect(host.textContent).toContain("The set you’ve typed won’t be saved.");
+  await confirmAction("Discard set");
+  expect(picker()).toBeNull();
+  expect(store.summary()).toEqual(pending);
+  expect(readWorkoutTree(store, detailId)).toEqual(before);
 });
 
 it("leaves a finished workout unchanged when exercises added after the fact are refused", () => {
@@ -3813,7 +4255,8 @@ it("opens the selected exercise’s earlier sets from training without logging i
   await press("Plank");
   expect(pushRoute).toHaveBeenCalledWith({
     pathname: "/exercise/[id]",
-    params: { id: EXERCISES.plank.id, activeEntryId: plank },
+    // Above the live workout: presented as a cover, without a way to Settings.
+    params: { id: EXERCISES.plank.id, activeEntryId: plank, aboveModal: "1" },
   });
   expect(host.querySelector("section")?.hidden).toBe(true);
   expect(host.textContent).toContain("Previous core session");
@@ -4426,6 +4869,50 @@ describe("the logging dock and the number pad", () => {
     ]);
   });
 
+  it("keeps a routine's own targets in later sets, carrying only into sets with the same", async () => {
+    const routine = createRoutine(
+      store,
+      "Pyramid",
+      null,
+      [
+        {
+          id: "bench",
+          exercise: EXERCISES.bench,
+          sets: [
+            { id: "warmup", type: "warmup", values: { weight: "40", reps: "10" } },
+            { id: "light", values: { weight: "60", reps: "8" } },
+            { id: "top1", values: { weight: "70", reps: "6" } },
+            { id: "top2", values: { weight: "70", reps: "6" } },
+          ],
+        },
+      ],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    const bench = readWorkoutTree(store, workout)?.entries[0]?.entry.id ?? "";
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    const row = (set: string) => [fieldText(`kg for set ${set}`), fieldText(`reps for set ${set}`)];
+    await typeInto("kg for set W", "45");
+    await press("Done typing");
+    // The warm-up's weight stays out of the working sets, which plan weights of their own.
+    expect([row("W"), row("1"), row("2"), row("3")]).toEqual([
+      ["45", "10"],
+      ["60", "8"],
+      ["70", "6"],
+      ["70", "6"],
+    ]);
+    await typeInto("kg for set 2", "72.5");
+    await press("Done typing");
+    expect(row("3")).toEqual(["72.5", "6"]);
+    for (const set of ["W", "1", "2", "3"]) await press(`Log set ${set}`);
+    expect(sets(bench).map(({ weightKg, reps }) => [weightKg, reps])).toEqual([
+      [45, 10],
+      [60, 8],
+      [72.5, 6],
+      [72.5, 6],
+    ]);
+  });
+
   it("logs the dock's set with its steppers, then shows only the rest until it is skipped", async () => {
     benchBefore(2);
     const workout = beginWorkout(store);
@@ -4588,7 +5075,7 @@ describe("the logging dock and the number pad", () => {
       await press("Workout notes, 0, review sync issue");
       expect(pushRoute).toHaveBeenLastCalledWith({
         pathname: "/workout/notes/[id]",
-        params: { id: workout },
+        params: { id: workout, aboveModal: "1" },
       });
       expect(restDialog()).toBeNull();
     } finally {
@@ -4701,6 +5188,115 @@ describe("the minimised workout", () => {
     await press("Log set 1 of Squat");
     await mini();
     expect(host.querySelector('[aria-label="Log set 2 of Bench Press"]')).not.toBeNull();
+  });
+
+  it("logs a working set at its own target, not at the warm-up's weight", () => {
+    const routine = createRoutine(
+      store,
+      "Warm-up first",
+      null,
+      [
+        {
+          id: "bench",
+          exercise: EXERCISES.bench,
+          sets: [
+            { id: "warmup", type: "warmup", values: { weight: "40", reps: "10" } },
+            { id: "work", values: { weight: "60", reps: "8" } },
+          ],
+        },
+      ],
+      readSettings(store),
+    );
+    const workout = beginWorkout(store, routine);
+    const [warmup, work] = readWorkoutTree(store, workout)?.entries[0]?.sets ?? [];
+    if (!warmup || !work) throw Error("Missing sets");
+    logSet(store, warmup.id, { weightKg: 45, reps: 10 });
+    const live = liveData(store);
+    const player = buildWorkoutPlayer({
+      store,
+      change,
+      live,
+      history: readAllWorkoutTrees(store),
+      rest: null,
+      target: live ? dockTarget(live.tree, currentEntryIndex(live.tree)) : null,
+      drafts: {},
+      setDrafts: () => {},
+      distanceUnits: {},
+      focusExercise: () => {},
+      resume: () => {},
+    });
+    expect(player?.logValues).toEqual({ weightKg: 60, reps: 8 });
+    expect(player?.log()).toBe(true);
+    expect(store.get("workout_set", work.id)?.content).toMatchObject({
+      weightKg: 60,
+      reps: 8,
+      completedAt: expect.any(String),
+    });
+  });
+
+  it("logs a few reps fewer or more than the target, and refuses a nudge too far", () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    const plank = addExercise(store, workout, EXERCISES.plank, 0);
+    const [first, second] = store.list("workout_set", { parentId: bench });
+    const [hold] = store.list("workout_set", { parentId: plank });
+    if (!first || !second || !hold) throw Error("Missing sets");
+    for (const set of [first, second]) updateSet(store, set.id, { weightKg: 60, reps: 10 });
+    updateSet(store, hold.id, { durationSeconds: 45 });
+    const resume = vi.fn();
+    const feedback = { tap: vi.fn(), warning: vi.fn() };
+    const player = () => {
+      const live = liveData(store);
+      return buildWorkoutPlayer({
+        store,
+        change,
+        live,
+        history: readAllWorkoutTrees(store),
+        rest: null,
+        target: live ? dockTarget(live.tree, currentEntryIndex(live.tree)) : null,
+        drafts: {},
+        setDrafts: () => {},
+        distanceUnits: {},
+        focusExercise: () => {},
+        resume,
+        feedback,
+      });
+    };
+
+    // Held and slid two to the left: 8 of the 10.
+    const before = player();
+    expect(before?.logReps).toBe(10);
+    expect(before?.log(undefined, { repsDelta: -2 })).toBe(true);
+    expect(store.get("workout_set", first.id)?.content).toMatchObject({
+      weightKg: 60,
+      reps: 8,
+      completedAt: expect.any(String),
+    });
+
+    // Six more than the target, or below one rep, is refused: nothing is logged and the set opens.
+    const next = player();
+    expect(next?.target?.set.id).toBe(second.id);
+    const saved = store.get("workout_set", second.id)?.content;
+    const savedVersion = store.editVersion("workout_set", second.id);
+    expect(next?.log(undefined, { repsDelta: 6 })).toBeUndefined();
+    expect(next?.log(undefined, { repsDelta: -10 })).toBeUndefined();
+    expect(store.get("workout_set", second.id)?.content).toEqual(saved);
+    expect(store.editVersion("workout_set", second.id)).toEqual(savedVersion);
+    expect(resume).toHaveBeenCalledTimes(2);
+    expect(feedback.warning).toHaveBeenCalledTimes(2);
+
+    // A nudge within reach logs the adjusted reps, keeping the weight.
+    expect(next?.log(undefined, { repsDelta: 3 })).toBe(true);
+    expect(store.get("workout_set", second.id)?.content).toMatchObject({ weightKg: 60, reps: 13 });
+
+    // A timed set has no reps to dial, and a reps nudge never logs it.
+    const timed = player();
+    expect(timed?.target?.set.id).toBe(hold.id);
+    expect(timed?.canLog).toBe(true);
+    expect(timed?.logReps).toBeNull();
+    expect(timed?.log(undefined, { repsDelta: 1 })).toBeUndefined();
+    expect(store.get("workout_set", hold.id)?.content?.completedAt).toBeNull();
   });
 
   it("resumes with notes, logged values, and previous-set suggestions before the transition ends", async () => {
@@ -5060,6 +5656,9 @@ describe("the minimised workout", () => {
       restStart: 0,
       restEnd: 0,
       canLog: true,
+      reps: 8,
+      repsLead: "50 kg × ",
+      repsDelta: 0,
       finish: false,
       appearance: "dark",
       token: expect.any(String),
@@ -5067,8 +5666,119 @@ describe("the minimised workout", () => {
     };
     expect(received).toEqual([
       expected,
-      { ...expected, compact: "50 kg × 10", measurements: "50 kg × 10 reps" },
+      { ...expected, compact: "50 kg × 10", measurements: "50 kg × 10 reps", reps: 10 },
     ]);
+  });
+
+  /** A set of 50 kg × `reps` shown on the Live Activity, from the real player and store. */
+  async function adjustableSet(reps = 8) {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    const set = store.list("workout_set", { parentId: bench })[0];
+    if (!set) throw Error("Missing set");
+    updateSet(store, set.id, { weightKg: 50, reps });
+    const published: WorkoutContent[] = [];
+    const handle = {
+      getId: () => "native",
+      async end() {},
+      async update(content: WorkoutContent) {
+        published.push(content);
+      },
+    };
+    const session = workoutSession(
+      { getInstances: () => [handle], start: () => handle },
+      "leve-preview",
+      { shown: () => undefined, remember: () => {}, forget: () => {} },
+    );
+    let pending = Promise.resolve();
+    const capture = (frame: ReturnType<typeof workoutFrame>) => {
+      pending = session.publish(frame);
+    };
+    await act(() => root.render(h(PlayerProbe, { capture })));
+    await pending;
+    const shown = published.at(-1);
+    if (!shown) throw Error("Missing activity");
+    onTestFinished(() => {
+      vi.mocked(readLiveActivityReps).mockReset();
+      vi.mocked(clearLiveActivityReps).mockReset();
+    });
+    const digest = (token: string | undefined) => token?.split(".")[4];
+    return {
+      workout,
+      setId: set.id,
+      session,
+      shown,
+      published,
+      digest,
+      settled: () => pending,
+      /** What the widget extension kept for the shown set after −1 and +1. */
+      nativeReps(delta: number | null) {
+        vi.mocked(readLiveActivityReps).mockImplementation((key) =>
+          key === digest(shown.token) ? delta : null,
+        );
+      },
+    };
+  }
+
+  it.each([
+    [2, "log+2", 10],
+    [-3, "log-3", 5],
+  ])("records the reps adjusted by %s on the Live Activity", async (delta, action, recorded) => {
+    const { session, setId, shown, nativeReps } = await adjustableSet();
+    expect(shown).toMatchObject({ reps: 8, repsLead: "50 kg × ", repsDelta: 0 });
+    nativeReps(delta);
+    await act(async () => {
+      expect(session.interact("native", `${shown.token}:${action}`)).toBe(true);
+    });
+    expect(store.get("workout_set", setId)?.content).toMatchObject({
+      weightKg: 50,
+      reps: recorded,
+      completedAt: expect.any(String),
+    });
+  });
+
+  it.each([
+    ["a tap drawn before a later +1", 8, 1, "log+2"],
+    ["a tap drawn before any −1 or +1", 8, 2, "log"],
+    ["an adjustment past five", 8, 6, "log+6"],
+    ["an adjustment below one rep", 2, -2, "log-2"],
+  ])("records nothing for %s", async (_case, reps, delta, action) => {
+    const { session, setId, shown, nativeReps } = await adjustableSet(reps);
+    const before = store.get("workout_set", setId)?.content;
+    const version = store.editVersion("workout_set", setId);
+    nativeReps(delta);
+    expect(session.interact("native", `${shown.token}:${action}`)).toBe(false);
+    expect(store.get("workout_set", setId)?.content).toEqual(before);
+    expect(store.editVersion("workout_set", setId)).toEqual(version);
+  });
+
+  it("brings an adjustment made on the Live Activity into the set's reps when Leve opens", async () => {
+    const { workout, setId, session, shown, published, digest, settled, nativeReps } =
+      await adjustableSet();
+    nativeReps(2);
+    await act(async () => {
+      expect(session.keepReps()).toBe(true);
+    });
+    await settled();
+    expect(clearLiveActivityReps).toHaveBeenCalledExactlyOnceWith(digest(shown.token));
+    // The dock's draft, so the app shows the same count. Nothing is logged yet.
+    expect(workoutInputs(store).read(workout).drafts[setId]).toEqual({ reps: "10" });
+    expect(store.get("workout_set", setId)?.content).toMatchObject({ reps: 8, completedAt: null });
+    // The activity now shows 10 as the set's own count, under a new digest, so the extension
+    // keeps no adjustment for it.
+    const latest = published.at(-1);
+    expect(latest).toMatchObject({ reps: 10, measurements: "50 kg × 10 reps", repsDelta: 0 });
+    expect(digest(latest?.token)).not.toBe(digest(shown.token));
+    // A Log tap drawn before Leve opened can't add the adjustment a second time.
+    expect(session.interact("native", `${shown.token}:log+2`)).toBe(false);
+    vi.mocked(readLiveActivityReps).mockReturnValue(null);
+    await act(async () => {
+      expect(session.interact("native", `${latest?.token}:log`)).toBe(true);
+    });
+    expect(store.get("workout_set", setId)?.content).toMatchObject({
+      reps: 10,
+      completedAt: expect.any(String),
+    });
   });
 
   it("preserves a changed measurement when Log is pressed on a stale display", async () => {

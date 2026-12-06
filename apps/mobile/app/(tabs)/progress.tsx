@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { recordBodyweight } from "../../src/data/bodyweight.ts";
 import { useProgress } from "../../src/data/queries.ts";
+import { muscleWeeks } from "../../src/model/muscle-weeks.ts";
 import { mainLifts, recentRecords } from "../../src/model/progress.ts";
 import { calendarDaysBetween } from "../../src/model/time.ts";
 import { lastDoneLabel } from "../../src/model/train.ts";
@@ -21,6 +22,7 @@ import { Sparkline } from "../../src/ui/sparkline.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useToday } from "../../src/ui/use-now.ts";
+import { WeeklySets } from "../../src/ui/weekly-sets.tsx";
 
 const RECORDS_SHOWN = 5;
 const LIFTS_SHOWN = 5;
@@ -45,6 +47,18 @@ export default function ProgressScreen() {
   );
   // Whether secondary muscles get their half credit on the muscle card, for this visit.
   const [secondaries, setSecondaries] = useState(true);
+  const weekly = useMemo(
+    () =>
+      muscleWeeks(
+        index.exercises,
+        index.workouts[0]?.time,
+        today,
+        settings.firstWeekday,
+        muscleTargets,
+        secondaries,
+      ),
+    [index, today, settings.firstWeekday, muscleTargets, secondaries],
+  );
 
   return (
     <TabScreen hasTextInput>
@@ -68,6 +82,8 @@ export default function ProgressScreen() {
           onSecondariesChange={setSecondaries}
         />
       </Group>
+
+      <WeeklySets data={weekly} secondaries={secondaries} />
 
       {records.length > 0 && (
         <Group label="Records" aside="Recent" style={styles.group}>

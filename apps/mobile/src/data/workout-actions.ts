@@ -246,34 +246,59 @@ function workoutEntry(
   };
 }
 
-/** Save a missed set of an exercise already in a finished workout. */
-export function addHistoricalSet(
+/**
+ * Save sets missed from an exercise already in a finished workout, after the sets it has: all of
+ * them or none. `opened` is the exercise as it was when the sets were typed, so sets typed for an
+ * exercise that has since been replaced or removed aren't added to whatever is there now.
+ */
+export function addHistoricalSets(
   store: DeviceStore,
   workoutId: string,
-  expectedType: string,
-  set: { id: string; content: WorkoutSet },
-  openedEntry?: JsonObject | null,
+  opened: { entryId: string; exerciseId: string; exerciseType: string },
+  sets: readonly { id: string; content: WorkoutSet }[],
 ) {
-  checkReserveWrite(store, set.content.repsInReserve);
-  const entryId = set.content.workoutExerciseId;
-  const workout = content<Workout>(store, "workout", workoutId);
-  if (!workout.endedAt)
-    throw new WorkoutActionError("The workout or exercise changed. Reopen it to add a set.");
-  if (store.get("workout_set", set.id))
-    throw new WorkoutActionError("This set has already been saved.");
-  const writes: WorkoutWrite[] = [];
-  const entry = content<WorkoutEntry>(store, "workout_exercise", entryId);
+  const changed = new WorkoutActionError("The workout or exercise changed. Reopen it to add sets.");
+  const workout = store.get("workout", workoutId);
+  const record = store.get("workout_exercise", opened.entryId);
+  if (!workout?.content || workout.deleted || !record?.content || record.deleted) throw changed;
+  const { endedAt } = workout.content as unknown as Workout;
+  const entry = record.content as unknown as WorkoutEntry;
   if (
+    !endedAt ||
     entry.workoutId !== workoutId ||
-    entry.exerciseType !== expectedType ||
-    (openedEntry !== undefined && entry.exerciseId !== openedEntry?.exerciseId)
+    entry.exerciseId !== opened.exerciseId ||
+    entry.exerciseType !== opened.exerciseType
   )
-    throw new WorkoutActionError("The workout or exercise changed. Reopen it to add a set.");
-  const position = appendPosition(store.list("workout_set", { parentId: entryId }), writes);
-  const logged = { ...set.content, position, completedAt: workout.endedAt, planSlot: null };
-  const error = historicalSetError(expectedType, logged);
-  if (error) throw new WorkoutActionError(error);
-  writes.push({ kind: "workout_set", id: set.id, content: asJson(logged) });
+    throw changed;
+  if (!sets.length) throw new WorkoutActionError(`Enter a set for ${entry.exerciseName}.`);
+  const ids = new Set<string>();
+  for (const { id } of sets) {
+    if (ids.has(id) || store.get("workout_set", id))
+      throw new WorkoutActionError("These sets have already been saved.");
+    ids.add(id);
+  }
+  const writes: WorkoutWrite[] = [];
+  const existing = store.list("workout_set", { parentId: opened.entryId });
+  const first = appendPosition(existing, writes, sets.length);
+  for (const [index, set] of sets.entries()) {
+    checkReserveWrite(store, set.content.repsInReserve);
+    // A new set's RPE is null unless one was typed.
+    if (set.content.rpe != null && !canRecordSetReserve(store, "rpe"))
+      throw new WorkoutActionError("Finish syncing with a compatible server to edit RPE.");
+    const logged: WorkoutSet = {
+      ...set.content,
+      workoutExerciseId: opened.entryId,
+      position: first + index,
+      completedAt: endedAt,
+      planSlot: null,
+    };
+    const error = historicalSetError(entry.exerciseType, logged);
+    if (error)
+      throw new WorkoutActionError(
+        `${entry.exerciseName}, set ${existing.length + index + 1}: ${error}`,
+      );
+    writes.push({ kind: "workout_set", id: set.id, content: asJson(logged) });
+  }
   store.putMany(writes);
 }
 
@@ -296,8 +321,9 @@ export type HistoricalExercise = {
 
 /**
  * Add exercises missing from a finished workout, each with the sets done, in a single local
- * transaction. The sets are stamped with the workout's finish time, as single missed sets are.
- * Nothing is saved unless every exercise still matches the library and every set is valid.
+ * transaction. The sets are stamped with the workout's finish time, like sets added to an
+ * exercise already there. Nothing is saved unless every exercise still matches the library and
+ * every set is valid.
  */
 export function addHistoricalExercises(
   store: DeviceStore,

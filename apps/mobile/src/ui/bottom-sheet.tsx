@@ -57,7 +57,8 @@ export function BottomSheet({
   keyboardAccessory?: ReactNode;
   /** `fit` hugs the content; `large` fills the screen but a strip at the top. */
   size?: "fit" | "large";
-  onClose: () => void;
+  /** Returning false keeps the sheet open (a drag springs back), for one that asks first. */
+  onClose: () => unknown;
   children: ReactNode;
   /** Off for a body that scrolls on its own (a long list). */
   scroll?: boolean;
@@ -79,7 +80,9 @@ export function BottomSheet({
       onDismiss={onDismiss}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        onClose();
+      }}
       aria-label={title}
     >
       <KeyboardAvoidingView

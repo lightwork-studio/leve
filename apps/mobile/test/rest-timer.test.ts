@@ -44,7 +44,11 @@ it("never shows more than the configured rest when the screen clock is one tick 
   });
 });
 
-vi.mock("../src/data/live-activity-rest", () => ({ readLiveActivityRest: vi.fn(() => null) }));
+vi.mock("../src/data/live-activity-rest", () => ({
+  readLiveActivityRest: vi.fn(() => null),
+  readLiveActivityReps: vi.fn(() => null),
+  clearLiveActivityReps: vi.fn(),
+}));
 
 function RestProbe({
   store,

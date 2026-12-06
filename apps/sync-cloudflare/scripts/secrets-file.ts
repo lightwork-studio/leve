@@ -18,10 +18,9 @@ import { fileURLToPath } from "node:url";
  * instances.
  *
  * When the deploy turns MCP on (MCP_RESOURCE_URL), the issuer's OAuth discovery document must
- * advertise `leve:read` first. Clerk has no API to create custom scopes, so an instance set up
- * without it would let MCP clients sign in but never get a token the Worker accepts; the deploy
- * fails instead, and with it the release. `leve:write` only gets a warning: writes have their
- * own switch, and a missing write scope shouldn't hold back phone sync.
+ * advertise `leve:read` and `leve:write` first. Clerk has no API to create custom scopes, so an
+ * instance set up without them would let MCP clients sign in but never get the access the Worker
+ * offers; the deploy fails instead, and with it the release.
  *
  *   node scripts/secrets-file.ts <path>
  *
@@ -135,14 +134,8 @@ function assertIssuer(issuer: string): void {
 const createScope =
   "create it in Clerk (OAuth applications → Scopes) with Advertise ticked, then deploy again";
 
-/**
- * Checks that the issuer advertises Leve's scopes for MCP: throws without `leve:read`, and returns
- * a warning without `leve:write`.
- */
-export async function checkMcpScopes(
-  issuer: string,
-  fetcher: typeof fetch = fetch,
-): Promise<string[]> {
+/** Checks that the issuer advertises Leve's scopes for MCP, and throws naming the first missing. */
+export async function checkMcpScopes(issuer: string, fetcher: typeof fetch = fetch): Promise<void> {
   assertIssuer(issuer);
   const missing = missingScopes(
     await readJson(
@@ -151,15 +144,9 @@ export async function checkMcpScopes(
       "the issuer's OAuth discovery document",
     ),
   );
-  if (missing.includes(LEVE_SCOPES.read)) {
-    throw new Error(
-      `MCP is on, but the issuer doesn't advertise ${LEVE_SCOPES.read}: ${createScope}`,
-    );
+  if (missing.length) {
+    throw new Error(`MCP is on, but the issuer doesn't advertise ${missing[0]}: ${createScope}`);
   }
-  return missing.map(
-    (scope) =>
-      `the issuer doesn't advertise ${scope}, so MCP clients can't ask for it: ${createScope}`,
-  );
 }
 
 /**
@@ -192,11 +179,10 @@ export async function writeSecretsFile(
   path: string,
   env: Record<string, string | undefined>,
   fetcher: typeof fetch = fetch,
-  warn: (message: string) => void = (message) => console.log(`::warning::${message}.`),
 ): Promise<string[]> {
   const secrets = secretsFrom(env);
   if (secrets.CLERK_ISSUER && secrets.MCP_RESOURCE_URL) {
-    for (const warning of await checkMcpScopes(secrets.CLERK_ISSUER, fetcher)) warn(warning);
+    await checkMcpScopes(secrets.CLERK_ISSUER, fetcher);
   }
   if (secrets.CLERK_ISSUER) {
     secrets.CLERK_JWT_KEY = await clerkJwtKey(

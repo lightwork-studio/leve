@@ -104,9 +104,10 @@ export function previousValue(previous: PreviousSet | undefined, metric: SetMetr
 }
 
 /**
- * The values a set is logged with (provisional rule): what was typed, else the stored value, else last time's value at
- * that position, else the routine's target. Refuses text it can't read and values the contract
- * doesn't allow, so nothing invalid reaches the store.
+ * The values a set is logged with (provisional rule): what was typed, else the stored value, else
+ * `previous` (last time's value at that position, or a value `setDefaults` carries from an earlier
+ * set), else the routine's target. Refuses text it can't read and values the contract doesn't
+ * allow, so nothing invalid reaches the store.
  */
 export function resolveLog(options: {
   set: WorkoutSet;
@@ -142,6 +143,23 @@ export function resolveLog(options: {
   const candidate = { ...options.set, ...values, completedAt: new Date(0).toISOString() };
   const error = setRangeError(candidate);
   return error ? { error } : { values };
+}
+
+/** How far a set's reps can be nudged from what Log would record, either way, without typing. */
+export const MAX_REPS_ADJUST = 5;
+
+/**
+ * The values Log records with the reps moved by `delta` (a few fewer or more than the target),
+ * or null when the nudge isn't allowed: not a whole number, further than `MAX_REPS_ADJUST`, a set
+ * without reps, or fewer than one rep. A delta of 0 keeps the values as they are.
+ */
+export function adjustReps(values: Partial<WorkoutSet>, delta: number): Partial<WorkoutSet> | null {
+  if (!Number.isInteger(delta) || Math.abs(delta) > MAX_REPS_ADJUST) return null;
+  const reps = values.reps;
+  if (typeof reps !== "number" || !Number.isInteger(reps)) return null;
+  if (delta === 0) return values;
+  const next = reps + delta;
+  return next >= 1 ? { ...values, reps: next } : null;
 }
 
 export function setRangeError(candidate: WorkoutSet): string | undefined {

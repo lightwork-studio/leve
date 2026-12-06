@@ -57,7 +57,11 @@ export function stripNames<T>(rows: readonly T[], expanded = false): { shown: T[
   return { shown: rows.slice(0, STRIP_SHOWN), more: rows.length - STRIP_SHOWN };
 }
 
-function credit(
+/**
+ * Adds `value` in full to each primary muscle and, with `secondaries`, half to each secondary one
+ * that is not also primary. Unknown targets count as "other".
+ */
+export function creditMuscles(
   amounts: MuscleAmounts,
   targets: MuscleTargets | undefined,
   value: number,
@@ -116,7 +120,7 @@ function muscleActivity(
   for (const { exerciseId, name, sets } of counted) {
     if (!sets) continue;
     const contributed: MuscleAmounts = {};
-    credit(contributed, lookup(exerciseId), sets, secondaries);
+    creditMuscles(contributed, lookup(exerciseId), sets, secondaries);
     for (const group of Object.keys(contributed) as MuscleGroup[]) {
       const value = contributed[group] ?? 0;
       amounts[group] = (amounts[group] ?? 0) + value;

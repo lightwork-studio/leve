@@ -5,7 +5,11 @@ import { useAppData } from "../data/app-data.tsx";
 import type { PickerExercise } from "../data/exercises.ts";
 import { newId } from "../data/ids.ts";
 import { usePastWorkouts } from "../data/queries.ts";
-import { addHistoricalExercises, canRecordSetReserve } from "../data/workout-actions.ts";
+import {
+  addHistoricalExercises,
+  addHistoricalSets,
+  canRecordSetReserve,
+} from "../data/workout-actions.ts";
 import { effortLabel } from "../model/effort.ts";
 import {
   blankRow,
@@ -15,12 +19,15 @@ import {
   resolveRows,
 } from "../model/historical-log.ts";
 import { sessionBefore } from "../model/live.ts";
-import type { WorkoutSet } from "../model/types.ts";
+import type { WithId, WorkoutEntry, WorkoutSet } from "../model/types.ts";
 import { numeral, radius, space, touch, type } from "../theme.ts";
+import { ActionSheet } from "./action-sheet.tsx";
+import { BottomSheet } from "./bottom-sheet.tsx";
 import { Button } from "./buttons.tsx";
 import { ExercisePicker } from "./exercise-picker.tsx";
 import { FieldError } from "./field.tsx";
 import { type DistancePreferences, dayLabel, distanceUnitFor } from "./format.ts";
+import { haptic } from "./haptics.ts";
 import { CloseIcon, PlusIcon } from "./icons.tsx";
 import { SetChip, setLabel, setNumbers } from "./set-chip.tsx";
 import { SetMetricInput } from "./set-metric-input.tsx";
@@ -37,7 +44,7 @@ const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 /**
  * Adding exercises to a finished workout: choose them as in Train, then log each one's sets on
  * the next page of the same sheet, starting from the session before this one if wanted. One save
- * adds them all with their sets, or nothing.
+ * adds them all with their sets, or nothing. Leaving asks first once a set has been typed.
  */
 export function AddPastExercises({
   workoutId,
@@ -91,6 +98,22 @@ export function AddPastExercises({
       return { ...current, [id]: { ...drafted, rows: rows(drafted.rows) } };
     });
   };
+  /** How many sets have been typed for the chosen exercises. */
+  const typedSets = (selected: PickerExercise[]) =>
+    selected.reduce(
+      (total, { id }) => total + draftFor(id).rows.filter((row) => !blankRow(row)).length,
+      0,
+    );
+  // The typed sets that leaving would discard, while that is being asked.
+  const [discarding, setDiscarding] = useState(0);
+  const leave = (selected: PickerExercise[]) => {
+    const typed = typedSets(selected);
+    if (!typed) return onClose();
+    haptic.warning();
+    setDiscarding(typed);
+    // The sheet stays where it is, and comes back up if it was dragged down.
+    return false;
+  };
   const recordsEffort = canRecordSetReserve(store, effortScale);
   const saved = useRef(false);
   const save = (selected: PickerExercise[]) => {
@@ -125,15 +148,12 @@ export function AddPastExercises({
       included={included}
       includedLabel="In this workout"
       eyebrow={eyebrow}
-      onClose={onClose}
+      onClose={leave}
       next={{
         title: "Log sets",
         backLabel: "Exercises",
         render: (selected) => {
-          const sets = selected.reduce(
-            (total, { id }) => total + draftFor(id).rows.filter((row) => !blankRow(row)).length,
-            0,
-          );
+          const sets = typedSets(selected);
           return {
             body: (
               <ScrollView
@@ -170,13 +190,183 @@ export function AddPastExercises({
           };
         },
       }}
+    >
+      {discarding > 0 && (
+        <DiscardSets
+          count={discarding}
+          onConfirm={() => {
+            setDiscarding(0);
+            onClose();
+          }}
+          onClose={() => setDiscarding(0)}
+        />
+      )}
+    </ExercisePicker>
+  );
+}
+
+/**
+ * Adding sets to an exercise already in a finished workout: the same Log sets page as for an
+ * exercise added to it, numbered on from the sets it has. One save adds them all, or nothing.
+ * Leaving asks first once a set has been typed.
+ */
+export function AddPastSets({
+  workoutId,
+  startedAt,
+  eyebrow,
+  entry,
+  logged,
+  effortScale,
+  unit,
+  prefs,
+  onClose,
+}: {
+  workoutId: string;
+  startedAt: string;
+  eyebrow: string;
+  /** The exercise as it was when the page opened. */
+  entry: WithId<WorkoutEntry>;
+  /** The sets it had then, which the new ones follow. */
+  logged: readonly { content: Pick<WorkoutSet, "type"> }[];
+  effortScale: EffortScale;
+  unit: WeightUnit;
+  prefs: DistancePreferences;
+  onClose: () => void;
+}) {
+  const distanceUnit = distanceUnitFor(0, prefs);
+  const styles = useStyles(sheet);
+  const { change, store } = useAppData();
+  const { exerciseId, exerciseName: name, exerciseType: type } = entry.content;
+  const history = usePastWorkouts(true);
+  const before = useMemo(
+    () =>
+      sessionBefore(history ?? [], exerciseId, { before: startedAt, exceptWorkoutId: workoutId }),
+    [history, exerciseId, startedAt, workoutId],
+  );
+  // Their ids stay put, so a repeated save adds nothing.
+  const [rows, setRows] = useState<LogRow[]>(() => [blank()]);
+  const [error, setError] = useState("");
+  const typed = rows.filter((row) => !blankRow(row)).length;
+  const [discarding, setDiscarding] = useState(0);
+  const leave = () => {
+    if (!typed) return onClose();
+    haptic.warning();
+    setDiscarding(typed);
+    // The sheet stays where it is, and comes back up if it was dragged down.
+    return false;
+  };
+  const columns = setColumns(type, unit);
+  const recordsEffort = canRecordSetReserve(store, effortScale);
+  const saved = useRef(false);
+  const save = () => {
+    if (saved.current) return;
+    try {
+      const resolved = resolveRows(rows, {
+        exercise: name,
+        entryId: entry.id,
+        metrics: columns.map(({ metric }) => metric),
+        unit,
+        distanceUnit,
+        effortScale,
+        recordsEffort: recordsEffort && columns.some(({ metric }) => metric === "reps"),
+        firstSet: logged.length + 1,
+      });
+      if ("error" in resolved) throw Error(resolved.error);
+      change((db) =>
+        addHistoricalSets(
+          db,
+          workoutId,
+          { entryId: entry.id, exerciseId, exerciseType: type },
+          resolved.sets,
+        ),
+      );
+      saved.current = true;
+      onClose();
+    } catch (cause) {
+      setError((cause as Error).message);
+    }
+  };
+  return (
+    <BottomSheet
+      title="Log sets"
+      eyebrow={eyebrow}
+      size="large"
+      scroll={false}
+      onClose={leave}
+      footer={
+        <>
+          <FieldError message={error} />
+          <Button rank="primary" label={`Save · ${plural(typed, "set")}`} onPress={save} />
+        </>
+      }
+    >
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        <ExerciseLog
+          exercise={{ name, type }}
+          logged={logged}
+          rows={rows}
+          before={before}
+          recordsEffort={recordsEffort}
+          effortScale={effortScale}
+          unit={unit}
+          prefs={prefs}
+          distanceUnit={distanceUnit}
+          onChange={(update) => {
+            setError("");
+            setRows(update);
+          }}
+        />
+      </ScrollView>
+      {discarding > 0 && (
+        <DiscardSets
+          count={discarding}
+          onConfirm={() => {
+            setDiscarding(0);
+            onClose();
+          }}
+          onClose={() => setDiscarding(0)}
+        />
+      )}
+    </BottomSheet>
+  );
+}
+
+/** Asking before leaving drops the sets typed so far. */
+function DiscardSets({
+  count,
+  onConfirm,
+  onClose,
+}: {
+  count: number;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <ActionSheet
+      message={
+        count === 1
+          ? "The set you’ve typed won’t be saved."
+          : `The ${count} sets you’ve typed won’t be saved.`
+      }
+      action={count === 1 ? "Discard set" : "Discard sets"}
+      keep="Keep editing"
+      onConfirm={onConfirm}
+      onClose={onClose}
     />
   );
 }
 
-/** One chosen exercise: the session before this one, and a row for each set to log. */
+/**
+ * One exercise to log sets for: the session before this one, and a row for each set to log,
+ * numbered on from any sets it already has.
+ */
 function ExerciseLog({
   exercise,
+  logged = [],
   rows,
   before,
   recordsEffort,
@@ -186,7 +376,8 @@ function ExerciseLog({
   distanceUnit,
   onChange,
 }: {
-  exercise: PickerExercise;
+  exercise: { name: string; type: string };
+  logged?: readonly { content: Pick<WorkoutSet, "type"> }[];
   rows: LogRow[];
   before: ReturnType<typeof sessionBefore>;
   recordsEffort: boolean;
@@ -200,7 +391,10 @@ function ExerciseLog({
   const c = useColors();
   const columns = setColumns(exercise.type, unit);
   const showEffort = recordsEffort && columns.some(({ metric }) => metric === "reps");
-  const numbers = setNumbers(rows.map((row) => ({ content: { type: row.type } })));
+  const numbers = setNumbers([
+    ...logged,
+    ...rows.map((row) => ({ content: { type: row.type } })),
+  ]).slice(logged.length);
   // The heaviest set that wasn't a warm-up stands for the session.
   const top =
     before?.sets
@@ -212,18 +406,25 @@ function ExerciseLog({
       ) ?? before?.sets[0];
   const edit = (id: string, change: (row: LogRow) => LogRow) =>
     onChange((current) => current.map((row) => (row.id === id ? change(row) : row)));
+  const copied = (set: WorkoutSet): LogRow => ({
+    id: newId(),
+    type: set.type,
+    draft: Object.fromEntries(
+      columns.map(({ metric }) => [metric, inputValue(set, metric, unit, distanceUnit)]),
+    ),
+    effort: "",
+  });
+  // An exercise added afterwards takes the whole session before. For one that already has sets,
+  // each Copy adds one set after the rows typed: the set at that place last time, or that
+  // session's last set if it had fewer.
   const copy = () => {
-    if (!before) return;
-    onChange(() =>
-      before.sets.map((set) => ({
-        id: newId(),
-        type: set.type,
-        draft: Object.fromEntries(
-          columns.map(({ metric }) => [metric, inputValue(set, metric, unit, distanceUnit)]),
-        ),
-        effort: "",
-      })),
-    );
+    if (!before?.sets.length) return;
+    if (!logged.length) return onChange(() => before.sets.map(copied));
+    onChange((current) => {
+      const typed = current.filter((row) => !blankRow(row));
+      const next = before.sets[Math.min(logged.length + typed.length, before.sets.length - 1)];
+      return next ? [...typed, copied(next)] : current;
+    });
   };
   return (
     <View style={styles.card}>
@@ -262,7 +463,7 @@ function ExerciseLog({
       </View>
       {rows.map((row, index) => {
         const label = setLabel(row.type, numbers[index] ?? 0);
-        const name = `${exercise.name} set ${index + 1}`;
+        const name = `${exercise.name} set ${logged.length + index + 1}`;
         return (
           <View key={row.id} style={[styles.row, styles.divider]}>
             <View style={styles.setCol}>

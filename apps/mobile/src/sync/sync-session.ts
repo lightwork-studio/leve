@@ -1,10 +1,11 @@
-import { MAX_WAIT_MS } from "@leve/contract";
+import { MAX_WAIT_MS, type QuotaLimit } from "@leve/contract";
 import type { DeviceStore } from "@leve/storage";
 import {
   CONSENT_HEADER,
   DEFAULT_TIMEOUT_MS,
   httpTransport,
   type RequestHeaders,
+  retryAfterMs,
   SyncClient,
   type SyncOutcome,
   type Transport,
@@ -56,6 +57,11 @@ export interface SyncStatus {
    * end. Nothing syncs meanwhile, so the app says a question is waiting.
    */
   heldForWorkout?: boolean;
+  /**
+   * The account reached a limit of its sync server: changes stay on this phone, deletions still
+   * go up and downloads go on. The session tries again after each edit and each download.
+   */
+  quotaExceeded?: QuotaLimit | null;
 }
 
 export interface SyncSessionOptions {
@@ -104,6 +110,8 @@ export interface SyncTiming {
   wait: number;
   /** How often to look again while a workout in progress holds back replacing this phone's data. */
   busy: number;
+  /** How often to try uploads again while the account is full, besides after each edit. */
+  quota: number;
 }
 
 export const SYNC_TIMING: SyncTiming = {
@@ -113,6 +121,7 @@ export const SYNC_TIMING: SyncTiming = {
   nudge: 1_500,
   wait: MAX_WAIT_MS,
   busy: 60_000,
+  quota: 15 * 60_000,
 };
 
 /** Whether the phone holds any data at all. */
@@ -158,6 +167,18 @@ export class SyncSession {
   #checkingSignIn = false;
   #join = false;
   #acceptSampleData = false;
+  /** A server that asked to slow down hears nothing from this phone before then. */
+  #notBefore = 0;
+  /** While the account is full: when to try uploading again without an edit. */
+  #quotaRetryAt = 0;
+  /**
+   * The next sync tries everything, new records too, though the account was full: on the timer,
+   * after a download, coming to the front, or after uploads that may have made room. Otherwise an
+   * edit while the account is full sends only deletions and edits.
+   */
+  #tryEverything = true;
+  /** The last sync tried everything (the account wasn't assumed full). */
+  #triedEverything = true;
   #status: SyncStatus;
 
   constructor(options: SyncSessionOptions) {
@@ -214,7 +235,12 @@ export class SyncSession {
 
   /** Local data changed: sync soon, unless there is nothing to send. */
   nudge(): void {
-    if (this.#stopped || !this.#options.store.hasUnsyncedWork()) return;
+    if (this.#stopped) return;
+    if (!this.#options.store.hasUnsyncedWork()) {
+      // The person deleted what a full account had no room for: nothing waits for room now.
+      if (this.#status.quotaExceeded) this.#setStatus({ quotaExceeded: null });
+      return;
+    }
     if (this.#nudge) clearTimeout(this.#nudge);
     this.#nudge = setTimeout(() => {
       this.#nudge = null;
@@ -240,6 +266,7 @@ export class SyncSession {
       }
       this.#failures = 0;
       this.#due = true;
+      this.#tryEverything = true;
       this.#interrupt();
     } else {
       this.#stopWaiting?.();
@@ -342,6 +369,13 @@ export class SyncSession {
       // Closes the request too, so it doesn't hold a connection to the server for nothing.
       const abort = new AbortController();
       const request = inner(path, body, { signal: abort.signal });
+      // A wait given up for an edit can still have been answered 429: its pause holds anyway.
+      request.then(
+        (answer) => {
+          if (answer.status === 429) this.#holdFor(retryAfterMs(answer.retryAfter));
+        },
+        () => {},
+      );
       const response = await new Promise<TransportResponse>((resolve, reject) => {
         const stop = () => {
           this.#interrupted = true;
@@ -381,6 +415,19 @@ export class SyncSession {
         await this.#sleep(null);
         continue;
       }
+      // Nothing goes out before the time a server that asked to slow down gave, whatever woke
+      // the loop (an edit, the app coming to the front).
+      const hold = this.#notBefore - this.#now();
+      if (hold > 0) {
+        await this.#sleep(hold);
+        continue;
+      }
+      // A full account may have room again (a raised limit, space freed elsewhere): look again
+      // now and then, not only after an edit here.
+      if (!this.#due && this.#status.quotaExceeded && this.#now() >= this.#quotaRetryAt) {
+        this.#due = true;
+        this.#tryEverything = true;
+      }
       let delay: number | null;
       try {
         if (this.#due) {
@@ -390,8 +437,12 @@ export class SyncSession {
           // Nothing to send: wait on the server for changes made elsewhere.
           this.#interrupted = false;
           const outcome = await this.#client.waitForChanges(this.#timing.wait);
-          if (this.#interrupted && outcome.state === "offline") continue;
-          delay = this.#handle(outcome);
+          if (this.#interrupted && outcome.state === "offline") {
+            // Given up for an edit; a server that asked to slow down still gets its pause.
+            this.#holdFor(outcome.retryAfterMs);
+            continue;
+          }
+          delay = this.#handle(outcome, false, true);
         }
       } catch (error) {
         // Not an answer from the server: the store refused something. Say so and back off.
@@ -455,14 +506,22 @@ export class SyncSession {
     }
     if (this.#stopped) return null;
     const restoring = store.syncState().restoring;
+    const assumed = this.#tryEverything ? null : (this.#status.quotaExceeded ?? null);
+    this.#client.assumeFull(assumed);
+    this.#triedEverything = assumed === null;
+    this.#tryEverything = false;
     const outcome = await this.#client.sync();
     if (this.#stopped) return null;
     return this.#handle(outcome, restoring && !store.syncState().restoring);
   }
 
-  #handle(outcome: SyncOutcome, completedRestore = false): number | null {
+  /** `waited`: the outcome of a wait for changes, which only downloads. */
+  #handle(outcome: SyncOutcome, completedRestore = false, waited = false): number | null {
     if (this.#stopped) return null;
-    if (completedRestore || (outcome.state === "synced" && outcome.pulled > 0)) {
+    if (
+      completedRestore ||
+      ((outcome.state === "synced" || outcome.state === "quota_exceeded") && outcome.pulled > 0)
+    ) {
       this.#options.onStoreChanged();
     }
     this.#checkingSignIn = false;
@@ -472,14 +531,61 @@ export class SyncSession {
       case "synced":
         this.#failures = 0;
         this.#join = false;
+        if (waited && this.#status.quotaExceeded) {
+          // Only a download: uploads are still refused. A change made elsewhere may have made
+          // room, so try them again.
+          if (outcome.pulled > 0) {
+            this.#due = true;
+            this.#tryEverything = true;
+          }
+          return null;
+        }
         this.#setStatus({
           lastSynced: this.#now(),
           failingSince: null,
           serverOutdated: false,
+          quotaExceeded: null,
           ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
         });
         return null;
+      case "quota_exceeded":
+        this.#failures = 0;
+        this.#join = false;
+        // Nothing is left to upload (the person deleted what the account had no room for, say):
+        // the account being full no longer holds anything back.
+        if (!this.#options.store.hasUnsyncedWork()) {
+          this.#setStatus({
+            lastSynced: this.#now(),
+            failingSince: null,
+            serverOutdated: false,
+            quotaExceeded: null,
+            ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
+          });
+          return null;
+        }
+        // Not a failure to back off from: each edit (a deletion above all) sends what can make
+        // room, and waiting for changes goes on meanwhile. Uploads that made room (deletions,
+        // smaller edits) may let the rest in: try everything again right away. Only a sync that
+        // tried everything moves the next full retry on, so edits can't keep postponing it.
+        this.#options.log?.(`sync paused: the account reached its ${outcome.limit} limit`);
+        if (this.#triedEverything) this.#quotaRetryAt = this.#now() + this.#timing.quota;
+        this.#setStatus({
+          quotaExceeded: outcome.limit,
+          serverOutdated: false,
+          ...(this.#status.failingSince === null ? { failingSince: this.#now() } : {}),
+          ...(this.#status.prompt?.kind === "sign_in" ? { prompt: null } : {}),
+        });
+        if (outcome.freed === 0) return null;
+        this.#tryEverything = true;
+        return this.#timing.nudge;
       case "offline": {
+        // A server that was asked too often says how long to wait: exactly that, and it isn't a
+        // failure to back off further from (a large download meets it page after page).
+        if (outcome.retryAfterMs !== undefined) {
+          this.#holdFor(outcome.retryAfterMs);
+          if (this.#status.failingSince === null) this.#setStatus({ failingSince: this.#now() });
+          return outcome.retryAfterMs;
+        }
         const steps = this.#timing.offline;
         return this.#retryAfter(steps[Math.min(this.#failures, steps.length - 1)] as number);
       }
@@ -496,6 +602,8 @@ export class SyncSession {
         // Nothing of it is left on the server: keep this phone's data as its own, unsynced.
         this.#options.store.forgetAccount();
         this.#options.onStoreChanged();
+        // A full account is gone too: nothing waits for room in it any more.
+        if (this.#status.quotaExceeded) this.#setStatus({ quotaExceeded: null });
         this.#ask({ kind: "deleted" });
         return null;
       case "consent_required":
@@ -514,6 +622,12 @@ export class SyncSession {
         this.#options.log?.(`sync failed: ${outcome.error}`);
         return this.#retryAfter(this.#timing.error);
     }
+  }
+
+  /** Nothing goes out for `ms` from now (a server's Retry-After), or longer if already held. */
+  #holdFor(ms: number | undefined): void {
+    if (ms === undefined) return;
+    this.#notBefore = Math.max(this.#notBefore, this.#now() + ms);
   }
 
   #retryAfter(ms: number): number {

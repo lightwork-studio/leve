@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import type { LiveActivityEnvironment, LiveActivityLayout } from "expo-widgets";
 import { isValidElement } from "react";
 import { expect, it, vi } from "vitest";
+import { graphite as darkSurfaces, sheet } from "../../../design/surface-colors";
 import { workoutActivity } from "../src/activity/layout.ios.tsx";
 import type { WorkoutContent } from "../src/activity/session.ts";
 
@@ -58,6 +59,9 @@ const content: WorkoutContent = {
   total: 3,
   done: 1,
   canLog: true,
+  reps: 8,
+  repsLead: "50 kg × ",
+  repsDelta: 0,
   finish: false,
   restStart: 50_000,
   restEnd: 0,
@@ -118,6 +122,9 @@ it.each([
           total: 3,
           done: 1,
           canLog: true,
+          reps: null,
+          repsLead: "",
+          repsDelta: 0,
           finish: false,
           restStart: 50_000,
           restEnd,
@@ -140,17 +147,20 @@ it.each([
 
 const bone = "#F3F1EC";
 const graphite = "#171A20";
+// The banner's grounds are the app's screen backgrounds, so it matches the screen it came from.
+const paperGround = sheet.bg;
+const darkGround = darkSurfaces.bg;
 it.each([
-  ["system", "dark", 0, graphite],
-  ["system", "light", 0, bone],
-  ["system", "dark", 120_000, bone],
-  ["system", "light", 120_000, graphite],
-  ["dark", "light", 0, graphite],
-  ["light", "dark", 0, bone],
-  ["dark", "light", 120_000, bone],
-  ["light", "dark", 120_000, graphite],
+  ["system", "dark", 0, darkGround],
+  ["system", "light", 0, paperGround],
+  ["system", "dark", 120_000, paperGround],
+  ["system", "light", 120_000, darkGround],
+  ["dark", "light", 0, darkGround],
+  ["light", "dark", 0, paperGround],
+  ["dark", "light", 120_000, paperGround],
+  ["light", "dark", 120_000, darkGround],
 ] as const)(
-  "paints the ground for Appearance %s, a %s system and rest end %s",
+  "paints the app's screen ground for Appearance %s, a %s system and rest end %s",
   (appearance, scheme, restEnd, ground) => {
     const { banner } = render(restEnd, scheme, appearance);
     // iOS can shift the background tint on the Lock Screen, so the ground is drawn as well.
@@ -237,7 +247,7 @@ it("follows the system for an activity started before the Appearance setting was
   const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
   try {
     const view = layout(older as WorkoutContent, { colorScheme: "light", isStale: false });
-    expect(modifier(view.banner, "background")).toBe(bone);
+    expect(modifier(view.banner, "background")).toBe(paperGround);
   } finally {
     clock.mockRestore();
   }
@@ -263,7 +273,7 @@ it("uses rest-specific intent targets for lock-screen and island buttons", () =>
       ]);
       expect(destinations(slot)).toEqual([]);
     }
-    expect(targets(layout(content, env).banner)).toEqual(["1:log"]);
+    expect(targets(layout(content, env).banner)).toEqual(["1:fewer", "1:extra", "1:log"]);
   } finally {
     vi.useRealTimers();
   }
@@ -272,7 +282,11 @@ it("uses rest-specific intent targets for lock-screen and island buttons", () =>
 it("uses the actual countdown deadline in Log after a native skip", () => {
   const env = { colorScheme: "dark", isStale: false } as const;
   const display = layout({ ...content, token: "leve1.epoch.2.120000.digest", restEnd: 0 }, env);
-  expect(targets(display.banner)).toEqual(["leve1.epoch.2.0.digest:log"]);
+  expect(targets(display.banner)).toEqual([
+    "leve1.epoch.2.0.digest:fewer",
+    "leve1.epoch.2.0.digest:extra",
+    "leve1.epoch.2.0.digest:log",
+  ]);
 });
 
 it("disables content fades for the countdown and its progress views", () => {
@@ -335,20 +349,61 @@ it.each([
   },
 );
 
-it("sets the rest buttons apart from the bone ground of the dark appearance", () => {
-  const view = render(120_000, "dark", "dark");
-  // −15 and +15 are graphite at 13% over bone, as in the app; Skip is solid graphite.
-  expect(buttons(view.banner).map((b) => modifier(b, "tint"))).toEqual([
-    "#D6D5D1",
-    "#D6D5D1",
-    graphite,
-  ]);
-  // The island is black whatever the appearance, so its Skip isn't graphite.
-  const skip = buttons(view.expandedBottom).find(
-    (b) => (b.props as { label?: string }).label === "Skip",
+// `ink` at `alpha` over `ground`, as #RRGGBB.
+function over(ink: string, ground: string, alpha: number) {
+  const channel = (hex: string, i: number) => Number.parseInt(hex.slice(1 + 2 * i, 3 + 2 * i), 16);
+  const mixed = [0, 1, 2].map((i) =>
+    Math.round(channel(ink, i) * alpha + channel(ground, i) * (1 - alpha)),
   );
-  expect(modifier(skip, "tint")).toBe(bone);
-});
+  return `#${mixed.map((c) => c.toString(16).padStart(2, "0")).join("")}`.toUpperCase();
+}
+const skipOf = (slot: unknown) =>
+  buttons(slot).find((b) => (b.props as { label?: string }).label === "Skip");
+it.each([
+  ["dark", paperGround, graphite],
+  ["light", darkGround, bone],
+] as const)(
+  "sets the rest buttons apart from the resting ground of the %s appearance",
+  (scheme, ground, ink) => {
+    const view = render(120_000, scheme, scheme);
+    // −15 and +15 are the ink at 13% over the ground, as in the app; Skip is solid ink, labelled
+    // in the ground's colour.
+    const nudge = over(ink, ground, 0.13);
+    expect(buttons(view.banner).map((b) => modifier(b, "tint"))).toEqual([nudge, nudge, ink]);
+    expect(modifier(skipOf(view.banner), "foregroundStyle")).toBe(ground);
+    // The island is black whatever the appearance, so it takes the dark ground's controls.
+    const islandNudge = over(bone, darkGround, 0.13);
+    expect(buttons(view.expandedBottom).map((b) => modifier(b, "tint"))).toEqual([
+      islandNudge,
+      islandNudge,
+      bone,
+    ]);
+    expect(modifier(skipOf(view.expandedBottom), "foregroundStyle")).toBe(darkGround);
+  },
+);
+
+it.each([
+  ["dark", 0],
+  ["light", 0],
+  ["dark", 120_000],
+  ["light", 120_000],
+] as const)(
+  "keeps the banner's text legible on its ground in the %s appearance (rest end %s)",
+  (scheme, restEnd) => {
+    const { banner } = render(restEnd, scheme, scheme);
+    const ground = modifier(banner, "background") as string;
+    expect(contrast(modifier(banner, "foregroundStyle") as string, ground)).toBeGreaterThanOrEqual(
+      7,
+    );
+    // Every text that sets its own colour, except vermilion, which marks the wordmark's full stop
+    // and an adjusted count beside the ink.
+    const inks = collect(banner, (n) => n.type === "Text")
+      .map((t) => modifier(t, "foregroundStyle") as string | undefined)
+      .filter((c): c is string => !!c && c !== "#FF5A32");
+    expect(inks.length).toBeGreaterThan(0);
+    for (const ink of inks) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+  },
+);
 
 function collect(node: unknown, keep: (node: Node) => boolean): Node[] {
   if (Array.isArray(node)) return node.flatMap((child) => collect(child, keep));
@@ -360,7 +415,10 @@ const textOf = (node: Node): string => {
   const { children } = node.props;
   if (typeof children === "string") return children;
   if (Array.isArray(children))
-    return children.map((c) => (isValidElement(c) ? textOf(c as Node) : String(c))).join("");
+    // React leaves out null children, as the rendered Text does.
+    return children
+      .map((c) => (isValidElement(c) ? textOf(c as Node) : c == null ? "" : String(c)))
+      .join("");
   return "";
 };
 const texts = (node: unknown) =>
@@ -477,4 +535,174 @@ it("doesn't promise a next set during the rest after the last one", () => {
   } finally {
     clock.mockRestore();
   }
+});
+
+it.each([
+  ["a set with reps", {}, ["−1", "+1", "Log"]],
+  ["a timed set", { reps: null, repsLead: "" }, ["Log"]],
+  ["an activity started before −1 and +1", { reps: undefined, repsLead: undefined }, ["Log"]],
+  ["a set Log can't record", { canLog: false, reps: null }, ["Open"]],
+  ["a rest", { restKey: "rest", restEnd: 120_000 }, ["−15", "+15", "Skip"]],
+  ["a non-interactive activity", { interactive: false }, ["Open"]],
+] as const)("offers −1 and +1 beside Log only for %s", (_case, change, expected) => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    const view = layout({ ...content, ...change } as WorkoutContent, {
+      colorScheme: "dark",
+      isStale: false,
+    });
+    for (const slot of [view.banner, view.expandedBottom]) expect(controls(slot)).toEqual(expected);
+    // In the slot Log has: the Lock Screen gets no extra row.
+    const rows = (view.banner as Node).props.children as unknown[];
+    expect(rows).toHaveLength((expected as readonly string[]).includes("Skip") ? 4 : 5);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("styles −1 and +1 as the rest's −15 and +15, and Log in vermilion", () => {
+  const [fewer, more, log] = buttons(render(0, "dark", "dark").banner);
+  // A rest inverts the ground, so the light appearance's rest is drawn on the same graphite.
+  const [less] = buttons(render(120_000, "light", "light").banner);
+  const [islandFewer] = buttons(render(0, "dark", "dark").expandedBottom);
+  const [islandLess] = buttons(render(120_000, "dark", "dark").expandedBottom);
+  for (const button of [fewer, more]) {
+    for (const name of ["tint", "foregroundStyle", "font"])
+      expect(modifier(button, name)).toEqual(modifier(less, name));
+  }
+  expect(modifier(islandFewer, "tint")).toBe(modifier(islandLess, "tint"));
+  expect(modifier(log, "tint")).toBe("#FF5A32");
+  // VoiceOver says what −1 and +1 do rather than reading the figures.
+  expect(modifier(fewer, "accessibilityLabel")).toBe("One rep fewer");
+  expect(modifier(more, "accessibilityLabel")).toBe("One rep more");
+});
+
+function adjusted(change: Partial<WorkoutContent>) {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    return layout(
+      { ...content, token: "leve1.epoch.2.0.digest", ...change },
+      { colorScheme: "dark", isStale: false },
+    );
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+it("offers an explicit Review link after Log could not confirm the save", () => {
+  const view = adjusted({ logReviewTarget: "leve1.epoch.2.0.digest:log+2", repsDelta: 2 });
+  for (const slot of [view.banner, view.expandedBottom]) {
+    expect(controls(slot)).toEqual(["Review"]);
+    expect(destinations(slot)).toEqual(["leve-dev:///workout/active"]);
+    expect(targets(slot)).toEqual([]);
+  }
+});
+
+it("keeps the native Log intent background-only even when delivery fails", () => {
+  const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+  const source = readFileSync(join(widgets, "ios", "Widgets", "AppIntent.swift"), "utf8");
+  const intent = source.match(
+    /struct LiveActivityUserInteraction: LiveActivityIntent \{[\s\S]*?\n\}/,
+  )?.[0];
+  expect(intent).toContain("static var openAppWhenRun: Bool = false");
+  expect(intent).toContain("static var supportedModes: IntentModes { .background }");
+  expect(intent).toMatch(/func perform\(\) async throws -> some IntentResult \{/);
+  expect(intent).not.toMatch(
+    /opensIntent|requestToContinueInForeground|continueInForeground|ForegroundContinuableIntent/i,
+  );
+  // A conformance added in an extension would also let the intent bring Leve forward.
+  expect(source).not.toMatch(/extension\s+LiveActivityUserInteraction\b/);
+});
+
+it.each([
+  [0, "log"],
+  [2, "log+2"],
+  [-1, "log-1"],
+  [-5, "log-5"],
+])("has Log carry the shown adjustment %s", (repsDelta, action) => {
+  const view = adjusted({ repsDelta });
+  for (const slot of [view.banner, view.expandedBottom])
+    expect(targets(slot)).toEqual([
+      "leve1.epoch.2.0.digest:fewer",
+      "leve1.epoch.2.0.digest:extra",
+      `leve1.epoch.2.0.digest:${action}`,
+    ]);
+});
+
+it("shows the adjusted count in vermilion, with the count Log would otherwise record below", () => {
+  const view = adjusted({ repsDelta: 2, previous: "47.5 kg × 8" });
+  for (const slot of [view.banner, view.expandedBottom]) {
+    const figure = collect(slot, (n) => n.type === "Text" && textOf(n) === "50 kg × 10 reps");
+    const [shown] = figure;
+    if (figure.length !== 1 || !shown) throw Error("Expected one adjusted figure");
+    const [lead, count, unit] = shown.props.children as [string, Node, string];
+    expect([lead, unit]).toEqual(["50 kg × ", " reps"]);
+    expect(count.props.children).toBe("10");
+    expect(modifier(count, "foregroundStyle")).toBe("#FF5A32");
+    // The set's usual caption gives way to the count before −1 and +1.
+    expect(texts(slot)).toContain("Target 8");
+    expect(texts(slot)).not.toContain("set 2 · last 47.5 kg × 8");
+  }
+  expect((view.compactTrailing as Node).props.children).toBe("50 kg × 10");
+  // Without an adjustment, the figure and caption are as before.
+  const plain = adjusted({ previous: "47.5 kg × 8" });
+  expect(texts(plain.banner)).toEqual(
+    expect.arrayContaining(["50 kg × 8 reps", "set 2 · last 47.5 kg × 8"]),
+  );
+  expect(texts(plain.banner)).not.toContain("Target 8");
+});
+
+it("adjusts a bodyweight set's reps alone", () => {
+  const view = adjusted({
+    measurements: "12 reps",
+    compact: "12",
+    reps: 12,
+    repsLead: "",
+    repsDelta: -3,
+  });
+  const figure = collect(view.banner, (n) => n.type === "Text" && textOf(n) === "9 reps");
+  const [shown] = figure;
+  if (!shown) throw Error("Missing adjusted figure");
+  const parts = (shown.props.children as unknown[]).filter((c) => c != null);
+  const [count, unit] = parts as [Node, string];
+  expect(count.props.children).toBe("9");
+  expect(unit).toBe(" reps");
+  expect((view.compactTrailing as Node).props.children).toBe("9");
+  expect(texts(view.banner)).toContain("Target 12");
+});
+
+it("ignores an adjustment on a set without reps", () => {
+  const view = adjusted({ reps: null, repsLead: "", measurements: "1:30", repsDelta: 2 });
+  expect(targets(view.banner)).toEqual(["leve1.epoch.2.0.digest:log"]);
+  expect(texts(view.banner)).toContain("1:30");
+  expect(texts(view.banner)).not.toContain("Target 8");
+});
+
+it.each([
+  [0, "dark"],
+  [120_000, "dark"],
+  [120_000, "light"],
+] as const)("keeps the island's lines on its leading edge (rest end %s, %s)", (end, scheme) => {
+  const view = render(end, scheme);
+  // The last modifier must be a frame of exactly the offered width, aligned leading: with no
+  // minimum, a line wider than its region would widen the frame and be centred again.
+  const pinned = (node: unknown) => {
+    const last = (node as Node).props.modifiers?.at(-1);
+    const args = last?.args[0] as { minWidth?: number; maxWidth?: number; alignment?: string };
+    return (
+      last?.$type === "frame" &&
+      args.minWidth === 0 &&
+      args.maxWidth === Number.POSITIVE_INFINITY &&
+      args.alignment === "leading"
+    );
+  };
+  expect((view.expandedLeading as Node).props.children).toBe("Push");
+  expect(pinned(view.expandedLeading)).toBe(true);
+  // The details column beside the buttons takes the rest of the row, with no Spacer to share it.
+  const row = ((view.expandedBottom as Node).props.children as unknown[]).filter((child) =>
+    isValidElement(child),
+  ) as Node[];
+  expect(row.map((child) => child.type)).not.toContain("Spacer");
+  const [column] = row.filter((child) => child.type === "VStack");
+  expect(pinned(column)).toBe(true);
 });

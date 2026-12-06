@@ -39,6 +39,7 @@ import {
   writeLastSynced,
 } from "../src/sync/sync-preferences.ts";
 import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts";
+import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
@@ -644,6 +645,20 @@ it("says on every screen when the sync server needs an update, with pausing as t
   expect(screen()).toContain("Sync paused");
 });
 
+it("says on every screen when the account is full, naming the limit, until it syncs again", async () => {
+  clerk.signedIn = true;
+  await render();
+  await report({ quotaExceeded: "storage" });
+  expect(screen()).toContain("Not syncing · storage limit reached");
+  expect(screen()).toContain(
+    "Your account has reached its storage limit on the sync server, so new workouts and changes stay on this phone.",
+  );
+  await report({ quotaExceeded: "records" });
+  expect(screen()).toContain("record limit reached");
+  await report({ quotaExceeded: null, lastSynced: Date.now() });
+  expect(screen()).toBe("");
+});
+
 it("notes a day without syncing only when changes are waiting", async () => {
   await render();
   const twoDaysAgo = Date.now() - 2 * 24 * 60 * 60_000;
@@ -718,7 +733,7 @@ describe("consent to keep workouts on the build's own server", () => {
     );
     if (!policy) throw Error("Missing the privacy policy link");
     await act(async () => policy.click());
-    expect(opened).toEqual(["https://leve-dfa.pages.dev/privacy"]);
+    expect(opened).toEqual(["https://leve.timweb.app/privacy"]);
 
     expect(consentServer.requests).toEqual([]);
     await tap("Agree and sync");
@@ -791,6 +806,15 @@ describe("consent to keep workouts on the build's own server", () => {
     // Only for that account.
     clerk.userId = "user_2";
     await render();
+    expect(screen()).toContain(question);
+  });
+
+  it("says to try again in a minute when the server asks to slow down, and records nothing", async () => {
+    consentServer.answer = 429;
+    await render();
+    await tap("Agree and sync");
+    expect(screen()).toContain("Try again in a minute.");
+    expect(sessions.created).toHaveLength(0);
     expect(screen()).toContain(question);
   });
 
@@ -1791,6 +1815,64 @@ it("drops an action that only opens Settings on Settings and while a workout is 
   // Anywhere else the line keeps it.
   route.path = "/exercises";
   await render();
+  await tap("Sign in");
+  expect(route.pushed).toEqual(["/settings"]);
+});
+
+it("offers no way to Settings on a screen opened from the live workout", async () => {
+  // As the stack calls the layout, with the route: the live workout marks the screens it opens.
+  const layout = SyncLineLayout as (props: {
+    route: { name: string; params?: object };
+    children?: ReactElement;
+  }) => ReactElement;
+  const exercise = (fromWorkout: boolean) =>
+    act(() =>
+      root.render(
+        h(
+          "div",
+          null,
+          h(SyncHost),
+          h(
+            layout,
+            {
+              route: {
+                name: "exercise/[id]",
+                params: { id: "bench", ...(fromWorkout ? ABOVE_MODAL : {}) },
+              },
+            },
+            h(Screen),
+          ),
+        ),
+      ),
+    );
+  route.path = "/exercise/bench";
+  await exercise(true);
+  await act(async () => setSyncPaused(true));
+  await tap("Sync paused");
+  expect(screen()).toContain("Resume");
+  expect(screen()).not.toContain("Sync settings");
+  await tap("Close");
+  // Opened from the tabs, the same screen still leads to Settings.
+  await exercise(false);
+  await tap("Sync paused");
+  await tap("Sync settings");
+  expect(route.pushed).toEqual(["/settings"]);
+  await act(async () => setSyncPaused(false));
+
+  // A note whose only action opens Settings loses it there too.
+  route.pushed = [];
+  data.account = "user_1";
+  data.server = "https://sync.test";
+  setSignedOutOnPurpose(true);
+  clerk.signedIn = false;
+  await exercise(true);
+  expect(screen()).toContain("Signed out");
+  expect(document.querySelector("[aria-label='Sign in']")).toBeNull();
+  await tap("Signed out");
+  expect(screen()).not.toContain("Sync settings");
+  await tap("Close");
+  expect(route.pushed).toEqual([]);
+  await exercise(false);
   await tap("Sign in");
   expect(route.pushed).toEqual(["/settings"]);
 });

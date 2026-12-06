@@ -7,7 +7,7 @@ import type { liveData, readAllWorkoutTrees } from "../../data/read.ts";
 import { useRest } from "../../data/rest-timer.ts";
 import { logSet } from "../../data/workout-actions.ts";
 import { routineTarget, setProgress } from "../../model/live.ts";
-import { previousValue } from "../../model/log-values.ts";
+import { adjustReps, previousValue } from "../../model/log-values.ts";
 import { totalWeight } from "../format.ts";
 import { haptic } from "../haptics.ts";
 import { readSetStopwatch, useSetStopwatch } from "../use-set-stopwatch.ts";
@@ -112,6 +112,7 @@ export function buildWorkoutPlayer({
         drafts,
         unit,
         previous?.get(target.entry.entry.id)?.sets[target.setIndex],
+        initialPlan,
       )
     : undefined;
   const metrics = target ? metricsOf(target.entry.entry.content.exerciseType) : [];
@@ -134,11 +135,18 @@ export function buildWorkoutPlayer({
     : [];
   const values = valuesLine(views, unit);
   const unitValues = valuesLine(views, unit, true);
-  const measurements = views
-    .map(({ metric, view }) =>
-      metric === "duration" ? view.text : `${view.text} ${fieldUnit(metric, unit, distanceUnit)}`,
-    )
-    .join(metrics.includes("reps") ? " × " : " · ");
+  const measured = views.map(({ metric, view }) =>
+    metric === "duration" ? view.text : `${view.text} ${fieldUnit(metric, unit, distanceUnit)}`,
+  );
+  const measurements = measured.join(metrics.includes("reps") ? " × " : " · ");
+  // Reps come last: what the values say before them, so an adjusted count can follow it.
+  const repsLead =
+    metrics.at(-1) === "reps"
+      ? measured
+          .slice(0, -1)
+          .map((text) => `${text} × `)
+          .join("")
+      : "";
   const last = target && previous?.get(target.entry.entry.id)?.sets[target.setIndex];
   const lastValues = last
     ? metrics
@@ -157,8 +165,13 @@ export function buildWorkoutPlayer({
       previous: defaults,
       target: routineTarget(initialPlan, target.set.content),
     });
-  /** Logs the next set if it can be logged as it stands; otherwise opens it to be typed. */
-  const log = (expectedVersion?: string) => {
+  /**
+   * Logs the next set if it can be logged as it stands; otherwise opens it to be typed.
+   * `adjust.repsDelta` (the Log dial, or the Live Activity's −1 and +1) logs a few reps fewer or
+   * more than it would (see `adjustReps`); a nudge that isn't allowed logs nothing and opens the
+   * set instead.
+   */
+  const log = (expectedVersion?: string, adjust?: { repsDelta: number }) => {
     if (!target) return;
     // Until last time's values are known, a set logged here could miss them.
     if (!previous) return resume();
@@ -177,6 +190,11 @@ export function buildWorkoutPlayer({
       resume();
     };
     if ("error" in result) return ask(result.error, result.missing);
+    const values = adjust ? adjustReps(result.values, adjust.repsDelta) : result.values;
+    if (!values) {
+      feedback?.warning();
+      return resume();
+    }
     try {
       const recorded = change((db) => {
         const row = db.get("workout_set", set.id);
@@ -189,7 +207,7 @@ export function buildWorkoutPlayer({
           (row.content.completedAt ?? null) !== null
         )
           return false;
-        logSet(db, set.id, result.values, {
+        logSet(db, set.id, values, {
           expectedVersion,
           id: set.id,
           values: set.content,
@@ -205,6 +223,18 @@ export function buildWorkoutPlayer({
     feedback?.tap();
     focusExercise(exerciseAfterLog(tree, entry.entry.id));
     afterLog(store, tree.workout.id, entry, set.id, setDrafts);
+    return true;
+  };
+  /**
+   * Types a reps adjustment made on the Live Activity into the set's reps, through the same draft
+   * the dock edits, so the app shows the count the activity did. Logs nothing.
+   */
+  const keepReps = (repsDelta: number) => {
+    if (!target || !result || !("values" in result) || repsDelta === 0) return false;
+    const reps = adjustReps(result.values, repsDelta)?.reps;
+    if (typeof reps !== "number") return false;
+    const setId = target.set.id;
+    setDrafts((current) => ({ ...current, [setId]: { ...current[setId], reps: String(reps) } }));
     return true;
   };
   const setName = target
@@ -225,9 +255,16 @@ export function buildWorkoutPlayer({
     progress,
     resume,
     log,
+    keepReps,
     canLog: !!(previous && result && "values" in result),
+    /** The reps Log records, when the set counts reps and can be logged as it stands. */
+    logReps:
+      previous && result && "values" in result && metrics.includes("reps")
+        ? (result.values.reps ?? null)
+        : null,
     logValues: result && "values" in result ? result.values : null,
     measurements,
+    repsLead,
     lastValues,
     volume: totalWeight(live.summary.volumeKg, unit),
   };

@@ -4,7 +4,7 @@ import { emptyWorkoutSet } from "./live.ts";
 import { type Draft, resolveLog } from "./log-values.ts";
 import type { WorkoutSet } from "./types.ts";
 
-/** One set being logged for an exercise added to a finished workout, as typed. */
+/** One set being logged after the fact for an exercise in a finished workout, as typed. */
 export type LogRow = { id: string; type: SetType; draft: Draft; effort: string };
 
 const SET_TYPES: SetType[] = ["normal", "warmup", "drop", "failure"];
@@ -44,6 +44,8 @@ export function resolveRows(
     distanceUnit: SetDistanceUnit;
     effortScale: EffortScale;
     recordsEffort: boolean;
+    /** The number the first row is shown with, after any sets the exercise already has. */
+    firstSet?: number;
   },
 ): { sets: { id: string; content: WorkoutSet }[] } | { error: string } {
   const shown = options.recordsEffort ? rows : rows.map((row) => ({ ...row, effort: "" }));
@@ -51,7 +53,7 @@ export function resolveRows(
   const sets: { id: string; content: WorkoutSet }[] = [];
   for (const [index, row] of shown.entries()) {
     if (blankRow(row)) continue;
-    const where = `${options.exercise}, set ${index + 1}`;
+    const where = `${options.exercise}, set ${(options.firstSet ?? 1) + index}`;
     const set = { ...emptyWorkoutSet(options.entryId), type: row.type };
     const result = resolveLog({
       set,
