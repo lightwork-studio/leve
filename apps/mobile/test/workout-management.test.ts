@@ -1767,6 +1767,78 @@ it("saves the Finish note as an unpinned note on the workout", async () => {
   ]);
 });
 
+it("offers to update the routine from Finish only when the workout differs, and saves it with the workout", async () => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const id = beginWorkout(store, routine);
+  const set = store.list("workout_set")[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 60, reps: 8 });
+  await act(() => root.render(h(FinishScreen)));
+  expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+
+  const entry = store.list("workout_exercise")[0];
+  if (!entry) throw Error("Missing entry");
+  logSet(store, addSet(store, entry.id), { weightKg: 62.5, reps: 6 });
+  version++;
+  await act(() => root.render(h(FinishScreen)));
+  const toggle = host.querySelector('[role="switch"][aria-label="Update Push"]');
+  expect(toggle?.getAttribute("aria-checked")).toBe("false");
+  expect(host.textContent).toContain("1 more set");
+  await press("Update Push");
+  await press("Save workout");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  expect(store.get("routine", routine)?.content?.exercises).toMatchObject([
+    {
+      sets: [
+        { weightKg: 60, reps: 8 },
+        { weightKg: 62.5, reps: 6 },
+      ],
+    },
+  ]);
+  expect(toasts.at(-1)).toBe("Workout added to History. Push updated.");
+});
+
+it("leaves the routine as it was when Finish saves without its update", async () => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const planned = store.get("routine", routine)?.content;
+  const id = beginWorkout(store, routine);
+  const set = store.list("workout_set")[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 70, reps: 5 });
+  await act(() => root.render(h(FinishScreen)));
+  expect(host.querySelector('[aria-label="Update Push"]')).not.toBeNull();
+  await press("Save workout");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  expect(store.get("routine", routine)?.content).toEqual(planned);
+  expect(toasts.at(-1)).toBe("Workout added to History");
+});
+
 it("cancels rest when undoing its set and keeps rest when undoing an earlier set", async () => {
   const now = vi.spyOn(Date, "now").mockReturnValue(Date.now());
   onTestFinished(() => now.mockRestore());
