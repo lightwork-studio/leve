@@ -2043,7 +2043,13 @@ export default function ActiveWorkoutScreen() {
                         }}
                         onLeave={() =>
                           attempt(
-                            (db) => leaveWorkoutSuperset(db, tree.workout.id, entry.entry.id),
+                            (db) =>
+                              leaveWorkoutSuperset(
+                                db,
+                                tree.workout.id,
+                                entry.entry.id,
+                                entry.entry.content.supersetId ?? null,
+                              ),
                             { entryId: entry.entry.id },
                           )
                         }

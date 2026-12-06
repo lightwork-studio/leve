@@ -25,12 +25,14 @@ import {
   discardActiveWorkout,
   discardWorkout,
   finishWorkout,
+  leaveWorkoutSuperset,
   logSet,
   moveWorkoutExercise,
   removeWorkoutExercise,
   removeWorkoutSet,
   replaceWorkoutExercise,
   setExerciseRest,
+  supersetWithPrevious,
   unlogSet,
   updateRunningWorkoutDetails,
   updateSet,
@@ -1009,6 +1011,47 @@ function upload(
     );
   }
 }
+
+it("refuses superset changes that would overwrite an exercise waiting for a sync review", async () => {
+  const store = await open();
+  try {
+    const id = beginWorkout(store);
+    const bench = addExercise(store, id, EXERCISES.bench, 90);
+    const row = addExercise(store, id, EXERCISES.row, 60);
+    supersetWithPrevious(store, id, row, bench);
+    upload(store);
+    const synced = store.get("workout_exercise", row)?.content;
+    if (!synced) throw Error("Missing Row");
+    // Row's rest changed here and on another device: its upload comes back in conflict.
+    store.put("workout_exercise", row, { ...synced, restSeconds: 75 });
+    upload(store, (submission) =>
+      submission.id === row
+        ? {
+            status: "conflict",
+            submissionId: submission.submissionId,
+            reason: "stale",
+            current: {
+              state: "live",
+              kind: "workout_exercise",
+              id: row,
+              revision: ++revision,
+              content: { ...synced, restSeconds: 30 },
+            },
+          }
+        : undefined,
+    );
+    expect(store.get("workout_exercise", row)?.status).toBe("conflict");
+    const before = store.list("workout_exercise", { parentId: id });
+    // From Bench, each of these would also write Row.
+    expect(() => setExerciseRest(store, id, bench, "120", 75)).toThrow(/sync issue/);
+    expect(() =>
+      leaveWorkoutSuperset(store, id, bench, before[0]?.content?.supersetId as number),
+    ).toThrow(/sync issue/);
+    expect(store.list("workout_exercise", { parentId: id })).toEqual(before);
+  } finally {
+    store.close();
+  }
+});
 
 it("keeps a running workout whose sync is in conflict instead of swapping it for a routine", async () => {
   const store = await open();

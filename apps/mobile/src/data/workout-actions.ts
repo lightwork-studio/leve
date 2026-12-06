@@ -452,11 +452,37 @@ function activeEntry(store: DeviceStore, workoutId: string, entryId: string) {
 
 /** The running workout's exercise entries, in order. */
 function workoutEntries(store: DeviceStore, workoutId: string) {
-  return store
-    .list("workout_exercise", { parentId: workoutId })
-    .flatMap((record) =>
-      record.content ? [{ id: record.id, content: record.content as unknown as WorkoutEntry }] : [],
-    );
+  return store.list("workout_exercise", { parentId: workoutId }).flatMap((record) =>
+    record.content
+      ? [
+          {
+            id: record.id,
+            content: record.content as unknown as WorkoutEntry,
+            conflict: record.status === "conflict",
+          },
+        ]
+      : [],
+  );
+}
+
+/** Refuses a change to entries of which one waits for a sync review. */
+function checkReviewed(changed: readonly { conflict: boolean }[]) {
+  if (changed.some((item) => item.conflict))
+    throw new WorkoutActionError("Review the exercise with a sync issue before changing it.");
+}
+
+/** The highest superset number the contract allows. */
+const SUPERSET_ID_MAX = 1000;
+
+/**
+ * A number for a new superset that isn't in use, picked at random, so that supersets made on two
+ * devices at once are unlikely to share one and merge when they sync.
+ */
+function newSupersetId(used: ReadonlySet<number | null | undefined>) {
+  const free = Array.from({ length: SUPERSET_ID_MAX + 1 }, (_, i) => i).filter((i) => !used.has(i));
+  const id = free[Math.floor(Math.random() * free.length)];
+  if (id === undefined) throw new WorkoutActionError("This workout has too many supersets.");
+  return id;
 }
 
 /**
@@ -480,9 +506,15 @@ export function setExerciseRest(
     entries.map((item) => item.content.supersetId),
     index,
   ).flatMap((i) => entries[i] ?? []);
-  const round = members.length > 0 ? members : [{ id: entryId, content: entry }];
+  const own = entries.find((item) => item.id === entryId) ?? {
+    id: entryId,
+    content: entry,
+    conflict: false,
+  };
+  const round = members.length > 0 ? members : [own];
   const changed = round.filter((item) => item.content.restSeconds !== restSeconds);
   if (changed.length === 0) return;
+  checkReviewed(changed);
   if (originalSeconds !== undefined && originalSeconds !== round.at(-1)?.content.restSeconds)
     throw new WorkoutActionError(
       "Exercise rest changed. Reopen the exercise controls to see the latest time.",
@@ -535,7 +567,10 @@ function writeOrder(
       ? []
       : [{ kind: "workout_exercise", id: item.id, content: asJson(item.content) }],
   );
-  if (changes.length > 0) store.putMany(changes);
+  if (changes.length === 0) return;
+  const changedIds = new Set(changes.map((change) => change.id));
+  checkReviewed(entries.filter((item) => changedIds.has(item.id)));
+  store.putMany(changes);
 }
 
 /**
@@ -552,15 +587,25 @@ export function supersetWithPrevious(
   activeEntry(store, workoutId, entryId);
   const entries = workoutEntries(store, workoutId);
   const plain = supersetsOf(entries);
-  const grouped = pairWithPrevious(plain, previousId, entryId);
+  const grouped = pairWithPrevious(plain, previousId, entryId, newSupersetId);
   if (grouped === plain)
     throw new WorkoutActionError("The exercises changed. Check their order and try again.");
   writeOrder(store, entries, grouped, entryId);
 }
 
-/** Takes an exercise of the running workout out of its superset (see leaveKeepingSupersets). */
-export function leaveWorkoutSuperset(store: DeviceStore, workoutId: string, entryId: string) {
-  activeEntry(store, workoutId, entryId);
+/**
+ * Takes an exercise of the running workout out of its superset (see leaveKeepingSupersets).
+ * Refused when it is no longer in the superset that was shown (`shownSupersetId`).
+ */
+export function leaveWorkoutSuperset(
+  store: DeviceStore,
+  workoutId: string,
+  entryId: string,
+  shownSupersetId: number | null,
+) {
+  const entry = activeEntry(store, workoutId, entryId);
+  if ((entry.supersetId ?? null) !== shownSupersetId)
+    throw new WorkoutActionError("The superset changed. Check it and try again.");
   const entries = workoutEntries(store, workoutId);
   writeOrder(store, entries, leaveKeepingSupersets(supersetsOf(entries), entryId), entryId);
 }

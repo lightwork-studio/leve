@@ -1,7 +1,7 @@
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXERCISES } from "../src/data/exercises.ts";
 import {
   addExercise,
@@ -58,6 +58,8 @@ const shown = () => {
   if (open !== null) out.push("]");
   return out.join(" ");
 };
+const groupOf = (name: keyof typeof ids) =>
+  (store.get("workout_exercise", ids[name])?.content?.supersetId as number | null) ?? null;
 const rest = (name: keyof typeof ids) =>
   store.get("workout_exercise", ids[name])?.content?.restSeconds;
 
@@ -83,7 +85,8 @@ describe("making supersets in a running workout", () => {
 
   it("leaves a pair as two exercises on their own", () => {
     supersetWithPrevious(store, workout, ids.row, ids.bench);
-    leaveWorkoutSuperset(store, workout, ids.bench);
+    const shownId = store.get("workout_exercise", ids.bench)?.content?.supersetId ?? null;
+    leaveWorkoutSuperset(store, workout, ids.bench, shownId);
     expect(shown()).toBe("bench row squat curl");
     expect(store.get("workout_exercise", ids.row)?.content?.supersetId).toBeNull();
   });
@@ -91,8 +94,41 @@ describe("making supersets in a running workout", () => {
   it("leaving from the middle of a superset goes after it, so the rest stays together", () => {
     supersetWithPrevious(store, workout, ids.row, ids.bench);
     supersetWithPrevious(store, workout, ids.squat, ids.row);
-    leaveWorkoutSuperset(store, workout, ids.row);
+    leaveWorkoutSuperset(store, workout, ids.row, groupOf("row"));
     expect(shown()).toBe("[ bench squat ] row curl");
+  });
+
+  it("leaving from either end of a superset keeps the exercise where it is", () => {
+    supersetWithPrevious(store, workout, ids.row, ids.bench);
+    supersetWithPrevious(store, workout, ids.squat, ids.row);
+    leaveWorkoutSuperset(store, workout, ids.bench, groupOf("bench"));
+    expect(shown()).toBe("bench [ row squat ] curl");
+    supersetWithPrevious(store, workout, ids.curl, ids.squat);
+    leaveWorkoutSuperset(store, workout, ids.curl, groupOf("curl"));
+    expect(shown()).toBe("bench [ row squat ] curl");
+  });
+
+  it("refuses to leave a superset other than the one shown", () => {
+    supersetWithPrevious(store, workout, ids.row, ids.bench);
+    const shownId = groupOf("row");
+    // Meanwhile another phone took Row out of that superset and into a new one with Squat.
+    leaveWorkoutSuperset(store, workout, ids.row, shownId);
+    supersetWithPrevious(store, workout, ids.squat, ids.row);
+    expect(() => leaveWorkoutSuperset(store, workout, ids.row, shownId)).toThrow(
+      WorkoutActionError,
+    );
+    expect(shown()).toBe("bench [ row squat ] curl");
+  });
+
+  it("numbers a new superset at random among the free ones, so two phones rarely agree", () => {
+    // Two phones each making their first superset would both pick 0 if numbers went in order.
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    supersetWithPrevious(store, workout, ids.row, ids.bench);
+    expect(groupOf("bench")).toBe(500);
+    supersetWithPrevious(store, workout, ids.curl, ids.squat);
+    // 500 is taken now, so the middle of what is left is 501.
+    expect(groupOf("squat")).toBe(501);
+    vi.restoreAllMocks();
   });
 });
 

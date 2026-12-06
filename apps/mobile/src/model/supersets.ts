@@ -30,6 +30,8 @@ export function pairWithPrevious<T extends { id: string; supersetId?: number | n
   entries: T[],
   previousId: string,
   id: string,
+  /** Picks the number of a new superset; by default the lowest one not in use. */
+  newGroup?: (used: ReadonlySet<number | null | undefined>) => number,
 ) {
   const index = entries.findIndex((entry) => entry.id === id);
   const current = entries[index];
@@ -43,8 +45,11 @@ export function pairWithPrevious<T extends { id: string; supersetId?: number | n
   let group = previous.supersetId;
   if (group == null) {
     const used = new Set(entries.map((entry) => entry.supersetId));
-    group = 0;
-    while (used.has(group)) group++;
+    if (newGroup) group = newGroup(used);
+    else {
+      group = 0;
+      while (used.has(group)) group++;
+    }
   }
   return entries.map((entry) =>
     entry === current || entry === previous ? { ...entry, supersetId: group } : entry,
@@ -121,7 +126,7 @@ export function moveKeepingSupersets<T extends { id: string; supersetId?: number
 
 /**
  * Takes an entry out of its superset (see leaveSuperset). Leaving from the middle of a larger
- * superset, it goes to just after the members that stay, so they stay together.
+ * superset, with members that stay on both sides, it goes to just after them, so they stay together.
  */
 export function leaveKeepingSupersets<T extends { id: string; supersetId?: number | null }>(
   entries: T[],
@@ -131,8 +136,9 @@ export function leaveKeepingSupersets<T extends { id: string; supersetId?: numbe
   const from = left.findIndex((entry) => entry.id === id);
   const group = entries[from]?.supersetId;
   if (left === entries || group == null) return left;
+  const first = left.findIndex((entry) => entry.supersetId === group);
   const last = left.findLastIndex((entry) => entry.supersetId === group);
-  if (last < from) return left;
+  if (first > from || last < from) return left;
   const others = left.filter((_, i) => i !== from);
   others.splice(last, 0, left[from] as T);
   return others;

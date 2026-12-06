@@ -59,6 +59,7 @@ import {
   moveWorkoutExercise,
   removeWorkoutExercise,
   removeWorkoutSet,
+  supersetWithPrevious,
   updateSet,
 } from "../src/data/workout-actions.ts";
 import { writeWorkoutNote } from "../src/data/workout-notes.ts";
@@ -5277,6 +5278,37 @@ describe("the minimised workout", () => {
       reps: 8,
       completedAt: expect.any(String),
     });
+  });
+
+  it("rests once per round of a superset when logging from outside the workout", () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 90);
+    const row = addExercise(store, workout, EXERCISES.row, 60);
+    supersetWithPrevious(store, workout, row, bench);
+    for (const entry of [bench, row])
+      for (const set of store.list("workout_set", { parentId: entry }))
+        updateSet(store, set.id, { weightKg: 50, reps: 8 });
+    const player = () => {
+      const live = liveData(store);
+      return buildWorkoutPlayer({
+        store,
+        change,
+        live,
+        history: readAllWorkoutTrees(store),
+        rest: null,
+        target: live ? dockTarget(live.tree, currentEntryIndex(live.tree)) : null,
+        drafts: {},
+        setDrafts: () => {},
+        distanceUnits: {},
+        focusExercise: () => {},
+        resume: () => {},
+      });
+    };
+    expect(player()?.log()).toBe(true);
+    expect(readWorkoutRest(store, workout)).toBeNull();
+    expect(player()?.target?.entry.entry.id).toBe(row);
+    expect(player()?.log()).toBe(true);
+    expect(readWorkoutRest(store, workout)?.totalSeconds).toBe(60);
   });
 
   it("logs a few reps fewer or more than the target, and refuses a nudge too far", () => {
