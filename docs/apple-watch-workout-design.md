@@ -44,8 +44,10 @@ arbitrary set edits, undo, notes, exercise browsing, history, Watch-only workout
   deletion, finishing or a changed source end it. The countdown needs no updates. While a rest
   runs, the layout draws the rest view and the next set's view, each through a mask made from a
   `ProgressView(timerInterval:)` over the rest's last 50 ms, so the activity switches at the
-  rest's end by itself, with Leve suspended. Each button is one place in both views, and its
-  intent decides at the tap whether it is the rest's control or the set's. The activity's stale
+  rest's end by itself, with Leve suspended. Each button has one fixed place in both views, and
+  its intent decides when the tap arrives whether it is the rest's control or the set's. The set's
+  applies only 3 s after the end, since iOS may take that long to wake Leve for a tap made just
+  before it. The activity's stale
   date is still `restEnd`: iOS marks it stale only minutes later, if at all, and the layout then
   draws the set view alone.
 - **Nothing alerts when rest ends with the phone pocketed.** The only signal is

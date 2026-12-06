@@ -13,9 +13,11 @@ import {
 } from "@expo/ui/swift-ui";
 import {
   accessibilityElement,
+  accessibilityHidden,
   accessibilityLabel,
   activityBackgroundTint,
   background,
+  brightness,
   buttonStyle,
   contentTransition,
   contrast,
@@ -77,11 +79,13 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // and iOS redraws a stale activity only minutes later, if at all. Both states are drawn while
   // resting instead, each through a mask that iOS's own timer switches at the rest's end: a bar
   // that fills (or empties) over the rest's last 50 ms, drawn white on black, stretched over the
-  // view and turned into its alpha. Before the end the rest shows; after it, the next set.
+  // view and turned into its alpha. Before the end the rest shows; after it, the next set. Only
+  // the near-white fill survives the threshold: the bar's track, however light the system draws
+  // it, goes black.
   const switchStart = new Date(p.restEnd - 50);
   const switchEnd = new Date(p.restEnd);
   const step = (after: boolean) => (
-    <ZStack modifiers={[contrast(50), luminanceToAlpha()]}>
+    <ZStack modifiers={[brightness(-0.45), contrast(100), luminanceToAlpha()]}>
       <Rectangle modifiers={[foregroundStyle("#000000")]} />
       <ProgressView
         timerInterval={{ lower: switchStart, upper: switchEnd }}
@@ -102,16 +106,21 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       <Mask.Content>{step(false)}</Mask.Content>
     </Mask>
   );
+  // VoiceOver reads the rest's view while it runs: the set's, drawn under it, stays out of the way.
   const shownFromEnd = (view: ReactNode) => (
-    <Mask>
+    <Mask modifiers={[accessibilityHidden(true)]}>
       {view}
       <Mask.Content>{step(true)}</Mask.Content>
     </Mask>
   );
   /** The rest's view until it ends, then the set's; only the set's once no rest runs. */
-  const atRestEnd = (during: ReactNode, after: ReactNode) =>
+  const atRestEnd = (
+    during: ReactNode,
+    after: ReactNode,
+    alignment: "top" | "center" = "center",
+  ) =>
     resting ? (
-      <ZStack>
+      <ZStack alignment={alignment}>
         {shownUntilEnd(during)}
         {shownFromEnd(after)}
       </ZStack>
@@ -132,8 +141,19 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const repsDelta = hasReps && typeof p.repsDelta === "number" ? p.repsDelta : 0;
   const adjustedReps = (p.reps ?? 0) + repsDelta;
   const values = repsDelta ? `${p.repsLead}${adjustedReps} reps` : p.measurements;
-  // Held at their own size, so the details beside them shorten before a label does.
-  const control = (label: string, target: string, fill: string, text: string, spoken?: string) => (
+  // Held at their own size, so the details beside them shorten before a label does. Each sits in
+  // a slot of its own fixed width, so a rest's button and the set's in the same place take the
+  // same taps: −15 or −1, +15 or +1, Skip or Log.
+  const nudgeSlot = 58;
+  const commitSlot = 66;
+  const control = (
+    label: string,
+    target: string,
+    fill: string,
+    text: string,
+    slot: number,
+    spoken?: string,
+  ) => (
     <Button
       label={label}
       target={target}
@@ -144,6 +164,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         font({ size: 15, weight: "semibold", design: "monospaced" }),
         lineLimit(1),
         fixedSize(),
+        frame({ width: slot }),
         ...(spoken ? [accessibilityLabel(spoken)] : []),
       ]}
     />
@@ -169,10 +190,14 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const setButtons = p.interactive && p.canLog && !p.logReviewTarget;
   // While resting, the rest's buttons and the set's are drawn in both states, and a hidden button
   // can still take a tap. So each place is one control that decides when tapped, as the masks do:
-  // "<target until the rest's end>|<target after it>" (empty for nothing), which Leve's
-  // expo-widgets patch resolves against the activity's own rest end.
+  // "<rest end>|<target until then>|<target after it>" (empty for nothing), which Leve's
+  // expo-widgets patch resolves when the tap reaches it.
   const switching = resting && setButtons;
-  const timed = (during: string, after: string) => (switching ? `${during}|${after}` : null);
+  const timed = (during: string, after: string) =>
+    switching ? `${p.restEnd}|${during}|${after}` : null;
+  // VoiceOver hears the rest's view, so its buttons say what they do once the rest is over.
+  const once = (now: string, after: string | false) =>
+    switching && after ? `${now}, or ${after} once the rest is over` : undefined;
   const restTargets = {
     less: timed(`${restTicket}:less`, hasReps ? `${logTarget}:fewer` : "") ?? `${restTicket}:less`,
     more: timed(`${restTicket}:more`, hasReps ? `${logTarget}:extra` : "") ?? `${restTicket}:more`,
@@ -204,6 +229,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // overflow goes to the trailing side, where the line truncates. It comes last, so it frames the
   // line as styled.
   const leadingEdge = frame({ minWidth: 0, maxWidth: Infinity, alignment: "leading" });
+  // The banner's row with the buttons: the exercise over its values, or the rest's countdown.
+  const row = frame({ height: 58 });
 
   /** Everything that differs between a rest and a set: `rest` draws the rest. */
   const look = (rest: boolean) => {
@@ -276,22 +303,40 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         open
       ) : rest ? (
         <HStack spacing={5}>
-          {control("−15", restTargets.less, nudge, fg)}
-          {control("+15", restTargets.more, nudge, fg)}
-          {control("Skip", restTargets.skip, fg, bg)}
+          {control(
+            "−15",
+            restTargets.less,
+            nudge,
+            fg,
+            nudgeSlot,
+            once("15 seconds less", hasReps && "one rep fewer"),
+          )}
+          {control(
+            "+15",
+            restTargets.more,
+            nudge,
+            fg,
+            nudgeSlot,
+            once("15 seconds more", hasReps && "one rep more"),
+          )}
+          {control("Skip", restTargets.skip, fg, bg, commitSlot, once("Skip", "log the set"))}
         </HStack>
       ) : !setButtons ? (
-        open
+        // Under a rest, a link here would lie over Skip and open Leve in its place; a tap on the
+        // activity opens Leve anyway, and the link shows once iOS redraws it.
+        resting ? null : (
+          open
+        )
       ) : hasReps ? (
         // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The
         // widget extension applies them to the activity without opening Leve.
         <HStack spacing={5}>
-          {control("−1", setTargets.fewer, nudge, fg, "One rep fewer")}
-          {control("+1", setTargets.extra, nudge, fg, "One rep more")}
-          {control("Log", setTargets.log, orange, commitInk)}
+          {control("−1", setTargets.fewer, nudge, fg, nudgeSlot, "One rep fewer")}
+          {control("+1", setTargets.extra, nudge, fg, nudgeSlot, "One rep more")}
+          {control("Log", setTargets.log, orange, commitInk, commitSlot)}
         </HStack>
       ) : (
-        control("Log", setTargets.log, orange, commitInk)
+        control("Log", setTargets.log, orange, commitInk, commitSlot)
       );
     };
     // Between sets the exercise leads, with its values beside Log. While resting the countdown
@@ -366,10 +411,11 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
           {controlsOn(false)}
         </HStack>
       ),
+      // The row with the buttons comes second in both, at one height, so they share its place.
       card: rest ? (
         <VStack alignment="leading" spacing={5} modifiers={card}>
           {header}
-          <HStack>
+          <HStack modifiers={[row]}>
             {countdown}
             <Spacer />
             {controlsOn(paper)}
@@ -380,9 +426,11 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       ) : (
         <VStack alignment="leading" spacing={5} modifiers={card}>
           {header}
-          {name}
-          <HStack>
-            {metric}
+          <HStack modifiers={[row]}>
+            <VStack alignment="leading" spacing={2}>
+              {name}
+              {metric}
+            </VStack>
             <Spacer />
             {controlsOn(paper)}
           </HStack>
@@ -405,7 +453,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // The tint under a rest is the set's: it is what remains once the rest has ended.
   const banner = resting ? (
     <Background modifiers={[activityBackgroundTint(set.ground), privacySensitive()]}>
-      {atRestEnd(rest.card, set.card)}
+      {atRestEnd(rest.card, set.card, "top")}
       <Background.Content>
         {atRestEnd(
           <Rectangle modifiers={[foregroundStyle(rest.ground)]} />,

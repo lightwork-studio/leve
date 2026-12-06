@@ -263,18 +263,26 @@ struct ActivityTapRecovery {
     repsDefaults.removePersistentDomain(forName: repsSuite)
   }
 
-  // A control drawn for both a rest and the set after it is the rest's until the activity's rest
-  // end, then the set's; an empty side does nothing.
+  // A control drawn for both a rest and the set after it is the rest's until well after the rest
+  // end it was drawn with, then the set's; an empty side does nothing.
   static func verifyTimedTargets() {
-    let props: [String: Any] = ["restKey": "rest-1", "restStart": 90_000.0, "restEnd": 150_000.0]
-    let skipOrLog = "leveRest.rest-1:skip|leve1.e.2.150000.digest:log"
-    precondition(leveTimedTarget(skipOrLog, props: props, now: 149_999) == "leveRest.rest-1:skip")
-    precondition(leveTimedTarget(skipOrLog, props: props, now: 150_000) == "leve1.e.2.150000.digest:log")
-    precondition(leveTimedTarget("leveRest.rest-1:less|", props: props, now: 160_000) == "")
-    // A rest skipped on the Lock Screen has ended, so the set's control applies.
-    precondition(leveTimedTarget(skipOrLog, props: ["restEnd": 0.0], now: 100_000) == "leve1.e.2.150000.digest:log")
-    precondition(leveTimedTarget("leveRest.rest-1:skip", props: props, now: 100_000) == nil)
-    precondition(leveTimedTarget("a|b|c", props: props, now: 100_000) == nil)
+    let skipOrLog = "150000|leveRest.rest-1:skip|leve1.e.2.150000.digest:log"
+    precondition(leveTimedTarget(skipOrLog, now: 149_999) == "leveRest.rest-1:skip")
+    // An intent that runs just after the end may be a tap from before it: it never logs then.
+    precondition(leveTimedTarget(skipOrLog, now: 150_000) == "leveRest.rest-1:skip")
+    precondition(leveTimedTarget(skipOrLog, now: 152_999) == "leveRest.rest-1:skip")
+    precondition(leveTimedTarget(skipOrLog, now: 153_000) == "leve1.e.2.150000.digest:log")
+    precondition(leveTimedTarget("150000|leveRest.rest-1:less|", now: 160_000) == "")
+    precondition(leveTimedTarget("leveRest.rest-1:skip", now: 100_000) == nil)
+    precondition(leveTimedTarget("leveRest.rest-1:skip|leve1.x:log", now: 100_000) == nil)
+    precondition(leveTimedTarget("soon|a|b", now: 100_000) == nil)
+    precondition(leveTimedTarget("1|a|b|c", now: 100_000) == nil)
+    // The button picks its intent before any of this: a timed target is never taken for a rest or
+    // reps control there, so it reaches the intent that resolves it.
+    for timed in [skipOrLog, "150000|leveRest.rest-1:less|leve1.e.2.150000.digest:fewer",
+                  "150000|leveRest.rest-1:less|", "150000|leveRest.rest-1:more|leve1.e.2.150000.digest:extra"] {
+      precondition(LeveRestAction(target: timed) == nil && LeveRepsAction(target: timed) == nil)
+    }
   }
 
   static func verifyRestActions() {
