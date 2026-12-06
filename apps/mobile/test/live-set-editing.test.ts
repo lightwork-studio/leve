@@ -1251,12 +1251,23 @@ describe("a note still being written when a set's field opens", () => {
   const writeNote = async (ui: Awaited<ReturnType<typeof mount>>, text: string) => {
     const field = () => ui.control("Note for Bench Press");
     await act(() => field().props.onChangeText(text));
-    // Closing the keyboard takes the focus from the field, as on a phone.
+    closed = false;
     dismissKeyboard = () => {
-      dismissKeyboard = () => {};
-      field().props.onBlur({ nativeEvent: {} });
+      closed = true;
     };
     return field;
+  };
+  let closed = false;
+  /**
+   * Taps a control. A keyboard it closed takes the focus from the note's field afterwards, as on a
+   * phone, where the blur arrives once the tap's handler has run.
+   */
+  const tap = async (ui: Awaited<ReturnType<typeof mount>>, label: string) => {
+    await ui.press(label);
+    if (!closed) return;
+    closed = false;
+    dismissKeyboard = () => {};
+    await act(() => ui.control("Note for Bench Press").props.onBlur({ nativeEvent: {} }));
   };
   const notes = () =>
     store.list("exercise_note").map((row) => (row.content as { text: string }).text);
@@ -1265,7 +1276,7 @@ describe("a note still being written when a set's field opens", () => {
     const { sets } = benchWorkout(2);
     const ui = await mount();
     const field = await writeNote(ui, "Elbows in");
-    await ui.press("reps for set 1");
+    await tap(ui, "reps for set 1");
     expect(notes()).toEqual(["Elbows in"]);
     expect(field().props.value).toBe("");
     await ui.press("1");
@@ -1282,11 +1293,11 @@ describe("a note still being written when a set's field opens", () => {
     logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
     const ui = await mount();
     await writeNote(ui, "Grip wider");
-    await ui.press("Type weight");
+    await tap(ui, "Type weight");
     expect(notes()).toEqual(["Grip wider"]);
     await writeNote(ui, "Slow down");
     await ui.press("reps in reserve for set 1");
-    await ui.press("5 or more: opens the number pad");
+    await tap(ui, "5 or more: opens the number pad");
     expect(notes().sort()).toEqual(["Grip wider", "Slow down"]);
     await ui.press("3");
     await ui.press("Done");
