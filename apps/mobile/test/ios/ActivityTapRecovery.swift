@@ -125,8 +125,28 @@ struct ActivityTapRecovery {
     precondition(!applied && ContinuousClock.now - waiting >= .milliseconds(1_900))
     // A late answer after the timeout changes nothing and keeps the ticket handled.
     try await inbox.finish(id: unanswered.id.uuidString, applied: true, reviewed: false)
+
+    // A cancelled intent stops waiting at once and throws, so deliver asks for a review.
+    let cancelled = try await inbox.enqueue(source: "activity", target: "cancelled:log")
+    let wait = Task { try await inbox.result(for: cancelled.id) }
+    try await Task.sleep(nanoseconds: 20_000_000)
+    let cancelling = ContinuousClock.now
+    wait.cancel()
+    do {
+      _ = try await wait.value
+      preconditionFailure("A cancelled wait must throw")
+    } catch is CancellationError {}
+    precondition(ContinuousClock.now - cancelling < .milliseconds(500))
+    try await inbox.finish(id: cancelled.id.uuidString, applied: false, reviewed: true)
     let left = try await inbox.pending()
     precondition(left.isEmpty)
+
+    // A cold start, which loads Leve's JavaScript first, gets eight seconds.
+    let cold = LeveActivityInbox(root: root.appendingPathComponent("cold"))
+    let slow = try await cold.enqueue(source: "activity", target: "slow:log")
+    let coldStart = ContinuousClock.now
+    let coldApplied = try await cold.result(for: slow.id, waitForStartup: true)
+    precondition(!coldApplied && ContinuousClock.now - coldStart >= .milliseconds(7_900))
   }
 
   // The presentations of one update share a layout run per environment, for a second at most.

@@ -203,10 +203,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..062e3ced741dacf8ee07bfc93aef1cecc5ab8df8
+index 0000000000000000000000000000000000000000..ac7486f5a7f5aeb9fe58dc7c6f8793c165c0f16d
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,452 @@
 +import Foundation
 +import os
 +
@@ -318,7 +318,14 @@ index 0000000000000000000000000000000000000000..062e3ced741dacf8ee07bfc93aef1cec
 +      await self.resumeReceipt(id, with: nil)
 +    }
 +    defer { timer.cancel() }
-+    let applied = await withCheckedContinuation { receipts[id] = $0 }
++    let applied = await withTaskCancellationHandler {
++      await withCheckedContinuation { receipts[id] = $0 }
++    } onCancel: {
++      // Needs the actor, so it runs once the wait above is registered.
++      Task { await self.resumeReceipt(id, with: nil) }
++    }
++    // A cancelled intent with no answer yet asks for a review when Leve opens, as deliver's catch does.
++    if applied == nil { try Task.checkCancellation() }
 +    return applied ?? false
 +  }
 +
@@ -605,7 +612,8 @@ index 0000000000000000000000000000000000000000..062e3ced741dacf8ee07bfc93aef1cec
 +    var size = MemoryLayout<kinfo_proc>.stride
 +    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
 +    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return -1 }
-+    let started = info.kp_proc.p_starttime
++    // p_starttime is a C macro for this field, which Swift doesn't import.
++    let started = info.kp_proc.p_un.__p_starttime
 +    let launch = Double(started.tv_sec) * 1000 + Double(started.tv_usec) / 1000
 +    return Date().timeIntervalSince1970 * 1000 - launch
 +  }
@@ -653,10 +661,10 @@ index 0000000000000000000000000000000000000000..062e3ced741dacf8ee07bfc93aef1cec
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a0f0fd3e9065b3752aaea0d968294dd7f552204
+index 0000000000000000000000000000000000000000..4c0ae0acecdae05f68ad9f76c49367f4e046fb24
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,165 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -707,14 +715,15 @@ index 0000000000000000000000000000000000000000..1a0f0fd3e9065b3752aaea0d968294dd
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRestOverride.shared.store(change)
 +      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
-+      let updating = ContinuousClock.now
++      // The alert moves alongside the update rather than before it, so the activity needn't wait
++      // for Notification Center. Both finish inside this queue, so a second press can't reschedule
++      // the alert from a pending one the first press is still replacing.
++      let started = ContinuousClock.now
++      async let following: Void = LeveRestAlert.follow(change)
 +      await activity.update(ActivityContent(state: state, staleDate: change.staleDate))
-+      LeveActivityTiming.stage("rest update", LeveActivityTiming.ms(since: updating))
-+      // The alert follows once the activity shows the change. It stays in this queue, so a second
-+      // press can't reschedule it from a pending alert the first press is still replacing.
-+      let following = ContinuousClock.now
-+      await LeveRestAlert.follow(change)
-+      LeveActivityTiming.stage("rest alert", LeveActivityTiming.ms(since: following))
++      LeveActivityTiming.stage("rest update", LeveActivityTiming.ms(since: started))
++      await following
++      LeveActivityTiming.stage("rest alert", LeveActivityTiming.ms(since: started))
 +      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
 +        "source": source, "target": "LeveRestChanged", "timestamp": Int(Date().timeIntervalSince1970 * 1000)
 +      ])
