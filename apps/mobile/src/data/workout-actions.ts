@@ -3,6 +3,12 @@ import { LIMITS } from "@leve/core";
 import type { DeviceRecord, DeviceStore } from "@leve/storage";
 import { autoTitle, emptyWorkoutSet, entryContent, startWorkout } from "../model/live.ts";
 import { missingMeasurements, setRangeError } from "../model/log-values.ts";
+import {
+  leaveKeepingSupersets,
+  moveKeepingSupersets,
+  pairWithPrevious,
+  supersetMembers,
+} from "../model/supersets.ts";
 import type { Routine, Workout, WorkoutEntry, WorkoutSet } from "../model/types.ts";
 import { customExerciseNames, pickerLibrary } from "./custom-exercises.ts";
 import type { BuiltInExercise } from "./exercises.ts";
@@ -444,7 +450,20 @@ function activeEntry(store: DeviceStore, workoutId: string, entryId: string) {
   return entry;
 }
 
-/** Set the timer for subsequent sets of this exercise in the running workout. */
+/** The running workout's exercise entries, in order. */
+function workoutEntries(store: DeviceStore, workoutId: string) {
+  return store
+    .list("workout_exercise", { parentId: workoutId })
+    .flatMap((record) =>
+      record.content ? [{ id: record.id, content: record.content as unknown as WorkoutEntry }] : [],
+    );
+}
+
+/**
+ * Set the rest after the next sets of this exercise in the running workout. In a superset it is the
+ * rest after each round, which every member is given; `originalSeconds` is the round's rest (that of
+ * its last member) as it was shown.
+ */
 export function setExerciseRest(
   store: DeviceStore,
   workoutId: string,
@@ -455,15 +474,98 @@ export function setExerciseRest(
   const entry = activeEntry(store, workoutId, entryId);
   const restSeconds = parseRestSeconds(text);
   if (restSeconds === null) throw new WorkoutActionError("Enter 0–3600 seconds of rest.");
-  if (restSeconds === entry.restSeconds) return;
-  if (originalSeconds !== undefined && originalSeconds !== entry.restSeconds)
+  const entries = workoutEntries(store, workoutId);
+  const index = entries.findIndex((item) => item.id === entryId);
+  const members = supersetMembers(
+    entries.map((item) => item.content.supersetId),
+    index,
+  ).flatMap((i) => entries[i] ?? []);
+  const round = members.length > 0 ? members : [{ id: entryId, content: entry }];
+  const changed = round.filter((item) => item.content.restSeconds !== restSeconds);
+  if (changed.length === 0) return;
+  if (originalSeconds !== undefined && originalSeconds !== round.at(-1)?.content.restSeconds)
     throw new WorkoutActionError(
       "Exercise rest changed. Reopen the exercise controls to see the latest time.",
     );
-  store.put("workout_exercise", entryId, asJson({ ...entry, restSeconds }));
+  store.putMany(
+    changed.map((item) => ({
+      kind: "workout_exercise",
+      id: item.id,
+      content: asJson({ ...item.content, restSeconds }),
+    })),
+  );
 }
 
-/** Reorder the actual entries. Their sets and original routine targets follow their stable IDs. */
+const supersetsOf = (entries: ReturnType<typeof workoutEntries>) =>
+  entries.map((item) => ({ id: item.id, supersetId: item.content.supersetId ?? null }));
+
+/**
+ * Stores a new order and superset membership of a running workout's entries, where only `movedId`
+ * may have changed place. Its sets and original routine targets follow its stable ID.
+ */
+function writeOrder(
+  store: DeviceStore,
+  entries: ReturnType<typeof workoutEntries>,
+  order: { id: string; supersetId: number | null }[],
+  movedId: string,
+) {
+  const byId = new Map(entries.map((item) => [item.id, item.content]));
+  const placed = order.flatMap((item) => {
+    const content = byId.get(item.id);
+    return content ? [{ id: item.id, content: { ...content, supersetId: item.supersetId } }] : [];
+  });
+  const moved = placed.findIndex((item) => item.id === movedId);
+  const entry = placed[moved];
+  if (entry && entries[moved]?.id !== movedId) {
+    const before = placed[moved - 1]?.content.position;
+    const after = placed[moved + 1]?.content.position;
+    const low = typeof before === "number" ? before : -MAX_POSITION;
+    const high = typeof after === "number" ? after : MAX_POSITION;
+    const position =
+      before === undefined ? high - 1 : after === undefined ? low + 1 : (low + high) / 2;
+    if (low < position && position < high) entry.content.position = position;
+    // Adjacent ties, exhausted floating-point precision, or the protocol bound leave no gap.
+    else
+      placed.forEach((item, i) => {
+        item.content.position = i + 1;
+      });
+  }
+  const changes = placed.flatMap((item) =>
+    jsonEqual(asJson(item.content), asJson(byId.get(item.id) ?? {}))
+      ? []
+      : [{ kind: "workout_exercise", id: item.id, content: asJson(item.content) }],
+  );
+  if (changes.length > 0) store.putMany(changes);
+}
+
+/**
+ * Makes an exercise of the running workout a superset with the one before it, or adds it to that
+ * one's superset (see pairWithPrevious). Refused when `previousId` is no longer just before it, or
+ * when it has joined another superset since.
+ */
+export function supersetWithPrevious(
+  store: DeviceStore,
+  workoutId: string,
+  entryId: string,
+  previousId: string,
+) {
+  activeEntry(store, workoutId, entryId);
+  const entries = workoutEntries(store, workoutId);
+  const plain = supersetsOf(entries);
+  const grouped = pairWithPrevious(plain, previousId, entryId);
+  if (grouped === plain)
+    throw new WorkoutActionError("The exercises changed. Check their order and try again.");
+  writeOrder(store, entries, grouped, entryId);
+}
+
+/** Takes an exercise of the running workout out of its superset (see leaveKeepingSupersets). */
+export function leaveWorkoutSuperset(store: DeviceStore, workoutId: string, entryId: string) {
+  activeEntry(store, workoutId, entryId);
+  const entries = workoutEntries(store, workoutId);
+  writeOrder(store, entries, leaveKeepingSupersets(supersetsOf(entries), entryId), entryId);
+}
+
+/** Reorder the actual entries, keeping supersets together (see moveKeepingSupersets). */
 export function moveWorkoutExercise(
   store: DeviceStore,
   workoutId: string,
@@ -471,36 +573,12 @@ export function moveWorkoutExercise(
   direction: -1 | 1,
 ) {
   activeEntry(store, workoutId, entryId);
-  const entries = store.list("workout_exercise", { parentId: workoutId });
-  const from = entries.findIndex((item) => item.id === entryId);
-  const to = from + direction;
-  const moved = entries[from];
-  if (!moved || !entries[to]) return;
-  entries.splice(from, 1);
-  entries.splice(to, 0, moved);
-  const before = entries[to - 1]?.content?.position;
-  const after = entries[to + 1]?.content?.position;
-  const low = typeof before === "number" ? before : -MAX_POSITION;
-  const high = typeof after === "number" ? after : MAX_POSITION;
-  const position =
-    before === undefined ? high - 1 : after === undefined ? low + 1 : (low + high) / 2;
-  if (low < position && position < high && moved.content) {
-    store.put("workout_exercise", entryId, { ...moved.content, position });
-    return;
-  }
-  // Adjacent ties, exhausted floating-point precision, or the protocol bound leave no gap.
-  store.putMany(
-    entries.flatMap((entry, i) =>
-      entry.content && entry.content.position !== i + 1
-        ? [
-            {
-              kind: "workout_exercise",
-              id: entry.id,
-              content: { ...entry.content, position: i + 1 },
-            },
-          ]
-        : [],
-    ),
+  const entries = workoutEntries(store, workoutId);
+  writeOrder(
+    store,
+    entries,
+    moveKeepingSupersets(supersetsOf(entries), entryId, direction),
+    entryId,
   );
 }
 

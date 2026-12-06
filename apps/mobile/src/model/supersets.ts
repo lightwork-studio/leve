@@ -65,3 +65,75 @@ export function leaveSuperset<T extends { id: string; supersetId?: number | null
       : entry,
   );
 }
+
+/** The members of the superset the entry at `index` is in, in workout order; none when it is on its own. */
+export function supersetMembers(groupIds: readonly (number | null | undefined)[], index: number) {
+  const id = groupIds[index];
+  if (id == null) return [];
+  const members = groupIds.flatMap((other, i) => (other === id ? [i] : []));
+  return members.length > 1 ? members : [];
+}
+
+/**
+ * The entry whose rest follows a round: the last member of a superset, which is where a round ends,
+ * or an exercise on its own.
+ */
+export function roundRestIndex(groupIds: readonly (number | null | undefined)[], index: number) {
+  return supersetMembers(groupIds, index).at(-1) ?? index;
+}
+
+/**
+ * Moves an entry one place while every superset stays together. Inside its superset it swaps with
+ * its neighbour. At the edge of its superset it leaves it (see leaveSuperset), and it passes a
+ * neighbouring superset whole instead of landing inside it. Returns `entries` when it can't move.
+ */
+export function moveKeepingSupersets<T extends { id: string; supersetId?: number | null }>(
+  entries: T[],
+  id: string,
+  direction: -1 | 1,
+) {
+  const from = entries.findIndex((entry) => entry.id === id);
+  if (from < 0 || !entries[from + direction]) return entries;
+  const own = supersetMembers(
+    entries.map((entry) => entry.supersetId),
+    from,
+  );
+  if (own.includes(from + direction)) {
+    const swapped = [...entries];
+    [swapped[from], swapped[from + direction]] = [entries[from + direction], entries[from]] as [
+      T,
+      T,
+    ];
+    return swapped;
+  }
+  const left = leaveSuperset(entries, id);
+  const moved = left[from] as T;
+  const others = left.filter((_, i) => i !== from);
+  // Where the moved entry lands: past its neighbour and, when that is in a superset, past the
+  // members of it that follow on in the same direction.
+  let edge = direction === 1 ? from : from - 1;
+  const ids = others.map((entry) => entry.supersetId);
+  const group = supersetMembers(ids, edge);
+  while (group.includes(edge + direction)) edge += direction;
+  others.splice(direction === 1 ? edge + 1 : edge, 0, moved);
+  return others;
+}
+
+/**
+ * Takes an entry out of its superset (see leaveSuperset). Leaving from the middle of a larger
+ * superset, it goes to just after the members that stay, so they stay together.
+ */
+export function leaveKeepingSupersets<T extends { id: string; supersetId?: number | null }>(
+  entries: T[],
+  id: string,
+) {
+  const left = leaveSuperset(entries, id);
+  const from = left.findIndex((entry) => entry.id === id);
+  const group = entries[from]?.supersetId;
+  if (left === entries || group == null) return left;
+  const last = left.findLastIndex((entry) => entry.supersetId === group);
+  if (last < from) return left;
+  const others = left.filter((_, i) => i !== from);
+  others.splice(last, 0, left[from] as T);
+  return others;
+}
