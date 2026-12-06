@@ -8,7 +8,12 @@ export interface ActivityTapInbox {
   takeLeveReviewRequest(): boolean;
   clearLeveLogReview?(): Promise<void>;
   canLogLeveActivity?(source: string, target: string): boolean;
+  /** Logs a stage of a Lock Screen tap and how long it took, for Console.app. */
+  logLeveActivityTiming?(stage: ActivityTimingStage, ms: number): void;
 }
+
+/** Fixed stage names: a timing never carries a ticket, a workout or a set's values. */
+export type ActivityTimingStage = "js tap age" | "js apply" | "js refresh";
 
 // Serialize app startup and native wakeups. A cold foreground handoff can include an unlock.
 export function activityDelivery(
@@ -40,12 +45,15 @@ export function activityDelivery(
         for (const tap of pending) {
           await ready;
           const age = Date.now() - tap.timestamp;
+          inbox.logLeveActivityTiming?.("js tap age", age);
+          const applying = Date.now();
           const applied =
             !tap.reviewOnly &&
             age >= 0 &&
             age < 120_000 &&
             (!recovering || inbox.canLogLeveActivity?.(tap.source, tap.target) === true) &&
             session.interact(tap.source, tap.target);
+          inbox.logLeveActivityTiming?.("js apply", Date.now() - applying);
           const reviewed = !applied && foreground();
           if (reviewed) review();
           if (applied && afterApply) deferred.push(tap.id);
@@ -53,9 +61,11 @@ export function activityDelivery(
         }
         if (afterApply && deferred.length) {
           // iOS may suspend a headless host as soon as the intent receives its receipt.
+          const refreshing = Date.now();
           try {
             await afterApply();
           } finally {
+            inbox.logLeveActivityTiming?.("js refresh", Date.now() - refreshing);
             for (const id of deferred) await inbox.finishLeveActivityTap(id, true, false);
           }
         }
