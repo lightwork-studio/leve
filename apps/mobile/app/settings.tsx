@@ -478,7 +478,7 @@ export default function SettingsScreen() {
               )}
               <ToggleRow
                 label="Update routines"
-                hint="After a routine workout, save its changes to the routine"
+                hint="Start a routine workout’s summary with Update routine on"
                 on={settings.autoUpdateRoutineValues}
                 onChange={() =>
                   queue((pending) => ({

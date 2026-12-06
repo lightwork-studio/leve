@@ -41,14 +41,27 @@ type PlanSet = PlanExercise["sets"][number];
  * does.
  */
 export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpdate | null {
+  const outcome = routineUpdateOutcome(store, workoutId);
+  return typeof outcome === "object" ? outcome : null;
+}
+
+/**
+ * The update as routineUpdate works it out, or why there is none: "unchanged" when the workout
+ * has no routine or nothing would change, "blocked" when the routine or workout stands in the way
+ * (the routine changed, went or has a sync issue, the workout has one, or it wouldn't fit).
+ */
+export function routineUpdateOutcome(
+  store: DeviceStore,
+  workoutId: string,
+): RoutineUpdate | "unchanged" | "blocked" {
   const tree = readWorkoutTree(store, workoutId);
   const workout = tree?.workout.content;
-  if (!tree || !workout?.routineId || !workout.initialPlan || workout.endedAt) return null;
+  if (!tree || !workout?.routineId || !workout.initialPlan || workout.endedAt) return "unchanged";
   const record = store.get("routine", workout.routineId);
-  if (!record?.content || record.deleted || record.problem || record.fromRestore) return null;
+  if (!record?.content || record.deleted || record.problem || record.fromRestore) return "blocked";
   const opened = record.content.exercises as unknown as StoredPlan;
-  if (!jsonEqual(planShape(opened), planShape(workout.initialPlan.exercises))) return null;
-  if (hasSyncIssues(store, tree)) return null;
+  if (!jsonEqual(planShape(opened), planShape(workout.initialPlan.exercises))) return "blocked";
+  if (hasSyncIssues(store, tree)) return "blocked";
 
   const names = customExerciseNames(store);
   const saved = tree.entries.filter(({ sets }) =>
@@ -109,7 +122,7 @@ export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpd
         count: usesMetric(exerciseType, "count") ? set.count : null,
       });
     }
-    if (planSets.length > LIMITS.routineMaxSets) return null;
+    if (planSets.length > LIMITS.routineMaxSets) return "blocked";
     next.push({
       ...(planned ?? {
         id: newId(),
@@ -124,8 +137,8 @@ export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpd
       sets: planSets,
     });
   }
-  if (!next.length || next.length > LIMITS.routineMaxExercises) return null;
-  if (jsonEqual(planShape(opened), planShape(next))) return null;
+  if (next.length > LIMITS.routineMaxExercises) return "blocked";
+  if (!next.length || jsonEqual(planShape(opened), planShape(next))) return "unchanged";
   return {
     routineId: workout.routineId,
     title: String(record.content.title),

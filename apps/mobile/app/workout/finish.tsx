@@ -7,7 +7,7 @@ import { useAppData } from "../../src/data/app-data.tsx";
 import { useLive } from "../../src/data/queries.ts";
 import { finishPreview } from "../../src/data/read.ts";
 import { restTimer } from "../../src/data/rest-timer.ts";
-import { routineUpdate } from "../../src/data/routine-update.ts";
+import { routineUpdate, routineUpdateOutcome } from "../../src/data/routine-update.ts";
 import {
   beginRoutineWorkout,
   finishWorkout,
@@ -187,9 +187,11 @@ export default function FinishScreen() {
       change((store) => {
         // Worked out again from the workout as it is now, and saved with it. When the routine
         // can't take it anymore (it changed meanwhile, say), saving stops once to say so.
+        // When the workout now matches the routine, there is simply nothing to update.
         const wanted = updateRoutine && (offered.current || !!routineChange);
-        const update = wanted ? routineUpdate(store, tree.workout.id) : null;
-        if (wanted && !update) throw new RoutineUpdateRefused();
+        const outcome = wanted ? routineUpdateOutcome(store, tree.workout.id) : "unchanged";
+        if (outcome === "blocked") throw new RoutineUpdateRefused();
+        const update = typeof outcome === "object" ? outcome : null;
         finishWorkout(
           store,
           tree.workout.id,

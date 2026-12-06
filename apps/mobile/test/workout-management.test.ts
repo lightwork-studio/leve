@@ -1866,6 +1866,46 @@ it("stops a Finish save once when the routine changed after its update was turne
 });
 
 it.each([
+  ["the workout went back to the plan", "matched"],
+  ["the routine changed before the summary opened", "edited"],
+] as const)("saves at once with Update routines on when %s", async (_, change) => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const id = beginWorkout(store, routine);
+  const set = store.list("workout_set")[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 60, reps: 7 });
+  const planned = store.get("routine", routine)?.content;
+  if (!planned) throw Error("Missing routine");
+  if (change === "edited") store.put("routine", routine, { ...planned, exercises: [] } as never);
+  await act(() => root.render(h(FinishScreen)));
+  expect(host.querySelector('[aria-label="Update Push"]') !== null).toBe(change === "matched");
+  if (change === "matched") {
+    updateSet(store, set.id, { reps: 8 });
+    version++;
+    await act(() => root.render(h(FinishScreen)));
+    expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+  }
+  const before = store.get("routine", routine)?.content;
+  await press("Save workout");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  expect(store.get("routine", routine)?.content).toEqual(before);
+  expect(toasts.at(-1)).toBe("Workout added to History");
+});
+
+it.each([
   ["turned off on the summary", true],
   ["off in Settings", false],
 ])("leaves the routine as it was when Finish saves with its update %s", async (_, setting) => {
