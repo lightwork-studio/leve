@@ -113,8 +113,8 @@ export function NoteLines({
   const styles = useStyles(sheet);
   const [writing, setWriting] = useState(false);
   // One note is edited at a time.
-  const [chosen, setEditing] = useState<string | null>(null);
-  const [answering, setReplying] = useState<ReadonlySet<string>>(new Set());
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   // Only notes still listed are edited or answered: one deleted, here or elsewhere, while open
   // takes its edit and reply with it, so they can't keep the list busy.
   const listed = (id: string) => notes.some((note) => note.id === id);
@@ -125,8 +125,8 @@ export function NoteLines({
   const ids = notes.map((note) => note.id).join(" ");
   useEffect(() => {
     const kept = new Set(ids.split(" "));
-    setEditing((before) => (before !== null && !kept.has(before) ? null : before));
-    setReplying((before) =>
+    setChosen((before) => (before !== null && !kept.has(before) ? null : before));
+    setAnswering((before) =>
       [...before].every((id) => kept.has(id))
         ? before
         : new Set([...before].filter((id) => kept.has(id))),
@@ -148,10 +148,10 @@ export function NoteLines({
           editing={editing === note.id}
           onEdit={(on) => {
             onInteract?.();
-            setEditing(on ? note.id : null);
+            setChosen(on ? note.id : null);
           }}
           onReplying={(on) =>
-            setReplying((before) => {
+            setAnswering((before) => {
               if (before.has(note.id) === on) return before;
               const next = new Set(before);
               if (on) next.add(note.id);
