@@ -23,7 +23,11 @@ import {
   readDevicePreference,
   writeDevicePreference,
 } from "../src/data/device-preference-store.ts";
-import { addExerciseNote, workoutExerciseNotes } from "../src/data/exercise-notes.ts";
+import {
+  addExerciseNote,
+  deleteExerciseNote,
+  workoutExerciseNotes,
+} from "../src/data/exercise-notes.ts";
 import { type BuiltInExercise, builtInExercise, EXERCISES } from "../src/data/exercises.ts";
 import { newId } from "../src/data/ids.ts";
 import {
@@ -2052,6 +2056,69 @@ it("keeps a finished exercise open while a note on it is being written, then fol
   expect(store.list("exercise_note").map(({ content }) => content?.text)).toEqual([
     "Left elbow twinged",
   ]);
+});
+
+it("folds a finished exercise after a note on it is deleted from its edit", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  addSet(store, entry);
+  for (const set of store.list("workout_set", { parentId: entry }))
+    updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  addExerciseNote(store, {
+    exerciseId: EXERCISES.bench.id,
+    workoutId: workout,
+    text: "Left elbow twinged",
+    pinned: false,
+  });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const folded = () =>
+    Array.from(host.querySelectorAll("button")).some(
+      (el) => el.getAttribute("aria-label") === "Bench Press, done",
+    );
+  await render();
+  await press("Log set 1");
+  await render();
+  // Deleted from its edit, the note leaves nothing open on the card.
+  await press("Left elbow twinged");
+  await press("Delete note");
+  await confirmAction("Delete note");
+  await render();
+  expect(host.textContent).not.toContain("Left elbow twinged");
+  await press("Log set 2");
+  await render();
+  expect(folded()).toBe(true);
+});
+
+it("folds a finished exercise whose note was deleted elsewhere while it was being edited", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const note = addExerciseNote(store, {
+    exerciseId: EXERCISES.bench.id,
+    workoutId: workout,
+    text: "Left elbow twinged",
+    pinned: false,
+  });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const folded = () =>
+    Array.from(host.querySelectorAll("button")).some(
+      (el) => el.getAttribute("aria-label") === "Bench Press, done",
+    );
+  await render();
+  await press("Left elbow twinged");
+  await press("Log set 1");
+  await render();
+  // Still being edited: the card stays open.
+  expect(folded()).toBe(false);
+  // Another device deletes it.
+  deleteExerciseNote(store, note);
+  version++;
+  await render();
+  expect(folded()).toBe(true);
 });
 
 it("ignores a queued Skip from the previous set after a new rest has started", async () => {
