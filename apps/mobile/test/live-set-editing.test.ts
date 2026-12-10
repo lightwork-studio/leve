@@ -122,6 +122,7 @@ vi.mock("../src/ui/icons.tsx", () => ({
   NoteIcon: "Icon",
   PinIcon: "Icon",
   CommentIcon: "Icon",
+  TrashIcon: "Icon",
 }));
 vi.mock("../src/ui/muscle-map.tsx", () => ({ WorkoutMuscleSummary: "WorkoutMuscleSummary" }));
 vi.mock("../src/ui/progress.tsx", () => ({ Fill: "Fill" }));
@@ -641,6 +642,33 @@ describe("the set's editor in the dock", () => {
     await ui.press("Done with this set");
     expect(sets()[1]?.type).toBe("normal");
     expect(ui.has("Done with this set")).toBe(false);
+  });
+
+  it("shows the set's effort on its tile, and changes it from there", async () => {
+    const { sets } = benchWorkout(2);
+    saveTrackRir(store, true);
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8, repsInReserve: 2 });
+    const ui = await mount();
+    const tileValue = () =>
+      ui
+        .control("Edit RIR")
+        .findAllByType(Text)
+        .map((text) => text.props.children);
+    await ui.press("Edit set 1");
+    expect(tileValue()).toEqual(["RIR", "2"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "2" });
+    // Shown on the tile, so not repeated in the heading.
+    expect(
+      ui.root.findAll(
+        (node) => node.type === Text && String(node.props.children).includes("RIR 2"),
+      ),
+    ).toHaveLength(0);
+    await ui.press("Edit RIR");
+    await ui.press("4 reps in reserve");
+    expect(sets()[0]?.repsInReserve).toBe(4);
+    await ui.press("Edit set 2");
+    expect(tileValue()).toEqual(["RIR", "–"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "Empty" });
   });
 
   it("removes a set at once, and Undo brings back the same set in the same place", async () => {
