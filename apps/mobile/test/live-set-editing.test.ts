@@ -41,6 +41,7 @@ import {
 } from "../src/ui/live/dock.tsx";
 import { RecordPop } from "../src/ui/live/record-pop.tsx";
 import { isSwipe, SWIPE_OPEN, swipeOffset } from "../src/ui/live/swipe-row.tsx";
+import { UndoToast } from "../src/ui/live/undo-toast.tsx";
 
 // The live workout's set editor in the dock, removing with Undo, and reps in reserve. Native views
 // and animations are inert in Node; the screen's controls and its writes are real.
@@ -2194,6 +2195,29 @@ describe("records while training", () => {
     expect(ui.has("Set 1: personal record")).toBe(true);
     expect(pops()).toHaveLength(0);
     expect(announced).toHaveLength(1);
+  });
+
+  it("floats the pop-ups above the dock, outside it, while the rest timer clips it", async () => {
+    earlierBench(57.5, 8);
+    benchWorkout();
+    const ui = await mount();
+    // The dock: what holds the rest timer. While it rests it clips what overflows it.
+    const dock = () => {
+      const parent = ui.root.findByType(RestSlab).parent;
+      if (!parent) throw new Error("the rest timer has no dock");
+      return parent;
+    };
+    await ui.press("Log set 1");
+    expect(Object.assign({}, ...[dock().props.style].flat(2)).overflow).toBe("hidden");
+    // The record pop-up shows, but not inside the dock, where it was cut off and drawn under the
+    // dock's own lines.
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(1);
+    expect(dock().findAllByType(RecordPop)).toHaveLength(0);
+    // Nor is the Undo toast, which floats in the same place.
+    await ui.press("Edit set 2");
+    await ui.pressText("Remove set");
+    expect(ui.root.findAllByType(UndoToast)).toHaveLength(1);
+    expect(dock().findAllByType(UndoToast)).toHaveLength(0);
   });
 
   it("marks a record set logged before the workout opened without popping up for it", async () => {

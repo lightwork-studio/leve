@@ -1918,363 +1918,398 @@ export default function ActiveWorkoutScreen() {
             )}
           </View>
 
-          <ScrollView
-            ref={scroll}
-            {...outOfReach(picking)}
-            keyboardShouldPersistTaps="handled"
-            scrollEventThrottle={32}
-            onScroll={({ nativeEvent }) => {
-              scrollY.current = nativeEvent.contentOffset.y;
-            }}
-            onLayout={({ nativeEvent }) => {
-              viewHeight.current = nativeEvent.layout.height;
-            }}
-            contentContainerStyle={styles.scrollContent}
-          >
-            {/* What is there when the screen opens is just there; only later changes move. */}
-            <StillOnOpen>
-              <View style={styles.body}>
-                {/* The whole workout: its muscles so far, and its notes. */}
-                <View style={styles.topRow}>
-                  <WorkoutMuscleSummary amounts={data.muscleSets} sets={countedSets} />
-                  <WorkoutNotesTile
-                    count={carried.length + (journal?.notes.length ?? 0)}
-                    unread={notesUnread}
-                    needsReview={needsReview}
-                    open={notesOpen}
+          {/* The list, with the pop-ups floating at its foot just above the dock. They sit outside
+              the dock, which clips what overflows it while it resizes, so they are never cut off
+              or drawn under what the dock shows. */}
+          <View style={styles.listArea}>
+            <ScrollView
+              ref={scroll}
+              {...outOfReach(picking)}
+              keyboardShouldPersistTaps="handled"
+              scrollEventThrottle={32}
+              onScroll={({ nativeEvent }) => {
+                scrollY.current = nativeEvent.contentOffset.y;
+              }}
+              onLayout={({ nativeEvent }) => {
+                viewHeight.current = nativeEvent.layout.height;
+              }}
+              contentContainerStyle={styles.scrollContent}
+            >
+              {/* What is there when the screen opens is just there; only later changes move. */}
+              <StillOnOpen>
+                <View style={styles.body}>
+                  {/* The whole workout: its muscles so far, and its notes. */}
+                  <View style={styles.topRow}>
+                    <WorkoutMuscleSummary amounts={data.muscleSets} sets={countedSets} />
+                    <WorkoutNotesTile
+                      count={carried.length + (journal?.notes.length ?? 0)}
+                      unread={notesUnread}
+                      needsReview={needsReview}
+                      open={notesOpen}
+                      onPress={() => {
+                        if (needsReview) {
+                          // A note with a sync issue is reviewed on the notes screen.
+                          if (gateLeaving()) return;
+                          setRestFor(null);
+                          router.push({
+                            pathname: "/workout/notes/[id]",
+                            params: { id: tree.workout.id, ...ABOVE_MODAL },
+                          });
+                        } else setNotesOpen(!notesOpen);
+                      }}
+                    />
+                  </View>
+                  {notesOpen && journal && <WorkoutNotesPanel journal={journal} live />}
+                  {problem &&
+                    !tree.entries.some((e) => e.entry.id === shownProblem?.at?.entryId) && (
+                      <Enter leaves>
+                        <Text accessibilityRole="alert" style={styles.problem}>
+                          {problem}
+                        </Text>
+                      </Enter>
+                    )}
+                  {tree.entries.map((entry, index) => {
+                    const group = groups[index];
+                    const partner = group && tree.entries[group.next];
+                    return (
+                      <Animated.View
+                        key={entry.entry.id}
+                        // Moves with a card above as it folds or opens, rather than jumping.
+                        layout={still ? undefined : layout}
+                        onLayout={({ nativeEvent }) => {
+                          const id = entry.entry.id;
+                          const top = cardPositions.current.get(id);
+                          const height = cardHeights.current.get(id);
+                          cardPositions.current.set(id, nativeEvent.layout.y);
+                          cardHeights.current.set(id, nativeEvent.layout.height);
+                          if (
+                            folding.current.delete(id) &&
+                            top !== undefined &&
+                            height !== undefined
+                          ) {
+                            const to = foldScroll(
+                              { top, height },
+                              nativeEvent.layout.height,
+                              scrollY.current,
+                            );
+                            if (to) {
+                              scroll.current?.scrollTo({
+                                y: to.y,
+                                animated: !to.still && !reduced,
+                              });
+                              // A log's next exercise is judged where this scroll ends.
+                              if (logReveal.current) logReveal.current.offset = to.y;
+                            }
+                          }
+                          if (!picking && revealCard.current === id) revealPendingCard();
+                        }}
+                      >
+                        <EntryCard
+                          recordSets={recordSets}
+                          volumeKg={volumes.get(entry.entry.id) ?? 0}
+                          countWarmups={settings.countWarmups}
+                          distancePrefs={settings}
+                          animate={!still}
+                          onFolded={(nowFolded) => {
+                            const id = entry.entry.id;
+                            if (nowFolded && foldedCards.current.get(id) === false)
+                              folding.current.add(id);
+                            foldedCards.current.set(id, nowFolded);
+                          }}
+                          notes={notes?.exerciseNotes.byExercise.get(
+                            entry.entry.content.exerciseId,
+                          )}
+                          noteComments={notes?.exerciseNotes.comments}
+                          scroll={scroll}
+                          problem={
+                            shownProblem?.at?.entryId === entry.entry.id
+                              ? { message: shownProblem.message, foot: !!shownProblem.at.foot }
+                              : null
+                          }
+                          headingRef={(node) => {
+                            if (node) headings.current.set(entry.entry.id, node);
+                            else headings.current.delete(entry.entry.id);
+                          }}
+                          rowRef={(setId, node) => {
+                            if (node) rows.current.set(setId, node);
+                            else rows.current.delete(setId);
+                          }}
+                          controlRef={(setId, node) => {
+                            if (node) setControls.current.set(setId, node);
+                            else setControls.current.delete(setId);
+                          }}
+                          index={index}
+                          count={tree.entries.length}
+                          group={group?.label}
+                          rest={restOf(entry.entry.id)}
+                          previousName={
+                            group ? undefined : tree.entries[index - 1]?.entry.content.exerciseName
+                          }
+                          onPair={() => {
+                            const previous = tree.entries[index - 1];
+                            if (!previous) return;
+                            attempt(
+                              (db) =>
+                                supersetWithPrevious(
+                                  db,
+                                  tree.workout.id,
+                                  entry.entry.id,
+                                  previous.entry.id,
+                                ),
+                              { entryId: entry.entry.id },
+                            );
+                          }}
+                          onLeave={() =>
+                            attempt(
+                              (db) =>
+                                leaveWorkoutSuperset(
+                                  db,
+                                  tree.workout.id,
+                                  entry.entry.id,
+                                  entry.entry.content.supersetId ?? null,
+                                ),
+                              { entryId: entry.entry.id },
+                            )
+                          }
+                          entry={entry}
+                          unit={unit}
+                          distanceUnit={distanceUnitOf(entry)}
+                          otherDistanceUnit={
+                            distanceUnitOf(entry) === settings.distanceUnit
+                              ? settings.shortDistanceUnit
+                              : settings.distanceUnit
+                          }
+                          drafts={drafts}
+                          workoutId={tree.workout.id}
+                          plan={initialPlan}
+                          previousTopOfRange={previous?.get(entry.entry.id)?.topOfRange ?? null}
+                          effortScale={effortScale}
+                          showTargets={showTargets}
+                          legacyRoutine={!!tree.workout.content.routineId && !initialPlan}
+                          ready={ready}
+                          currentSetId={target?.set.id}
+                          editing={editing}
+                          // The pad shows the problem of the set it is open on.
+                          fieldProblem={
+                            editing?.setId === fieldProblem?.setId ? null : fieldProblem
+                          }
+                          viewOf={(set, setIndex, metric) => viewOf(entry, set, setIndex, metric)}
+                          previousLine={(setIndex) => previousLine(entry, setIndex)}
+                          previousSet={(setIndex) => previous?.get(entry.entry.id)?.sets[setIndex]}
+                          showRir={showsRirColumn({
+                            trackRir,
+                            type: entry.entry.content.exerciseType,
+                            sets: entry.sets,
+                            ...(initialPlan?.effortScale && { scale: initialPlan.effortScale }),
+                            hasTarget:
+                              showTargets &&
+                              entry.sets.some(
+                                ({ content }) =>
+                                  effortCaption(
+                                    routineTarget(initialPlan, content),
+                                    initialPlan?.effortScale,
+                                  ) !== null,
+                              ),
+                          })}
+                          canStoreRir={canStoreEffort}
+                          rirRowId={rirPicker?.from === "list" ? rirPicker.setId : null}
+                          rirTyping={rirTyping}
+                          rirPicks={(set) => manualRirPicks(entry, set)}
+                          swipedId={swiped}
+                          canSwipe={!editing && !setEditor && !rirTyping && !rirPicker}
+                          editorSetId={setEditor ?? rirTyping?.setId ?? null}
+                          onSwipe={(set, opened) => {
+                            if (opened) settleRemoval();
+                            setSwiped(opened ? set.id : null);
+                          }}
+                          onRemoveSet={(set) => removeSet(entry, set)}
+                          onEditSet={(set) => openSetEditor(entry, set)}
+                          onRirCell={(set) => toggleRirPicker(entry, set, "list")}
+                          onGate={gate}
+                          onInteract={() => focusExercise(entry.entry.id)}
+                          onPick={(set) => {
+                            if (gate()) return;
+                            if (!commitTyping()) return;
+                            closeEditors();
+                            if (set.content.completedAt === null) focusSet(entry.entry.id, set.id);
+                          }}
+                          onCell={(set, metric) => {
+                            if (!gate()) open(entry, set, metric, "list");
+                          }}
+                          onLog={(set) => {
+                            if (!gate()) logOne(set);
+                          }}
+                          onUnlog={(set, settled) => {
+                            if (gate()) return false;
+                            undoSoon(set.id, settled);
+                            return true;
+                          }}
+                          onChooseDistanceUnit={(chosen) =>
+                            chooseDistanceUnit(entry.entry.id, chosen)
+                          }
+                          onRest={() =>
+                            setRestFor({
+                              entryId: entry.entry.id,
+                              running: false,
+                              originalSeconds: restOf(entry.entry.id),
+                            })
+                          }
+                          onOpen={() => {
+                            if (gateLeaving()) return;
+                            focusExercise(entry.entry.id);
+                            router.push({
+                              pathname: "/exercise/[id]",
+                              params: {
+                                id: entry.entry.content.exerciseId,
+                                activeEntryId: entry.entry.id,
+                                ...ABOVE_MODAL,
+                              },
+                            });
+                          }}
+                          onMove={(direction) =>
+                            attempt(
+                              (db) =>
+                                moveWorkoutExercise(db, tree.workout.id, entry.entry.id, direction),
+                              { entryId: entry.entry.id },
+                            )
+                          }
+                          onReplace={() => {
+                            if (!commitTyping()) return;
+                            closeEditors();
+                            Keyboard.dismiss();
+                            setPicker({
+                              workoutId: tree.workout.id,
+                              replace: {
+                                entryId: entry.entry.id,
+                                exerciseId: entry.entry.content.exerciseId,
+                              },
+                            });
+                          }}
+                          onRemove={(reviewed) =>
+                            attempt(
+                              (db) =>
+                                removeWorkoutExercise(
+                                  db,
+                                  tree.workout.id,
+                                  entry.entry.id,
+                                  reviewed,
+                                ),
+                              { entryId: entry.entry.id },
+                            )
+                          }
+                          onAddSet={() =>
+                            attempt((db) => addSet(db, entry.entry.id), {
+                              entryId: entry.entry.id,
+                              foot: true,
+                            })
+                          }
+                          onTimer={(set) => {
+                            setFieldProblem(null);
+                            focusExercise(entry.entry.id);
+                            const timer = readSetStopwatch(store, tree.workout.id, set.id);
+                            if (timer?.startedAt !== undefined)
+                              writeSetStopwatch(store, tree.workout.id, set.id, {
+                                seconds: Math.max(
+                                  0,
+                                  Math.floor((Date.now() - timer.startedAt) / 1000),
+                                ),
+                              });
+                            else {
+                              writeSetStopwatch(store, tree.workout.id, set.id, {
+                                startedAt: Date.now(),
+                              });
+                              restTimer.skip(store, tree.workout.id);
+                            }
+                          }}
+                          onSyncResolved={(set) => {
+                            clearSetStopwatch(store, tree.workout.id, set.id);
+                            setDrafts((d) => {
+                              const { [set.id]: _, ...remaining } = d;
+                              return remaining;
+                            });
+                          }}
+                        />
+                        {group && partner && (
+                          <Tap
+                            accessibilityRole="button"
+                            accessibilityLabel={`Next in ${group.label}: ${partner.entry.content.exerciseName}, exercise ${group.next + 1}`}
+                            style={styles.partner}
+                            onPress={() => jumpTo(partner.entry.id)}
+                          >
+                            <Text style={styles.partnerLabel}>
+                              Next in superset · {partner.entry.content.exerciseName}
+                            </Text>
+                            <ChevronIcon direction="right" color={c.fg} size={18} />
+                          </Tap>
+                        )}
+                      </Animated.View>
+                    );
+                  })}
+                  {tree.entries.length === 0 && (
+                    <View style={styles.emptyCard}>
+                      <Text style={styles.emptyTitle}>Empty workout</Text>
+                      <Text style={styles.emptyText}>Add an exercise to start logging.</Text>
+                    </View>
+                  )}
+
+                  <Tap
+                    ref={addButton}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: picking && !replacing }}
                     onPress={() => {
-                      if (needsReview) {
-                        // A note with a sync issue is reviewed on the notes screen.
-                        if (gateLeaving()) return;
+                      if (!gate()) togglePicker(tree.workout.id);
+                    }}
+                    style={styles.secondary}
+                  >
+                    <PlusIcon color={c.fg} size={16} />
+                    <Text style={styles.secondaryLabel}>Add exercise</Text>
+                  </Tap>
+                  <DestructiveButton
+                    key={tree.workout.id}
+                    label="Discard workout"
+                    message="This workout and everything logged in it will be deleted. This can’t be undone."
+                    keep="Keep training"
+                    busyLabel="Discarding…"
+                    onAsk={() => {
+                      // Opening the sheet ends a removal’s Undo, so the workout it shows is the one
+                      // discarded, and a change made to it meanwhile refuses the discard.
+                      settleRemoval();
+                      discardReview.current = workoutDeletionSnapshot(store, tree.workout.id);
+                    }}
+                    capture
+                    onConfirm={() => {
+                      if (
+                        attempt((db) =>
+                          discardReviewedActiveWorkout(db, tree.workout.id, discardReview.current),
+                        )
+                      ) {
+                        restTimer.skip(store, tree.workout.id);
                         setRestFor(null);
-                        router.push({
-                          pathname: "/workout/notes/[id]",
-                          params: { id: tree.workout.id, ...ABOVE_MODAL },
-                        });
-                      } else setNotesOpen(!notesOpen);
+                        goHome();
+                      }
                     }}
                   />
                 </View>
-                {notesOpen && journal && <WorkoutNotesPanel journal={journal} live />}
-                {problem && !tree.entries.some((e) => e.entry.id === shownProblem?.at?.entryId) && (
-                  <Enter leaves>
-                    <Text accessibilityRole="alert" style={styles.problem}>
-                      {problem}
-                    </Text>
-                  </Enter>
-                )}
-                {tree.entries.map((entry, index) => {
-                  const group = groups[index];
-                  const partner = group && tree.entries[group.next];
-                  return (
-                    <Animated.View
-                      key={entry.entry.id}
-                      // Moves with a card above as it folds or opens, rather than jumping.
-                      layout={still ? undefined : layout}
-                      onLayout={({ nativeEvent }) => {
-                        const id = entry.entry.id;
-                        const top = cardPositions.current.get(id);
-                        const height = cardHeights.current.get(id);
-                        cardPositions.current.set(id, nativeEvent.layout.y);
-                        cardHeights.current.set(id, nativeEvent.layout.height);
-                        if (
-                          folding.current.delete(id) &&
-                          top !== undefined &&
-                          height !== undefined
-                        ) {
-                          const to = foldScroll(
-                            { top, height },
-                            nativeEvent.layout.height,
-                            scrollY.current,
-                          );
-                          if (to) {
-                            scroll.current?.scrollTo({ y: to.y, animated: !to.still && !reduced });
-                            // A log's next exercise is judged where this scroll ends.
-                            if (logReveal.current) logReveal.current.offset = to.y;
-                          }
-                        }
-                        if (!picking && revealCard.current === id) revealPendingCard();
-                      }}
-                    >
-                      <EntryCard
-                        recordSets={recordSets}
-                        volumeKg={volumes.get(entry.entry.id) ?? 0}
-                        countWarmups={settings.countWarmups}
-                        distancePrefs={settings}
-                        animate={!still}
-                        onFolded={(nowFolded) => {
-                          const id = entry.entry.id;
-                          if (nowFolded && foldedCards.current.get(id) === false)
-                            folding.current.add(id);
-                          foldedCards.current.set(id, nowFolded);
-                        }}
-                        notes={notes?.exerciseNotes.byExercise.get(entry.entry.content.exerciseId)}
-                        noteComments={notes?.exerciseNotes.comments}
-                        scroll={scroll}
-                        problem={
-                          shownProblem?.at?.entryId === entry.entry.id
-                            ? { message: shownProblem.message, foot: !!shownProblem.at.foot }
-                            : null
-                        }
-                        headingRef={(node) => {
-                          if (node) headings.current.set(entry.entry.id, node);
-                          else headings.current.delete(entry.entry.id);
-                        }}
-                        rowRef={(setId, node) => {
-                          if (node) rows.current.set(setId, node);
-                          else rows.current.delete(setId);
-                        }}
-                        controlRef={(setId, node) => {
-                          if (node) setControls.current.set(setId, node);
-                          else setControls.current.delete(setId);
-                        }}
-                        index={index}
-                        count={tree.entries.length}
-                        group={group?.label}
-                        rest={restOf(entry.entry.id)}
-                        previousName={
-                          group ? undefined : tree.entries[index - 1]?.entry.content.exerciseName
-                        }
-                        onPair={() => {
-                          const previous = tree.entries[index - 1];
-                          if (!previous) return;
-                          attempt(
-                            (db) =>
-                              supersetWithPrevious(
-                                db,
-                                tree.workout.id,
-                                entry.entry.id,
-                                previous.entry.id,
-                              ),
-                            { entryId: entry.entry.id },
-                          );
-                        }}
-                        onLeave={() =>
-                          attempt(
-                            (db) =>
-                              leaveWorkoutSuperset(
-                                db,
-                                tree.workout.id,
-                                entry.entry.id,
-                                entry.entry.content.supersetId ?? null,
-                              ),
-                            { entryId: entry.entry.id },
-                          )
-                        }
-                        entry={entry}
-                        unit={unit}
-                        distanceUnit={distanceUnitOf(entry)}
-                        otherDistanceUnit={
-                          distanceUnitOf(entry) === settings.distanceUnit
-                            ? settings.shortDistanceUnit
-                            : settings.distanceUnit
-                        }
-                        drafts={drafts}
-                        workoutId={tree.workout.id}
-                        plan={initialPlan}
-                        previousTopOfRange={previous?.get(entry.entry.id)?.topOfRange ?? null}
-                        effortScale={effortScale}
-                        showTargets={showTargets}
-                        legacyRoutine={!!tree.workout.content.routineId && !initialPlan}
-                        ready={ready}
-                        currentSetId={target?.set.id}
-                        editing={editing}
-                        // The pad shows the problem of the set it is open on.
-                        fieldProblem={editing?.setId === fieldProblem?.setId ? null : fieldProblem}
-                        viewOf={(set, setIndex, metric) => viewOf(entry, set, setIndex, metric)}
-                        previousLine={(setIndex) => previousLine(entry, setIndex)}
-                        previousSet={(setIndex) => previous?.get(entry.entry.id)?.sets[setIndex]}
-                        showRir={showsRirColumn({
-                          trackRir,
-                          type: entry.entry.content.exerciseType,
-                          sets: entry.sets,
-                          ...(initialPlan?.effortScale && { scale: initialPlan.effortScale }),
-                          hasTarget:
-                            showTargets &&
-                            entry.sets.some(
-                              ({ content }) =>
-                                effortCaption(
-                                  routineTarget(initialPlan, content),
-                                  initialPlan?.effortScale,
-                                ) !== null,
-                            ),
-                        })}
-                        canStoreRir={canStoreEffort}
-                        rirRowId={rirPicker?.from === "list" ? rirPicker.setId : null}
-                        rirTyping={rirTyping}
-                        rirPicks={(set) => manualRirPicks(entry, set)}
-                        swipedId={swiped}
-                        canSwipe={!editing && !setEditor && !rirTyping && !rirPicker}
-                        editorSetId={setEditor ?? rirTyping?.setId ?? null}
-                        onSwipe={(set, opened) => {
-                          if (opened) settleRemoval();
-                          setSwiped(opened ? set.id : null);
-                        }}
-                        onRemoveSet={(set) => removeSet(entry, set)}
-                        onEditSet={(set) => openSetEditor(entry, set)}
-                        onRirCell={(set) => toggleRirPicker(entry, set, "list")}
-                        onGate={gate}
-                        onInteract={() => focusExercise(entry.entry.id)}
-                        onPick={(set) => {
-                          if (gate()) return;
-                          if (!commitTyping()) return;
-                          closeEditors();
-                          if (set.content.completedAt === null) focusSet(entry.entry.id, set.id);
-                        }}
-                        onCell={(set, metric) => {
-                          if (!gate()) open(entry, set, metric, "list");
-                        }}
-                        onLog={(set) => {
-                          if (!gate()) logOne(set);
-                        }}
-                        onUnlog={(set, settled) => {
-                          if (gate()) return false;
-                          undoSoon(set.id, settled);
-                          return true;
-                        }}
-                        onChooseDistanceUnit={(chosen) =>
-                          chooseDistanceUnit(entry.entry.id, chosen)
-                        }
-                        onRest={() =>
-                          setRestFor({
-                            entryId: entry.entry.id,
-                            running: false,
-                            originalSeconds: restOf(entry.entry.id),
-                          })
-                        }
-                        onOpen={() => {
-                          if (gateLeaving()) return;
-                          focusExercise(entry.entry.id);
-                          router.push({
-                            pathname: "/exercise/[id]",
-                            params: {
-                              id: entry.entry.content.exerciseId,
-                              activeEntryId: entry.entry.id,
-                              ...ABOVE_MODAL,
-                            },
-                          });
-                        }}
-                        onMove={(direction) =>
-                          attempt(
-                            (db) =>
-                              moveWorkoutExercise(db, tree.workout.id, entry.entry.id, direction),
-                            { entryId: entry.entry.id },
-                          )
-                        }
-                        onReplace={() => {
-                          if (!commitTyping()) return;
-                          closeEditors();
-                          Keyboard.dismiss();
-                          setPicker({
-                            workoutId: tree.workout.id,
-                            replace: {
-                              entryId: entry.entry.id,
-                              exerciseId: entry.entry.content.exerciseId,
-                            },
-                          });
-                        }}
-                        onRemove={(reviewed) =>
-                          attempt(
-                            (db) =>
-                              removeWorkoutExercise(db, tree.workout.id, entry.entry.id, reviewed),
-                            { entryId: entry.entry.id },
-                          )
-                        }
-                        onAddSet={() =>
-                          attempt((db) => addSet(db, entry.entry.id), {
-                            entryId: entry.entry.id,
-                            foot: true,
-                          })
-                        }
-                        onTimer={(set) => {
-                          setFieldProblem(null);
-                          focusExercise(entry.entry.id);
-                          const timer = readSetStopwatch(store, tree.workout.id, set.id);
-                          if (timer?.startedAt !== undefined)
-                            writeSetStopwatch(store, tree.workout.id, set.id, {
-                              seconds: Math.max(
-                                0,
-                                Math.floor((Date.now() - timer.startedAt) / 1000),
-                              ),
-                            });
-                          else {
-                            writeSetStopwatch(store, tree.workout.id, set.id, {
-                              startedAt: Date.now(),
-                            });
-                            restTimer.skip(store, tree.workout.id);
-                          }
-                        }}
-                        onSyncResolved={(set) => {
-                          clearSetStopwatch(store, tree.workout.id, set.id);
-                          setDrafts((d) => {
-                            const { [set.id]: _, ...remaining } = d;
-                            return remaining;
-                          });
-                        }}
-                      />
-                      {group && partner && (
-                        <Tap
-                          accessibilityRole="button"
-                          accessibilityLabel={`Next in ${group.label}: ${partner.entry.content.exerciseName}, exercise ${group.next + 1}`}
-                          style={styles.partner}
-                          onPress={() => jumpTo(partner.entry.id)}
-                        >
-                          <Text style={styles.partnerLabel}>
-                            Next in superset · {partner.entry.content.exerciseName}
-                          </Text>
-                          <ChevronIcon direction="right" color={c.fg} size={18} />
-                        </Tap>
-                      )}
-                    </Animated.View>
-                  );
-                })}
-                {tree.entries.length === 0 && (
-                  <View style={styles.emptyCard}>
-                    <Text style={styles.emptyTitle}>Empty workout</Text>
-                    <Text style={styles.emptyText}>Add an exercise to start logging.</Text>
-                  </View>
-                )}
-
-                <Tap
-                  ref={addButton}
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: picking && !replacing }}
-                  onPress={() => {
-                    if (!gate()) togglePicker(tree.workout.id);
-                  }}
-                  style={styles.secondary}
-                >
-                  <PlusIcon color={c.fg} size={16} />
-                  <Text style={styles.secondaryLabel}>Add exercise</Text>
-                </Tap>
-                <DestructiveButton
-                  key={tree.workout.id}
-                  label="Discard workout"
-                  message="This workout and everything logged in it will be deleted. This can’t be undone."
-                  keep="Keep training"
-                  busyLabel="Discarding…"
-                  onAsk={() => {
-                    // Opening the sheet ends a removal’s Undo, so the workout it shows is the one
-                    // discarded, and a change made to it meanwhile refuses the discard.
-                    settleRemoval();
-                    discardReview.current = workoutDeletionSnapshot(store, tree.workout.id);
-                  }}
-                  capture
-                  onConfirm={() => {
-                    if (
-                      attempt((db) =>
-                        discardReviewedActiveWorkout(db, tree.workout.id, discardReview.current),
-                      )
-                    ) {
-                      restTimer.skip(store, tree.workout.id);
-                      setRestFor(null);
-                      goHome();
-                    }
+              </StillOnOpen>
+            </ScrollView>
+            <View {...outOfReach(picking)} pointerEvents="box-none" style={styles.popLayer}>
+              {shownPop && !removed && (
+                <RecordPop key={shownPop.setId} reached={shownPop} unit={unit} prefs={settings} />
+              )}
+              {removed && (
+                <UndoToast
+                  key={removed.setId}
+                  message={removed.message}
+                  undoRef={undoRef}
+                  onUndo={undoRemove}
+                  onFocusChange={(focused) => {
+                    const id = removed.setId;
+                    setUndoFocused((now) => (focused ? id : now === id ? null : now));
                   }}
                 />
-              </View>
-            </StillOnOpen>
-          </ScrollView>
+              )}
+            </View>
+          </View>
           <Animated.View
             {...outOfReach(picking)}
             layout={dockRest && Platform.OS !== "web" ? layout : undefined}
@@ -2284,21 +2319,6 @@ export default function ActiveWorkoutScreen() {
               { paddingBottom: Math.max(insets.bottom, space.md) + space.sm },
             ]}
           >
-            {shownPop && !removed && (
-              <RecordPop key={shownPop.setId} reached={shownPop} unit={unit} prefs={settings} />
-            )}
-            {removed && (
-              <UndoToast
-                key={removed.setId}
-                message={removed.message}
-                undoRef={undoRef}
-                onUndo={undoRemove}
-                onFocusChange={(focused) => {
-                  const id = removed.setId;
-                  setUndoFocused((now) => (focused ? id : now === id ? null : now));
-                }}
-              />
-            )}
             {askAbove}
             {fullRest &&
               (asked ? (
@@ -3880,6 +3900,9 @@ const sheet = themedStyles((c) => ({
     borderTopColor: c.line,
   },
   clipDock: { overflow: "hidden" },
+  listArea: { flex: 1 },
+  // A line along the list's foot (the dock's top) that pop-ups float up from.
+  popLayer: { position: "absolute", left: 0, right: 0, bottom: 0 },
   dockTimer: { zIndex: 1 },
   restAboveEditor: { marginBottom: space.sm },
   // The question about reps in reserve without a rest timer, with a hairline under it.
