@@ -1617,12 +1617,13 @@ export default function ActiveWorkoutScreen() {
         </>
       );
     }
-    // The set's own editor, from its number: its type, and Remove set.
+    // The set's own editor, from its number: its type, its effort, and Remove set.
     if (editorFound) {
       const { entry, set, setIndex } = editorFound;
       const logged = set.content.completedAt !== null;
       const scale = scaleFor(set);
       const reserve = effortValue(set.content, scale);
+      const effortTile = canStoreEffort(set) && countsReps(entry.entry.content.exerciseType);
       return (
         <SetEditorDock
           chip={labelOf(entry, setIndex)}
@@ -1631,15 +1632,18 @@ export default function ActiveWorkoutScreen() {
           detail={[
             setName(entry, set),
             logged ? `logged · ${fieldsLine(entry, set, setIndex)}` : "not logged",
-            reserve != null ? `${effortLabel(scale)} ${reserve}` : null,
+            // With the effort tile, the effort is shown there.
+            !effortTile && reserve != null ? `${effortLabel(scale)} ${reserve}` : null,
           ]
             .filter(Boolean)
             .join(" · ")}
           value={set.content.type}
           onType={(kind) => chooseType(entry, set, kind)}
           effort={
-            canStoreEffort(set) && countsReps(entry.entry.content.exerciseType)
+            effortTile
               ? {
+                  name: effortLabel(scale),
+                  value: reserve === null ? null : String(reserve),
                   label: `Edit ${effortLabel(scale)}`,
                   onPress: () => toggleRirPicker(entry, set, "dock"),
                 }
