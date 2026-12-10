@@ -6920,6 +6920,12 @@ describe("notes where they apply", () => {
     });
     return input;
   }
+  /** The field a new note is written in. Each saved note hands the next one a new field. */
+  const addField = (label: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw Error(`Missing ${label}`);
+    return input;
+  };
   /** The spoken labels of the buttons that match, in the order shown. */
   const labels = (pattern: RegExp, within: ParentNode = host) =>
     [...within.querySelectorAll("button")]
@@ -7001,7 +7007,7 @@ describe("notes where they apply", () => {
     expect(host.querySelector('[aria-label="Pin to Bench Press"]')).toBeNull();
 
     vi.setSystemTime(new Date("2026-03-02T09:20:00.000Z"));
-    const field = await typeIn("Note for Bench Press", " Seat on 4 ");
+    await typeIn("Note for Bench Press", " Seat on 4 ");
     expect(host.textContent).toContain("Shows next time you do Bench Press");
     await press("Pin to Bench Press");
     expect(
@@ -7009,7 +7015,7 @@ describe("notes where they apply", () => {
     ).toBe("true");
     expect(host.textContent).toContain("Shows on every Bench Press");
     await press("Save note for bench press");
-    expect(field.value).toBe("");
+    expect(addField("Note for Bench Press").value).toBe("");
     expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
     expect(
       store
@@ -7052,7 +7058,7 @@ describe("notes where they apply", () => {
     await act(() => field.focus());
     await typeIn("Note for Bench Press", " Seat on 4 ");
     await act(() => field.blur());
-    expect(field.value).toBe("");
+    expect(addField("Note for Bench Press").value).toBe("");
     expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
     expect(
       store
@@ -7070,8 +7076,9 @@ describe("notes where they apply", () => {
       },
     ]);
     // Coming back to the empty field and leaving again writes nothing more.
-    await act(() => field.focus());
-    await act(() => field.blur());
+    const next = addField("Note for Bench Press");
+    await act(() => next.focus());
+    await act(() => next.blur());
     expect(store.list("exercise_note")).toHaveLength(4);
   });
 
@@ -7105,7 +7112,7 @@ describe("notes where they apply", () => {
     expect(store.list("workout_note")).toEqual([]);
     // Leaving the field then saves the note, pinned.
     await act(() => field.blur());
-    expect(field.value).toBe("");
+    expect(addField("Workout note").value).toBe("");
     expect(store.list("workout_note").map((row) => row.content)).toEqual([
       {
         workoutId: workout,
@@ -7147,7 +7154,7 @@ describe("notes where they apply", () => {
     await act(() => pin.focus());
     expect(store.list("workout_note")).toEqual([]);
     await act(() => pin.blur());
-    expect(field.value).toBe("");
+    expect(addField("Workout note").value).toBe("");
     expect(store.list("workout_note").map((row) => row.content)).toEqual([
       {
         workoutId: workout,

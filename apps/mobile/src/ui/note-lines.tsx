@@ -645,21 +645,32 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
   const [text, setText] = useState("");
   const [pinned, setPinned] = useState(false);
   const [error, setError] = useState("");
+  // Each saved note hands the next one a new field. On iOS, a word the keyboard was still
+  // correcting can come back from the old field after Save has emptied it, which put the saved
+  // text back in the field. The old field's late changes and blur are ignored.
+  const [field, setField] = useState(0);
+  const current = useRef(0);
+  // The text as last typed: a save reads it, so a second blur can't save the same note again.
+  const draft = useRef("");
   const writing = text.trim() !== "";
   const pin = add.alwaysPinned || pinned;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const actions = useRef<ComponentRef<typeof View>>(null);
   const change = (next: string) => {
+    draft.current = next;
     setText(next);
     setError("");
     onWriting(next.trim() !== "");
   };
   const save = (left: boolean) => {
-    if (!writing) return;
+    const written = draft.current;
+    if (written.trim() === "") return;
     try {
-      add.onSave(text, pin, left);
+      add.onSave(written, pin, left);
       change("");
       setPinned(false);
+      current.current += 1;
+      setField(current.current);
     } catch (cause) {
       setError(problemText(cause, "Couldn't save the note."));
     }
@@ -679,11 +690,16 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           <PlusIcon color={writing ? c.fg : c.fg3} size={ICON} strokeWidth={2} />
         </View>
         <GrowingInput
+          key={field}
           label={add.label}
           placeholder={add.alwaysPinned ? "Add a pinned note" : "Add a note"}
           value={text}
-          onChange={change}
-          onBlur={blurField}
+          onChange={(next) => {
+            if (field === current.current) change(next);
+          }}
+          onBlur={(event) => {
+            if (field === current.current) blurField(event);
+          }}
           ref={input}
         />
       </View>
