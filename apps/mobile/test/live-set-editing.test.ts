@@ -1333,6 +1333,45 @@ describe("a note still being written when a set's field opens", () => {
   });
 });
 
+describe("a note saved with its keyboard still open", () => {
+  const notes = () =>
+    store.list("exercise_note").map((row) => (row.content as { text: string }).text);
+
+  /** Writes a note and presses Save, returning what the field still sends afterwards. */
+  const writeAndSave = async (ui: Awaited<ReturnType<typeof mount>>, text: string) => {
+    const field = () => ui.control("Note for Bench Press");
+    await act(() => field().props.onChangeText(text));
+    const late = {
+      change: field().props.onChangeText,
+      blur: field().props.onBlur,
+    };
+    await ui.press("Save note for bench press");
+    return late;
+  };
+
+  it("empties the field even when the keyboard's correction arrives after Save", async () => {
+    benchWorkout(2);
+    const ui = await mount();
+    const field = () => ui.control("Note for Bench Press");
+    await writeAndSave(ui, "Elbows in");
+    // A second note, with the first one already listed above the field.
+    const late = await writeAndSave(ui, "Switched to unilateral, I feel it in my lats");
+    expect(notes().sort()).toEqual(["Elbows in", "Switched to unilateral, I feel it in my lats"]);
+    expect(field().props.value).toBe("");
+    // What the phone's old field still sends once Save has emptied it: the word iOS was
+    // correcting, then the blur from losing the keyboard.
+    await act(() => late.change("Switched to unilateral, I feel it in my Lats"));
+    expect(field().props.value).toBe("");
+    expect(ui.has("Save note for bench press")).toBe(false);
+    await act(() => late.blur({ nativeEvent: {} }));
+    expect(notes().sort()).toEqual(["Elbows in", "Switched to unilateral, I feel it in my lats"]);
+    // The new field writes the next note.
+    await writeAndSave(ui, "Pause at the top");
+    expect(notes()).toHaveLength(3);
+    expect(notes()).toContain("Pause at the top");
+  });
+});
+
 describe("dragging a value in the dock", () => {
   it("steps the weight as the finger moves, back as it returns, and a tap still types", async () => {
     const { sets } = benchWorkout(2);
