@@ -2213,6 +2213,10 @@ describe("records while training", () => {
     // dock's own lines.
     expect(ui.root.findAllByType(RecordPop)).toHaveLength(1);
     expect(dock().findAllByType(RecordPop)).toHaveLength(0);
+    // It floats over the list, beside it rather than in it, so it doesn't scroll away.
+    const list = ui.root.findByType("Scroll" as never);
+    expect(list.findAllByType(RecordPop)).toHaveLength(0);
+    expect(list.parent?.findAllByType(RecordPop)).toHaveLength(1);
     // Nor is the Undo toast, which floats in the same place.
     await ui.press("Edit set 2");
     await ui.pressText("Remove set");
