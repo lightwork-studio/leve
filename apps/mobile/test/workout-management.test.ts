@@ -7007,7 +7007,7 @@ describe("notes where they apply", () => {
     expect(host.querySelector('[aria-label="Pin to Bench Press"]')).toBeNull();
 
     vi.setSystemTime(new Date("2026-03-02T09:20:00.000Z"));
-    await typeIn("Note for Bench Press", " Seat on 4 ");
+    const field = await typeIn("Note for Bench Press", " Seat on 4 ");
     expect(host.textContent).toContain("Shows next time you do Bench Press");
     await press("Pin to Bench Press");
     expect(
@@ -7015,6 +7015,8 @@ describe("notes where they apply", () => {
     ).toBe("true");
     expect(host.textContent).toContain("Shows on every Bench Press");
     await press("Save note for bench press");
+    // A new field, so nothing the saved one still sends can put the text back.
+    expect(addField("Note for Bench Press")).not.toBe(field);
     expect(addField("Note for Bench Press").value).toBe("");
     expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
     expect(
@@ -7058,6 +7060,7 @@ describe("notes where they apply", () => {
     await act(() => field.focus());
     await typeIn("Note for Bench Press", " Seat on 4 ");
     await act(() => field.blur());
+    expect(addField("Note for Bench Press")).not.toBe(field);
     expect(addField("Note for Bench Press").value).toBe("");
     expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
     expect(
