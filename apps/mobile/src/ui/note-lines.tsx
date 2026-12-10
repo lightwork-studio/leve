@@ -113,9 +113,25 @@ export function NoteLines({
   const styles = useStyles(sheet);
   const [writing, setWriting] = useState(false);
   // One note is edited at a time.
-  const [editing, setEditing] = useState<string | null>(null);
-  const [replying, setReplying] = useState<ReadonlySet<string>>(new Set());
-  const busy = writing || editing !== null || replying.size > 0;
+  const [chosen, setEditing] = useState<string | null>(null);
+  const [answering, setReplying] = useState<ReadonlySet<string>>(new Set());
+  // Only notes still listed are edited or answered: one deleted, here or elsewhere, while open
+  // takes its edit and reply with it, so they can't keep the list busy.
+  const listed = (id: string) => notes.some((note) => note.id === id);
+  const editing = chosen !== null && listed(chosen) ? chosen : null;
+  const replying = [...answering].some(listed);
+  const busy = writing || editing !== null || replying;
+  // Forgotten too, so a note restored under its id later doesn't come back open.
+  const ids = notes.map((note) => note.id).join(" ");
+  useEffect(() => {
+    const kept = new Set(ids.split(" "));
+    setEditing((before) => (before !== null && !kept.has(before) ? null : before));
+    setReplying((before) =>
+      [...before].every((id) => kept.has(id))
+        ? before
+        : new Set([...before].filter((id) => kept.has(id))),
+    );
+  }, [ids]);
   useEffect(() => {
     onBusy?.(busy);
   }, [busy, onBusy]);
