@@ -7,7 +7,7 @@ import { Tap } from "../tap.tsx";
 import { themedStyles, useColors, useStyles } from "../themed.ts";
 import { DoneButton, SetMarker } from "./dock.tsx";
 
-/** The height of the type track and of the tiles under it: a 44 pt target inside each. */
+/** The type track's height, and the tiles' least: a 44 pt target inside each. */
 const CONTROL = 50;
 
 /**
@@ -85,7 +85,7 @@ export function SetEditorDock({
           <Tap
             accessibilityRole="button"
             accessibilityLabel={effort.label}
-            accessibilityHint={effort.value ?? "Empty"}
+            accessibilityValue={{ text: effort.value ?? "Empty" }}
             onPress={effort.onPress}
             scaleTo={0.98}
             style={[styles.tile, styles.effort]}
@@ -158,13 +158,13 @@ const sheet = themedStyles((c) => ({
   tile: {
     flex: 1,
     minWidth: 0,
-    height: CONTROL,
+    minHeight: CONTROL,
     flexDirection: "row",
     alignItems: "center",
     borderRadius: radius.input,
     borderWidth: 1,
     borderColor: c.line,
-    backgroundColor: c.s1,
+    backgroundColor: c.s2,
   },
   effort: { justifyContent: "space-between", paddingLeft: 14, paddingRight: 10 },
   effortName: { ...type.action, color: c.fg2 },

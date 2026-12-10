@@ -656,6 +656,7 @@ describe("the set's editor in the dock", () => {
         .map((text) => text.props.children);
     await ui.press("Edit set 1");
     expect(tileValue()).toEqual(["RIR", "2"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "2" });
     // Shown on the tile, so not repeated in the heading.
     expect(
       ui.root.findAll(
@@ -667,6 +668,7 @@ describe("the set's editor in the dock", () => {
     expect(sets()[0]?.repsInReserve).toBe(4);
     await ui.press("Edit set 2");
     expect(tileValue()).toEqual(["RIR", "–"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "Empty" });
   });
 
   it("removes a set at once, and Undo brings back the same set in the same place", async () => {
