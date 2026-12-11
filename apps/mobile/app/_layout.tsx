@@ -7,6 +7,8 @@ import { AccountProvider } from "../src/account/account-provider";
 import { UnavailableWorkoutActivity, WorkoutActivityHost } from "../src/activity/workout-activity";
 import { buildInfo } from "../src/build-info.ts";
 import { AppDataProvider, useAppData } from "../src/data/app-data.tsx";
+// Without an extension, so iPhones get the version that sends diagnostics in TestFlight builds.
+import { DiagnosticsHost } from "../src/diagnostics/diagnostics";
 // Without an extension, so iPhones get the version with the native module.
 import { RestAlertHost } from "../src/rest-alert/rest-alert-host";
 // Without an extension, so browsers get the version without sync.
@@ -44,6 +46,7 @@ export default function RootLayout() {
     <SafeAreaProvider>
       {/* Dark status bar text on paper, light text on graphite. */}
       <StatusBar style={appearance === "paper" ? "dark" : "light"} />
+      <DiagnosticsHost />
       {buildInfo.webDemo && typeof window !== "undefined" && window.parent === window ? (
         <Text style={styles.demoNotice}>
           Sample workouts. Changes reset when you leave the demo.

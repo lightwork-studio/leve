@@ -29,7 +29,7 @@
     </header>
 
     <main id="main" class="doc shell" tabindex="-1">
-      <p class="kicker">Last updated 28 November 2026</p>
+      <p class="kicker">Last updated 11 December 2026</p>
       <h1>Privacy policy</h1>
       <p class="doc-lede">
         This policy covers the Leve app for iPhone from version 1.0 and this website. It explains what data Leve
@@ -43,7 +43,7 @@
           <li>To offer sign-in, Leve checks in with its sign-in service, Clerk, when it starts, even before you sign in. No workout data is sent.</li>
           <li>Sync is optional. If you sign in with Apple and agree to it, your workouts, notes and body measurements are stored on a sync server so they reach your other devices.</li>
           <li>An AI assistant or other tool can read your synced data over MCP only after you connect it and approve the access.</li>
-          <li>Leve has no ads, no analytics and no tracking, and I don’t sell or share your data for marketing.</li>
+          <li>Leve from the App Store has no ads, no analytics and no tracking, and I don’t sell or share your data for marketing. Only test builds on TestFlight record how they are used, to find bugs (see <a href="#testflight">Test builds</a>).</li>
           <li>You can delete your account and its synced data in the app at any time.</li>
         </ul>
       </section>
@@ -174,6 +174,20 @@
         </p>
       </section>
 
+      <section aria-labelledby="testflight">
+        <h2 id="testflight">Test builds on TestFlight</h2>
+        <p>
+          Before a version reaches the App Store, I test it in a separate build, Leve Preview, which Apple distributes
+          through TestFlight. Unlike the App Store version, test builds send <strong>PostHog</strong> a recording of
+          the screen while Leve is open, the screens and taps, the app’s log and errors, how long Lock Screen buttons
+          take, and the addresses and durations of Leve’s network requests. The recording shows what is on screen,
+          including workouts. It carries a random identifier for the installation, the device model, iOS version and
+          Leve’s build, but no name, email address or account. I use it to find and fix bugs before they reach
+          everyone, which is my legitimate interest (Art. 6 (1) (f) GDPR). If you use the App Store version, none of
+          this applies to you.
+        </p>
+      </section>
+
       <section aria-labelledby="apple">
         <h2 id="apple">Apple</h2>
         <p>
@@ -207,7 +221,7 @@
       <section aria-labelledby="recipients">
         <h2 id="recipients">Service providers and transfers outside the EU</h2>
         <p>
-          Clerk, Cloudflare, Expo and Hostinger process data on my behalf under data processing agreements. Apple
+          Clerk, Cloudflare, Expo, Hostinger and PostHog process data on my behalf under data processing agreements. Apple
           and Microsoft provide their services as their own controllers.
         </p>
         <dl class="specs doc-specs">
@@ -222,6 +236,10 @@
           <div>
             <dt>Expo</dt>
             <dd>650 Industries, Inc. (Expo), USA. App updates.</dd>
+          </div>
+          <div>
+            <dt>PostHog</dt>
+            <dd>PostHog, Inc., USA, with data stored in its EU region. Recordings and diagnostics from test builds on TestFlight only.</dd>
           </div>
           <div>
             <dt>Microsoft</dt>
@@ -251,6 +269,7 @@
           <li><strong>Deleting your account</strong>: in Leve, go to Settings and choose Delete account. This deletes your account at Clerk and your account’s database on the sync server right away, ends Leve’s access to your Apple sign-in, and stops sync. So that the account can’t be filled again, the sync server keeps only its identifier and the time it was deleted. The copy on your iPhone stays until you delete it or the app. Cloudflare can keep recovery copies of the database for up to 30 days before they are gone too. If you can’t use the app, email me and I’ll delete your account for you.</li>
           <li><strong>Server logs</strong> are deleted after 7 days, and receipts for synced changes after 90 days.</li>
           <li>The <strong>sync server</strong> keeps the record of your consent, and <strong>Clerk</strong> keeps your account, a copy of your consent to sync and your sessions, until your account is deleted. <strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
+          <li><strong>PostHog</strong> deletes recordings from test builds after 30 days and their other events after a year.</li>
         </ul>
       </section>
 

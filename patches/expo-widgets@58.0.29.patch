@@ -207,10 +207,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7b76a8d841a16c7282e8f50ede8595a9f04a79e
+index 0000000000000000000000000000000000000000..7e916331eeba27f81ee19eb9c556a4a1efdf4cf6
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,546 @@
 +import Foundation
 +import os
 +
@@ -670,6 +670,54 @@ index 0000000000000000000000000000000000000000..a7b76a8d841a16c7282e8f50ede8595a
 +
 +  static func stage(_ name: String, _ ms: Double) {
 +    log.notice("\(name, privacy: .public) \(ms, format: .fixed(precision: 1), privacy: .public) ms")
++    record(name, ms)
++  }
++
++  // Builds with diagnostics (TestFlight and development) also keep the latest timings in the App
++  // Group, where the app and its widget extension both reach them, and send them on the next
++  // time Leve's JavaScript runs. Recording stays off until the app turns it on, and turning it off
++  // drops what was kept. Both processes write here, so two timings at the same instant can lose one.
++  static let recordingKey = "LeveTimingsRecorded"
++  static let recordsKey = "LeveTimings"
++  static let limit = 200
++  private static let lock = NSLock()
++  static let shared: UserDefaults? = {
++    guard let group = Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String
++    else { return nil }
++    return UserDefaults(suiteName: group)
++  }()
++
++  static func record(_ name: String, _ ms: Double, defaults: UserDefaults? = shared, now: Date = Date()) {
++    guard let defaults, ms.isFinite else { return }
++    lock.lock()
++    defer { lock.unlock() }
++    guard defaults.bool(forKey: recordingKey) else { return }
++    var records = defaults.array(forKey: recordsKey) as? [[String: Any]] ?? []
++    records.append(["stage": name, "ms": ms, "at": now.timeIntervalSince1970 * 1000])
++    if records.count > limit { records.removeFirst(records.count - limit) }
++    defaults.set(records, forKey: recordsKey)
++  }
++
++  static func setRecording(_ on: Bool, defaults: UserDefaults? = shared) {
++    guard let defaults else { return }
++    lock.lock()
++    defer { lock.unlock() }
++    if on {
++      defaults.set(true, forKey: recordingKey)
++    } else {
++      defaults.removeObject(forKey: recordingKey)
++      defaults.removeObject(forKey: recordsKey)
++    }
++  }
++
++  /// The kept timings, oldest first, removed from the App Group.
++  static func take(defaults: UserDefaults? = shared) -> [[String: Any]] {
++    guard let defaults else { return [] }
++    lock.lock()
++    defer { lock.unlock() }
++    let records = defaults.array(forKey: recordsKey) as? [[String: Any]] ?? []
++    defaults.removeObject(forKey: recordsKey)
++    return records
 +  }
 +}
 +
@@ -1093,10 +1141,10 @@ index 4d135c4e4eb1f846315654ed9d835a935d120d42..c2734644807f3b6d229f459e5b3c2dda
        LiveActivityBanner(context: context, nodes: nodes)
      } else if let node = nodes["banner"] as? [String: Any] {
 diff --git a/ios/WidgetsModule.swift b/ios/WidgetsModule.swift
-index 285136b3774e531b35c1a3e832506f93f61654be..2a45e9d3fbad9c78103b7e454be5441a86223939 100644
+index 285136b3774e531b35c1a3e832506f93f61654be..5a3556d47a6889c3206cc3a8db337f7360360177 100644
 --- a/ios/WidgetsModule.swift
 +++ b/ios/WidgetsModule.swift
-@@ -59,6 +59,54 @@ public final class WidgetsModule: Module {
+@@ -59,6 +59,63 @@ public final class WidgetsModule: Module {
        }
      }
  
@@ -1146,6 +1194,15 @@ index 285136b3774e531b35c1a3e832506f93f61654be..2a45e9d3fbad9c78103b7e454be5441a
 +    // Stage timings from Leve's JavaScript for a lock-screen tap. Stage names are fixed strings.
 +    Function("logLeveActivityTiming") { (stage: String, ms: Double) in
 +      LeveActivityTiming.stage(stage, ms)
++    }
++
++    // Diagnostics builds keep timings until the app sends them; other builds keep none.
++    Function("setLeveActivityTimingsRecorded") { (on: Bool) in
++      LeveActivityTiming.setRecording(on)
++    }
++
++    Function("takeLeveActivityTimings") { () -> [[String: Any]] in
++      LeveActivityTiming.take()
 +    }
 +
      Function("reloadAllWidgets") {
