@@ -8,19 +8,20 @@ import {
 } from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
 import { routineEffortScale } from "../model/effort.ts";
+import type { WorkoutTree } from "../model/past-workouts.ts";
 import { customExerciseNames } from "./custom-exercises.ts";
 import { newId } from "./ids.ts";
 import { readWorkoutTree } from "./read.ts";
 import { openPlan, type PlannedExercise, type StoredPlan } from "./routine-actions.ts";
 
-export function routineFromWorkout(
-  store: DeviceStore,
-  workoutId: string,
-): { name: string; plan: PlannedExercise[]; effortScale: EffortScale } | { error: string } {
-  const tree = readWorkoutTree(store, workoutId);
-  if (!tree?.workout.content.endedAt) return { error: "Choose a completed workout from History." };
+/**
+ * Whether the workout, one of its exercises or one of their sets has a sync issue, counting the
+ * server's and kept copies, so a removed exercise or set still in question counts too.
+ */
+export function hasSyncIssues(store: DeviceStore, tree: WorkoutTree): boolean {
+  const workoutId = tree.workout.id;
   const entryIds = new Set(tree.entries.map(({ entry }) => entry.id));
-  const unresolved = store
+  return store
     .problems()
     .some(
       (row) =>
@@ -35,7 +36,16 @@ export function routineFromWorkout(
               typeof copy?.workoutExerciseId === "string" && entryIds.has(copy.workoutExerciseId),
           )),
     );
-  if (unresolved) return { error: "Resolve this workout’s sync issues before copying its sets." };
+}
+
+export function routineFromWorkout(
+  store: DeviceStore,
+  workoutId: string,
+): { name: string; plan: PlannedExercise[]; effortScale: EffortScale } | { error: string } {
+  const tree = readWorkoutTree(store, workoutId);
+  if (!tree?.workout.content.endedAt) return { error: "Choose a completed workout from History." };
+  if (hasSyncIssues(store, tree))
+    return { error: "Resolve this workout’s sync issues before copying its sets." };
 
   const names = customExerciseNames(store);
   const exercises: StoredPlan = [];

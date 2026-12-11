@@ -1,6 +1,6 @@
 import { type WeightUnit, weightFromKg } from "@leve/core";
 import type { WorkoutSummary, WorkoutTree } from "./past-workouts.ts";
-import { estimatedOneRepMax } from "./progress.ts";
+import { type ExerciseMetric, estimatedOneRepMax } from "./progress.ts";
 import { countsTowardTotals } from "./volume.ts";
 
 /*
@@ -26,6 +26,7 @@ export function loggedExercises(tree: WorkoutTree) {
     return [
       {
         id: entry.id,
+        exerciseId: entry.content.exerciseId,
         name: entry.content.exerciseName,
         otherSets: logged.length - warmups,
         warmups,
@@ -93,4 +94,65 @@ export function effortComparison(now: WorkoutSummary, before: WorkoutSummary, un
     now: Math.round(weightFromKg(now.volumeKg, unit)),
     before: Math.round(weightFromKg(before.volumeKg, unit)),
   };
+}
+
+/**
+ * The order an exercise's records lead its line on the summary: heaviest, then the estimate, then
+ * reps, distance or time.
+ */
+export const RECORD_HEADLINE: readonly ExerciseMetric[] = [
+  "heaviest",
+  "oneRepMax",
+  "mostReps",
+  "longestDistance",
+  "longestDuration",
+  "sessionReps",
+  "bestSetVolume",
+  "sessionVolume",
+];
+
+/** Where an exercise's records show on the summary, and the set its estimate came from. */
+export interface RecordPlace {
+  /** The entry holding the set of its leading record; its first logged entry for session totals. */
+  entryId: string;
+  oneRepMaxFrom: { weightKg: number; reps: number } | null;
+}
+
+/** Each exercise's RecordPlace, from the records the workout reached and the sets that hold them. */
+export function recordPlaces(
+  tree: WorkoutTree,
+  records: readonly { exerciseId: string; metric: ExerciseMetric; setId: string | null }[],
+): Map<string, RecordPlace> {
+  const entryOf = new Map<string, string>();
+  const sets = new Map<string, { weightKg: number | null; reps: number | null }>();
+  for (const { entry, sets: entrySets } of tree.entries)
+    for (const set of entrySets) {
+      entryOf.set(set.id, entry.id);
+      sets.set(set.id, set.content);
+    }
+  const places = new Map<string, RecordPlace>();
+  for (const exerciseId of new Set(records.map((record) => record.exerciseId))) {
+    const own = records
+      .filter((record) => record.exerciseId === exerciseId)
+      .sort((a, b) => RECORD_HEADLINE.indexOf(a.metric) - RECORD_HEADLINE.indexOf(b.metric));
+    const lead = own.find((record) => record.setId && entryOf.has(record.setId));
+    const entryId =
+      (lead?.setId && entryOf.get(lead.setId)) ||
+      tree.entries.find(
+        ({ entry, sets: entrySets }) =>
+          entry.content.exerciseId === exerciseId &&
+          entrySets.some((set) => set.content.completedAt !== null),
+      )?.entry.id;
+    if (!entryId) continue;
+    const estimate = own.find((record) => record.metric === "oneRepMax")?.setId;
+    const from = estimate ? sets.get(estimate) : undefined;
+    places.set(exerciseId, {
+      entryId,
+      oneRepMaxFrom:
+        from?.weightKg != null && from.reps != null
+          ? { weightKg: from.weightKg, reps: from.reps }
+          : null,
+    });
+  }
+  return places;
 }

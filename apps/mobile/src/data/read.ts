@@ -29,7 +29,7 @@ import type {
   WorkoutSet,
 } from "../model/types.ts";
 import { weekBarWeeks } from "../model/week-bar.ts";
-import { bestSet, loggedExercises } from "../model/workout-done.ts";
+import { bestSet, loggedExercises, recordPlaces } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
 import { customExerciseNames } from "./custom-exercises.ts";
 import { commentsByNote } from "./exercise-notes.ts";
@@ -60,6 +60,7 @@ export function readSettings(store: DeviceStore): Settings {
     defaultRestSeconds: defaults.defaultRestSeconds,
     countWarmups: defaults.countWarmups,
     previousValues: defaults.previousValues,
+    autoUpdateRoutineValues: defaults.autoUpdateRoutineValues,
     ...content,
     trackRepsInReserve: content?.trackRepsInReserve === true,
   };
@@ -462,6 +463,26 @@ export function applyAppChange<T>(
   return { result, historyVersion };
 }
 
+const workoutTreesCache = new WeakMap<DeviceStore, { version: number; data: WorkoutTree[] }>();
+
+/**
+ * Every workout as of a history version, read once for that version. Changes to the workout in
+ * progress keep the version, so that workout's sets here can be out of date: use this for the past
+ * ones. The version defaults to the store's own. Null when `read` is false and it hasn't been read.
+ */
+export function workoutTreesAt(
+  store: DeviceStore,
+  version = revisions.get(store) ?? 0,
+  read = true,
+): WorkoutTree[] | null {
+  const cached = workoutTreesCache.get(store);
+  if (cached?.version === version) return cached.data;
+  if (!read) return null;
+  const data = readAllWorkoutTrees(store);
+  workoutTreesCache.set(store, { version, data });
+  return data;
+}
+
 /** The shared progress data if it has already been read for this version, without reading it. */
 export function cachedProgress(store: DeviceStore, version: number): ProgressData | null {
   const cached = progressCache.get(store);
@@ -526,5 +547,6 @@ export function finishPreview(store: DeviceStore, countForRoutine: boolean, now 
     bars: compareBarcodes(index, tree, recordSets),
     best: bestSet(tree, settings.countWarmups),
     exercises: loggedExercises(tree),
+    places: recordPlaces(tree, held),
   };
 }

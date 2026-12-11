@@ -7,7 +7,12 @@ import { useAppData } from "../../src/data/app-data.tsx";
 import { useLive } from "../../src/data/queries.ts";
 import { finishPreview } from "../../src/data/read.ts";
 import { restTimer } from "../../src/data/rest-timer.ts";
-import { beginRoutineWorkout, finishWorkout } from "../../src/data/workout-actions.ts";
+import { routineUpdate, routineUpdateOutcome } from "../../src/data/routine-update.ts";
+import {
+  beginRoutineWorkout,
+  finishWorkout,
+  WorkoutActionError,
+} from "../../src/data/workout-actions.ts";
 import {
   discardReviewedActiveWorkout,
   workoutDeletionSnapshot,
@@ -40,6 +45,7 @@ import { MuscleStrip } from "../../src/ui/muscle-strip.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
 import { showToast } from "../../src/ui/notice.tsx";
 import { Readouts } from "../../src/ui/readout.tsx";
+import { RoutineChanges, RoutineChoice } from "../../src/ui/routine-changes.tsx";
 import { BackButton } from "../../src/ui/screen.tsx";
 import { SetEditor } from "../../src/ui/set-editor.tsx";
 import { SheetOutline, sheetBorderWidth, sheetRadius } from "../../src/ui/sheet-outline.tsx";
@@ -50,11 +56,21 @@ import { ExercisesCompared, WorkoutResults } from "../../src/ui/workout-results.
 
 type TextDraft = { original: string; value: string };
 
+/** The update turned on for the routine no longer applies; saving again keeps the routine. */
+class RoutineUpdateRefused extends WorkoutActionError {
+  constructor() {
+    super(
+      "The routine can’t be updated from this workout anymore. Save again to keep it as it is.",
+    );
+  }
+}
+
 /**
  * Finishing a workout: one summary sheet over it. It leads with the records the workout would set
  * (or how it compares with last time), then its figures, the exercises against last time, whether
- * it counts for its routine, and notes. Save workout writes it; Discard asks first. Opened with
- * `next` (a routine chosen on Train while this workout ran), saving starts that routine.
+ * it counts for its routine, whether the routine takes on what changed in it, and notes. Save
+ * workout writes it; Discard asks first. Opened with `next` (a routine chosen on Train while this
+ * workout ran), saving starts that routine.
  */
 export default function FinishScreen() {
   const data = useLive();
@@ -82,6 +98,10 @@ export default function FinishScreen() {
   }>();
   const [editingTime, setEditingTime] = useState(false);
   const [countForRoutine, setCountForRoutine] = useState(true);
+  // Starts as the setting says; it only applies when the workout differs from its routine.
+  const [updateRoutine, setUpdateRoutine] = useState(
+    () => data?.settings.autoUpdateRoutineValues ?? false,
+  );
   const [pinNote, setPinNote] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -97,6 +117,18 @@ export default function FinishScreen() {
     () => (data ? finishPreview(store, counting) : null),
     [store, version, counting, data],
   );
+  // What updating the routine would change, offered only when the workout differs from it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: version marks every data change.
+  const routineChange = useMemo(
+    () => (data ? routineUpdate(store, data.tree.workout.id) : null),
+    [store, version, data],
+  );
+  // Whether the update was offered on this summary: an update on by default that never applied
+  // (no routine, nothing changed) doesn't stop saving.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (routineChange) offered.current = true;
+  }, [routineChange]);
 
   const back = () => {
     if (scheduledSave.current) return;
@@ -151,8 +183,16 @@ export default function FinishScreen() {
   };
 
   const commit = () => {
+    let updated: string | null = null;
     try {
-      change((store) =>
+      change((store) => {
+        // Worked out again from the workout as it is now, and saved with it. When the routine
+        // can't take it anymore (it changed meanwhile, say), saving stops once to say so.
+        // When the workout now matches the routine, there is simply nothing to update.
+        const wanted = updateRoutine && (offered.current || !!routineChange);
+        const outcome = wanted ? routineUpdateOutcome(store, tree.workout.id) : "unchanged";
+        if (outcome === "blocked") throw new RoutineUpdateRefused();
+        const update = typeof outcome === "object" ? outcome : null;
         finishWorkout(
           store,
           tree.workout.id,
@@ -160,15 +200,18 @@ export default function FinishScreen() {
             ...(edits?.title && { title: edits.title.value }),
             ...(edits?.note && { note: { text: edits.note.value, pinned: counting && pinNote } }),
             ...(edits?.duration && { durationSeconds: edits.duration.seconds }),
+            ...(update && { routineUpdate: update }),
             countForRoutine,
           },
           {
             ...(edits?.title && { title: edits.title.original }),
             ...(edits?.duration && { startedAt: edits.duration.from, endedAt: null }),
           },
-        ),
-      );
+        );
+        updated = update?.title ?? null;
+      });
     } catch (error) {
+      if (error instanceof RoutineUpdateRefused) setUpdateRoutine(false);
       haptic.warning();
       setProblem((error as Error).message);
       setRefusals((n) => n + 1);
@@ -181,19 +224,22 @@ export default function FinishScreen() {
     setSaving(false);
     allowRemoval();
     goHome();
+    const saved = updated
+      ? `Workout added to History. ${updated} updated.`
+      : "Workout added to History";
     // The routine chosen on Train starts now. If it can't, History shows the saved session instead.
     if (next) {
       try {
         change((store) => beginRoutineWorkout(store, next), "active-workout");
         router.push("/workout/active");
-        showToast("Workout added to History");
+        showToast(saved);
         return;
       } catch {
         showToast(
-          `Workout added to History. ${nextTitle ?? "The chosen routine"} couldn’t be started.`,
+          `Workout added to History.${updated ? ` ${updated} updated.` : ""} ${nextTitle ?? "The chosen routine"} couldn’t be started.`,
         );
       }
-    } else showToast("Workout added to History");
+    } else showToast(saved);
     // Back to the tabs, on History with the new session picked out.
     router.navigate({ pathname: "/history", params: { saved: tree.workout.id } });
   };
@@ -243,7 +289,6 @@ export default function FinishScreen() {
               records={preview.records}
               versus={preview.versus}
               last={preview.last}
-              best={preview.best}
               settings={settings}
             />
           )}
@@ -275,8 +320,14 @@ export default function FinishScreen() {
               exercises={preview.exercises}
               bars={preview.bars}
               best={preview.best}
-              unit={settings.weightUnit}
+              records={preview.records}
+              places={preview.places}
+              settings={settings}
             />
+          )}
+
+          {routineChange && (
+            <RoutineChanges update={routineChange} on={updateRoutine} settings={settings} />
           )}
 
           {editingTime && (
@@ -386,6 +437,14 @@ export default function FinishScreen() {
               onClose={() => setReviewingId(null)}
             />
           )}
+          {routineChange && (
+            <RoutineChoice
+              update={routineChange}
+              on={updateRoutine}
+              onChange={setUpdateRoutine}
+              disabled={saving}
+            />
+          )}
           {problem && (
             // Keyed by the refusal, so each one is shown (and announced) again, even with the same message.
             <Enter key={refusals}>
@@ -393,7 +452,13 @@ export default function FinishScreen() {
             </Enter>
           )}
           <CommitButton
-            label={saving ? "Saving workout…" : "Save workout"}
+            label={
+              saving
+                ? "Saving workout…"
+                : routineChange && updateRoutine
+                  ? `Save and update ${routineChange.title}`
+                  : "Save workout"
+            }
             detail={[
               [effort.amount, effort.unit].filter(Boolean).join(" "),
               `${summary.sets} ${summary.sets === 1 ? "set" : "sets"}`,

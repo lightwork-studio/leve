@@ -22,6 +22,7 @@ vi.mock("react-native", () => ({
   Pressable: "Press",
   Modal: "Modal",
   Platform: { OS: "ios" },
+  Keyboard: { dismiss: () => {} },
   PanResponder: { create: () => ({ panHandlers: {} }) },
   StyleSheet: { create: (s: object) => s, absoluteFill: {} },
 }));

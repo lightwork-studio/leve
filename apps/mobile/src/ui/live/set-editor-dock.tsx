@@ -1,15 +1,19 @@
 import type { SetType } from "@leve/core";
 import { Text, View } from "react-native";
-import { type } from "../../theme.ts";
+import { font, radius, type } from "../../theme.ts";
+import { ChevronIcon, TrashIcon } from "../icons.tsx";
 import { setTypeNames } from "../set-type-choices.tsx";
 import { Tap } from "../tap.tsx";
-import { themedStyles, useStyles } from "../themed.ts";
+import { themedStyles, useColors, useStyles } from "../themed.ts";
 import { DoneButton, SetMarker } from "./dock.tsx";
 
+/** The type track's height, and the tiles' least: a 44 pt target inside each. */
+const CONTROL = 50;
+
 /**
- * The dock as one set's editor, opened from the set's number: its type, and Remove set. Picking a
- * type applies it and returns the dock to logging; Done returns without changing anything. Values
- * are changed in the set's row.
+ * The dock as one set's editor, opened from the set's number: its type, its effort, and Remove
+ * set. Picking a type applies it and returns the dock to logging; Done returns without changing
+ * anything. Values are changed in the set's row.
  */
 export function SetEditorDock({
   chip,
@@ -29,11 +33,13 @@ export function SetEditorDock({
   detail: string;
   value: SetType;
   onType: (type: SetType) => void;
-  effort?: { label: string; onPress: () => void } | undefined;
+  /** The set's effort as a tile: its scale ("RIR"), the value it has, and what opens its picker. */
+  effort?: { name: string; value: string | null; label: string; onPress: () => void } | undefined;
   onRemove: () => void;
   onDone: () => void;
 }) {
   const styles = useStyles(sheet);
+  const c = useColors();
   return (
     <View
       role="group"
@@ -74,27 +80,48 @@ export function SetEditorDock({
           );
         })}
       </View>
-      {effort && (
-        <Tap accessibilityRole="button" onPress={effort.onPress} style={styles.effort}>
-          <Text style={styles.effortText}>{effort.label}</Text>
+      <View style={styles.actions}>
+        {effort && (
+          <Tap
+            accessibilityRole="button"
+            accessibilityLabel={effort.label}
+            accessibilityValue={{ text: effort.value ?? "Empty" }}
+            onPress={effort.onPress}
+            scaleTo={0.98}
+            style={[styles.tile, styles.effort]}
+          >
+            <Text style={styles.effortName}>{effort.name}</Text>
+            <View style={styles.effortEnd}>
+              <Text style={[styles.effortValue, effort.value === null && styles.effortEmpty]}>
+                {effort.value ?? "–"}
+              </Text>
+              <ChevronIcon color={c.fg3} size={16} />
+            </View>
+          </Tap>
+        )}
+        <Tap
+          accessibilityRole="button"
+          onPress={onRemove}
+          scaleTo={0.98}
+          style={[styles.tile, styles.remove]}
+        >
+          <TrashIcon color={c.danger} size={16} />
+          <Text style={styles.removeText}>Remove set</Text>
         </Tap>
-      )}
-      <Tap accessibilityRole="button" onPress={onRemove} scaleTo={0.98} style={styles.remove}>
-        <Text style={styles.removeText}>Remove set</Text>
-      </Tap>
+      </View>
     </View>
   );
 }
 
 const sheet = themedStyles((c) => ({
-  editor: { paddingTop: 2 },
+  editor: { paddingTop: 2, paddingBottom: 4 },
   head: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
     paddingHorizontal: 4,
-    paddingBottom: 10,
+    paddingBottom: 14,
   },
   target: { flexDirection: "row", alignItems: "center", gap: 9, flex: 1, minWidth: 0 },
   text: { flex: 1, minWidth: 0, gap: 4 },
@@ -103,10 +130,9 @@ const sheet = themedStyles((c) => ({
   label: { ...type.label, color: c.fg3, paddingHorizontal: 4, paddingBottom: 8 },
   types: {
     flexDirection: "row",
-    // Each type keeps a 44 pt target inside the track.
-    height: 50,
+    height: CONTROL,
     padding: 3,
-    borderRadius: 13,
+    borderRadius: radius.input,
     borderWidth: 1,
     borderColor: c.line,
     backgroundColor: c.s2,
@@ -128,8 +154,23 @@ const sheet = themedStyles((c) => ({
     color: c.fg3,
   },
   typeTextOn: { color: c.bg },
-  effort: { minHeight: 44, alignItems: "center", justifyContent: "center" },
-  effortText: { ...type.action, color: c.fg },
-  remove: { minHeight: 44, marginTop: 6, alignItems: "center", justifyContent: "center" },
-  removeText: { ...type.action, letterSpacing: 1.47, color: c.danger },
+  actions: { flexDirection: "row", gap: 8, marginTop: 8 },
+  tile: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: CONTROL,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: radius.input,
+    borderWidth: 1,
+    borderColor: c.line,
+    backgroundColor: c.s2,
+  },
+  effort: { justifyContent: "space-between", paddingLeft: 14, paddingRight: 10 },
+  effortName: { ...type.action, color: c.fg2 },
+  effortEnd: { flexDirection: "row", alignItems: "center", gap: 4 },
+  effortValue: { ...font.monoSemi, fontSize: 15, color: c.fg },
+  effortEmpty: { color: c.fg3 },
+  remove: { justifyContent: "center", gap: 8, paddingHorizontal: 12 },
+  removeText: { ...type.action, color: c.danger },
 }));

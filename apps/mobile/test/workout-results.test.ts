@@ -8,7 +8,7 @@ import { summarize, type WorkoutSummary, type WorkoutTree } from "../src/model/p
 import { buildProgress, recordsByWorkout, workoutRecords } from "../src/model/progress.ts";
 import { compareBarcodes, versusLastTime } from "../src/model/session-compare.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
-import { bestSet, loggedExercises } from "../src/model/workout-done.ts";
+import { bestSet, loggedExercises, recordPlaces } from "../src/model/workout-done.ts";
 import { palettes } from "../src/theme.ts";
 import { MuscleStrip } from "../src/ui/muscle-strip.tsx";
 import { RecordMark } from "../src/ui/record-mark.tsx";
@@ -107,21 +107,23 @@ function show(trees: WorkoutTree[], done: WorkoutTree, last: WorkoutTree | null)
   const held = recordsByWorkout(index).get(done.workout.id) ?? [];
   const recordSets = new Set(held.flatMap((record) => (record.setId ? [record.setId] : [])));
   const best = bestSet(done, false);
+  const records = workoutRecords(index, done);
   shown = createElement(
     View,
     null,
     createElement(WorkoutResults, {
-      records: workoutRecords(index, done),
+      records,
       versus: versusLastTime(index, done, summary, lastTime),
       last: lastTime,
-      best,
       settings,
     }),
     createElement(ExercisesCompared, {
       exercises: loggedExercises(done),
       bars: compareBarcodes(index, done, recordSets),
       best,
-      unit: "kg",
+      records,
+      places: recordPlaces(done, held),
+      settings,
     }),
     createElement(MuscleStrip, {
       amounts: muscleSets,
@@ -153,20 +155,47 @@ const labels = (root: ReactTestInstance) =>
 const textColor = (node: ReactTestInstance) =>
   [node.props.style].flat(3).reduce((found, style) => style?.color ?? found, undefined);
 
-it("leads with the records, each with what it beat, in brass", async () => {
+const texts = (root: ReactTestInstance) =>
+  root.findAll((n) => n.type === Text).map((n) => [n.props.children].flat().join(""));
+
+it("counts the records up front, and shows each exercise's in its row, in brass", async () => {
   const before = tree(1, [{ kg: 100, reps: 5 }]);
   const done = tree(3, [{ kg: 110, reps: 3 }]);
   show([before, done], done, null);
   const root = await render();
   const all = labels(root);
-  expect(all).toContain("2 new records");
-  // 110 kg beats 100 kg; its estimate 110 × (1 + 3/30) = 121 beats 100 × (1 + 5/30) = 116.7.
-  expect(all).toContain("Bench Press, Heaviest weight record, 110 kg, was 100 kg");
-  expect(all).toContain("Bench Press, Best estimated 1RM record, 121 kg, was 116.7 kg");
-  const lead = root.find((n) => n.type === Text && n.props.children === 2);
+  expect(all).toContain("2 new records, in 1 exercise");
+  const lead = root.find((n) => n.type === Text && n.props.children === "2 records · 1 exercise");
   expect(textColor(lead)).toBe(dark.record);
+  // 110 kg beats 100 kg; its estimate 110 × (1 + 3/30) = 121 beats 100 × (1 + 5/30) = 116.7.
+  // VoiceOver reads them, and what each beat, as one stop.
+  expect(all).toContain(
+    "Bench Press, 2 records: Heaviest weight 110 kg, was 100 kg; Best estimated 1RM 121 kg from 110 kg × 3, was 116.7 kg, 1 set · best 110 kg × 3",
+  );
+  const line = root.find(
+    (n) => n.type === Text && n.props.children === "110 kg heaviest · 121 kg e1RM",
+  );
+  expect(textColor(line)).toBe(dark.record);
   expect(root.findAllByType(RecordMark).length).toBeGreaterThan(0);
   expect(all.some((label) => label.includes("up on last time"))).toBe(false);
+  // What each beat shows on a tap, not before.
+  expect(texts(root)).not.toContain("was 100 kg");
+  const row = root.find((n) => (n.type as unknown) === "Tap");
+  expect(row.props.accessibilityState).toEqual({ expanded: false });
+  await act(() => row.props.onPress());
+  expect(texts(root)).toEqual(
+    expect.arrayContaining([
+      "Heaviest weight",
+      "110 kg",
+      "was 100 kg",
+      "Best estimated 1RM · from 110 kg × 3",
+      "121 kg",
+      "was 116.7 kg",
+    ]),
+  );
+  expect(root.find((n) => (n.type as unknown) === "Tap").props.accessibilityState).toEqual({
+    expanded: true,
+  });
   // The barcode shows last time's 500 kg set behind this time's 330 kg one, marked a record.
   const [bars] = root.findByType("Barcode" as never).props.exercises;
   expect(bars).toEqual([{ magnitude: 330, previous: 500, warmup: false, record: true }]);
@@ -197,11 +226,139 @@ it("leaves the comparison out without an earlier session", async () => {
   const root = await render();
   const all = labels(root);
   // The first session of an exercise sets its records, with nothing to say they beat.
-  expect(all.find((label) => label.startsWith("Bench Press, Heaviest weight"))).toMatch(
-    /first time$/,
+  expect(all.find((label) => label.startsWith("Bench Press, "))).toMatch(
+    /records: Heaviest weight 60 kg, first time; /,
   );
+  // Heaviest leads, then the estimate, and the rest are counted.
+  expect(texts(root)).toContain("60 kg heaviest · 76 kg e1RM · +3");
   expect(all.some((label) => label.includes("last time"))).toBe(false);
   expect(root.findAll((n) => n.type === View && n.props.accessible).length).toBeGreaterThan(0);
+});
+
+/** `tree` with one entry per item, each its own exercise type and sets, same exercise id. */
+function treeOf(day: number, items: { type: string; sets: SetSpec[] }[]): WorkoutTree {
+  const base = tree(day, []);
+  const [template] = base.entries;
+  if (!template) throw Error("Missing entry");
+  return {
+    ...base,
+    entries: items.map(({ type, sets }, i) => {
+      const id = `${base.workout.id}-e${i}`;
+      const one = tree(day, sets).entries[0];
+      if (!one) throw Error("Missing entry");
+      return {
+        entry: {
+          id,
+          content: { ...template.entry.content, exerciseType: type, position: i + 1 },
+        },
+        sets: one.sets.map((set, j) => ({
+          id: `${id}-s${j}`,
+          content: { ...set.content, workoutExerciseId: id },
+        })),
+      };
+    }) as WorkoutTree["entries"],
+  };
+}
+
+it("puts the records of an exercise done twice on the entry that set them, with its best set", async () => {
+  const before = tree(1, [{ kg: 100, reps: 5 }]);
+  const done = treeOf(3, [
+    { type: "weight_reps", sets: [{ kg: 60, reps: 5 }] },
+    { type: "weight_reps", sets: [{ kg: 110, reps: 3 }] },
+  ]);
+  show([before, done], done, null);
+  const root = await render();
+  const all = labels(root);
+  const first = all.find((label) => label.startsWith("Bench Press, 1 set"));
+  expect(first).toBe("Bench Press, 1 set");
+  const second = all.find((label) => /^Bench Press, \d records:/.test(label));
+  expect(second).toContain("Best estimated 1RM 121 kg from 110 kg × 3, was 116.7 kg");
+  expect(second).toMatch(/, 1 set · best 110 kg × 3$/);
+});
+
+it("puts an exercise's records on the entry that lifted its heaviest, when both entries hold some", async () => {
+  const before = tree(1, [{ kg: 100, reps: 5 }]);
+  const done = treeOf(3, [
+    // Most reps in a set: a record of its own.
+    { type: "weight_reps", sets: [{ kg: 60, reps: 12 }] },
+    { type: "weight_reps", sets: [{ kg: 110, reps: 3 }] },
+  ]);
+  show([before, done], done, null);
+  const root = await render();
+  const all = labels(root);
+  // The first row keeps its record mark; the records are listed on the row that lifted 110 kg.
+  expect(all.filter((label) => label.startsWith("Bench Press"))[0]).toBe(
+    "Bench Press, record, 1 set",
+  );
+  const holder = all.find((label) => /^Bench Press, \d records:/.test(label));
+  expect(holder).toContain("Heaviest weight 110 kg, was 100 kg");
+  expect(holder).toContain("from 110 kg × 3");
+  expect(holder).toMatch(/, 1 set · best 110 kg × 3$/);
+});
+
+it("names the set an estimate came from when another entry lifted the heaviest", async () => {
+  const before = tree(1, [{ kg: 100, reps: 5 }]);
+  const done = treeOf(3, [
+    // 100 × 10: the estimate, 133.3 kg.
+    { type: "weight_reps", sets: [{ kg: 100, reps: 10 }] },
+    // 110 × 1: the heaviest, so the records show on this row.
+    { type: "weight_reps", sets: [{ kg: 110, reps: 1 }] },
+  ]);
+  show([before, done], done, null);
+  const root = await render();
+  const holder = labels(root).find((label) => /^Bench Press, \d records:/.test(label));
+  expect(holder).toContain("Heaviest weight 110 kg, was 100 kg");
+  expect(holder).toContain("Best estimated 1RM 133.3 kg from 100 kg × 10");
+  expect(holder).toMatch(/, 1 set$/);
+});
+
+it("leads a run's line with its distance, then its time", async () => {
+  const done = treeOf(3, [{ type: "distance_duration", sets: [{ kg: 0, reps: 0 }] }]);
+  shown = createElement(ExercisesCompared, {
+    exercises: loggedExercises(done),
+    bars: new Map(),
+    best: null,
+    records: [
+      {
+        exerciseId: "bench",
+        exerciseName: "Run",
+        type: "distance_duration",
+        records: [
+          { metric: "longestDuration", value: 1800, before: null },
+          { metric: "longestDistance", value: 5200, before: null },
+        ],
+      },
+    ],
+    settings: { ...defaultSettings(), weightUnit: "kg" },
+  });
+  const root = await render();
+  expect(texts(root).find((text) => text.includes("longest"))).toMatch(
+    /^5\.2 km longest · 30:00 longest$/,
+  );
+});
+
+it("leads an exercise's line with its heaviest, then its estimate, whatever order they come in", async () => {
+  const done = tree(3, [{ kg: 60, reps: 8 }]);
+  shown = createElement(ExercisesCompared, {
+    exercises: loggedExercises(done),
+    bars: new Map(),
+    best: null,
+    records: [
+      {
+        exerciseId: "bench",
+        exerciseName: "Bench Press",
+        type: "weight_reps",
+        records: [
+          { metric: "sessionVolume", value: 480, before: null },
+          { metric: "oneRepMax", value: 76, before: null },
+          { metric: "heaviest", value: 60, before: null },
+        ],
+      },
+    ],
+    settings: { ...defaultSettings(), weightUnit: "kg" },
+  });
+  const root = await render();
+  expect(texts(root)).toContain("60 kg heaviest · 76 kg e1RM · +1");
 });
 
 it("shows the muscles worked under the readouts, opening the full list past four", async () => {

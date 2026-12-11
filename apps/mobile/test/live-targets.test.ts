@@ -9,7 +9,7 @@ import {
   setDefaults,
   valuesLine,
 } from "../src/ui/live/set-fields.ts";
-import { dockTarget, exerciseAfterLog } from "../src/ui/live/targets.ts";
+import { dockTarget, exerciseAfterLog, restAfterLog } from "../src/ui/live/targets.ts";
 import type { SetDrafts } from "../src/ui/use-workout-inputs.ts";
 
 const done = "2026-11-20T10:00:00.000Z";
@@ -363,6 +363,49 @@ describe("the exercise selected after a set is logged", () => {
     const t = workout([entry("a", "A", [{}, {}], 1), entry("b", "B", [{}], 1)]);
     Object.assign(t.entries[1]?.sets[0] ?? {}, { needsSyncReview: true });
     expect(exerciseAfterLog(t, "a")).toBe("a");
+  });
+});
+
+describe("the rest after a set is logged", () => {
+  const rested = (seconds: number, e: ReturnType<typeof entry>) => {
+    e.entry.content.restSeconds = seconds;
+    return e;
+  };
+  // Curl stands on its own; A, B and C make a superset, each with a rest of its own.
+  const tree = () =>
+    workout([
+      rested(45, entry("curl", "Curl", [{}, {}])),
+      rested(30, entry("a", "A", [{}, {}], 1)),
+      rested(60, entry("b", "B", [{}, {}], 1)),
+      rested(150, entry("c", "C", [{}], 1)),
+    ]);
+  const logged = (t: WorkoutTree, id: string) => {
+    const next = exerciseAfterLog(t, id);
+    const set = t.entries.find((e) => e.entry.id === id)?.sets.find((s) => !s.content.completedAt);
+    if (set) set.content.completedAt = done;
+    return restAfterLog(t, id, next);
+  };
+
+  it("is an exercise's own rest when it is on its own", () => {
+    expect(logged(tree(), "curl")).toBe(45);
+  });
+
+  it("waits for the end of a round, then is the rest of its last member", () => {
+    const t = tree();
+    expect([logged(t, "a"), logged(t, "b"), logged(t, "c")]).toEqual([0, 0, 150]);
+  });
+
+  it("follows a round cut short by a finished member", () => {
+    const t = tree();
+    for (const id of ["a", "b", "c"]) logged(t, id);
+    // C has no sets left, so B ends the second round.
+    expect([logged(t, "a"), logged(t, "b")]).toEqual([0, 150]);
+  });
+
+  it("follows each set once the rest of the superset is finished", () => {
+    const t = tree();
+    for (const id of ["a", "b", "c", "b"]) logged(t, id);
+    expect(logged(t, "a")).toBe(150);
   });
 });
 
