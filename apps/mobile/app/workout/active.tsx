@@ -30,6 +30,7 @@ import {
 } from "react-native";
 import Animated, { useReducedMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { takeActivityLoggedSet } from "../../src/data/activity-logged-set.ts";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { liveWorkoutNotes } from "../../src/data/live-workout-notes.ts";
 import { hasUnread, useSeenComments } from "../../src/data/note-seen.ts";
@@ -485,6 +486,8 @@ export default function ActiveWorkoutScreen() {
   const [rirAsk, setRirAsk] = useState<string | null>(null);
   /** Whether the rest has run while asking: once it ends, the question goes. */
   const askedDuringRest = useRef(false);
+  /** Asks about a set the Live Activity logged, as the screen as last drawn sees it. */
+  const askAfterActivityLog = useRef<(setId: string) => void>(() => {});
   const [rirPicker, setRirPicker] = useState<{ setId: string; from: "list" | "dock" } | null>(null);
   const [rirTyping, showRirTyping] = useState<RirTyping | null>(null);
   /** Effort being typed as of the last key, ahead of the render (see `editingNow`). */
@@ -723,6 +726,13 @@ export default function ActiveWorkoutScreen() {
     if (resting) askedDuringRest.current = true;
     else if (askedDuringRest.current) setRirAsk(null);
   }, [rirAsk, resting]);
+  // A set logged from the Live Activity is asked about as if logged here, once the workout shows
+  // with its rest still running. Checked after every render: the log redraws the screen.
+  useEffect(() => {
+    if (!data) return;
+    const setId = takeActivityLoggedSet();
+    if (setId && resting && rest?.source.setId === setId) askAfterActivityLog.current(setId);
+  });
   // Leaving the workout, in any way, closes the rest dialog first, so it never stays on top of
   // the screen that comes next.
   const navigation = useNavigation();
@@ -1261,6 +1271,10 @@ export default function ActiveWorkoutScreen() {
     logReveal.current = next === entry.entry.id ? null : { id: next };
     haptic.tap();
     afterLog(store, tree.workout.id, set.id, restAfterLog(tree, entry.entry.id, next), setDrafts);
+    askAfterLog(entry, set);
+  };
+  /** Asks for a just-logged set's reps in reserve, when it takes them. */
+  const askAfterLog = (entry: Entry, set: LiveSet) => {
     // Asked about this set now; a question about an earlier one goes unanswered.
     askedDuringRest.current = false;
     setRirAsk(
@@ -1274,6 +1288,11 @@ export default function ActiveWorkoutScreen() {
         ? set.id
         : null,
     );
+  };
+  askAfterActivityLog.current = (setId) => {
+    // As stored now: the screen can be drawn before it shows the set logged.
+    const found = findNow(setId);
+    if (found && found.set.content.completedAt !== null) askAfterLog(found.entry, found.set);
   };
   const unlogOne = (entry: Entry, set: LiveSet) => {
     if (editingNow.current?.setId === set.id) setEditing(null);
