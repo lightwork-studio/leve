@@ -50,10 +50,24 @@ export function workoutSelection(store: DeviceStore, tree: WorkoutTree | undefin
   };
 }
 
-/** Forgets a picked set and keeps its exercise selected, so the next set is the next in order. */
+/** Whether a set is being edited on the workout screen, which keeps it picked. */
+const holds = new WeakMap<DeviceStore, (setId: string) => boolean>();
+
+/** While `editing` says a set is open in an editor, leaving the app keeps it picked. */
+export function holdPickWhile(store: DeviceStore, editing: (setId: string) => boolean) {
+  holds.set(store, editing);
+  return () => {
+    if (holds.get(store) === editing) holds.delete(store);
+  };
+}
+
+/**
+ * Forgets a picked set and keeps its exercise selected, so the next set is the next in order. A
+ * set still open in an editor stays picked, so the editor and the dock keep showing the same set.
+ */
 export function dropPickedSet(store: DeviceStore) {
   const selection = selections.get(store);
-  if (selection?.setId === undefined) return;
+  if (selection?.setId === undefined || holds.get(store)?.(selection.setId)) return;
   choose(store, { workoutId: selection.workoutId, entryId: selection.entryId });
 }
 

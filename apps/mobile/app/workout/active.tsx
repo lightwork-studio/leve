@@ -211,7 +211,7 @@ import {
 import { useSettled } from "../../src/ui/use-settled.ts";
 import { clock, useTicker } from "../../src/ui/use-ticker.ts";
 import { type SetDrafts, useWorkoutInputs } from "../../src/ui/use-workout-inputs.ts";
-import { useWorkoutSelection } from "../../src/ui/use-workout-selection.ts";
+import { holdPickWhile, useWorkoutSelection } from "../../src/ui/use-workout-selection.ts";
 import { WorkoutDetailsEditor } from "../../src/ui/workout-details-editor.tsx";
 import { WorkoutNotesPanel } from "../../src/ui/workout-notes-panel.tsx";
 
@@ -493,6 +493,21 @@ export default function ActiveWorkoutScreen() {
     rirTypingNow.current = next;
     showRirTyping(next);
   };
+  const rirPickerNow = useRef(rirPicker);
+  rirPickerNow.current = rirPicker;
+  // Leaving the app drops a picked set, but not one still being typed or chosen here: back in the
+  // app, the editor and the dock still show the same set. The lock screen keeps to the order.
+  useEffect(
+    () =>
+      holdPickWhile(
+        store,
+        (setId) =>
+          editingNow.current?.setId === setId ||
+          rirTypingNow.current?.setId === setId ||
+          rirPickerNow.current?.setId === setId,
+      ),
+    [store],
+  );
   const previous =
     data && history
       ? previousForWorkout(history, data.tree, data.settings, data.initialPlan)

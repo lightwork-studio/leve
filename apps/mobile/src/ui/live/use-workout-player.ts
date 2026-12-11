@@ -33,11 +33,11 @@ import {
 } from "./targets.ts";
 
 /**
- * The live workout's player. In the app it logs the set the lifter picked; `{ inOrder: true }` is
- * for what shows away from it (the Live Activity, the rest alert), where a pick isn't visible, so
- * it follows the selected exercise's order.
+ * The live workout's player. It logs the selected exercise's next set in order, as the Live Activity
+ * and the rest alert show it away from the app, where a pick isn't visible. `{ picked: true }` is for
+ * the minimised workout in the app, which logs the set the lifter picked, as the dock does.
  */
-export function useWorkoutPlayer({ inOrder = false }: { inOrder?: boolean } = {}) {
+export function useWorkoutPlayer({ picked = false }: { picked?: boolean } = {}) {
   const { store, version, change } = useAppData();
   const live = useLive();
   const tree = live?.tree;
@@ -45,7 +45,7 @@ export function useWorkoutPlayer({ inOrder = false }: { inOrder?: boolean } = {}
   const { drafts, setDrafts, distanceUnits } = useWorkoutInputs(store, workoutId);
   const { focusIndex, pickedSetId, focusExercise } = useWorkoutSelection(store, tree);
   const rest = useRest(store, workoutId, version);
-  const target = tree ? dockTarget(tree, focusIndex, inOrder ? undefined : pickedSetId) : null;
+  const target = tree ? dockTarget(tree, focusIndex, picked ? pickedSetId : undefined) : null;
   // Last time's values, read with the rest of the history while the minimised workout shows.
   const history = usePastWorkouts(!!live);
   // The set's stopwatch decides whether it can be logged from here.

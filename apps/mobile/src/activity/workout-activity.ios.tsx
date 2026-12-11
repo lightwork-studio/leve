@@ -71,7 +71,7 @@ export function WorkoutActivityHost() {
 }
 
 function LiveWorkout() {
-  const player = useWorkoutPlayer({ inOrder: true });
+  const player = useWorkoutPlayer();
   const appearance = useAppearanceSetting();
   const [revision, refresh] = useState(0);
   const rest = player?.rest;

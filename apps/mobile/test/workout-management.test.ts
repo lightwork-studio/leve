@@ -5229,7 +5229,30 @@ describe("the logging dock and the number pad", () => {
     expect(dockOffers("set 3 of Bench Press")).toBe(true);
   });
 
-  it("keeps an exercise picked on another machine, at its next set in order", async () => {
+  it("keeps a set picked while it is still being typed as the app goes to the background", async () => {
+    benchBefore(3);
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    addSet(store, bench);
+    const { shown, render } = withLockScreen();
+    await render();
+    await press("Log set 1 of Bench Press");
+    await typeInto("reps for set 3", "6");
+    await toBackground();
+    // Back in the app, the pad is still on set 3 and the dock agrees with it.
+    await pressKey("5");
+    await press("Done typing");
+    expect(fieldText("reps for set 3")).toBe("65");
+    expect(fieldText("reps for set 2")).toBe("8");
+    expect(dockOffers("set 3 of Bench Press")).toBe(true);
+    expect(shown.set).toBe("Bench Press · set 2");
+    // Left again with nothing open, the pick goes.
+    await toBackground();
+    expect(dockOffers("set 2 of Bench Press")).toBe(true);
+  });
+
+  it("keeps the selected exercise through the background, at its next set in order", async () => {
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 0);
     addSet(store, bench);
@@ -5480,7 +5503,7 @@ function PlayerProbe({ capture }: { capture: (frame: ReturnType<typeof workoutFr
 
 /** What the Live Activity offers to log: the selected exercise's next set in order. */
 function LockScreenProbe({ shown }: { shown: { set: string } }) {
-  const player = useWorkoutPlayer({ inOrder: true });
+  const player = useWorkoutPlayer();
   shown.set = player ? `${player.name} · ${player.setName}` : "";
   return null;
 }
