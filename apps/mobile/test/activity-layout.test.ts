@@ -53,7 +53,6 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "progressViewStyle",
       "scaleEffect",
       "tint",
-      "underline",
     ].map((k) => [k, (...args: unknown[]) => ({ $type: k, args })]),
   ),
 );
@@ -507,22 +506,16 @@ it.each(
       ).toBeGreaterThanOrEqual(7);
       // Every text and link that sets its own colour, on the banner's ground and on the island's
       // black. The wordmark's full stop is vermilion: a mark beside the name, not text to read.
-      for (const [slot, on, ink] of [
-        [banner, ground, modifier(banner, "foregroundStyle")],
-        [expandedBottom, "#000000", bone],
+      // The paper ground takes a deeper vermilion; the dark ground and the island's black keep it.
+      for (const [slot, on, vermilion] of [
+        [banner, ground, ground === paperGround ? "#BD320F" : "#FF5A32"],
+        [expandedBottom, "#000000", "#FF5A32"],
       ] as const) {
-        // The link this state shows, in the ink of its ground and underlined in vermilion. A link
-        // without its own colour would take the system's tint.
+        // The link this state shows, in the vermilion for its ground. A link without its own
+        // colour would take the system's tint.
         const found = collect(slot, (n) => n.type === "Link");
         expect(found.map((l) => (l.props as { label?: string }).label)).toEqual(links);
-        for (const link of found) {
-          expect(modifier(link, "foregroundStyle")).toBe(ink);
-          expect(modifier(link, "underline")).toEqual({
-            isActive: true,
-            pattern: "solid",
-            color: "#FF5A32",
-          });
-        }
+        for (const link of found) expect(modifier(link, "foregroundStyle")).toBe(vermilion);
         const inks = collect(slot, (n) => n.type === "Text" || n.type === "Link")
           .filter((n) => n.props.children !== ".")
           .map((n) => modifier(n, "foregroundStyle") as string | undefined)
@@ -540,23 +533,21 @@ it.each([
   ["light", 120_000],
   ["dark", 120_000],
 ] as const)(
-  "prints Open in the ink of its ground in the %s appearance (rest end %s), underlined in vermilion",
+  "prints Open in the vermilion for its ground in the %s appearance (rest end %s)",
   (scheme, restEnd) => {
     const view = renderWith({ interactive: false }, restEnd, scheme);
-    const mark = { isActive: true, pattern: "solid", color: "#FF5A32" };
     for (const which of [0, 1] as const) {
       const { banner, expandedBottom } = shown(view, which);
-      // The banner's link takes its card's ink; the island is black whatever the appearance, so
-      // its link takes the dark ground's ink.
-      for (const [slot, ink] of [
-        [banner, modifier(banner, "foregroundStyle")],
-        [expandedBottom, bone],
+      const onPaper = groundOf(view.banner, which) === paperGround;
+      // The island is black whatever the appearance, so its link keeps the plain vermilion.
+      for (const [slot, color] of [
+        [banner, onPaper ? "#BD320F" : "#FF5A32"],
+        [expandedBottom, "#FF5A32"],
       ] as const) {
         const [link, ...more] = collect(slot, (n) => n.type === "Link");
         if (!link || more.length) throw Error("Expected one link");
         expect((link.props as { label?: string }).label).toBe("Open");
-        expect(modifier(link, "foregroundStyle")).toBe(ink);
-        expect(modifier(link, "underline")).toEqual(mark);
+        expect(modifier(link, "foregroundStyle")).toBe(color);
       }
     }
   },
@@ -788,7 +779,7 @@ it.each([
     ]);
 });
 
-it("underlines the adjusted count in vermilion, with the count Log would otherwise record below", () => {
+it("shows the adjusted count in vermilion, with the count Log would otherwise record below", () => {
   const view = adjusted({ repsDelta: 2, previous: "47.5 kg × 8" });
   for (const slot of [view.banner, view.expandedBottom]) {
     const figure = collect(slot, (n) => n.type === "Text" && textOf(n) === "50 kg × 10 reps");
@@ -797,13 +788,7 @@ it("underlines the adjusted count in vermilion, with the count Log would otherwi
     const [lead, count, unit] = shown.props.children as [string, Node, string];
     expect([lead, unit]).toEqual(["50 kg × ", " reps"]);
     expect(count.props.children).toBe("10");
-    // In the ink around it, underlined in vermilion: vermilion text is too faint on paper.
-    expect(modifier(count, "foregroundStyle")).toBeUndefined();
-    expect(modifier(count, "underline")).toEqual({
-      isActive: true,
-      pattern: "solid",
-      color: "#FF5A32",
-    });
+    expect(modifier(count, "foregroundStyle")).toBe("#FF5A32");
     // The set's usual caption gives way to the count before −1 and +1.
     expect(texts(slot)).toContain("Target 8");
     expect(texts(slot)).not.toContain("set 2 · last 47.5 kg × 8");
@@ -815,6 +800,17 @@ it("underlines the adjusted count in vermilion, with the count Log would otherwi
     expect.arrayContaining(["50 kg × 8 reps", "set 2 · last 47.5 kg × 8"]),
   );
   expect(texts(plain.banner)).not.toContain("Target 8");
+});
+
+it("prints the adjusted count in the deeper vermilion on paper, and the plain one in the island", () => {
+  const view = renderWith({ token: "leve1.epoch.2.0.digest", repsDelta: 2 }, 0, "light");
+  const countIn = (slot: unknown) => {
+    const [figure] = collect(slot, (n) => n.type === "Text" && textOf(n) === "50 kg × 10 reps");
+    if (!figure) throw Error("Expected the adjusted figure");
+    return (figure.props.children as [string, Node, string])[1];
+  };
+  expect(modifier(countIn(view.banner), "foregroundStyle")).toBe("#BD320F");
+  expect(modifier(countIn(view.expandedBottom), "foregroundStyle")).toBe("#FF5A32");
 });
 
 it("adjusts a bodyweight set's reps alone", () => {

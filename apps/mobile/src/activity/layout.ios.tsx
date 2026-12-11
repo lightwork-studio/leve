@@ -35,7 +35,6 @@ import {
   progressViewStyle,
   scaleEffect,
   tint,
-  underline,
 } from "@expo/ui/swift-ui/modifiers";
 import { createLiveActivity, type LiveActivityEnvironment } from "expo-widgets";
 import type { ReactNode } from "react";
@@ -51,10 +50,11 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // extension as source and can't import them; a test holds these to the shared values.
   const paperGround = "#EEEBE4";
   const darkGround = "#101217";
-  // Vermilion fills and marks, as in the app, where it is never the colour of text: on the paper
-  // ground it is about 2.6:1, too faint to read. Text it marks is the ink, underlined in vermilion.
   const orange = "#FF5A32";
-  const marked = underline({ isActive: true, pattern: "solid", color: orange });
+  // Vermilion text on the paper ground is about 2.6:1, too faint to read, so text there takes a
+  // deeper vermilion of the same hue (4.9:1). On the dark ground and in the island it stays.
+  const orangeOnPaper = "#BD320F";
+  const vermilionOn = (onPaper: boolean) => (onPaper ? orangeOnPaper : orange);
   // Text on vermilion, as in the app: near-black in either appearance.
   const commitInk = "#1B0A03";
   const resting = p.restEnd > Date.now() && !env.isStale;
@@ -175,7 +175,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       ]}
     />
   );
-  // The ink of the ground the link sits on, underlined in vermilion.
+  // In the vermilion for the ground the link sits on.
   const open = (onPaper: boolean) => (
     <Link
       destination={
@@ -183,7 +183,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         (p.finish ? "leve-preview:///workout/finish" : "leve-preview:///workout/active")
       }
       label={p.logReviewTarget ? "Review" : p.finish ? "Finish" : "Open"}
-      modifiers={[foregroundStyle(onPaper ? graphite : bone), marked]}
+      modifiers={[foregroundStyle(vermilionOn(onPaper))]}
     />
   );
   const restTicket = p.restKey ? `leveRest.${p.restKey}` : p.token;
@@ -271,18 +271,22 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         {count}
       </Text>
     );
-    // An adjusted count is underlined in vermilion, so it reads as not yet the set's own.
-    const metric = rest ? (
-      <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
-    ) : repsDelta ? (
-      <Text modifiers={big}>
-        {p.repsLead || null}
-        <Text modifiers={[marked]}>{String(adjustedReps)}</Text>
-        {" reps"}
-      </Text>
-    ) : (
-      <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
-    );
+    // An adjusted count is printed in vermilion, so it reads as not yet the set's own: the
+    // ground's vermilion on the card, the dark ground's in the island.
+    const metricOn = (onPaper: boolean) =>
+      rest ? (
+        <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
+      ) : repsDelta ? (
+        <Text modifiers={big}>
+          {p.repsLead || null}
+          <Text modifiers={[foregroundStyle(vermilionOn(onPaper))]}>{String(adjustedReps)}</Text>
+          {" reps"}
+        </Text>
+      ) : (
+        <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
+      );
+    const metric = metricOn(paper);
+    const islandMetric = metricOn(false);
     // The rest buttons as in the app: −15 and +15 are the ink at 13% over the ground, labelled in
     // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
     // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
@@ -369,19 +373,19 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     return {
       ground,
       disc,
-      metric,
+      metric: islandMetric,
       expandedBottom: (
         <HStack>
           {rest ? (
             <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
-              {metric}
+              {islandMetric}
               {next(islandMuted)}
               {captionLine(islandMuted)}
             </VStack>
           ) : (
             <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
               {name}
-              {metric}
+              {islandMetric}
               {captionLine(islandMuted)}
             </VStack>
           )}
