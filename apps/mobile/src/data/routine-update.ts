@@ -37,8 +37,9 @@ type PlanSet = PlanExercise["sets"][number];
  * unused plan entry of the same exercise. Sets and exercises the workout added are planned as
  * logged, without an effort target. A rep-range exercise keeps its ranges (and the reps planned
  * before them) and takes only the other values, and a set added to it takes the range of the set
- * before it. Unlogged sets are left out, and so is an exercise without a logged set, as saving
- * does.
+ * before it. A planned set or exercise that was skipped (left unlogged) stays as planned; only one
+ * removed during the workout leaves the routine. Sets and exercises added but never logged are
+ * left out.
  */
 export function routineUpdate(store: DeviceStore, workoutId: string): RoutineUpdate | null {
   const outcome = routineUpdateOutcome(store, workoutId);
@@ -64,25 +65,26 @@ export function routineUpdateOutcome(
   if (hasSyncIssues(store, tree)) return "blocked";
 
   const names = customExerciseNames(store);
-  const saved = tree.entries.filter(({ sets }) =>
-    sets.some(({ content }) => content.completedAt !== null),
-  );
-  // Each saved exercise's plan entry: first by its sets' targets, then by exercise.
-  const fits = (index: number | undefined, entry: (typeof saved)[number]["entry"]) =>
+  const done = (entry: (typeof tree.entries)[number]) =>
+    entry.sets.some(({ content }) => content.completedAt !== null);
+  // Each exercise's plan entry: first by its sets' targets, then, for one with a logged set whose
+  // planned sets all went, by exercise.
+  const fits = (index: number | undefined, entry: (typeof tree.entries)[number]["entry"]) =>
     index !== undefined &&
     opened[index]?.exerciseId === entry.content.exerciseId &&
     opened[index]?.exerciseType === entry.content.exerciseType;
   const slots = new Map<string, number>();
   const used = new Set<number>();
-  for (const { entry, sets } of saved) {
+  for (const { entry, sets } of tree.entries) {
     const slot = sets.find(({ content }) => content.planSlot)?.content.planSlot?.exercise;
     if (slot !== undefined && fits(slot, entry) && !used.has(slot)) {
       slots.set(entry.id, slot);
       used.add(slot);
     }
   }
-  for (const { entry } of saved) {
-    if (slots.has(entry.id)) continue;
+  for (const item of tree.entries) {
+    const { entry } = item;
+    if (slots.has(entry.id) || !done(item)) continue;
     const slot = opened.findIndex((_, index) => !used.has(index) && fits(index, entry));
     if (slot >= 0) {
       slots.set(entry.id, slot);
@@ -91,8 +93,7 @@ export function routineUpdateOutcome(
   }
 
   const next: StoredPlan = [];
-  for (const { entry, sets } of saved) {
-    const logged = sets.filter(({ content }) => content.completedAt !== null);
+  for (const { entry, sets } of tree.entries) {
     const { exerciseId, exerciseName, supersetId, restSeconds } = entry.content;
     const exerciseType = entry.content.exerciseType as ExerciseType;
     const slot = slots.get(entry.id);
@@ -101,13 +102,18 @@ export function routineUpdateOutcome(
     const repBased = isRepBased(exerciseType);
     const usedSets = new Set<number>();
     const planSets: PlanSet[] = [];
-    for (const { content: set } of logged) {
+    for (const { content: set } of sets) {
       const planSet = set.planSlot?.exercise === slot ? set.planSlot?.set : undefined;
       const target =
         planned && planSet !== undefined && !usedSets.has(planSet)
           ? planned.sets[planSet]
           : undefined;
       if (target && planSet !== undefined) usedSets.add(planSet);
+      if (set.completedAt === null) {
+        // Skipped: a planned set stays as planned, an added one goes.
+        if (target) planSets.push(target);
+        continue;
+      }
       const range = target ?? planSets.at(-1) ?? planned?.sets[0];
       planSets.push({
         ...(target ?? { id: newId(), rpe: null }),
@@ -122,6 +128,8 @@ export function routineUpdateOutcome(
         count: usesMetric(exerciseType, "count") ? set.count : null,
       });
     }
+    // Every set of it removed, or added and never logged: the exercise goes.
+    if (!planSets.length) continue;
     if (planSets.length > LIMITS.routineMaxSets) return "blocked";
     next.push({
       ...(planned ?? {

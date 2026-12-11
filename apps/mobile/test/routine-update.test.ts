@@ -13,6 +13,7 @@ import {
   finishWorkout,
   logSet,
   moveWorkoutExercise,
+  removeWorkoutExercise,
   removeWorkoutSet,
   replaceWorkoutExercise,
   setExerciseRest,
@@ -108,20 +109,17 @@ it("plans the finished workout in the routine: added, removed and extra sets, ne
   });
 
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual([
-    "Adds Biceps Curl",
-    "Removes Barbell Row",
-    "1 more set",
-    "New targets",
-  ]);
+  // The skipped row stays in the routine as planned.
+  expect(update?.changes).toEqual(["Adds Biceps Curl", "1 more set", "New targets"]);
   if (!update) throw new Error("No update");
   finishWorkout(store, workout, { countForRoutine: true, routineUpdate: update });
 
   expect(store.get("workout", workout)?.content?.endedAt).toEqual(expect.any(String));
   const saved = routine(id);
   expect(saved).toMatchObject({ title: "Push", folderId: "folder" });
-  const [benchPlan, lateralPlan, curlPlan] = saved.exercises;
-  expect(saved.exercises).toHaveLength(3);
+  const [benchPlan, rowPlan, lateralPlan, curlPlan] = saved.exercises;
+  expect(saved.exercises).toHaveLength(4);
+  expect(rowPlan).toEqual(planned[1]);
   // The planned exercises and sets keep their ids, and their effort targets.
   expect(benchPlan?.id).toBe(planned[0]?.id);
   expect(benchPlan?.sets.map(({ id }) => id).slice(0, 2)).toEqual(
@@ -193,10 +191,21 @@ it("offers nothing without a routine, and refuses to save over a routine edited 
 
   const id = push();
   const workout = beginWorkout(store, id);
-  const [bench] = entries(workout);
+  const [bench, , lateral] = entries(workout);
   logSet(store, at(bench?.sets ?? [], 0), { weightKg: 70, reps: 5 });
+  // The lateral raise is removed during the workout; the row and bench set 2 are only skipped.
+  removeWorkoutExercise(store, workout, lateral?.id ?? "");
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual(["Removes 2 exercises", "1 fewer set", "New targets"]);
+  expect(update?.changes).toEqual(["Removes Lateral Raise", "New targets"]);
+  expect(update?.next.map(({ id }) => id)).toEqual(
+    routine(id)
+      .exercises.slice(0, 2)
+      .map(({ id }) => id),
+  );
+  expect(update?.next[0]?.sets).toEqual([
+    expect.objectContaining({ weightKg: 70, reps: 5 }),
+    routine(id).exercises[0]?.sets[1],
+  ]);
   if (!update) throw new Error("No update");
 
   // Edited on another device while this workout ran.
@@ -265,12 +274,12 @@ it("keeps a planned exercise whose planned sets were all replaced, and ranges se
   logSet(store, addSet(store, lateral.id), { weightKg: 8, reps: 10 });
 
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual(["Removes Barbell Row", "2 more sets", "2 fewer sets"]);
+  expect(update?.changes).toEqual(["2 more sets", "2 fewer sets"]);
   expect(update?.next[0]).toMatchObject({
     id: planned[0]?.id,
     sets: [{ weightKg: 65, reps: 5, rpe: null }],
   });
-  expect(update?.next[1]?.sets).toMatchObject([
+  expect(update?.next[2]?.sets).toMatchObject([
     { repRangeMin: 10, repRangeMax: 15 },
     { repRangeMin: 10, repRangeMax: 15 },
     { weightKg: 8, reps: null, repRangeMin: 10, repRangeMax: 15 },
