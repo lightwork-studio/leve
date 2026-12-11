@@ -1876,6 +1876,7 @@ it("leaves a skipped exercise off the Finish change list, and keeps it in the ro
   // The row stays as planned: it isn't listed or counted.
   expect(host.textContent).not.toContain("Barbell Row");
   expect(host.textContent).toMatch(/Push1 change(?!s)/);
+  expect(host.textContent).not.toContain("skipped stay");
   await press("Save and update Push");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
