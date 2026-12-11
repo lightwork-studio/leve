@@ -1,6 +1,10 @@
 # Leve app
 
 The Expo app includes workout logging, routines, workout notes, history, and progress charts.
+Settings can import workouts from a Hevy CSV export.
+
+## Development setup
+
 The web preview starts with sample data. iOS builds that support sync start empty.
 
 ```sh
@@ -80,7 +84,7 @@ App Store build signs in with Clerk's production instance and syncs with the pro
 store build. Keep those keys out of the EAS `production` environment: its values would override
 them in updates but not in builds. Browsers never sync.
 
-Development and TestFlight builds can also sync with a server the person runs
+Every build can also sync with a server the person runs
 ([apps/sync-node](../sync-node/README.md)), whatever server the build has. Under Settings, Sync
 server, they paste the pairing link its operator gives them, or open it on the phone; the app
 names the server and asks before connecting. The phone then signs in with a device token of its
@@ -165,8 +169,10 @@ A workout running on another phone, which shows here as in progress too, doesn't
 
 ## TestFlight
 
-The TestFlight preview is for disposable test data. Its storage format may change and preview
-workouts may need to be reset. See the [data preservation promise](../../docs/data-compatibility.md#data-preservation-promise).
+The TestFlight preview runs `main` ahead of release and syncs with the development Worker. It can
+carry storage and protocol versions that haven't shipped yet, which the
+[data preservation promise](../../docs/data-compatibility.md#data-preservation-promise) doesn't
+cover, so use test data there.
 
 When deployment is enabled, every push to `main` runs the checks and then `scripts/deploy-ios.sh`.
 
@@ -203,10 +209,10 @@ runtime.
 
 ## App Store
 
-When App Store publishing is enabled, pushing a version tag such as `v1.0.0` starts a release
-request. The **App Store** workflow on `main` verifies that the tag points to the final commit
-of a merged pull request on `main` before starting a build. Protect release tags against moves
-and deletions before enabling publishing.
+Pushing a version tag such as `v1.0.0` starts a release request. The **App Store** workflow on
+`main` verifies that the tag points to the final commit of a merged pull request on `main` before
+starting a build. Release tags must stay protected against moves and deletions (the
+`Protect release tags` ruleset).
 
 Keep Apple and Expo production credentials in the `app-store` GitHub environment. Restrict
 that environment to the `main` branch, require a separate reviewer, and disable administrator

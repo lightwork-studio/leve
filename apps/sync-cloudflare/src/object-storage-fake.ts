@@ -11,8 +11,8 @@ import type { ObjectSqlStorage } from "./do-sql.ts";
 
 type Value = ArrayBuffer | string | number | null;
 
-export function fakeObjectStorage() {
-  const db = new DatabaseSync(":memory:");
+export function fakeObjectStorage(path = ":memory:") {
+  const db = new DatabaseSync(path);
   const steps = { rows: 0 };
   /** Set to make the next deleteAll fail before it removes anything, like a crash. */
   const faults = { deleteAll: false };
@@ -107,5 +107,5 @@ export function fakeObjectStorage() {
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
         .all() as { name: string }[]
     ).map(({ name }) => name);
-  return { storage, steps, faults, tables };
+  return { storage, steps, faults, tables, close: () => db.close() };
 }

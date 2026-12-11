@@ -50,7 +50,7 @@ async function openStore(opened: OpenedEngine, sampleData: boolean): Promise<Dev
   const store = await openDeviceStore({
     engine: opened.engine,
     path: DATABASE_PATH,
-    appVersion: `leve-preview ${buildInfo.commit}`,
+    appVersion: `leve ${buildInfo.commit}`,
     randomId: newId,
   });
   // A development preview's first start gets synthetic data, and a reset brings it back.
