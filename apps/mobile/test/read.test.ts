@@ -11,6 +11,7 @@ import {
   progressData,
   sharedProgress,
   workoutDetail,
+  workoutTreesAt,
 } from "../src/data/read.ts";
 import { seedSyntheticData } from "../src/data/seed.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
@@ -127,6 +128,50 @@ it("keeps live sets out of history and progress until finish, then reflects save
   expect(sharedProgress(store, corrected.historyVersion)).not.toBe(saved);
   expect(recorded()).toEqual([350]);
   store.close();
+});
+
+it("reads past workouts once per history change, not for each set logged", async () => {
+  const store = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/past-workouts.db",
+    appVersion: "test",
+  });
+  try {
+    const earlier = beginWorkout(store);
+    const entry = addExercise(store, earlier, EXERCISES.bench, 120);
+    const [set] = store.list("workout_set", { parentId: entry });
+    if (!set) throw new Error("Missing first set");
+    applyAppChange(store, (s) => logSet(s, set.id, { weightKg: 50, reps: 8 }), "active-workout");
+    applyAppChange(store, (s) =>
+      finishWorkout(s, earlier, { title: "Bench", countForRoutine: false }),
+    );
+    const current = applyAppChange(store, (s) => beginWorkout(s)).result;
+    const next = applyAppChange(store, (s) => addExercise(s, current, EXERCISES.bench, 120)).result;
+    const [first] = store.list("workout_set", { parentId: next });
+    if (!first) throw new Error("Missing set in the new workout");
+
+    const before = workoutTreesAt(store);
+    expect(before?.find((tree) => tree.workout.id === earlier)?.entries[0]?.sets).toHaveLength(1);
+    // A Lock Screen Log changes only the workout in progress: the same history serves the next one.
+    applyAppChange(
+      store,
+      (s) => logSet(s, first.id, { weightKg: 52.5, reps: 8 }),
+      "active-workout",
+    );
+    expect(workoutTreesAt(store)).toBe(before);
+
+    // Correcting a past workout is a history change, so it's read again.
+    const corrected = applyAppChange(store, (s) => updateSet(s, set.id, { reps: 6 }));
+    const after = workoutTreesAt(store);
+    expect(after).not.toBe(before);
+    const earlierSet = after?.find((tree) => tree.workout.id === earlier)?.entries[0]?.sets[0];
+    expect(earlierSet?.content.reps).toBe(6);
+    // The app's own reads share it under the same version and never read for an unread one.
+    expect(workoutTreesAt(store, corrected.historyVersion, false)).toBe(after);
+    expect(workoutTreesAt(store, corrected.historyVersion + 1, false)).toBeNull();
+  } finally {
+    store.close();
+  }
 });
 
 it("tracks logged sets live and in history, and credits primary and secondary sets in the selected interval", async () => {

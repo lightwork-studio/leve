@@ -23,7 +23,11 @@ import {
   readDevicePreference,
   writeDevicePreference,
 } from "../src/data/device-preference-store.ts";
-import { addExerciseNote, workoutExerciseNotes } from "../src/data/exercise-notes.ts";
+import {
+  addExerciseNote,
+  deleteExerciseNote,
+  workoutExerciseNotes,
+} from "../src/data/exercise-notes.ts";
 import { type BuiltInExercise, builtInExercise, EXERCISES } from "../src/data/exercises.ts";
 import { newId } from "../src/data/ids.ts";
 import {
@@ -2102,6 +2106,69 @@ it("keeps a finished exercise open while a note on it is being written, then fol
   expect(store.list("exercise_note").map(({ content }) => content?.text)).toEqual([
     "Left elbow twinged",
   ]);
+});
+
+it("folds a finished exercise after a note on it is deleted from its edit", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  addSet(store, entry);
+  for (const set of store.list("workout_set", { parentId: entry }))
+    updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  addExerciseNote(store, {
+    exerciseId: EXERCISES.bench.id,
+    workoutId: workout,
+    text: "Left elbow twinged",
+    pinned: false,
+  });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const folded = () =>
+    Array.from(host.querySelectorAll("button")).some(
+      (el) => el.getAttribute("aria-label") === "Bench Press, done",
+    );
+  await render();
+  await press("Log set 1");
+  await render();
+  // Deleted from its edit, the note leaves nothing open on the card.
+  await press("Left elbow twinged");
+  await press("Delete note");
+  await confirmAction("Delete note");
+  await render();
+  expect(host.textContent).not.toContain("Left elbow twinged");
+  await press("Log set 2");
+  await render();
+  expect(folded()).toBe(true);
+});
+
+it("folds a finished exercise whose note was deleted elsewhere while it was being edited", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 90);
+  const [set] = store.list("workout_set", { parentId: entry });
+  if (!set) throw Error("Missing set");
+  updateSet(store, set.id, { reps: 8, weightKg: 40 });
+  addExercise(store, workout, EXERCISES.squat, 90);
+  const note = addExerciseNote(store, {
+    exerciseId: EXERCISES.bench.id,
+    workoutId: workout,
+    text: "Left elbow twinged",
+    pinned: false,
+  });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const folded = () =>
+    Array.from(host.querySelectorAll("button")).some(
+      (el) => el.getAttribute("aria-label") === "Bench Press, done",
+    );
+  await render();
+  await press("Left elbow twinged");
+  await press("Log set 1");
+  await render();
+  // Still being edited: the card stays open.
+  expect(folded()).toBe(false);
+  // Another device deletes it.
+  deleteExerciseNote(store, note);
+  version++;
+  await render();
+  expect(folded()).toBe(true);
 });
 
 it("ignores a queued Skip from the previous set after a new rest has started", async () => {
@@ -6970,6 +7037,12 @@ describe("notes where they apply", () => {
     });
     return input;
   }
+  /** The field a new note is written in. Each saved note hands the next one a new field. */
+  const addField = (label: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+    if (!input) throw Error(`Missing ${label}`);
+    return input;
+  };
   /** The spoken labels of the buttons that match, in the order shown. */
   const labels = (pattern: RegExp, within: ParentNode = host) =>
     [...within.querySelectorAll("button")]
@@ -7059,7 +7132,9 @@ describe("notes where they apply", () => {
     ).toBe("true");
     expect(host.textContent).toContain("Shows on every Bench Press");
     await press("Save note for bench press");
-    expect(field.value).toBe("");
+    // A new field, so nothing the saved one still sends can put the text back.
+    expect(addField("Note for Bench Press")).not.toBe(field);
+    expect(addField("Note for Bench Press").value).toBe("");
     expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
     expect(
       store
@@ -7102,7 +7177,8 @@ describe("notes where they apply", () => {
     await act(() => field.focus());
     await typeIn("Note for Bench Press", " Seat on 4 ");
     await act(() => field.blur());
-    expect(field.value).toBe("");
+    expect(addField("Note for Bench Press")).not.toBe(field);
+    expect(addField("Note for Bench Press").value).toBe("");
     expect(host.querySelector('[aria-label="Save note for bench press"]')).toBeNull();
     expect(
       store
@@ -7120,8 +7196,9 @@ describe("notes where they apply", () => {
       },
     ]);
     // Coming back to the empty field and leaving again writes nothing more.
-    await act(() => field.focus());
-    await act(() => field.blur());
+    const next = addField("Note for Bench Press");
+    await act(() => next.focus());
+    await act(() => next.blur());
     expect(store.list("exercise_note")).toHaveLength(4);
   });
 
@@ -7155,7 +7232,7 @@ describe("notes where they apply", () => {
     expect(store.list("workout_note")).toEqual([]);
     // Leaving the field then saves the note, pinned.
     await act(() => field.blur());
-    expect(field.value).toBe("");
+    expect(addField("Workout note").value).toBe("");
     expect(store.list("workout_note").map((row) => row.content)).toEqual([
       {
         workoutId: workout,
@@ -7197,7 +7274,7 @@ describe("notes where they apply", () => {
     await act(() => pin.focus());
     expect(store.list("workout_note")).toEqual([]);
     await act(() => pin.blur());
-    expect(field.value).toBe("");
+    expect(addField("Workout note").value).toBe("");
     expect(store.list("workout_note").map((row) => row.content)).toEqual([
       {
         workoutId: workout,

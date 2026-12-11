@@ -41,6 +41,7 @@ import {
 } from "../src/ui/live/dock.tsx";
 import { RecordPop } from "../src/ui/live/record-pop.tsx";
 import { isSwipe, SWIPE_OPEN, swipeOffset } from "../src/ui/live/swipe-row.tsx";
+import { UndoToast } from "../src/ui/live/undo-toast.tsx";
 
 // The live workout's set editor in the dock, removing with Undo, and reps in reserve. Native views
 // and animations are inert in Node; the screen's controls and its writes are real.
@@ -122,6 +123,7 @@ vi.mock("../src/ui/icons.tsx", () => ({
   NoteIcon: "Icon",
   PinIcon: "Icon",
   CommentIcon: "Icon",
+  TrashIcon: "Icon",
 }));
 vi.mock("../src/ui/muscle-map.tsx", () => ({ WorkoutMuscleSummary: "WorkoutMuscleSummary" }));
 vi.mock("../src/ui/progress.tsx", () => ({ Fill: "Fill" }));
@@ -641,6 +643,33 @@ describe("the set's editor in the dock", () => {
     await ui.press("Done with this set");
     expect(sets()[1]?.type).toBe("normal");
     expect(ui.has("Done with this set")).toBe(false);
+  });
+
+  it("shows the set's effort on its tile, and changes it from there", async () => {
+    const { sets } = benchWorkout(2);
+    saveTrackRir(store, true);
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8, repsInReserve: 2 });
+    const ui = await mount();
+    const tileValue = () =>
+      ui
+        .control("Edit RIR")
+        .findAllByType(Text)
+        .map((text) => text.props.children);
+    await ui.press("Edit set 1");
+    expect(tileValue()).toEqual(["RIR", "2"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "2" });
+    // Shown on the tile, so not repeated in the heading.
+    expect(
+      ui.root.findAll(
+        (node) => node.type === Text && String(node.props.children).includes("RIR 2"),
+      ),
+    ).toHaveLength(0);
+    await ui.press("Edit RIR");
+    await ui.press("4 reps in reserve");
+    expect(sets()[0]?.repsInReserve).toBe(4);
+    await ui.press("Edit set 2");
+    expect(tileValue()).toEqual(["RIR", "–"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "Empty" });
   });
 
   it("removes a set at once, and Undo brings back the same set in the same place", async () => {
@@ -1302,6 +1331,45 @@ describe("a note still being written when a set's field opens", () => {
     await ui.press("3");
     await ui.press("Done");
     expect(sets()[0]?.repsInReserve).toBe(3);
+  });
+});
+
+describe("a note saved with its keyboard still open", () => {
+  const notes = () =>
+    store.list("exercise_note").map((row) => (row.content as { text: string }).text);
+
+  /** Writes a note and presses Save, returning what the field still sends afterwards. */
+  const writeAndSave = async (ui: Awaited<ReturnType<typeof mount>>, text: string) => {
+    const field = () => ui.control("Note for Bench Press");
+    await act(() => field().props.onChangeText(text));
+    const late = {
+      change: field().props.onChangeText,
+      blur: field().props.onBlur,
+    };
+    await ui.press("Save note for bench press");
+    return late;
+  };
+
+  it("empties the field even when the keyboard's correction arrives after Save", async () => {
+    benchWorkout(2);
+    const ui = await mount();
+    const field = () => ui.control("Note for Bench Press");
+    await writeAndSave(ui, "Elbows in");
+    // A second note, with the first one already listed above the field.
+    const late = await writeAndSave(ui, "Switched to unilateral, I feel it in my lats");
+    expect(notes().sort()).toEqual(["Elbows in", "Switched to unilateral, I feel it in my lats"]);
+    expect(field().props.value).toBe("");
+    // What the phone's old field still sends once Save has emptied it: the word iOS was
+    // correcting, then the blur from losing the keyboard.
+    await act(() => late.change("Switched to unilateral, I feel it in my Lats"));
+    expect(field().props.value).toBe("");
+    expect(ui.has("Save note for bench press")).toBe(false);
+    await act(() => late.blur({ nativeEvent: {} }));
+    expect(notes().sort()).toEqual(["Elbows in", "Switched to unilateral, I feel it in my lats"]);
+    // The new field writes the next note.
+    await writeAndSave(ui, "Pause at the top");
+    expect(notes()).toHaveLength(3);
+    expect(notes()).toContain("Pause at the top");
   });
 });
 
@@ -2127,6 +2195,33 @@ describe("records while training", () => {
     expect(ui.has("Set 1: personal record")).toBe(true);
     expect(pops()).toHaveLength(0);
     expect(announced).toHaveLength(1);
+  });
+
+  it("floats the pop-ups above the dock, outside it, while the rest timer clips it", async () => {
+    earlierBench(57.5, 8);
+    benchWorkout();
+    const ui = await mount();
+    // The dock: what holds the rest timer. While it rests it clips what overflows it.
+    const dock = () => {
+      const parent = ui.root.findByType(RestSlab).parent;
+      if (!parent) throw new Error("the rest timer has no dock");
+      return parent;
+    };
+    await ui.press("Log set 1");
+    expect(Object.assign({}, ...[dock().props.style].flat(2)).overflow).toBe("hidden");
+    // The record pop-up shows, but not inside the dock, where it was cut off and drawn under the
+    // dock's own lines.
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(1);
+    expect(dock().findAllByType(RecordPop)).toHaveLength(0);
+    // It floats over the list, beside it rather than in it, so it doesn't scroll away.
+    const list = ui.root.findByType("Scroll" as never);
+    expect(list.findAllByType(RecordPop)).toHaveLength(0);
+    expect(list.parent?.findAllByType(RecordPop)).toHaveLength(1);
+    // Nor is the Undo toast, which floats in the same place.
+    await ui.press("Edit set 2");
+    await ui.pressText("Remove set");
+    expect(ui.root.findAllByType(UndoToast)).toHaveLength(1);
+    expect(dock().findAllByType(UndoToast)).toHaveLength(0);
   });
 
   it("marks a record set logged before the workout opened without popping up for it", async () => {
