@@ -254,10 +254,16 @@ export function workoutSession(
             cleanStart = false;
           }
           if (owner !== frame?.workoutId) {
-            if (handle && factory.getInstances().some((a) => a.getId() === handle?.getId())) {
-              await handle.end("immediate");
-              // Ended by Leve, not dismissed. A dismissed workout's memory stays.
-              memory.forget();
+            if (handle) {
+              const shown = factory.getInstances().some((a) => a.getId() === handle?.getId());
+              // Ended even when the lookup misses it: ending a dismissed activity changes nothing.
+              try {
+                await handle.end("immediate");
+                // Ended by Leve, not dismissed. A dismissed workout's memory stays.
+                if (shown) memory.forget();
+              } catch {
+                // Already gone.
+              }
             }
             handle = undefined;
             owner = undefined;

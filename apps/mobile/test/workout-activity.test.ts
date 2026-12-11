@@ -417,6 +417,15 @@ describe("a finished workout's Live Activity", () => {
     expect(screen.memory.shown()).toBeUndefined();
   });
 
+  it("ends when the workout is saved while a lookup misses it", async () => {
+    const screen = lockScreen();
+    const session = workoutSession(screen.factory, "leve-preview", screen.memory);
+    await session.publish(null);
+    await session.publish(frame());
+    await screen.hiddenDuring(() => session.publish(null));
+    expect(screen.shownIds()).toEqual([]);
+  });
+
   it("ends an activity left beside the one a background Log adopted", async () => {
     const screen = lockScreen();
     // Two activities survived Leve's process, and iOS relaunches it in the background for a Log.
