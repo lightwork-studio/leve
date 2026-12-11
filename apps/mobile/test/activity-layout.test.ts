@@ -461,29 +461,95 @@ it.each([
   },
 );
 
-it.each([
-  ["dark", 0],
-  ["light", 0],
-  ["dark", 120_000],
-  ["light", 120_000],
-] as const)(
-  "keeps the banner's text legible on its ground in the %s appearance (rest end %s)",
-  (scheme, restEnd) => {
-    const view = render(restEnd, scheme, scheme);
+// What the banner and the island show besides the usual controls, each in a state that shows it.
+// The last item is the link each card and the island draw, if any.
+const states: [string, Partial<WorkoutContent>, number, string[]][] = [
+  ["between sets", {}, 0, []],
+  ["while resting", {}, 120_000, []],
+  ["with an adjusted count", { repsDelta: 2 }, 0, []],
+  ["with an adjusted count while resting", { repsDelta: 2 }, 120_000, []],
+  ["with Open", { interactive: false }, 0, ["Open"]],
+  ["with Open while resting", { interactive: false }, 120_000, ["Open"]],
+  ["with Finish", { canLog: false, finish: true, set: "" }, 0, ["Finish"]],
+  ["with Review", { logReviewTarget: "1:log+1", repsDelta: 1 }, 0, ["Review"]],
+];
+function renderWith(
+  change: Partial<WorkoutContent>,
+  restEnd: number,
+  scheme: "light" | "dark",
+): LiveActivityLayout {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+  try {
+    return layout(
+      { ...content, ...change, restEnd, appearance: scheme },
+      { colorScheme: scheme, isStale: false },
+    );
+  } finally {
+    clock.mockRestore();
+  }
+}
+it.each(
+  (["dark", "light"] as const).flatMap((scheme) =>
+    states.map(
+      ([state, change, restEnd, links]) => [scheme, state, change, restEnd, links] as const,
+    ),
+  ),
+)(
+  "keeps the banner's text legible on its ground in the %s appearance %s",
+  (scheme, _, change, restEnd, links) => {
+    const view = renderWith(change, restEnd, scheme);
     // While resting, each card against the ground shown with it.
     for (const which of [0, 1] as const) {
-      const banner = shown(view, which).banner;
+      const { banner, expandedBottom } = shown(view, which);
       const ground = groundOf(view.banner, which) as string;
       expect(
         contrast(modifier(banner, "foregroundStyle") as string, ground),
       ).toBeGreaterThanOrEqual(7);
-      // Every text that sets its own colour, except vermilion, which marks the wordmark's full
-      // stop and an adjusted count beside the ink.
-      const inks = collect(banner, (n) => n.type === "Text")
-        .map((t) => modifier(t, "foregroundStyle") as string | undefined)
-        .filter((c): c is string => !!c && c !== "#FF5A32");
-      expect(inks.length).toBeGreaterThan(0);
-      for (const ink of inks) expect(contrast(ink, ground)).toBeGreaterThanOrEqual(4.5);
+      // Every text and link that sets its own colour, on the banner's ground and on the island's
+      // black. The wordmark's full stop is vermilion: a mark beside the name, not text to read.
+      // The paper ground takes a deeper vermilion; the dark ground and the island's black keep it.
+      for (const [slot, on, vermilion] of [
+        [banner, ground, ground === paperGround ? "#BD320F" : "#FF5A32"],
+        [expandedBottom, "#000000", "#FF5A32"],
+      ] as const) {
+        // The link this state shows, in the vermilion for its ground. A link without its own
+        // colour would take the system's tint.
+        const found = collect(slot, (n) => n.type === "Link");
+        expect(found.map((l) => (l.props as { label?: string }).label)).toEqual(links);
+        for (const link of found) expect(modifier(link, "foregroundStyle")).toBe(vermilion);
+        const inks = collect(slot, (n) => n.type === "Text" || n.type === "Link")
+          .filter((n) => n.props.children !== ".")
+          .map((n) => modifier(n, "foregroundStyle") as string | undefined)
+          .filter((c): c is string => !!c);
+        expect(inks.length).toBeGreaterThan(0);
+        for (const color of inks) expect(contrast(color, on)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  },
+);
+
+it.each([
+  ["light", 0],
+  ["dark", 0],
+  ["light", 120_000],
+  ["dark", 120_000],
+] as const)(
+  "prints Open in the vermilion for its ground in the %s appearance (rest end %s)",
+  (scheme, restEnd) => {
+    const view = renderWith({ interactive: false }, restEnd, scheme);
+    for (const which of [0, 1] as const) {
+      const { banner, expandedBottom } = shown(view, which);
+      const onPaper = groundOf(view.banner, which) === paperGround;
+      // The island is black whatever the appearance, so its link keeps the plain vermilion.
+      for (const [slot, color] of [
+        [banner, onPaper ? "#BD320F" : "#FF5A32"],
+        [expandedBottom, "#FF5A32"],
+      ] as const) {
+        const [link, ...more] = collect(slot, (n) => n.type === "Link");
+        if (!link || more.length) throw Error("Expected one link");
+        expect((link.props as { label?: string }).label).toBe("Open");
+        expect(modifier(link, "foregroundStyle")).toBe(color);
+      }
     }
   },
 );
@@ -735,6 +801,17 @@ it("shows the adjusted count in vermilion, with the count Log would otherwise re
     expect.arrayContaining(["50 kg × 8 reps", "set 2 · last 47.5 kg × 8"]),
   );
   expect(texts(plain.banner)).not.toContain("Target 8");
+});
+
+it("prints the adjusted count in the deeper vermilion on paper, and the plain one in the island", () => {
+  const view = renderWith({ token: "leve1.epoch.2.0.digest", repsDelta: 2 }, 0, "light");
+  const countIn = (slot: unknown) => {
+    const [figure] = collect(slot, (n) => n.type === "Text" && textOf(n) === "50 kg × 10 reps");
+    if (!figure) throw Error("Expected the adjusted figure");
+    return (figure.props.children as [string, Node, string])[1];
+  };
+  expect(modifier(countIn(view.banner), "foregroundStyle")).toBe("#BD320F");
+  expect(modifier(countIn(view.expandedBottom), "foregroundStyle")).toBe("#FF5A32");
 });
 
 it("adjusts a bodyweight set's reps alone", () => {
