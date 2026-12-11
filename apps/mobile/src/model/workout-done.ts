@@ -26,6 +26,7 @@ export function loggedExercises(tree: WorkoutTree) {
     return [
       {
         id: entry.id,
+        exerciseId: entry.content.exerciseId,
         name: entry.content.exerciseName,
         otherSets: logged.length - warmups,
         warmups,

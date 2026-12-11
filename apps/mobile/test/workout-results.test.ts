@@ -107,21 +107,22 @@ function show(trees: WorkoutTree[], done: WorkoutTree, last: WorkoutTree | null)
   const held = recordsByWorkout(index).get(done.workout.id) ?? [];
   const recordSets = new Set(held.flatMap((record) => (record.setId ? [record.setId] : [])));
   const best = bestSet(done, false);
+  const records = workoutRecords(index, done);
   shown = createElement(
     View,
     null,
     createElement(WorkoutResults, {
-      records: workoutRecords(index, done),
+      records,
       versus: versusLastTime(index, done, summary, lastTime),
       last: lastTime,
-      best,
       settings,
     }),
     createElement(ExercisesCompared, {
       exercises: loggedExercises(done),
       bars: compareBarcodes(index, done, recordSets),
       best,
-      unit: "kg",
+      records,
+      settings,
     }),
     createElement(MuscleStrip, {
       amounts: muscleSets,
@@ -153,20 +154,47 @@ const labels = (root: ReactTestInstance) =>
 const textColor = (node: ReactTestInstance) =>
   [node.props.style].flat(3).reduce((found, style) => style?.color ?? found, undefined);
 
-it("leads with the records, each with what it beat, in brass", async () => {
+const texts = (root: ReactTestInstance) =>
+  root.findAll((n) => n.type === Text).map((n) => [n.props.children].flat().join(""));
+
+it("counts the records up front, and shows each exercise's in its row, in brass", async () => {
   const before = tree(1, [{ kg: 100, reps: 5 }]);
   const done = tree(3, [{ kg: 110, reps: 3 }]);
   show([before, done], done, null);
   const root = await render();
   const all = labels(root);
-  expect(all).toContain("2 new records");
-  // 110 kg beats 100 kg; its estimate 110 × (1 + 3/30) = 121 beats 100 × (1 + 5/30) = 116.7.
-  expect(all).toContain("Bench Press, Heaviest weight record, 110 kg, was 100 kg");
-  expect(all).toContain("Bench Press, Best estimated 1RM record, 121 kg, was 116.7 kg");
-  const lead = root.find((n) => n.type === Text && n.props.children === 2);
+  expect(all).toContain("2 new records, in 1 exercise");
+  const lead = root.find((n) => n.type === Text && n.props.children === "2 records · 1 exercise");
   expect(textColor(lead)).toBe(dark.record);
+  // 110 kg beats 100 kg; its estimate 110 × (1 + 3/30) = 121 beats 100 × (1 + 5/30) = 116.7.
+  // VoiceOver reads them, and what each beat, as one stop.
+  expect(all).toContain(
+    "Bench Press, 2 records: Heaviest weight 110 kg, was 100 kg; Best estimated 1RM 121 kg, was 116.7 kg, 1 set · best 110 kg × 3",
+  );
+  const line = root.find(
+    (n) => n.type === Text && n.props.children === "110 kg heaviest · 121 kg e1RM",
+  );
+  expect(textColor(line)).toBe(dark.record);
   expect(root.findAllByType(RecordMark).length).toBeGreaterThan(0);
   expect(all.some((label) => label.includes("up on last time"))).toBe(false);
+  // What each beat shows on a tap, not before.
+  expect(texts(root)).not.toContain("was 100 kg");
+  const row = root.find((n) => (n.type as unknown) === "Tap");
+  expect(row.props.accessibilityState).toEqual({ expanded: false });
+  await act(() => row.props.onPress());
+  expect(texts(root)).toEqual(
+    expect.arrayContaining([
+      "Heaviest weight",
+      "110 kg",
+      "was 100 kg",
+      "Best estimated 1RM · from 110 kg × 3",
+      "121 kg",
+      "was 116.7 kg",
+    ]),
+  );
+  expect(root.find((n) => (n.type as unknown) === "Tap").props.accessibilityState).toEqual({
+    expanded: true,
+  });
   // The barcode shows last time's 500 kg set behind this time's 330 kg one, marked a record.
   const [bars] = root.findByType("Barcode" as never).props.exercises;
   expect(bars).toEqual([{ magnitude: 330, previous: 500, warmup: false, record: true }]);
@@ -197,9 +225,11 @@ it("leaves the comparison out without an earlier session", async () => {
   const root = await render();
   const all = labels(root);
   // The first session of an exercise sets its records, with nothing to say they beat.
-  expect(all.find((label) => label.startsWith("Bench Press, Heaviest weight"))).toMatch(
-    /first time$/,
+  expect(all.find((label) => label.startsWith("Bench Press, "))).toMatch(
+    /records: Heaviest weight 60 kg, first time; /,
   );
+  // Heaviest leads, then the estimate, and the rest are counted.
+  expect(texts(root)).toContain("60 kg heaviest · 76 kg e1RM · +3");
   expect(all.some((label) => label.includes("last time"))).toBe(false);
   expect(root.findAll((n) => n.type === View && n.props.accessible).length).toBeGreaterThan(0);
 });

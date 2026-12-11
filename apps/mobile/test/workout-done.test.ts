@@ -165,8 +165,24 @@ it("lists a timed warm-up alongside working sets and leaves unlogged exercises o
     { name: "Curl", sets: [{ done: false }] },
   ]);
   expect(loggedExercises(tree)).toEqual([
-    { id: "e0", name: "Press", otherSets: 1, warmups: 1, seconds: null, partialTime: false },
-    { id: "e1", name: "Plank", otherSets: 0, warmups: 1, seconds: 30, partialTime: false },
+    {
+      id: "e0",
+      exerciseId: "x0",
+      name: "Press",
+      otherSets: 1,
+      warmups: 1,
+      seconds: null,
+      partialTime: false,
+    },
+    {
+      id: "e1",
+      exerciseId: "x1",
+      name: "Plank",
+      otherSets: 0,
+      warmups: 1,
+      seconds: 30,
+      partialTime: false,
+    },
   ]);
 });
 
