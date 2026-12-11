@@ -18,7 +18,7 @@ import { type AccountLimits, errorReply, HOSTED_LIMITS, type Reply } from "@leve
 
 // The parts of an account object that don't need the Workers runtime, so they can be tested on Node.
 
-const APP_VERSION = "sync-cloudflare-spike";
+const APP_VERSION = "sync-cloudflare";
 
 /**
  * Each account's quotas on the managed server, enforced inside its object. Past one, the account

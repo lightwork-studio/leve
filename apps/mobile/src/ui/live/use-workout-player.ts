@@ -29,6 +29,7 @@ import {
   exerciseAfterLog,
   pendingAsk,
   previousForWorkout,
+  restAfterLog,
 } from "./targets.ts";
 
 export function useWorkoutPlayer() {
@@ -221,8 +222,9 @@ export function buildWorkoutPlayer({
       return ask((error as Error).message);
     }
     feedback?.tap();
-    focusExercise(exerciseAfterLog(tree, entry.entry.id));
-    afterLog(store, tree.workout.id, entry, set.id, setDrafts);
+    const next = exerciseAfterLog(tree, entry.entry.id);
+    focusExercise(next);
+    afterLog(store, tree.workout.id, set.id, restAfterLog(tree, entry.entry.id, next), setDrafts);
     return true;
   };
   /**

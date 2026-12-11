@@ -280,6 +280,14 @@ export const LinkIcon = (props: IconProps) => (
   </Svg>
 );
 
+/** Parting two things: a chain link broken in the middle. */
+export const UnlinkIcon = (props: IconProps) => (
+  <Svg {...frame(props)}>
+    <Path d="M10.5 6.5 12 5a4 4 0 0 1 5.7 5.7l-1.5 1.5M13.5 17.5 12 19a4 4 0 0 1-5.7-5.7l1.5-1.5" />
+    <Path d="M5 5l2 2M19 19l-2-2" />
+  </Svg>
+);
+
 /** A note about something: an i in a circle. */
 export const InfoIcon = (props: IconProps) => (
   <Svg {...frame(props)}>

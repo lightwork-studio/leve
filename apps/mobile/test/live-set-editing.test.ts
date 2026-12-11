@@ -12,11 +12,20 @@ import Yoga, { Edge, FlexDirection } from "yoga-layout";
 import { previewContract } from "../../../packages/contract/test/support/preview-contract.ts";
 import { World } from "../../../packages/sync/test/support/harness.ts";
 import ActiveWorkoutScreen from "../app/workout/active.tsx";
+import { workoutFrame } from "../src/activity/frame.ts";
+import { takeActivityLoggedSet } from "../src/data/activity-logged-set.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { addExerciseNote } from "../src/data/exercise-notes.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
-import { liveData, liveWorkoutRecords, progressData, readSettings } from "../src/data/read.ts";
-import { restTimer } from "../src/data/rest-timer.ts";
+import {
+  applyAppChange,
+  liveData,
+  liveWorkoutRecords,
+  progressData,
+  readSettings,
+  workoutTreesAt,
+} from "../src/data/read.ts";
+import { readWorkoutRest, restTimer } from "../src/data/rest-timer.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { saveTrackRir } from "../src/data/track-rir.ts";
 import {
@@ -27,6 +36,7 @@ import {
   logSet,
   updateSet,
 } from "../src/data/workout-actions.ts";
+import { currentEntryIndex } from "../src/model/live.ts";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import type { WorkoutRecord } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
@@ -41,6 +51,9 @@ import {
 } from "../src/ui/live/dock.tsx";
 import { RecordPop } from "../src/ui/live/record-pop.tsx";
 import { isSwipe, SWIPE_OPEN, swipeOffset } from "../src/ui/live/swipe-row.tsx";
+import { dockTarget } from "../src/ui/live/targets.ts";
+import { UndoToast } from "../src/ui/live/undo-toast.tsx";
+import { buildWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
 
 // The live workout's set editor in the dock, removing with Undo, and reps in reserve. Native views
 // and animations are inert in Node; the screen's controls and its writes are real.
@@ -56,7 +69,7 @@ vi.mock("react-native", () => ({
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "ios" },
   Keyboard: {
-    dismiss: () => {},
+    dismiss: () => dismissKeyboard(),
     isVisible: () => false,
     addListener: (event: string, callback: () => void) => {
       keyboardEvents.set(event, callback);
@@ -122,6 +135,7 @@ vi.mock("../src/ui/icons.tsx", () => ({
   NoteIcon: "Icon",
   PinIcon: "Icon",
   CommentIcon: "Icon",
+  TrashIcon: "Icon",
 }));
 vi.mock("../src/ui/muscle-map.tsx", () => ({ WorkoutMuscleSummary: "WorkoutMuscleSummary" }));
 vi.mock("../src/ui/progress.tsx", () => ({ Fill: "Fill" }));
@@ -144,6 +158,8 @@ vi.mock("../src/ui/notice.tsx", async (original) => ({
   showToast: (text: string) => toasts.push(text),
 }));
 const keyboardEvents = new Map<string, () => void>();
+/** What closing the keyboard does: on a phone, the field holding it loses focus. */
+let dismissKeyboard = () => {};
 vi.mock("../src/data/queries.ts", () => ({
   useLive: () => liveData(store),
   // Records judged as the app does, against the finished workouts in the store.
@@ -185,6 +201,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   focused = [];
   toasts = [];
+  dismissKeyboard = () => {};
   announced = [];
   screenReader = false;
 });
@@ -638,6 +655,33 @@ describe("the set's editor in the dock", () => {
     await ui.press("Done with this set");
     expect(sets()[1]?.type).toBe("normal");
     expect(ui.has("Done with this set")).toBe(false);
+  });
+
+  it("shows the set's effort on its tile, and changes it from there", async () => {
+    const { sets } = benchWorkout(2);
+    saveTrackRir(store, true);
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8, repsInReserve: 2 });
+    const ui = await mount();
+    const tileValue = () =>
+      ui
+        .control("Edit RIR")
+        .findAllByType(Text)
+        .map((text) => text.props.children);
+    await ui.press("Edit set 1");
+    expect(tileValue()).toEqual(["RIR", "2"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "2" });
+    // Shown on the tile, so not repeated in the heading.
+    expect(
+      ui.root.findAll(
+        (node) => node.type === Text && String(node.props.children).includes("RIR 2"),
+      ),
+    ).toHaveLength(0);
+    await ui.press("Edit RIR");
+    await ui.press("4 reps in reserve");
+    expect(sets()[0]?.repsInReserve).toBe(4);
+    await ui.press("Edit set 2");
+    expect(tileValue()).toEqual(["RIR", "–"]);
+    expect(ui.control("Edit RIR").props.accessibilityValue).toEqual({ text: "Empty" });
   });
 
   it("removes a set at once, and Undo brings back the same set in the same place", async () => {
@@ -1243,6 +1287,104 @@ describe("the dock's own pad", () => {
   });
 });
 
+describe("a note still being written when a set's field opens", () => {
+  /** Types a new note for Bench Press, its field keeping the keyboard as a phone's does. */
+  const writeNote = async (ui: Awaited<ReturnType<typeof mount>>, text: string) => {
+    const field = () => ui.control("Note for Bench Press");
+    await act(() => field().props.onChangeText(text));
+    closed = false;
+    dismissKeyboard = () => {
+      closed = true;
+    };
+    return field;
+  };
+  let closed = false;
+  /**
+   * Taps a control. A keyboard it closed takes the focus from the note's field afterwards, as on a
+   * phone, where the blur arrives once the tap's handler has run.
+   */
+  const tap = async (ui: Awaited<ReturnType<typeof mount>>, label: string) => {
+    await ui.press(label);
+    if (!closed) return;
+    closed = false;
+    dismissKeyboard = () => {};
+    await act(() => ui.control("Note for Bench Press").props.onBlur({ nativeEvent: {} }));
+  };
+  const notes = () =>
+    store.list("exercise_note").map((row) => (row.content as { text: string }).text);
+
+  it("closes the note's keyboard and saves the note, so the pad types into the reps", async () => {
+    const { sets } = benchWorkout(2);
+    const ui = await mount();
+    const field = await writeNote(ui, "Elbows in");
+    await tap(ui, "reps for set 1");
+    expect(notes()).toEqual(["Elbows in"]);
+    expect(field().props.value).toBe("");
+    await ui.press("1");
+    await ui.press("2");
+    expect(cell(ui, "reps for set 1")).toBe("12");
+    expect(field().props.value).toBe("");
+    await ui.press("Log set 1");
+    expect(sets()[0]?.reps).toBe(12);
+  });
+
+  it("closes it for the dock's field and the effort pad too", async () => {
+    const { sets } = benchWorkout(2);
+    saveTrackRir(store, true);
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+    const ui = await mount();
+    await writeNote(ui, "Grip wider");
+    await tap(ui, "Type weight");
+    expect(notes()).toEqual(["Grip wider"]);
+    await writeNote(ui, "Slow down");
+    await ui.press("reps in reserve for set 1");
+    await tap(ui, "5 or more: opens the number pad");
+    expect(notes().sort()).toEqual(["Grip wider", "Slow down"]);
+    await ui.press("3");
+    await ui.press("Done");
+    expect(sets()[0]?.repsInReserve).toBe(3);
+  });
+});
+
+describe("a note saved with its keyboard still open", () => {
+  const notes = () =>
+    store.list("exercise_note").map((row) => (row.content as { text: string }).text);
+
+  /** Writes a note and presses Save, returning what the field still sends afterwards. */
+  const writeAndSave = async (ui: Awaited<ReturnType<typeof mount>>, text: string) => {
+    const field = () => ui.control("Note for Bench Press");
+    await act(() => field().props.onChangeText(text));
+    const late = {
+      change: field().props.onChangeText,
+      blur: field().props.onBlur,
+    };
+    await ui.press("Save note for bench press");
+    return late;
+  };
+
+  it("empties the field even when the keyboard's correction arrives after Save", async () => {
+    benchWorkout(2);
+    const ui = await mount();
+    const field = () => ui.control("Note for Bench Press");
+    await writeAndSave(ui, "Elbows in");
+    // A second note, with the first one already listed above the field.
+    const late = await writeAndSave(ui, "Switched to unilateral, I feel it in my lats");
+    expect(notes().sort()).toEqual(["Elbows in", "Switched to unilateral, I feel it in my lats"]);
+    expect(field().props.value).toBe("");
+    // What the phone's old field still sends once Save has emptied it: the word iOS was
+    // correcting, then the blur from losing the keyboard.
+    await act(() => late.change("Switched to unilateral, I feel it in my Lats"));
+    expect(field().props.value).toBe("");
+    expect(ui.has("Save note for bench press")).toBe(false);
+    await act(() => late.blur({ nativeEvent: {} }));
+    expect(notes().sort()).toEqual(["Elbows in", "Switched to unilateral, I feel it in my lats"]);
+    // The new field writes the next note.
+    await writeAndSave(ui, "Pause at the top");
+    expect(notes()).toHaveLength(3);
+    expect(notes()).toContain("Pause at the top");
+  });
+});
+
 describe("dragging a value in the dock", () => {
   it("steps the weight as the finger moves, back as it returns, and a tap still types", async () => {
     const { sets } = benchWorkout(2);
@@ -1700,6 +1842,106 @@ it("finishes a workout with its RIR as logged", async () => {
   expect(sets()[0]?.repsInReserve).toBe(4);
 });
 
+describe("reps in reserve for a set logged from the Live Activity", () => {
+  const prompt = (ui: Awaited<ReturnType<typeof mount>>, set: number) =>
+    ui.has(`Skip, no reps in reserve for set ${set}`);
+  /** The Live Activity as Leve in the background draws it: the intent's own player logs. */
+  const activityFrame = () => {
+    const live = liveData(store);
+    if (!live) throw Error("No workout");
+    const player = buildWorkoutPlayer({
+      store,
+      change: (write, scope) => applyAppChange(store, write, scope).result,
+      live,
+      history: workoutTreesAt(store),
+      rest: readWorkoutRest(store, live.tree.workout.id),
+      target: dockTarget(live.tree, currentEntryIndex(live.tree)),
+      drafts: {},
+      setDrafts: () => {},
+      distanceUnits: {},
+      focusExercise: () => {},
+      resume: () => {},
+    });
+    return workoutFrame(player, Date.now(), true, "dark");
+  };
+  const logOnActivity = () => activityFrame()?.act("log", 0);
+  const unmount = async () => {
+    await act(() => screen?.unmount());
+    screen = undefined;
+  };
+
+  it("asks once Leve shows the workout, and records the pick", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    expect(logOnActivity()).toBe(true);
+    const ui = await mount();
+    expect(prompt(ui, 1)).toBe(true);
+    await ui.press("2 reps in reserve");
+    expect(sets()[0]?.repsInReserve).toBe(2);
+    expect(prompt(ui, 1)).toBe(false);
+    // Asked once: showing the workout again doesn't ask again.
+    await unmount();
+    expect(prompt(await mount(), 1)).toBe(false);
+  });
+
+  it("asks on the workout screen left open behind the Lock Screen", async () => {
+    benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("Skip, no reps in reserve for set 1");
+    await act(() => logOnActivity());
+    expect(prompt(ui, 2)).toBe(true);
+  });
+
+  it("doesn't ask once the set's rest has ended, and forgets the set", async () => {
+    const { workout } = benchWorkout();
+    saveTrackRir(store, true);
+    expect(logOnActivity()).toBe(true);
+    restTimer.skip(store, workout);
+    const ui = await mount();
+    expect(prompt(ui, 1)).toBe(false);
+    expect(takeActivityLoggedSet()).toBeNull();
+  });
+
+  it("asks once the set editor left open behind the Lock Screen is closed", async () => {
+    benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await act(() => logOnActivity());
+    // The editor left open keeps the dock; the question waits for it, as long as the rest runs.
+    expect(prompt(ui, 1)).toBe(false);
+    await ui.press("Done typing");
+    expect(prompt(ui, 1)).toBe(true);
+  });
+
+  it("doesn't ask about a set logged in the app and skipped, or with Track RIR off", async () => {
+    benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("Skip, no reps in reserve for set 1");
+    await unmount();
+    expect(prompt(await mount(), 1)).toBe(false);
+    await unmount();
+    saveTrackRir(store, false);
+    expect(logOnActivity()).toBe(true);
+    expect(prompt(await mount(), 2)).toBe(false);
+  });
+
+  it("notes nothing when the activity's Log is refused", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    const frame = activityFrame();
+    // The set changed after the activity was drawn: its Log records nothing.
+    updateSet(store, sets()[0]?.id ?? "", { reps: 10 });
+    expect(frame?.act("log", 0)).toBe(false);
+    expect(sets()[0]?.completedAt).toBeNull();
+    expect(takeActivityLoggedSet()).toBeNull();
+  });
+});
+
 describe("the logging strip", () => {
   /**
    * The width each value is drawn at between its steppers on a phone this wide: the strip is the
@@ -2065,6 +2307,33 @@ describe("records while training", () => {
     expect(ui.has("Set 1: personal record")).toBe(true);
     expect(pops()).toHaveLength(0);
     expect(announced).toHaveLength(1);
+  });
+
+  it("floats the pop-ups above the dock, outside it, while the rest timer clips it", async () => {
+    earlierBench(57.5, 8);
+    benchWorkout();
+    const ui = await mount();
+    // The dock: what holds the rest timer. While it rests it clips what overflows it.
+    const dock = () => {
+      const parent = ui.root.findByType(RestSlab).parent;
+      if (!parent) throw new Error("the rest timer has no dock");
+      return parent;
+    };
+    await ui.press("Log set 1");
+    expect(Object.assign({}, ...[dock().props.style].flat(2)).overflow).toBe("hidden");
+    // The record pop-up shows, but not inside the dock, where it was cut off and drawn under the
+    // dock's own lines.
+    expect(ui.root.findAllByType(RecordPop)).toHaveLength(1);
+    expect(dock().findAllByType(RecordPop)).toHaveLength(0);
+    // It floats over the list, beside it rather than in it, so it doesn't scroll away.
+    const list = ui.root.findByType("Scroll" as never);
+    expect(list.findAllByType(RecordPop)).toHaveLength(0);
+    expect(list.parent?.findAllByType(RecordPop)).toHaveLength(1);
+    // Nor is the Undo toast, which floats in the same place.
+    await ui.press("Edit set 2");
+    await ui.pressText("Remove set");
+    expect(ui.root.findAllByType(UndoToast)).toHaveLength(1);
+    expect(dock().findAllByType(UndoToast)).toHaveLength(0);
   });
 
   it("marks a record set logged before the workout opened without popping up for it", async () => {

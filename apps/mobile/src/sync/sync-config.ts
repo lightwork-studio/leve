@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import { builtInServerConfigured, ownServerOffered, syncConfigured } from "./sync-server.ts";
+import { builtInServerConfigured, syncConfigured } from "./sync-server.ts";
 
 export { builtInServerConfigured, syncServerUrl } from "./sync-server.ts";
 
@@ -8,9 +8,9 @@ export function syncEnabled(): boolean {
   return syncConfigured() && Platform.OS === "ios";
 }
 
-/** Whether Settings offers pairing with a server of the person's own. */
+/** Whether Settings offers pairing with a server of the person's own: every build, on iOS. */
 export function ownServerAvailable(): boolean {
-  return ownServerOffered && Platform.OS === "ios";
+  return Platform.OS === "ios";
 }
 
 /** Whether the signed-in Leve account can be chosen as a sync destination. */

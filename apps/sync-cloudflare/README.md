@@ -280,13 +280,12 @@ Each deploy job skips with a warning while its GitHub environment (`sync-develop
 variable, and fails if it has only one of them. The production deploy in `lightwork-studio/leve`
 fails in both cases.
 
-The production deploy runs only when App Store releases are enabled (`LEVE_APP_STORE_ENABLED`), and
-the App Store publish waits for it, so a release never reaches users before its server. In
-`lightwork-studio/leve` the deploy fails when `sync-production` has no credentials. In a fork it
-skips with a warning, and the app isn't published either. Only a store build deploys it, and only
-when every other `vX.Y.Z` release on `main` is already part of the tagged commit. Otherwise the run
-fails and the app isn't published, so CI never moves production back to an older release. OTA fixes
-don't change the server; a server fix ships with a new release tag.
+The App Store publish waits for the production deploy, so a release never reaches users before its
+server. In `lightwork-studio/leve` the deploy fails when `sync-production` has no credentials. In a
+fork it skips with a warning, and the app isn't published either. Only a store build deploys it,
+and only when every other `vX.Y.Z` release on `main` is already part of the tagged commit. Otherwise
+the run fails and the app isn't published, so CI never moves production back to an older release.
+OTA fixes don't change the server; a server fix ships with a new release tag.
 
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest

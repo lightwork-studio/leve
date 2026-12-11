@@ -1,8 +1,11 @@
 import {
+  Background,
   Button,
   HStack,
   Link,
+  Mask,
   ProgressView,
+  Rectangle,
   Spacer,
   Text,
   VStack,
@@ -10,26 +13,32 @@ import {
 } from "@expo/ui/swift-ui";
 import {
   accessibilityElement,
+  accessibilityHidden,
   accessibilityLabel,
   activityBackgroundTint,
   background,
+  brightness,
   buttonStyle,
   contentTransition,
+  contrast,
   fixedSize,
   font,
   foregroundStyle,
   frame,
   lineLimit,
+  luminanceToAlpha,
   minimumScaleFactor,
   monospacedDigit,
   multilineTextAlignment,
   padding,
   privacySensitive,
   progressViewStyle,
+  scaleEffect,
   tint,
   underline,
 } from "@expo/ui/swift-ui/modifiers";
 import { createLiveActivity, type LiveActivityEnvironment } from "expo-widgets";
+import type { ReactNode } from "react";
 import type { WorkoutContent } from "./session.ts";
 
 function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
@@ -54,9 +63,6 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // app's is: the paper ground in the dark appearance, the dark ground in the light one.
   const fixed = p.appearance === "light" || p.appearance === "dark";
   const light = (fixed ? p.appearance : env.colorScheme) === "light";
-  const paper = resting !== light;
-  const ink = paper ? graphite : bone;
-  const ground = paper ? paperGround : darkGround;
   const fraction = p.total ? p.done / p.total : 0;
   // The countdown should show a changed deadline immediately, without a content fade.
   const timerTransition = contentTransition("identity");
@@ -72,47 +78,64 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // The ring's diameter in the island, and the width its countdown has inside the stroke.
   const ring = 26;
   const ringInside = 20;
-  // The island's leading slot: the rest ring while resting, otherwise the sets done. SwiftUI's
-  // Gauge draws nothing in a Live Activity, so the count is text. iOS prints the ring's own
-  // countdown at a size of its choosing, which overflows a ring this small, so the ring hides it
-  // (Leve's expo-widgets patch) and a countdown sized to fit inside is printed over it.
-  const disc = resting ? (
-    <ZStack modifiers={[accessibilityElement("combine"), accessibilityLabel("Rest remaining")]}>
+
+  // Leve is suspended while the phone is locked, so it can't send the next set when a rest ends,
+  // and iOS redraws a stale activity only minutes later, if at all. Both states are drawn while
+  // resting instead, each through a mask that iOS's own timer switches at the rest's end: a bar
+  // that fills (or empties) over the rest's last 50 ms, drawn white on black, stretched over the
+  // view and turned into its alpha. Before the end the rest shows; after it, the next set. Only
+  // the near-white fill survives the threshold: the bar's track, however light the system draws
+  // it, goes black. A hidden button still takes taps, so nothing in either state can log a set:
+  // after the end the set's view offers only Ready, which is Skip, and Log shows once a tap on
+  // it (or Leve) has ended the rest. A Log tap right after Ready or Skip is dropped (Leve's
+  // expo-widgets patch): Log is drawn partly where they were. VoiceOver keeps the rest's view,
+  // whose Skip then does what Ready does.
+  const switchStart = new Date(p.restEnd - 50);
+  const switchEnd = new Date(p.restEnd);
+  const step = (after: boolean) => (
+    <ZStack modifiers={[brightness(-0.45), contrast(100), luminanceToAlpha()]}>
+      <Rectangle modifiers={[foregroundStyle("#000000")]} />
       <ProgressView
-        timerInterval={interval}
+        timerInterval={{ lower: switchStart, upper: switchEnd }}
+        countsDown={!after}
         {...ringWithoutCountdown}
         modifiers={[
-          progressViewStyle("circular"),
+          progressViewStyle("linear"),
+          tint("#FFFFFF"),
+          scaleEffect({ x: 1, y: 1000 }),
           timerTransition,
-          tint(bone),
-          frame({ width: ring, height: ring }),
-        ]}
-      />
-      <Text
-        timerInterval={interval}
-        modifiers={[
-          timerTransition,
-          font({ size: 9, weight: "medium" }),
-          monospacedDigit(),
-          lineLimit(1),
-          minimumScaleFactor(0.6),
-          multilineTextAlignment("center"),
-          frame({ width: ringInside }),
         ]}
       />
     </ZStack>
-  ) : (
-    <Text
-      modifiers={[
-        ...small,
-        monospacedDigit(),
-        minimumScaleFactor(0.7),
-        accessibilityLabel(`${count} sets`),
-      ]}
-    >
-      {count}
-    </Text>
   );
+  const shownUntilEnd = (view: ReactNode) => (
+    <Mask>
+      {view}
+      <Mask.Content>{step(false)}</Mask.Content>
+    </Mask>
+  );
+  // VoiceOver reads the rest's view: the set's, under it, stays out of the way.
+  const shownFromEnd = (view: ReactNode) => (
+    <Mask modifiers={[accessibilityHidden(true)]}>
+      {view}
+      <Mask.Content>{step(true)}</Mask.Content>
+    </Mask>
+  );
+  /**
+   * The rest's view until it ends, then the set's. The rest's lies on top, so its buttons take
+   * the taps while it shows; once it has ended they do nothing but Skip, as Ready under it does.
+   */
+  const atRestEnd = (
+    during: ReactNode,
+    after: ReactNode,
+    alignment: "top" | "center" = "center",
+  ) => (
+    <ZStack alignment={alignment}>
+      {shownFromEnd(after)}
+      {shownUntilEnd(during)}
+    </ZStack>
+  );
+
   const elapsed = (
     <Text
       date={new Date(p.started)}
@@ -126,20 +149,17 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const repsDelta = hasReps && typeof p.repsDelta === "number" ? p.repsDelta : 0;
   const adjustedReps = (p.reps ?? 0) + repsDelta;
   const values = repsDelta ? `${p.repsLead}${adjustedReps} reps` : p.measurements;
-  // An adjusted count is underlined in vermilion, so it reads as not yet the set's own.
-  const metric = resting ? (
-    <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
-  ) : repsDelta ? (
-    <Text modifiers={big}>
-      {p.repsLead || null}
-      <Text modifiers={[marked]}>{String(adjustedReps)}</Text>
-      {" reps"}
-    </Text>
-  ) : (
-    <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
-  );
-  // Held at their own size, so the details beside them shorten before a label does.
-  const control = (label: string, target: string, fill: string, text: string, spoken?: string) => (
+  // Held at their own size, so the details beside them shorten before a label does. Skip and
+  // Ready sit centred in one width, so the rest's Skip lies over Ready.
+  const skipSlot = 76;
+  const control = (
+    label: string,
+    target: string,
+    fill: string,
+    text: string,
+    slot?: number,
+    spoken?: string,
+  ) => (
     <Button
       label={label}
       target={target}
@@ -150,6 +170,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         font({ size: 15, weight: "semibold", design: "monospaced" }),
         lineLimit(1),
         fixedSize(),
+        ...(slot ? [frame({ width: slot })] : []),
         ...(spoken ? [accessibilityLabel(spoken)] : []),
       ]}
     />
@@ -173,45 +194,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // Log carries the adjustment it shows (log, log+2, log-1), so a tap drawn before a later −1 or
   // +1 can't record a count the activity no longer shows.
   const logAction = repsDelta ? `log${repsDelta > 0 ? "+" : ""}${repsDelta}` : "log";
-  // The rest buttons as in the app: −15 and +15 are the ink at 13% over the ground, labelled in
-  // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
-  // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
-  // appearance; the island's is always black, so its buttons take the dark ground's colours.
-  const controlsOn = (onPaper: boolean) => {
-    const fg = onPaper ? graphite : bone;
-    const bg = onPaper ? paperGround : darkGround;
-    const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
-    return !p.interactive ? (
-      open(onPaper)
-    ) : resting ? (
-      <HStack spacing={5}>
-        {control("−15", `${restTicket}:less`, nudge, fg)}
-        {control("+15", `${restTicket}:more`, nudge, fg)}
-        {control("Skip", `${restTicket}:skip`, fg, bg)}
-      </HStack>
-    ) : !p.canLog || p.logReviewTarget ? (
-      open(onPaper)
-    ) : hasReps ? (
-      // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The widget
-      // extension applies them to the activity without opening Leve.
-      <HStack spacing={5}>
-        {control("−1", `${logTarget}:fewer`, nudge, fg, "One rep fewer")}
-        {control("+1", `${logTarget}:extra`, nudge, fg, "One rep more")}
-        {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
-      </HStack>
-    ) : (
-      control("Log", `${logTarget}:log`, orange, commitInk)
-    );
-  };
-  // Between sets the exercise leads, with its values beside Log. While resting the countdown
-  // leads, large, with what comes next under it, and the sets bar steps aside. The two shapes and
-  // the inverted ground tell the states apart at a glance, so no label says it's a rest.
-  // While adjusted, the caption keeps the count Log would otherwise record.
-  const caption = resting
-    ? [p.set, values, `${count} sets`].filter(Boolean).join(" · ")
-    : repsDelta
-      ? `Target ${p.reps}`
-      : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
+  const skipTarget = `${restTicket}:skip`;
   const name = (
     <Text
       modifiers={[
@@ -226,121 +209,277 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   );
   // Secondary text takes the app's fg2 for the ground it sits on. The island is always black.
   const quiet = (color: string) => [...small, foregroundStyle(color)];
-  const muted = paper ? "#484D57" : "#A9AEB8";
   const islandMuted = "#A9AEB8";
-  const countdown = (
-    <Text
-      timerInterval={interval}
-      modifiers={[font({ size: 44, weight: "light" }), ...figure, timerTransition]}
-    />
-  );
-  // After the last set there's nothing next, only "All sets logged".
-  const next = (color: string) =>
-    p.set ? (
-      <HStack spacing={6} alignment="firstTextBaseline">
-        <Text modifiers={quiet(color)}>next</Text>
-        {name}
-      </HStack>
-    ) : (
-      name
-    );
-  const header = (
-    <HStack spacing={6}>
-      {/* The wordmark's full stop is vermilion, as in the logo. */}
-      <Text modifiers={[font({ weight: "bold", size: 14 })]}>
-        Leve
-        <Text modifiers={[foregroundStyle(orange)]}>.</Text>
-      </Text>
-      <Text modifiers={quiet(muted)}>{p.title}</Text>
-      <Spacer />
-      {elapsed}
-    </HStack>
-  );
-  const card = [
-    padding({ all: 14 }),
-    // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
-    // khaki), so paint the ground too. The tint stays for the system's own controls.
-    background(ground),
-    activityBackgroundTint(ground),
-    foregroundStyle(ink),
-    privacySensitive(),
-  ];
-  const captionLine = (color: string) => (
-    <Text modifiers={[...quiet(color), minimumScaleFactor(0.75)]}>{caption}</Text>
-  );
   // The island clips each region at its edges and centres a line that comes out wider than its
   // region, so an overflowing line lost its first letter there. A frame of exactly the offered
   // width (a maximum alone would grow to fit the line) holds the line at its leading edge, so any
   // overflow goes to the trailing side, where the line truncates. It comes last, so it frames the
   // line as styled.
   const leadingEdge = frame({ minWidth: 0, maxWidth: Infinity, alignment: "leading" });
-  return {
-    compactLeading: disc,
-    minimal: disc,
-    // The set's values, or the next set's while resting: the ring already counts down.
-    compactTrailing: (
-      <Text modifiers={[...small, minimumScaleFactor(0.65)]}>
-        {repsDelta ? `${p.repsLead}${adjustedReps}` : p.compact}
-      </Text>
-    ),
-    expandedLeading: <Text modifiers={[...small, leadingEdge]}>{p.title}</Text>,
-    expandedTrailing: elapsed,
-    expandedBottom: (
-      <HStack>
-        {resting ? (
-          <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
-            {metric}
-            {next(islandMuted)}
-            {captionLine(islandMuted)}
-          </VStack>
-        ) : (
-          <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
-            {name}
-            {metric}
-            {captionLine(islandMuted)}
-          </VStack>
-        )}
-        {/* The column already takes the width the buttons leave: a Spacer would split it. */}
-        {controlsOn(false)}
-      </HStack>
-    ),
-    banner: resting ? (
-      <VStack alignment="leading" spacing={5} modifiers={card}>
-        {header}
-        <HStack>
-          {countdown}
-          <Spacer />
-          {controlsOn(paper)}
-        </HStack>
-        {next(muted)}
-        {captionLine(muted)}
-      </VStack>
+  // While resting, the banner's row with the buttons, at one height in both states: the rest's
+  // countdown, or the exercise over its values beside Ready.
+  const row = frame({ height: 58 });
+
+  /**
+   * Everything that differs between the states: a rest, the set after a rest that has run out
+   * (`ready`, whose only button is Ready), and the set once no rest runs.
+   */
+  const look = (kind: "rest" | "ready" | "set") => {
+    const rest = kind === "rest";
+    const paper = rest !== light;
+    const ink = paper ? graphite : bone;
+    const ground = paper ? paperGround : darkGround;
+    const muted = paper ? "#484D57" : "#A9AEB8";
+    // The island's leading slot: the rest ring while resting, otherwise the sets done. SwiftUI's
+    // Gauge draws nothing in a Live Activity, so the count is text. iOS prints the ring's own
+    // countdown at a size of its choosing, which overflows a ring this small, so the ring hides
+    // it (Leve's expo-widgets patch) and a countdown sized to fit inside is printed over it.
+    const disc = rest ? (
+      <ZStack modifiers={[accessibilityElement("combine"), accessibilityLabel("Rest remaining")]}>
+        <ProgressView
+          timerInterval={interval}
+          {...ringWithoutCountdown}
+          modifiers={[
+            progressViewStyle("circular"),
+            timerTransition,
+            tint(bone),
+            frame({ width: ring, height: ring }),
+          ]}
+        />
+        <Text
+          timerInterval={interval}
+          modifiers={[
+            timerTransition,
+            font({ size: 9, weight: "medium" }),
+            monospacedDigit(),
+            lineLimit(1),
+            minimumScaleFactor(0.6),
+            multilineTextAlignment("center"),
+            frame({ width: ringInside }),
+          ]}
+        />
+      </ZStack>
     ) : (
-      <VStack alignment="leading" spacing={5} modifiers={card}>
-        {header}
-        {name}
+      <Text
+        modifiers={[
+          ...small,
+          monospacedDigit(),
+          minimumScaleFactor(0.7),
+          accessibilityLabel(`${count} sets`),
+        ]}
+      >
+        {count}
+      </Text>
+    );
+    // An adjusted count is underlined in vermilion, so it reads as not yet the set's own.
+    const metric = rest ? (
+      <Text timerInterval={interval} modifiers={[...big, timerTransition]} />
+    ) : repsDelta ? (
+      <Text modifiers={big}>
+        {p.repsLead || null}
+        <Text modifiers={[marked]}>{String(adjustedReps)}</Text>
+        {" reps"}
+      </Text>
+    ) : (
+      <Text modifiers={big}>{p.measurements || (p.finish ? "Done" : "–")}</Text>
+    );
+    // The rest buttons as in the app: −15 and +15 are the ink at 13% over the ground, labelled in
+    // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
+    // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
+    // appearance; the island's is always black, so its buttons take the dark ground's colours.
+    const controlsOn = (onPaper: boolean) => {
+      const fg = onPaper ? graphite : bone;
+      const bg = onPaper ? paperGround : darkGround;
+      const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
+      return !p.interactive ? (
+        open(onPaper)
+      ) : rest ? (
+        <HStack spacing={5}>
+          {control("−15", `${restTicket}:less`, nudge, fg)}
+          {control("+15", `${restTicket}:more`, nudge, fg)}
+          {control("Skip", skipTarget, fg, bg, skipSlot)}
+        </HStack>
+      ) : kind === "ready" ? (
+        // The rest is over but Leve, suspended, hasn't ended it. Ready is Skip, styled as the
+        // rest's: it ends the rest, and the set's own buttons follow, Log in a place of its own.
+        control("Ready", skipTarget, fg, bg, skipSlot)
+      ) : !p.canLog || p.logReviewTarget ? (
+        open(onPaper)
+      ) : hasReps ? (
+        // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The
+        // widget extension applies them to the activity without opening Leve.
+        <HStack spacing={5}>
+          {control("−1", `${logTarget}:fewer`, nudge, fg, undefined, "One rep fewer")}
+          {control("+1", `${logTarget}:extra`, nudge, fg, undefined, "One rep more")}
+          {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
+        </HStack>
+      ) : (
+        control("Log", `${logTarget}:log`, orange, commitInk)
+      );
+    };
+    // Between sets the exercise leads, with its values beside Log. While resting the countdown
+    // leads, large, with what comes next under it, and the sets bar steps aside. The two shapes
+    // and the inverted ground tell the states apart at a glance, so no label says it's a rest.
+    // While adjusted, the caption keeps the count Log would otherwise record.
+    const caption = rest
+      ? [p.set, values, `${count} sets`].filter(Boolean).join(" · ")
+      : repsDelta
+        ? `Target ${p.reps}`
+        : [p.set, p.previous && `last ${p.previous}`].filter(Boolean).join(" · ");
+    const countdown = (
+      <Text
+        timerInterval={interval}
+        modifiers={[font({ size: 44, weight: "light" }), ...figure, timerTransition]}
+      />
+    );
+    // After the last set there's nothing next, only "All sets logged".
+    const next = (color: string) =>
+      p.set ? (
+        <HStack spacing={6} alignment="firstTextBaseline">
+          <Text modifiers={quiet(color)}>next</Text>
+          {name}
+        </HStack>
+      ) : (
+        name
+      );
+    const header = (
+      <HStack spacing={6}>
+        {/* The wordmark's full stop is vermilion, as in the logo. */}
+        <Text modifiers={[font({ weight: "bold", size: 14 })]}>
+          Leve
+          <Text modifiers={[foregroundStyle(orange)]}>.</Text>
+        </Text>
+        <Text modifiers={quiet(muted)}>{p.title}</Text>
+        <Spacer />
+        {elapsed}
+      </HStack>
+    );
+    const captionLine = (color: string) => (
+      <Text modifiers={[...quiet(color), minimumScaleFactor(0.75)]}>{caption}</Text>
+    );
+    // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
+    // khaki), so paint the ground too. The tint stays for the system's own controls. While
+    // resting, the banner paints both grounds under the cards, each until or from the rest's end.
+    const card = [
+      padding({ all: 14 }),
+      ...(resting ? [] : [background(ground), activityBackgroundTint(ground)]),
+      foregroundStyle(ink),
+      privacySensitive(),
+    ];
+    return {
+      ground,
+      disc,
+      metric,
+      expandedBottom: (
         <HStack>
-          {metric}
-          <Spacer />
-          {controlsOn(paper)}
+          {rest ? (
+            <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
+              {metric}
+              {next(islandMuted)}
+              {captionLine(islandMuted)}
+            </VStack>
+          ) : (
+            <VStack alignment="leading" spacing={2} modifiers={[leadingEdge]}>
+              {name}
+              {metric}
+              {captionLine(islandMuted)}
+            </VStack>
+          )}
+          {/* The column already takes the width the buttons leave: a Spacer would split it. */}
+          {controlsOn(false)}
         </HStack>
-        {captionLine(muted)}
-        {/* The workout's progress in sets. A rest has no bar: its countdown is its only timer. */}
-        <HStack spacing={8}>
-          <Text modifiers={[...quiet(muted), accessibilityLabel(`${p.done} of ${p.total} sets`)]}>
-            {count}
-          </Text>
-          <ProgressView value={fraction} modifiers={[tint(ink)]} />
-          <Text modifiers={quiet(muted)}>{p.volume}</Text>
-        </HStack>
-      </VStack>
+      ),
+      // While resting, the row with the buttons comes second in both states, at one height, so
+      // Ready lies under Skip.
+      card: rest ? (
+        <VStack alignment="leading" spacing={5} modifiers={card}>
+          {header}
+          <HStack modifiers={[row]}>
+            {countdown}
+            <Spacer />
+            {controlsOn(paper)}
+          </HStack>
+          {next(muted)}
+          {captionLine(muted)}
+        </VStack>
+      ) : (
+        <VStack alignment="leading" spacing={5} modifiers={card}>
+          {header}
+          {kind === "ready" ? null : name}
+          <HStack modifiers={kind === "ready" ? [row] : []}>
+            {kind === "ready" ? (
+              <VStack alignment="leading" spacing={2}>
+                {name}
+                {metric}
+              </VStack>
+            ) : (
+              metric
+            )}
+            <Spacer />
+            {controlsOn(paper)}
+          </HStack>
+          {captionLine(muted)}
+          {/* The workout's progress in sets. A rest has no bar: its countdown is its only timer. */}
+          <HStack spacing={8}>
+            <Text modifiers={[...quiet(muted), accessibilityLabel(`${p.done} of ${p.total} sets`)]}>
+              {count}
+            </Text>
+            <ProgressView value={fraction} modifiers={[tint(ink)]} />
+            <Text modifiers={quiet(muted)}>{p.volume}</Text>
+          </HStack>
+        </VStack>
+      ),
+    };
+  };
+
+  // The set's values, or the next set's while resting: the ring already counts down.
+  const compactTrailing = (
+    <Text modifiers={[...small, minimumScaleFactor(0.65)]}>
+      {repsDelta ? `${p.repsLead}${adjustedReps}` : p.compact}
+    </Text>
+  );
+  const expandedLeading = <Text modifiers={[...small, leadingEdge]}>{p.title}</Text>;
+  const bannerSmall = (metric: ReactNode) => (
+    <VStack modifiers={[privacySensitive()]}>
+      <Text modifiers={small}>{p.exercise}</Text>
+      {metric}
+    </VStack>
+  );
+  if (!resting) {
+    const set = look("set");
+    return {
+      compactLeading: set.disc,
+      minimal: set.disc,
+      compactTrailing,
+      expandedLeading,
+      expandedTrailing: elapsed,
+      expandedBottom: set.expandedBottom,
+      banner: set.card,
+      bannerSmall: bannerSmall(set.metric),
+    };
+  }
+  const rest = look("rest");
+  const ready = look("ready");
+  return {
+    compactLeading: atRestEnd(rest.disc, ready.disc),
+    minimal: atRestEnd(rest.disc, ready.disc),
+    compactTrailing,
+    expandedLeading,
+    expandedTrailing: elapsed,
+    expandedBottom: atRestEnd(rest.expandedBottom, ready.expandedBottom),
+    // The tint under a rest is the set's: it is what remains once the rest has ended.
+    banner: (
+      <Background modifiers={[activityBackgroundTint(ready.ground), privacySensitive()]}>
+        {atRestEnd(rest.card, ready.card, "top")}
+        <Background.Content>
+          {atRestEnd(
+            <Rectangle modifiers={[foregroundStyle(rest.ground)]} />,
+            <Rectangle modifiers={[foregroundStyle(ready.ground)]} />,
+          )}
+        </Background.Content>
+      </Background>
     ),
-    bannerSmall: (
-      <VStack modifiers={[privacySensitive()]}>
-        <Text modifiers={small}>{p.exercise}</Text>
-        {metric}
-      </VStack>
-    ),
+    bannerSmall: bannerSmall(atRestEnd(rest.metric, ready.metric)),
   };
 }
 export const workoutActivity = createLiveActivity("LeveWorkout", workoutLayout);

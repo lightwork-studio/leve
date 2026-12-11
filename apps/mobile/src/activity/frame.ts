@@ -1,3 +1,4 @@
+import { logFromActivity } from "../data/activity-logged-set.ts";
 import type { AppearanceSetting } from "../data/appearance-setting.ts";
 import type { useWorkoutPlayer } from "../ui/live/use-workout-player.ts";
 import type { ActivityFrame } from "./session.ts";
@@ -81,8 +82,11 @@ export function workoutFrame(
       },
       act(_action, repsDelta) {
         if (!owned()) return;
-        return (
-          version !== null && player.log(version, repsDelta ? { repsDelta } : undefined) === true
+        if (version === null || !target) return false;
+        // Noted, so the workout screen asks for the set's reps in reserve as if logged there.
+        return logFromActivity(
+          target.set.id,
+          () => player.log(version, repsDelta ? { repsDelta } : undefined) === true,
         );
       },
       keepReps(repsDelta) {
