@@ -244,17 +244,13 @@ export function workoutSession(
             const existing = factory.getInstances();
             // Reuse a surviving surface even when iOS relaunched Leve in the background,
             // where ActivityKit can update an activity but may refuse to start one.
+            // Any other activity ends below.
             handle = frame ? existing[0] : undefined;
-            for (const previous of existing) {
-              if (previous !== handle) await previous.end("immediate");
-            }
             // A workout that already had an activity, now gone, was dismissed: keep it hidden
             // across launches. One that never had one (begun before this launch) gets one now.
             owner =
               frame && (handle || memory.shown() === frame.workoutId) ? frame.workoutId : undefined;
             if (owner) memory.remember(owner);
-            // Ended by Leve (no workout to show), not dismissed: a later launch may show it again.
-            else if (!frame && existing.length > 0) memory.forget();
             cleanStart = false;
           }
           if (owner !== frame?.workoutId) {
@@ -267,6 +263,21 @@ export function workoutSession(
             owner = undefined;
             frames.clear();
           }
+          // Leve keeps one activity, for the workout it shows. Check that against what iOS shows:
+          // the workout takes back an activity Leve lost track of, and any other activity ends.
+          // Otherwise a finished workout could leave its activity on the Lock Screen until iOS
+          // ended Leve, opening the app onto no workout.
+          const live = factory.getInstances();
+          if (
+            frame &&
+            owner === frame.workoutId &&
+            !live.some((a) => a.getId() === handle?.getId())
+          )
+            handle = live[0];
+          const strays = live.filter((a) => a.getId() !== handle?.getId());
+          for (const stray of strays) await stray.end("immediate");
+          // Ended by Leve, not dismissed: a later launch may show the workout again.
+          if (!frame && strays.length > 0) memory.forget();
           if (!frame || scheduled !== frames.generation()) return;
           const ticket = await frames.ticket(frame, scheduled);
           if (!ticket || scheduled !== frames.generation()) return;

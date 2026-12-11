@@ -354,6 +354,97 @@ describe("workout Live Activity", () => {
   });
 });
 
+/** A Lock Screen that can show several activities, as ActivityKit can. */
+function lockScreen() {
+  const shown = new Map<string, ReturnType<typeof activity>>();
+  function activity(id: string) {
+    return {
+      getId: () => id,
+      update: vi.fn(async (_props: WorkoutContent) => {}),
+      end: vi.fn(async (_policy: "immediate") => {
+        shown.delete(id);
+      }),
+    };
+  }
+  const show = (id: string) => {
+    const shownActivity = activity(id);
+    shown.set(id, shownActivity);
+    return shownActivity;
+  };
+  let started = 0;
+  let hidden = false;
+  const factory = {
+    getInstances: () => (hidden ? [] : [...shown.values()]),
+    start: vi.fn((_props: WorkoutContent, _url: string, _stale?: Date) =>
+      show(`started-${++started}`),
+    ),
+  };
+  return {
+    factory,
+    memory: phoneMemory(),
+    show,
+    shownIds: () => [...shown.keys()],
+    /** iOS leaves the activity out of the lookups while this runs, though it stays on screen. */
+    async hiddenDuring(run: () => Promise<unknown>) {
+      hidden = true;
+      try {
+        await run();
+      } finally {
+        hidden = false;
+      }
+    },
+  };
+}
+
+describe("a finished workout's Live Activity", () => {
+  it("keeps updating an activity a lookup lost mid-workout, then ends it", async () => {
+    const screen = lockScreen();
+    const session = workoutSession(screen.factory, "leve-preview", screen.memory);
+    await session.publish(null);
+    const first = frame();
+    await session.publish(first);
+    expect(screen.shownIds()).toEqual(["started-1"]);
+    await screen.hiddenDuring(() =>
+      session.publish({ ...first, selection: "set-B", binding: "session-A/set-B/version-1/50x8" }),
+    );
+    const next = { ...first, selection: "set-C", binding: "session-A/set-C/version-1/50x8" };
+    await session.publish(next);
+    expect(screen.factory.start).toHaveBeenCalledOnce();
+    expect(screen.factory.getInstances()[0]?.update).toHaveBeenCalledOnce();
+    // The workout is saved: the activity it had goes, and a later launch may show a new one.
+    await session.publish(null);
+    expect(screen.shownIds()).toEqual([]);
+    expect(screen.memory.shown()).toBeUndefined();
+  });
+
+  it("ends an activity left beside the one a background Log adopted", async () => {
+    const screen = lockScreen();
+    // Two activities survived Leve's process, and iOS relaunches it in the background for a Log.
+    screen.show("left-over");
+    const tapped = screen.show("tapped");
+    const session = workoutSession(screen.factory, "leve-preview", screen.memory);
+    expect(await session.adoptExisting(frame(), "tapped")).toBe(true);
+    const logged = { ...frame(), selection: "set-B", binding: "session-A/set-B/version-1/50x8" };
+    await session.publish(logged);
+    expect(screen.shownIds()).toEqual(["tapped"]);
+    expect(tapped.update).toHaveBeenCalledOnce();
+    await session.publish(null);
+    expect(screen.shownIds()).toEqual([]);
+  });
+
+  it("clears a leftover activity when Leve comes back with no workout running", async () => {
+    const screen = lockScreen();
+    const session = workoutSession(screen.factory, "leve-preview", screen.memory);
+    await session.publish(null);
+    screen.memory.remember("session-A");
+    screen.show("left-over");
+    // Back in the foreground, Leve sends its frame again.
+    await session.publish(null, true);
+    expect(screen.shownIds()).toEqual([]);
+    expect(screen.memory.shown()).toBeUndefined();
+  });
+});
+
 it.each(["same", "changed", "expired"] as const)(
   "drains a %s tap queued before JS is ready",
   async (scenario) => {
