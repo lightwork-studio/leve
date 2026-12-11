@@ -65,7 +65,7 @@ export function showRestAlert(
 }
 
 function RestAlert() {
-  const player = useWorkoutPlayer();
+  const player = useWorkoutPlayer({ inOrder: true });
   const setting = useRestAlertSetting();
   const rest = player?.rest ?? null;
   // Runs after every render. Unchanged plans cost nothing.
