@@ -60,6 +60,17 @@ set in `eas.json`. Keep `EXPO_PUBLIC_HEVY_IMPORT_URL` out of the EAS `production
 would override this in updates but not in builds. Browsers don't offer it: the Worker sends no CORS
 headers.
 
+## Diagnostics
+
+Leve Preview, the TestFlight build, sends PostHog (EU Cloud) a session replay, screen views,
+errors and the Lock Screen tap timings, so a bug can be looked up by when it happened
+(`src/diagnostics`, and "Test builds on TestFlight" in the privacy policy). It does so because its
+profile in `eas.json` sets the project's public key, `EXPO_PUBLIC_POSTHOG_KEY`. Leve Dev loads its
+JavaScript from your development server, so set the key in your shell or `.env` to try it there.
+App Store builds never get it: `app.config.js` refuses the key for the production variant, so keep
+it out of the EAS `production` environment, and `react-native.config.js` leaves PostHog's native
+code out of them. The project's settings live in the infra repository.
+
 ## Sync
 
 A build syncs when it has both a sign-in (`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, set per profile in
