@@ -474,6 +474,7 @@ describe("Progress ticks", () => {
       // Ten gains and a lift that held: the five best gains, six more behind Show all.
       const thursday = day([5.9, 5.9, 5, 4.8, 4.6, 2.6, 2.6, 2.4, 2.4, 1.4, 0]);
       expect(listed(dayLifts(thursday))).toEqual([5.9, 5.9, 5, 4.8, 4.6, 6]);
+      expect(dayLifts(thursday).total).toBe(11);
       expect(listed(dayLifts(day([4, 3, 2, 1, -1, -2, -3])))).toEqual([4, 3, 2, -2, -3, 2]);
     });
 

@@ -69,10 +69,17 @@ vi.mock("../src/ui/motion.ts", () => ({
   fade: undefined,
 }));
 vi.mock("../src/ui/enter.tsx", () => ({
-  Enter: ({ children, ...props }: { children?: ReactNode; role?: string }) =>
+  Enter: ({ children, ...props }: { children?: ReactNode; role?: string; style?: unknown }) =>
     h(
       "div",
-      { role: props.role, "aria-label": (props as { "aria-label"?: string })["aria-label"] },
+      {
+        role: props.role,
+        "aria-label": (props as { "aria-label"?: string })["aria-label"],
+        // Where a menu was placed, from the last style that sets it.
+        "data-top": [props.style]
+          .flat(2)
+          .findLast((s): s is { top: number } => !!s && typeof s === "object" && "top" in s)?.top,
+      },
       children,
     ),
 }));
@@ -250,6 +257,20 @@ describe("the ⋯ menu", () => {
     await press("Bench");
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(open).toHaveBeenCalledTimes(1);
+    // A long list is placed by its capped height: under its anchor, not pushed up over it.
+    await act(() =>
+      root.render(
+        h(PopoverMenu, {
+          anchor: { x: 100, y: 100, width: 44, height: 44 },
+          title: "Thursday",
+          maxRows: 2.5,
+          onClose,
+          items: Array.from({ length: 20 }, (_, i) => ({ label: `Lift ${i}`, onPress: open })),
+        }),
+      ),
+    );
+    const menu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(menu?.dataset.top).toBe("150");
     for (const spy of size) spy.mockRestore();
     await act(() => window.dispatchEvent(new Event("resize")));
   });

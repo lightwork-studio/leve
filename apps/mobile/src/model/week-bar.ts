@@ -277,6 +277,8 @@ export interface DayLifts {
   uncompared: UncomparedLift[];
   /** How many lifts are left out until "Show all" is tapped; 0 when every one is listed. */
   hidden: number;
+  /** How many lifts were done on the day, compared or not. */
+  total: number;
 }
 
 /**
@@ -291,10 +293,10 @@ export function dayLifts(
 ): DayLifts {
   const changes = day.strength?.changes ?? [];
   const total = changes.length + day.uncompared.length;
-  if (all || total <= max + 1) return { changes, uncompared: day.uncompared, hidden: 0 };
+  if (all || total <= max + 1) return { changes, uncompared: day.uncompared, hidden: 0, total };
   const shown = tickedChanges(changes, max);
   const uncompared = day.uncompared.slice(0, Math.max(0, max - shown.length));
-  return { changes: shown, uncompared, hidden: total - shown.length - uncompared.length };
+  return { changes: shown, uncompared, hidden: total - shown.length - uncompared.length, total };
 }
 
 /** The most weeks before this one the bar pages back to, however old the first workout is. */

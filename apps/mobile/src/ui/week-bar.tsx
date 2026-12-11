@@ -349,8 +349,9 @@ export function WeekBar({
               ? `${liftsSplit(liftsDay.strength)} · ${strengthLabel(liftsDay.strength.percent)}`
               : "Nothing to compare yet"
           }
-          // Every lift can run long: the list scrolls, a row cut off to show there is more.
-          maxRows={7.5}
+          // Every lift can run long: the list scrolls, a row cut off to show there is more. The
+          // short list never scrolls, so Show all stays in sight at any text size.
+          {...(lifts.all ? { maxRows: 7.5 } : {})}
           items={[
             ...shownLifts.changes.map((change) => ({
               label: change.name,
@@ -374,14 +375,18 @@ export function WeekBar({
             ...(shownLifts.hidden > 0
               ? [
                   {
-                    label: `Show all ${liftsDay.uncompared.length + (liftsDay.strength?.changes.length ?? 0)} lifts`,
+                    label: `Show all ${shownLifts.total} lifts`,
                     icon: (color: string) => (
                       <ChevronIcon direction="down" color={color} size={16} />
                     ),
                     hint: `Lists ${shownLifts.hidden} more`,
                     apart: true,
                     keepOpen: true,
-                    onPress: () => setLifts({ ...lifts, all: true }),
+                    onPress: () => {
+                      setLifts({ ...lifts, all: true });
+                      // The row goes as the list grows under it: say what happened.
+                      announce(`Showing all ${shownLifts.total} lifts`);
+                    },
                   },
                 ]
               : []),

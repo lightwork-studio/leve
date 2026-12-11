@@ -814,9 +814,15 @@ it("keeps a busy day's column and popover to five lifts, its worst drops among t
     expect(labels()).toEqual(["A", "B", "C", "H", "I", "Show all 9 lifts"]);
     const showAll = menu().props.items[5];
     expect([showAll.keepOpen, showAll.apart, showAll.hint]).toEqual([true, true, "Lists 4 more"]);
+    // The short list never scrolls; the full one does, past seven and a half rows.
+    expect(menu().props.maxRows).toBeUndefined();
     await act(() => showAll.onPress());
     expect(labels()).toEqual([..."ABCDEFGHI"]);
     expect(menu().props.maxRows).toBe(7.5);
+    expect(accessibility.announceForAccessibilityWithOptions).toHaveBeenLastCalledWith(
+      "Showing all 9 lifts",
+      { queue: true },
+    );
     // Opening the day again starts from the short list.
     await act(() => menu().props.onClose());
     await act(() => monday().props.onPress());
