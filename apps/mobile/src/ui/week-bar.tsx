@@ -359,7 +359,7 @@ export function WeekBar({
               ...(change.record ? { hint: "Set a record" } : {}),
               onPress: () => onExercise?.(change.exerciseId),
             })),
-            // Lifts with nothing earlier to compare with follow, set apart, so the day lists
+            // Lifts with nothing earlier to compare with follow, set apart, so Show all lists
             // every lift done.
             ...shownLifts.uncompared.map((lift, i) => ({
               label: lift.name,
