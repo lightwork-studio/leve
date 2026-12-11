@@ -178,13 +178,18 @@
         <h2 id="testflight">Test builds on TestFlight</h2>
         <p>
           Before a version reaches the App Store, I test it in a separate build, Leve Preview, which Apple distributes
-          through TestFlight. Unlike the App Store version, test builds send <strong>PostHog</strong> a recording of
-          the screen while Leve is open, the screens and taps, the app’s log and errors, how long Lock Screen buttons
-          take, and the addresses and durations of Leve’s network requests. The recording shows what is on screen,
-          including workouts. It carries a random identifier for the installation, the device model, iOS version and
-          Leve’s build, but no name, email address or account. I use it to find and fix bugs before they reach
-          everyone, which is my legitimate interest (Art. 6 (1) (f) GDPR). If you use the App Store version, none of
-          this applies to you.
+          through TestFlight. Unlike the App Store version, Leve Preview sends <strong>PostHog</strong> a recording of
+          the screen while it is open, the screens and taps, the app’s log and errors, how long Lock Screen buttons
+          take, and the addresses and durations of its network requests. The recording shows what is on screen,
+          including workouts and, in Settings, the email address of the account you signed in with. Text being typed
+          is hidden. Request addresses can include a sign-in session’s identifier; the query of a link that opened the
+          app is removed. Each recording carries a random identifier for the installation, the device type, iOS
+          version, language, time zone and Leve’s build. PostHog discards the IP address and derives no location.
+        </p>
+        <p>
+          Only I use Leve Preview, to find and fix bugs before they reach everyone. Before inviting anyone else to
+          test it, I’ll ask for their explicit consent to these recordings (Art. 9 (2) (a) GDPR). If you use the App
+          Store version, none of this applies to you.
         </p>
       </section>
 
@@ -257,7 +262,9 @@
         <p>
           Clerk, Cloudflare, Expo and Microsoft are certified under the EU-U.S. Data Privacy Framework.
           Transfers to them rely on the European Commission’s adequacy decision for that framework (Art. 45 GDPR) and,
-          where their agreements include them, the EU standard contractual clauses (Art. 46 (2) (c) GDPR).
+          where their agreements include them, the EU standard contractual clauses (Art. 46 (2) (c) GDPR). PostHog
+          stores Leve Preview’s data in its EU region; access from the USA relies on the EU standard contractual
+          clauses in its data processing agreement (Art. 46 (2) (c) GDPR).
         </p>
       </section>
 

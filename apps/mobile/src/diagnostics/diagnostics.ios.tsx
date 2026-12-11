@@ -9,8 +9,9 @@ interface TimingStore {
   takeLeveActivityTimings?(): unknown;
 }
 
-// Only builds with a PostHog key load PostHog: TestFlight and development (eas.json). Elsewhere the
-// key is missing when the bundle is made, the condition is a constant, and the SDK isn't bundled.
+// Only builds with a PostHog key load PostHog: TestFlight (eas.json), or a local development
+// server that sets it. Elsewhere the key is missing when the bundle is made, the condition is a
+// constant, and the SDK isn't bundled. app.config.js refuses the key in App Store builds.
 const client = process.env.EXPO_PUBLIC_POSTHOG_KEY
   ? (require("./posthog.ios.ts") as typeof import("./posthog.ios.ts")).startPostHog(
       process.env.EXPO_PUBLIC_POSTHOG_KEY,

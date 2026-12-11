@@ -1,20 +1,22 @@
 import PostHog from "posthog-react-native";
 import { buildInfo } from "../build-info.ts";
+import { withoutUrlQueries } from "./timings.ts";
 
 /** PostHog's EU Cloud, where Leve's project lives. */
 const host = "https://eu.i.posthog.com";
 
 /**
- * PostHog for builds with diagnostics: TestFlight and development, never the App Store. It records
- * the screen unmasked, because these builds are the maintainer's own: a replay has to show what
- * went wrong. Nothing identifies the person; sessions are found by time and release.
+ * PostHog for TestFlight builds, never the App Store. It records the screen unmasked apart from text
+ * being typed (a pasted pairing link, say), because these builds are the maintainer's own: a replay
+ * has to show what went wrong. Nothing identifies the person; sessions are found by time and
+ * release. PostHog gets no location, and addresses lose their query, where a pairing code can be.
  */
 export function startPostHog(key: string) {
   const client = new PostHog(key, {
     host,
     enableSessionReplay: true,
     sessionReplayConfig: {
-      maskAllTextInputs: false,
+      maskAllTextInputs: true,
       maskAllImages: false,
       captureLog: true,
       captureNetworkTelemetry: true,
@@ -24,6 +26,8 @@ export function startPostHog(key: string) {
       autocapture: { uncaughtExceptions: true, unhandledRejections: true, console: ["error"] },
     },
     disableSurveys: true,
+    disableGeoip: true,
+    before_send: withoutUrlQueries,
   });
   void client.register({
     leve_release: buildInfo.releaseNumber ?? null,

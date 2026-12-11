@@ -207,10 +207,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..7e916331eeba27f81ee19eb9c556a4a1efdf4cf6
+index 0000000000000000000000000000000000000000..6d0373c080a65bc4ef20e4ec281fd82c9ba5c35a
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,546 @@
+@@ -0,0 +1,549 @@
 +import Foundation
 +import os
 +
@@ -670,13 +670,16 @@ index 0000000000000000000000000000000000000000..7e916331eeba27f81ee19eb9c556a4a1
 +
 +  static func stage(_ name: String, _ ms: Double) {
 +    log.notice("\(name, privacy: .public) \(ms, format: .fixed(precision: 1), privacy: .public) ms")
-+    record(name, ms)
++    // Off the caller's path: a stage can sit inside another one being timed, or in a render.
++    let now = Date()
++    DispatchQueue.global(qos: .utility).async { LeveActivityTiming.record(name, ms, now: now) }
 +  }
 +
 +  // Builds with diagnostics (TestFlight and development) also keep the latest timings in the App
 +  // Group, where the app and its widget extension both reach them, and send them on the next
 +  // time Leve's JavaScript runs. Recording stays off until the app turns it on, and turning it off
-+  // drops what was kept. Both processes write here, so two timings at the same instant can lose one.
++  // drops what was kept. Both processes write here without a shared lock, so a timing recorded while
++  // the other process writes or takes can be lost or sent twice: fine for diagnostics, not for data.
 +  static let recordingKey = "LeveTimingsRecorded"
 +  static let recordsKey = "LeveTimings"
 +  static let limit = 200

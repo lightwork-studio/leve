@@ -2,12 +2,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { screenName, sendTimings, timingEvent } from "../src/diagnostics/timings.ts";
+import {
+  screenName,
+  sendTimings,
+  timingEvent,
+  withoutUrlQueries,
+} from "../src/diagnostics/timings.ts";
 
 const app = fileURLToPath(new URL("..", import.meta.url));
+// Expo's own autolinking, as `expo prebuild` and `pod install` run it.
+const autolinking = createRequire(
+  createRequire(import.meta.url).resolve("expo/package.json"),
+).resolve("expo-modules-autolinking/bin/expo-modules-autolinking.js");
 const profiles = JSON.parse(readFileSync(new URL("../eas.json", import.meta.url), "utf8")).build;
 
 it("sends Lock Screen timings at the time iOS recorded them, skipping damaged records", () => {
@@ -45,29 +56,85 @@ it("names screens by route pattern, never by the workout or exercise they show",
   expect(screenName(["workout", "notes", "[id]"])).toBe("/workout/notes/[id]");
 });
 
-/** The native modules autolinking would put into an iOS build of this variant. */
+it("drops the query and fragment from addresses, where a pairing link carries its code", () => {
+  const opened = {
+    event: "Application Opened",
+    properties: {
+      url: "leve-preview://connect?server=https%3A%2F%2Fsync.example&code=123456",
+      $current_url: "leve-preview://settings#code=1",
+      $screen_name: "/settings?not-an-address",
+      build: 40,
+    },
+  };
+  expect(withoutUrlQueries(opened)).toEqual({
+    event: "Application Opened",
+    properties: {
+      url: "leve-preview://connect",
+      $current_url: "leve-preview://settings",
+      $screen_name: "/settings?not-an-address",
+      build: 40,
+    },
+  });
+  const plain = { event: "Application Opened", properties: { url: "leve-preview://" } };
+  expect(withoutUrlQueries(plain)).toBe(plain);
+});
+
+/** The native packages Expo's autolinking puts into an iOS build of this variant. */
 function linked(variant: string) {
   const out = execFileSync(
     process.execPath,
-    ["-e", "process.stdout.write(JSON.stringify(require('./react-native.config.js')))"],
-    { cwd: app, env: { ...process.env, LEVE_APP_VARIANT: variant } },
+    [autolinking, "react-native-config", "--platform", "ios", "--json"],
+    { cwd: app, env: { ...process.env, LEVE_APP_VARIANT: variant }, maxBuffer: 1 << 24 },
   );
-  return JSON.parse(out.toString()).dependencies as Record<string, { platforms: object }>;
+  return Object.keys(JSON.parse(out.toString()).dependencies);
 }
 
-it("leaves PostHog's native code out of App Store builds only", () => {
-  expect(linked("production")["@posthog/react-native-plugin"]?.platforms).toEqual({
-    ios: null,
-    android: null,
+it("links PostHog's native code into TestFlight and development builds, never the App Store", () => {
+  expect(linked("preview")).toContain("@posthog/react-native-plugin");
+  expect(linked("development")).toContain("@posthog/react-native-plugin");
+  expect(linked("production")).not.toContain("@posthog/react-native-plugin");
+}, 60_000);
+
+/** Every source file of the app, as paths relative to it. */
+function sources(dir = app): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory())
+      return ["node_modules", "test", "ios", "android", "dist", "dist-ios", ".expo"].includes(
+        entry.name,
+      )
+        ? []
+        : sources(path);
+    return /\.(ts|tsx|js|mjs|cjs)$/.test(entry.name)
+      ? [relative(app, path).replaceAll("\\", "/")]
+      : [];
   });
-  for (const variant of ["development", "preview"]) {
-    expect(linked(variant)["@posthog/react-native-plugin"]).toBeUndefined();
-  }
+}
+
+it("loads PostHog only behind the build-time key, so App Store bundles leave it out", () => {
+  // Metro drops a require only in a branch that is constant once the key is inlined. A direct
+  // import anywhere else would put PostHog into every bundle, the App Store's too.
+  const users = sources().filter((file) =>
+    /["'](posthog-react-native|@posthog\/react-native-plugin)["']/.test(
+      readFileSync(join(app, file), "utf8"),
+    ),
+  );
+  // react-native.config.js only names the plugin, to unlink it from App Store builds.
+  expect(users).toEqual(["react-native.config.js", "src/diagnostics/posthog.ios.ts"]);
+  const loaders = sources().filter((file) =>
+    /posthog\.ios(\.ts)?["']/.test(readFileSync(join(app, file), "utf8")),
+  );
+  expect(loaders).toEqual(["src/diagnostics/diagnostics.ios.tsx"]);
+  const loader = readFileSync(join(app, "src/diagnostics/diagnostics.ios.tsx"), "utf8");
+  expect(loader).toMatch(
+    /const client = process\.env\.EXPO_PUBLIC_POSTHOG_KEY\s*\?\s*\(require\("\.\/posthog\.ios\.ts"\)/,
+  );
+  expect(loader).not.toMatch(/^import .*posthog\.ios/m);
 });
 
-it("gives the PostHog key to TestFlight and development builds, never the App Store build", () => {
+it("gives the PostHog key to TestFlight builds only", () => {
   expect(profiles.production.env.EXPO_PUBLIC_POSTHOG_KEY).toBeUndefined();
-  for (const name of ["development", "preview"]) {
-    expect(profiles[name].env.EXPO_PUBLIC_POSTHOG_KEY).toMatch(/^phc_[A-Za-z0-9]+$/);
-  }
+  // Leve Dev loads its JavaScript from the local development server, which reads .env instead.
+  expect(profiles.development.env.EXPO_PUBLIC_POSTHOG_KEY).toBeUndefined();
+  expect(profiles.preview.env.EXPO_PUBLIC_POSTHOG_KEY).toMatch(/^phc_[A-Za-z0-9]+$/);
 });

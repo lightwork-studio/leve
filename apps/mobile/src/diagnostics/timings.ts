@@ -40,6 +40,28 @@ export function sendTimings(raw: unknown, capture: Capture) {
   }
 }
 
+interface CapturedEvent {
+  properties?: Record<string, unknown>;
+}
+
+/**
+ * Cuts the query and fragment off every address an event carries (`url` on Application Opened,
+ * `$current_url`): a pairing link opened from outside brings its one-time code there.
+ */
+export function withoutUrlQueries<Event extends CapturedEvent>(event: Event): Event {
+  const properties = event.properties;
+  if (!properties) return event;
+  let changed = false;
+  const kept: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(properties)) {
+    if (typeof value === "string" && /url$/i.test(key) && /[?#]/.test(value)) {
+      kept[key] = value.replace(/[?#].*$/s, "");
+      changed = true;
+    } else kept[key] = value;
+  }
+  return changed ? { ...event, properties: kept } : event;
+}
+
 /**
  * A screen's route pattern, such as /workout/[id]: the screen without the workout, exercise or
  * routine it shows. Groups such as (tabs) are left out, so the first tab is /.
