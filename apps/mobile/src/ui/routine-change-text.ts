@@ -37,6 +37,12 @@ export const nameOf = (change: ExerciseChange) =>
   (change.kind === "added" || change.kind === "changed" ? change.after : change.before)
     .exerciseName;
 
+const SUPERSET = {
+  joined: "now in a superset",
+  left: "out of its superset",
+  new: "new superset",
+} as const;
+
 /** What happens to one exercise, as its row's detail line. */
 export function changeDetail(change: ExerciseChange, settings: Settings): string {
   switch (change.kind) {
@@ -52,19 +58,14 @@ export function changeDetail(change: ExerciseChange, settings: Settings): string
       const { before, after } = change;
       const was = targetLabel(before, settings);
       const now = targetLabel(after, settings);
-      const supersetNote =
-        before.supersetId == null
-          ? "now in a superset"
-          : after.supersetId == null
-            ? "out of its superset"
-            : "new superset";
       return [
+        change.skipped && "Skipped",
         was !== now ? `${was} → ${now}` : change.targets && "new targets",
         change.setsAdded > 0 && plural(change.setsAdded, "more set", "more sets"),
         change.setsRemoved > 0 && plural(change.setsRemoved, "fewer set", "fewer sets"),
         change.rest &&
           `rest ${durationLabel(before.restSeconds)} → ${durationLabel(after.restSeconds)}`,
-        change.superset && supersetNote,
+        change.superset && SUPERSET[change.superset],
         change.moved && "moved",
       ]
         .filter((part): part is string => typeof part === "string" && part !== "")

@@ -42,9 +42,12 @@ export type ExerciseChange =
       /** A kept set's targets or the order of the kept sets changed. */
       targets: boolean;
       rest: boolean;
-      superset: boolean;
-      /** Its place among the exercises the routine keeps changed. */
+      /** It joined a superset, left one, or has new superset partners. */
+      superset: "joined" | "left" | "new" | null;
+      /** It moved among the exercises the routine keeps (not merely passed by one that moved). */
       moved: boolean;
+      /** Nothing of it was logged: its sets stay as planned. */
+      skipped: boolean;
     };
 type PlanSet = PlanExercise["sets"][number];
 
@@ -171,13 +174,23 @@ export function routineUpdateOutcome(
     });
   }
   if (next.length > LIMITS.routineMaxExercises) return "blocked";
+  // A superset left with one member (its partner added and never logged) is no superset.
+  const members = new Map<number, number>();
+  for (const { supersetId } of next)
+    if (supersetId != null) members.set(supersetId, (members.get(supersetId) ?? 0) + 1);
+  for (const [index, exercise] of next.entries())
+    if (exercise.supersetId != null && members.get(exercise.supersetId) === 1)
+      next[index] = { ...exercise, supersetId: null };
   if (!next.length || jsonEqual(planShape(opened), planShape(next))) return "unchanged";
+  const exercises = exerciseChanges(opened, next, skipped);
+  // Only what the summary can show counts, so the list always matches the offer.
+  if (exercises.every(({ kind }) => kind === "skipped")) return "unchanged";
   return {
     routineId: workout.routineId,
     title: String(record.content.title),
     opened,
     next,
-    exercises: exerciseChanges(opened, next, skipped),
+    exercises,
   };
 }
 
@@ -191,6 +204,16 @@ export function exerciseChanges(
   const nextIds = new Set(next.map(({ id }) => id));
   const keptBefore = opened.filter(({ id }) => nextIds.has(id)).map(({ id }) => id);
   const keptAfter = next.filter(({ id }) => before.has(id)).map(({ id }) => id);
+  const stayed = inOrder(keptAfter.map((id) => keptBefore.indexOf(id)));
+  const partners = (plan: StoredPlan, id: string) => {
+    const group = plan.find((exercise) => exercise.id === id)?.supersetId;
+    if (group == null) return "";
+    const others = plan.filter((other) => other.id !== id && other.supersetId === group);
+    return others
+      .map((other) => other.id)
+      .sort()
+      .join();
+  };
   // A removed exercise is listed after the kept one it followed in the routine.
   const removedAfter = new Map<string | null, PlanExercise[]>();
   let last: string | null = null;
@@ -226,8 +249,17 @@ export function exerciseChanges(
           .map(({ id }) => id)
           .join();
     const rest = was.restSeconds !== after.restSeconds;
-    const superset = (was.supersetId ?? null) !== (after.supersetId ?? null);
-    const moved = keptBefore.indexOf(after.id) !== keptAfter.indexOf(after.id);
+    const partnersBefore = partners(opened, was.id);
+    const partnersAfter = partners(next, after.id);
+    const superset =
+      partnersBefore === partnersAfter
+        ? null
+        : !partnersBefore
+          ? "joined"
+          : !partnersAfter
+            ? "left"
+            : "new";
+    const moved = !stayed.has(keptAfter.indexOf(after.id));
     if (setsAdded || setsRemoved || targets || rest || superset || moved)
       result.push({
         kind: "changed",
@@ -239,9 +271,35 @@ export function exerciseChanges(
         rest,
         superset,
         moved,
+        skipped: skipped.has(after.id),
       });
     else if (skipped.has(after.id)) result.push({ kind: "skipped", before: was });
     result.push(...removed(after.id));
+  }
+  return result;
+}
+
+/**
+ * The places in `order` that keep their relative order (a longest increasing run, not necessarily
+ * adjacent): the rest are the ones that moved.
+ */
+function inOrder(order: readonly number[]): Set<number> {
+  const length: number[] = [];
+  const previous: number[] = [];
+  order.forEach((value, i) => {
+    length[i] = 1;
+    previous[i] = -1;
+    for (let j = 0; j < i; j++)
+      if ((order[j] ?? 0) < value && (length[j] ?? 0) + 1 > (length[i] ?? 0)) {
+        length[i] = (length[j] ?? 0) + 1;
+        previous[i] = j;
+      }
+  });
+  const result = new Set<number>();
+  let at = length.lastIndexOf(Math.max(0, ...length));
+  while (at >= 0) {
+    result.add(at);
+    at = previous[at] ?? -1;
   }
   return result;
 }

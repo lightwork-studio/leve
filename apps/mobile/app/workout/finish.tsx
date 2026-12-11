@@ -437,7 +437,12 @@ export default function FinishScreen() {
             />
           )}
           {routineChange && (
-            <RoutineChoice update={routineChange} on={updateRoutine} onChange={setUpdateRoutine} />
+            <RoutineChoice
+              update={routineChange}
+              on={updateRoutine}
+              onChange={setUpdateRoutine}
+              disabled={saving}
+            />
           )}
           {problem && (
             // Keyed by the refusal, so each one is shown (and announced) again, even with the same message.

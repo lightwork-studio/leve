@@ -521,7 +521,6 @@ function plankSet(durationSeconds: number | null): WorkoutSet {
   return { ...emptyWorkoutSet(""), durationSeconds };
 }
 
-/** Presses the button with this text or label; `nth` picks a later one of several (0 is the first). */
 /** Whether a button with this text or label is on screen. */
 const hasButton = (label: string) =>
   Array.from(host.querySelectorAll("button")).some(
@@ -532,6 +531,7 @@ const hasButton = (label: string) =>
 const offersPushUpdate = () =>
   !!host.textContent?.includes("Changes to Push") && hasButton("Update") && hasButton("Keep");
 
+/** Presses the button with this text or label; `nth` picks a later one of several (0 is the first). */
 async function press(label: string, nth = 0) {
   const button = Array.from(host.querySelectorAll("button")).filter(
     (el) => el.textContent === label || el.getAttribute("aria-label") === label,
@@ -1810,7 +1810,7 @@ it("offers to update the routine from Finish only when the workout differs, and 
   expect(offersPushUpdate()).toBe(true);
   // On, as the Update routines setting starts it.
   expect(hasButton("Save and update Push")).toBe(true);
-  expect(host.textContent).toContain("1 change");
+  expect(host.textContent).toMatch(/Push1 change(?!s)/);
   expect(host.textContent).toContain("1 more set");
   await press("Save and update Push");
   await act(feedback.release);
@@ -1824,6 +1824,48 @@ it("offers to update the routine from Finish only when the workout differs, and 
     },
   ]);
   expect(toasts.at(-1)).toBe("Workout added to History. Push updated.");
+});
+
+it("lists a skipped exercise on Finish as staying in the routine, and counts it apart", async () => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+      {
+        id: "row",
+        exercise: EXERCISES.row,
+        sets: [{ id: "r", values: { weight: "50", reps: "10" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const planned = store.get("routine", routine)?.content?.exercises as { id: string }[];
+  const id = beginWorkout(store, routine);
+  const bench = store
+    .list("workout_exercise")
+    .find((entry) => entry.content?.exerciseId === EXERCISES.bench.id);
+  const set = store.list("workout_set", { parentId: bench?.id ?? "" })[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 62.5, reps: 8 });
+  await act(() => root.render(h(FinishScreen)));
+  expect(host.textContent).toContain("60 kg × 8 → 62.5 kg × 8");
+  expect(host.textContent).toContain("Skipped · stays as planned");
+  expect(host.textContent).toContain("1 change · 1 skipped stays");
+  await press("Save and update Push");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  const saved = store.get("routine", routine)?.content?.exercises as {
+    id: string;
+    sets: unknown[];
+  }[];
+  expect(saved.map((exercise) => exercise.id)).toEqual(planned.map((exercise) => exercise.id));
+  expect(saved[1]).toEqual(planned[1]);
 });
 
 it("stops a Finish save once when the routine changed after its update was turned on", async () => {

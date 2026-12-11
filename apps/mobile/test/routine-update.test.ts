@@ -256,7 +256,8 @@ it("keeps a reordered or rested exercise's plan, treats a replaced one as new, a
   const update = routineUpdate(store, workout);
   expect(described(update)).toEqual([
     ["Lateral Raise", "changed", "now in a superset · moved"],
-    ["Bench Press", "changed", "rest 2:00 → 1:30 · now in a superset · moved"],
+    // Only the lateral raise moved; the bench press kept its place among the rest.
+    ["Bench Press", "changed", "rest 2:00 → 1:30 · now in a superset"],
     // Listed where it was, after the bench press.
     ["Barbell Row", "removed", "Removed in this workout · leaves the routine"],
     ["Face Pull", "added", "1 set · 20 kg × 15"],
@@ -306,6 +307,41 @@ it("keeps a planned exercise whose planned sets were all replaced, and ranges se
     { repRangeMin: 10, repRangeMax: 15 },
     { repRangeMin: 10, repRangeMax: 15 },
     { weightKg: 8, reps: null, repRangeMin: 10, repRangeMax: 15 },
+  ]);
+});
+
+it("marks only the exercise that moved, keeps a skipped one's place in the list, and drops a superset left alone", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  // The row is skipped. A curl added in a superset with the lateral raise and never logged leaves
+  // the routine, and so does the superset.
+  const curl = addExercise(store, workout, EXERCISES.curl, 60);
+  supersetWithPrevious(store, workout, curl, lateral.id);
+  expect(routineUpdate(store, workout)).toBeNull();
+  logSet(store, addSet(store, bench.id), { weightKg: 60, reps: 8 });
+  expect(described(routineUpdate(store, workout))).toEqual([
+    ["Bench Press", "changed", "1 more set"],
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+  ]);
+  expect(routineUpdate(store, workout)?.next.map(({ supersetId }) => supersetId)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+
+  moveWorkoutExercise(store, workout, lateral.id, -1);
+  moveWorkoutExercise(store, workout, lateral.id, -1);
+  // The skipped row gets a new rest.
+  setExerciseRest(store, workout, row.id, "90");
+  const update = routineUpdate(store, workout);
+  expect(described(update)).toEqual([
+    ["Lateral Raise", "changed", "moved"],
+    ["Bench Press", "changed", "1 more set"],
+    ["Barbell Row", "changed", "Skipped · rest 2:00 → 1:30"],
   ]);
 });
 

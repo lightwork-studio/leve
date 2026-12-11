@@ -3,12 +3,17 @@ import type { RoutineUpdate } from "../data/routine-update.ts";
 import type { Settings } from "../model/types.ts";
 import { space, type } from "../theme.ts";
 import { Segmented } from "./chart-controls.tsx";
+import { outOfReach } from "./focus.ts";
 import { Group } from "./group.tsx";
 import { changeDetail, nameOf, plural } from "./routine-change-text.ts";
 import { themedStyles, useStyles } from "./themed.ts";
 
 const MARK = { added: "+", removed: "–", skipped: "=", changed: "~" } as const;
 const TAG = { added: "New", removed: "Removed" } as const;
+/** A detail line as words, for VoiceOver: "60 kg × 8 → 62.5 kg × 8" as "60 kg by 8 to 62.5 kg by 8". */
+const spoken = (detail: string) =>
+  detail.replaceAll(" → ", " to ").replaceAll(" × ", " by ").replaceAll("–", " to ");
+
 const SPOKEN = { added: "added", removed: "removed", skipped: "skipped", changed: "changed" };
 
 /**
@@ -38,7 +43,7 @@ export function RoutineChanges({
           <View
             key={`${change.kind}-${(change.kind === "added" || change.kind === "changed" ? change.after : change.before).id}`}
             accessible
-            accessibilityLabel={`${name}, ${SPOKEN[change.kind]}, ${detail}`}
+            accessibilityLabel={`${name}, ${SPOKEN[change.kind]}, ${spoken(detail)}${on ? "" : ", not saved"}`}
             style={[styles.row, i > 0 && styles.divider, !on && styles.off]}
           >
             <Text
@@ -82,10 +87,13 @@ export function RoutineChoice({
   update,
   on,
   onChange,
+  disabled = false,
 }: {
   update: RoutineUpdate;
   on: boolean;
   onChange: (on: boolean) => void;
+  /** While saving: the choice it saves with can't change anymore. */
+  disabled?: boolean;
 }) {
   const styles = useStyles(sheet);
   const changed = update.exercises.filter(({ kind }) => kind !== "skipped").length;
@@ -99,7 +107,11 @@ export function RoutineChoice({
         .join(" · ")
     : "stays as it is";
   return (
-    <View style={styles.choice}>
+    <View
+      style={styles.choice}
+      pointerEvents={disabled ? "none" : "auto"}
+      {...outOfReach(disabled)}
+    >
       <View style={styles.choiceHead}>
         <Text style={[styles.label, styles.shrink]} numberOfLines={1}>
           {update.title}
