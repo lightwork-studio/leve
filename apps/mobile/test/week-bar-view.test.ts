@@ -61,6 +61,7 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ t
 vi.mock("../src/ui/popover-menu.tsx", () => ({ PopoverMenu: "PopoverMenu" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("../src/ui/record-mark.tsx", () => ({ RecordMark: "RecordMark" }));
+vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/ui/haptics.ts", () => ({ haptic: { select: vi.fn() } }));
 
 const { WeekBar, useShownWeek } = await import("../src/ui/week-bar.tsx");
@@ -284,7 +285,7 @@ it("names the week on top, keeps the frame on every tab, and changes only the ma
     const date = (d: number) =>
       new Date(2026, 10, d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
     expect(menu.props.title).toBe(`Monday · ${date(9)}`);
-    expect(menu.props.meta).toBe("2 of 3 lifts up · +4.4%");
+    expect(menu.props.meta).toBe("2 up · 1 down · +4.4%");
     const rows = (items: { label: string; value: string; hint?: string; apart?: boolean }[]) =>
       items.map((i) => [i.label, i.value, i.hint ?? null, !!i.apart]);
     expect(rows(menu.props.items)).toEqual([
@@ -757,7 +758,7 @@ it("settles the week on the web where a scroll reaches a page edge", async () =>
   }
 });
 
-it("keeps a busy day's column to six ticks, its biggest drops among them, and lists every lift", async () => {
+it("keeps a busy day's column and popover to five lifts, its worst drops among them, until Show all", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let tree: ReactTestRenderer | undefined;
   // Monday: five gains, three drops and a lift that stayed level.
@@ -793,7 +794,7 @@ it("keeps a busy day's column to six ticks, its biggest drops among them, and li
     const root = (tree as ReactTestRenderer).root;
     const monday = () =>
       root.find((n) => isType(n, "Tap") && n.props.accessibilityLabel?.startsWith("Monday"));
-    // Each tick's top and height: three full gains (from 3%), then the three drops.
+    // Each tick's top and height: three full gains (from 3%), then the two worst drops.
     const ticks = monday()
       .findAll((n) => isType(n, "View") && n.props.style?.position === "absolute")
       .filter((n) => n.props.style.left === 0)
@@ -802,13 +803,30 @@ it("keeps a busy day's column to six ticks, its biggest drops among them, and li
       [0, 7],
       [0, 7],
       [0, 7],
-      [7, 2.5],
       [7, 3.5],
       [7, 7],
     ]);
+    // The popover lists the same lifts, then Show all, which lists every lift without closing.
     await act(() => monday().props.onPress());
-    const menu = root.find((n) => isType(n, "PopoverMenu"));
-    expect(menu.props.items.map((i: { label: string }) => i.label)).toEqual([..."ABCDEFGHI"]);
+    const menu = () => root.find((n) => isType(n, "PopoverMenu"));
+    const labels = () => menu().props.items.map((i: { label: string }) => i.label);
+    expect(menu().props.meta).toBe("5 up · 1 level · 3 down · +2%");
+    expect(labels()).toEqual(["A", "B", "C", "H", "I", "Show all 9 lifts"]);
+    const showAll = menu().props.items[5];
+    expect([showAll.keepOpen, showAll.apart, showAll.hint]).toEqual([true, true, "Lists 4 more"]);
+    // The short list never scrolls; the full one does, past seven and a half rows.
+    expect(menu().props.maxRows).toBeUndefined();
+    await act(() => showAll.onPress());
+    expect(labels()).toEqual([..."ABCDEFGHI"]);
+    expect(menu().props.maxRows).toBe(7.5);
+    expect(accessibility.announceForAccessibilityWithOptions).toHaveBeenLastCalledWith(
+      "Showing all 9 lifts",
+      { queue: true },
+    );
+    // Opening the day again starts from the short list.
+    await act(() => menu().props.onClose());
+    await act(() => monday().props.onPress());
+    expect(labels()).toHaveLength(6);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();
