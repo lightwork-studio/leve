@@ -43,6 +43,8 @@ export interface MenuItem {
   hint?: string;
   /** Set off from the rows above by a band, as a group of its own. */
   apart?: boolean;
+  /** Acts without closing the menu, such as showing more of it. */
+  keepOpen?: boolean;
 }
 
 const MENU_WIDTH = 290;
@@ -115,6 +117,7 @@ export function PopoverMenu({
   items,
   onClose,
   label,
+  maxRows,
 }: {
   anchor: Anchor;
   title?: string;
@@ -123,13 +126,17 @@ export function PopoverMenu({
   onClose: () => void;
   /** What a screen reader calls the menu, when it has no title. */
   label?: string;
+  /** How many rows show before the list scrolls, such as 7.5 to show a row cut off. */
+  maxRows?: number;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
   const screen = useWindowDimensions();
   const ordered = [...items.filter((i) => !i.destructive), ...items.filter((i) => i.destructive)];
   const bands = ordered.filter((item, i) => item.apart && i > 0).length;
-  const height = (title ? HEAD_HEIGHT : 0) + ordered.length * ROW_HEIGHT + bands * BAND_HEIGHT;
+  const rows = ordered.length * ROW_HEIGHT + bands * BAND_HEIGHT;
+  const cap = maxRows === undefined ? Infinity : maxRows * ROW_HEIGHT;
+  const height = (title ? HEAD_HEIGHT : 0) + Math.min(rows, cap);
   const place = menuPlacement(anchor, screen, height);
   const choosing = ordered.some((item) => item.checked !== undefined);
   return (
@@ -167,7 +174,7 @@ export function PopoverMenu({
               ) : null}
             </View>
           ) : null}
-          <ScrollView style={{ maxHeight: place.maxHeight }} bounces={false}>
+          <ScrollView style={{ maxHeight: Math.min(place.maxHeight, cap) }} bounces={false}>
             {ordered.map((item, i) => {
               const ink = item.destructive ? c.danger : c.fg;
               const band = !!item.apart && i > 0;
@@ -187,6 +194,7 @@ export function PopoverMenu({
                     disabled={item.disabled}
                     onPress={() => {
                       haptic.select();
+                      if (item.keepOpen) return item.onPress();
                       onClose();
                       // iOS can't show another sheet while this one is still closing.
                       if (Platform.OS === "ios") setTimeout(item.onPress, 320);

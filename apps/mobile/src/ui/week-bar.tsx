@@ -19,8 +19,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   comparedLifts,
   type DayStrength,
+  dayLifts,
   dayMonograms,
-  liftsUp,
+  liftsSplit,
   strengthLabel,
   tickedChanges,
   tickHeight,
@@ -35,6 +36,7 @@ import { font, space, type } from "../theme.ts";
 import { announce, moveFocus, outOfReach } from "./focus.ts";
 import { shortDay, weekLabel } from "./format.ts";
 import { haptic } from "./haptics.ts";
+import { ChevronIcon } from "./icons.tsx";
 import { easeOut } from "./motion.ts";
 import { type Anchor, PopoverMenu } from "./popover-menu.tsx";
 import { RecordMark } from "./record-mark.tsx";
@@ -72,9 +74,9 @@ export function useShownWeek(today: number): [number, (back: number) => void] {
  * The week over the tabs: "This week" and its dates, the tab's action beside them (after `status`,
  * such as sync's tag, when there is one), and a day per column with a date and a small mark under
  * it. The frame stays put between tabs; Progress draws a tick per lift compared in the same mark
- * row, up to six (see tickedChanges). Tapping a day shows its workouts on top, tapping again goes
- * back; on Progress it opens a popover under the day listing every lift done, each of which opens
- * its exercise.
+ * row, up to five (see tickedChanges). Tapping a day shows its workouts on top, tapping again goes
+ * back; on Progress it opens a popover under the day listing the lifts its column ticks, and
+ * "Show all" lists every lift done there, each of which opens its exercise.
  *
  * The days page sideways, a week at a time: swiping right goes back to the week before, as far as
  * the first workout's week, and left comes forward again, never past this week. An earlier week is
@@ -119,7 +121,13 @@ export function WeekBar({
   const reduced = useReducedMotion();
   const [picked, setPicked] = useState<{ week: number; start: number } | null>(null);
   // The day whose lifts show in a popover on Progress, and where its column is on the screen.
-  const [lifts, setLifts] = useState<{ week: number; start: number; anchor: Anchor } | null>(null);
+  // `all` once "Show all" lists every lift.
+  const [lifts, setLifts] = useState<{
+    week: number;
+    start: number;
+    anchor: Anchor;
+    all?: boolean;
+  } | null>(null);
   // Folding lets go of a picked day: with the days hidden there would be no way to let go of it.
   if (folded && picked !== null) setPicked(null);
   if (folded && lifts !== null) setLifts(null);
@@ -186,6 +194,7 @@ export function WeekBar({
     strengthMode && lifts && lifts.week === week.start
       ? week.days.find((d) => d.start === lifts.start && hasLifts(d))
       : undefined;
+  const shownLifts = liftsDay ? dayLifts(liftsDay, lifts?.all) : null;
   const strength = strengthMode ? week.strength : null;
   const pick = (start: number | null, node: HostInstance | null) => {
     if (!strengthMode) return setPicked(start === null ? null : { week: week.start, start });
@@ -331,26 +340,29 @@ export function WeekBar({
           />
         )}
       </Animated.View>
-      {liftsDay && lifts && (
+      {liftsDay && lifts && shownLifts && (
         <PopoverMenu
           anchor={lifts.anchor}
           title={`${liftsDay.name} · ${shortDay(liftsDay.start, undefined, weeks.now)}`}
           meta={
             liftsDay.strength
-              ? `${liftsUp(liftsDay.strength)} · ${strengthLabel(liftsDay.strength.percent)}`
+              ? `${liftsSplit(liftsDay.strength)} · ${strengthLabel(liftsDay.strength.percent)}`
               : "Nothing to compare yet"
           }
+          // Every lift can run long: the list scrolls, a row cut off to show there is more. The
+          // short list never scrolls, so Show all stays in sight at any text size.
+          {...(lifts.all ? { maxRows: 7.5 } : {})}
           items={[
-            ...(liftsDay.strength?.changes ?? []).map((change) => ({
+            ...shownLifts.changes.map((change) => ({
               label: change.name,
               value: strengthLabel(change.percent),
               icon: () => <LiftTicks strength={{ changes: [change] }} />,
               ...(change.record ? { hint: "Set a record" } : {}),
               onPress: () => onExercise?.(change.exerciseId),
             })),
-            // Lifts with nothing earlier to compare with follow, set apart, so the day lists
+            // Lifts with nothing earlier to compare with follow, set apart, so Show all lists
             // every lift done.
-            ...liftsDay.uncompared.map((lift, i) => ({
+            ...shownLifts.uncompared.map((lift, i) => ({
               label: lift.name,
               value: lift.first ? "New" : "–",
               hint: lift.first ? "First time" : "Nothing to compare with",
@@ -359,6 +371,25 @@ export function WeekBar({
               apart: i === 0,
               onPress: () => onExercise?.(lift.exerciseId),
             })),
+            // The rest of the day's lifts, listed in place.
+            ...(shownLifts.hidden > 0
+              ? [
+                  {
+                    label: `Show all ${shownLifts.total} lifts`,
+                    icon: (color: string) => (
+                      <ChevronIcon direction="down" color={color} size={16} />
+                    ),
+                    hint: `Lists ${shownLifts.hidden} more`,
+                    apart: true,
+                    keepOpen: true,
+                    onPress: () => {
+                      setLifts({ ...lifts, all: true });
+                      // The row goes as the list grows under it: say what happened.
+                      announce(`Showing all ${shownLifts.total} lifts`);
+                    },
+                  },
+                ]
+              : []),
           ]}
           onClose={() => setLifts(null)}
         />
