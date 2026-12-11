@@ -26,13 +26,12 @@ export interface RoutineUpdate {
 type PlanExercise = StoredPlan[number];
 
 /**
- * One exercise's part in the update. An exercise done as planned has none; one skipped (nothing
- * logged) stays as planned and says so.
+ * One exercise's part in the update. An exercise done as planned has none, and neither has one
+ * skipped (nothing logged): it stays as planned.
  */
 export type ExerciseChange =
   | { kind: "added"; after: PlanExercise }
   | { kind: "removed"; before: PlanExercise }
-  | { kind: "skipped"; before: PlanExercise }
   | {
       kind: "changed";
       before: PlanExercise;
@@ -184,7 +183,7 @@ export function routineUpdateOutcome(
   if (!next.length || jsonEqual(planShape(opened), planShape(next))) return "unchanged";
   const exercises = exerciseChanges(opened, next, skipped);
   // Only what the summary can show counts, so the list always matches the offer.
-  if (exercises.every(({ kind }) => kind === "skipped")) return "unchanged";
+  if (!exercises.length) return "unchanged";
   return {
     routineId: workout.routineId,
     title: String(record.content.title),
@@ -273,7 +272,6 @@ export function exerciseChanges(
         moved,
         skipped: skipped.has(after.id),
       });
-    else if (skipped.has(after.id)) result.push({ kind: "skipped", before: was });
     result.push(...removed(after.id));
   }
   return result;

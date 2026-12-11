@@ -1844,7 +1844,7 @@ it("offers to update the routine from Finish only when the workout differs, and 
   expect(toasts.at(-1)).toBe("Workout added to History. Push updated.");
 });
 
-it("lists a skipped exercise on Finish as staying in the routine, and counts it apart", async () => {
+it("leaves a skipped exercise off the Finish change list, and keeps it in the routine", async () => {
   const routine = createRoutine(
     store,
     "Push",
@@ -1873,8 +1873,10 @@ it("lists a skipped exercise on Finish as staying in the routine, and counts it 
   logSet(store, set.id, { weightKg: 62.5, reps: 8 });
   await act(() => root.render(h(FinishScreen)));
   expect(host.textContent).toContain("60 kg × 8 → 62.5 kg × 8");
-  expect(host.textContent).toContain("Skipped · stays as planned");
-  expect(host.textContent).toContain("1 change · 1 skipped stays");
+  // The row stays as planned: it isn't listed or counted.
+  expect(host.textContent).not.toContain("Barbell Row");
+  expect(host.textContent).toMatch(/Push1 change(?!s)/);
+  expect(host.textContent).not.toContain("skipped stay");
   await press("Save and update Push");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
