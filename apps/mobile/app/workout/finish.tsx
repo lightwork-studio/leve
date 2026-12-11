@@ -276,7 +276,6 @@ export default function FinishScreen() {
               records={preview.records}
               versus={preview.versus}
               last={preview.last}
-              best={preview.best}
               settings={settings}
             />
           )}
@@ -308,7 +307,9 @@ export default function FinishScreen() {
               exercises={preview.exercises}
               bars={preview.bars}
               best={preview.best}
-              unit={settings.weightUnit}
+              records={preview.records}
+              places={preview.places}
+              settings={settings}
             />
           )}
 
