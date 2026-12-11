@@ -467,6 +467,7 @@ const states: [string, Partial<WorkoutContent>, number, string[]][] = [
   ["between sets", {}, 0, []],
   ["while resting", {}, 120_000, []],
   ["with an adjusted count", { repsDelta: 2 }, 0, []],
+  ["with an adjusted count while resting", { repsDelta: 2 }, 120_000, []],
   ["with Open", { interactive: false }, 0, ["Open"]],
   ["with Open while resting", { interactive: false }, 120_000, ["Open"]],
   ["with Finish", { canLog: false, finish: true, set: "" }, 0, ["Finish"]],
