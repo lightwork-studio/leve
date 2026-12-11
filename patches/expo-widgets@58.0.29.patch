@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..d28adf6df20b703cf0fa74cb0a8abe85c95dfb69 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..f08bf83be0f0fd84803b6f316d9e8af370019dcc 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -72,7 +72,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..d28adf6df20b703cf0fa74cb0a8abe85
  
    @Parameter(title: "source")
    var source: String?
-@@ -119,6 +122,47 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -119,6 +122,49 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
    }
  
    func perform() async throws -> some IntentResult {
@@ -81,6 +81,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..d28adf6df20b703cf0fa74cb0a8abe85
 +      if let source {
 +        await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +      }
++      LeveActivityTiming.flush()
 +      return .result()
 +    }
 +    // −1 and +1 change the activity alone. They must never reach Log's inbox below.
@@ -88,6 +89,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..d28adf6df20b703cf0fa74cb0a8abe85
 +      if let source {
 +        await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +      }
++      LeveActivityTiming.flush()
 +      return .result()
 +    }
 +    if let source, let target, target.hasPrefix("leve1.") {
@@ -111,16 +113,16 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..d28adf6df20b703cf0fa74cb0a8abe85
 +        "log \(startsRuntime ? "cold" : "warm") \(applied ? "applied" : "unconfirmed")",
 +        LeveActivityTiming.ms(since: startedAt)
 +      )
-+      LeveActivityTiming.flush()
 +      if !applied {
 +        await LeveLiveActivityRest.shared.offerLogReview(source: source, target: target, startedAt: startedAt)
 +      }
++      LeveActivityTiming.flush()
 +      return .result()
 +    }
      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
        "source": source as Any,
        "target": target as Any,
-@@ -128,3 +172,37 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -128,3 +174,37 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
      return .result()
    }
  }

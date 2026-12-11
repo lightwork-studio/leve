@@ -27,7 +27,7 @@ export function startPostHog(key: string) {
     },
     disableSurveys: true,
     disableGeoip: true,
-    // Leve sends no push notifications; keep PostHog's handling of them out of the picture.
+    // Leve sends no push notifications, so PostHog captures neither subscriptions nor opens.
     capturePushNotificationSubscriptions: false,
     capturePushNotificationOpened: false,
     before_send: withoutUrlQueries,
