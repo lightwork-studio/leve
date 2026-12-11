@@ -89,6 +89,7 @@ struct ActivityTapRecovery {
       precondition(!applied && UserDefaults.standard.bool(forKey: "LeveReviewWorkout"))
       try await verifyPromptReceipts(root: root.appendingPathComponent("receipts"))
       verifyLayoutCache()
+      verifyTimingRecords()
     default:
       preconditionFailure("Unexpected test phase")
     }
@@ -147,6 +148,49 @@ struct ActivityTapRecovery {
     let coldStart = ContinuousClock.now
     let coldApplied = try await cold.result(for: slow.id, waitForStartup: true)
     precondition(!coldApplied && ContinuousClock.now - coldStart >= .milliseconds(7_900))
+  }
+
+  // Timings wait in the App Group only while the app records them, and only the latest are kept.
+  static func verifyTimingRecords() {
+    let suite = "LeveActivityTapRecovery.timings"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    let start = Date(timeIntervalSince1970: 1_765_400_000)
+
+    // An App Store build never turns recording on, so nothing is kept.
+    LeveActivityTiming.record("rest update", 12, defaults: defaults, now: start)
+    precondition(LeveActivityTiming.take(defaults: defaults).isEmpty)
+
+    LeveActivityTiming.setRecording(true, defaults: defaults)
+    LeveActivityTiming.record("layout", .nan, defaults: defaults, now: start)
+    for i in 0..<(LeveActivityTiming.limit + 5) {
+      LeveActivityTiming.record("rest work", Double(i), defaults: defaults,
+                                now: start.addingTimeInterval(Double(i)))
+    }
+    let kept = LeveActivityTiming.take(defaults: defaults)
+    precondition(kept.count == LeveActivityTiming.limit)
+    precondition(kept.first?["ms"] as? Double == 5)
+    precondition(kept.last?["ms"] as? Double == Double(LeveActivityTiming.limit + 4))
+    precondition(kept.last?["at"] as? Double == (start.timeIntervalSince1970 + Double(LeveActivityTiming.limit + 4)) * 1000)
+    precondition(kept.allSatisfy { $0["stage"] as? String == "rest work" })
+    // Taken once: the next look finds only what came after.
+    precondition(LeveActivityTiming.take(defaults: defaults).isEmpty)
+
+    // Logged stages are kept in the order they finished once an intent flushes, before it returns.
+    for (i, name) in ["button process age", "rest work", "button total"].enumerated() {
+      LeveActivityTiming.stage(name, Double(i), defaults: defaults)
+    }
+    LeveActivityTiming.flush()
+    let flushed = LeveActivityTiming.take(defaults: defaults).compactMap { $0["stage"] as? String }
+    precondition(flushed == ["button process age", "rest work", "button total"])
+
+    // Turning recording off also drops what was waiting.
+    LeveActivityTiming.record("rest alert", 4, defaults: defaults, now: start)
+    LeveActivityTiming.setRecording(false, defaults: defaults)
+    precondition(LeveActivityTiming.take(defaults: defaults).isEmpty)
+    LeveActivityTiming.record("rest alert", 4, defaults: defaults, now: start)
+    precondition(LeveActivityTiming.take(defaults: defaults).isEmpty)
+    defaults.removePersistentDomain(forName: suite)
   }
 
   // The presentations of one update share a layout run per environment, for a second at most.

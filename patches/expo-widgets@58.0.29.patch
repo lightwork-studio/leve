@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4ba0313706 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..f08bf83be0f0fd84803b6f316d9e8af370019dcc 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -72,7 +72,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
  
    @Parameter(title: "source")
    var source: String?
-@@ -119,6 +122,46 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -119,6 +122,49 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
    }
  
    func perform() async throws -> some IntentResult {
@@ -81,6 +81,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
 +      if let source {
 +        await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +      }
++      LeveActivityTiming.flush()
 +      return .result()
 +    }
 +    // −1 and +1 change the activity alone. They must never reach Log's inbox below.
@@ -88,6 +89,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
 +      if let source {
 +        await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +      }
++      LeveActivityTiming.flush()
 +      return .result()
 +    }
 +    if let source, let target, target.hasPrefix("leve1.") {
@@ -114,12 +116,13 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
 +      if !applied {
 +        await LeveLiveActivityRest.shared.offerLogReview(source: source, target: target, startedAt: startedAt)
 +      }
++      LeveActivityTiming.flush()
 +      return .result()
 +    }
      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
        "source": source as Any,
        "target": target as Any,
-@@ -128,3 +171,36 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -128,3 +174,37 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
      return .result()
    }
  }
@@ -152,6 +155,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
 +      await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +    }
 +    LeveActivityTiming.stage("button total", LeveActivityTiming.ms(since: startedAt))
++    LeveActivityTiming.flush()
 +    return .result()
 +  }
 +}
@@ -207,10 +211,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7b76a8d841a16c7282e8f50ede8595a9f04a79e
+index 0000000000000000000000000000000000000000..8dbcf8911152391773b7e01afaab0e6f93c8dcfb
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,556 @@
 +import Foundation
 +import os
 +
@@ -668,8 +672,66 @@ index 0000000000000000000000000000000000000000..a7b76a8d841a16c7282e8f50ede8595a
 +    return Date().timeIntervalSince1970 * 1000 - launch
 +  }
 +
-+  static func stage(_ name: String, _ ms: Double) {
++  static func stage(_ name: String, _ ms: Double, defaults: UserDefaults? = shared) {
 +    log.notice("\(name, privacy: .public) \(ms, format: .fixed(precision: 1), privacy: .public) ms")
++    // Off the caller's path, in order: a stage can sit inside another one being timed, or in a render.
++    let now = Date()
++    queue.async { LeveActivityTiming.record(name, ms, defaults: defaults, now: now) }
++  }
++
++  /// Waits for the timings already logged to be kept. An intent calls it before it returns, since
++  /// iOS can suspend the process right after.
++  static func flush() {
++    queue.sync {}
++  }
++
++  // Builds with diagnostics (TestFlight and development) also keep the latest timings in the App
++  // Group, where the app and its widget extension both reach them, and send them on the next
++  // time Leve's JavaScript runs. Recording stays off until the app turns it on, and turning it off
++  // drops what was kept. Both processes write here without a shared lock, so a timing recorded while
++  // the other process writes or takes can be lost or sent twice: fine for diagnostics, not for data.
++  static let recordingKey = "LeveTimingsRecorded"
++  static let recordsKey = "LeveTimings"
++  static let limit = 200
++  private static let lock = NSLock()
++  private static let queue = DispatchQueue(label: "leve.activity.timing", qos: .utility)
++  static let shared: UserDefaults? = {
++    guard let group = Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String
++    else { return nil }
++    return UserDefaults(suiteName: group)
++  }()
++
++  static func record(_ name: String, _ ms: Double, defaults: UserDefaults? = shared, now: Date = Date()) {
++    guard let defaults, ms.isFinite else { return }
++    lock.lock()
++    defer { lock.unlock() }
++    guard defaults.bool(forKey: recordingKey) else { return }
++    var records = defaults.array(forKey: recordsKey) as? [[String: Any]] ?? []
++    records.append(["stage": name, "ms": ms, "at": now.timeIntervalSince1970 * 1000])
++    if records.count > limit { records.removeFirst(records.count - limit) }
++    defaults.set(records, forKey: recordsKey)
++  }
++
++  static func setRecording(_ on: Bool, defaults: UserDefaults? = shared) {
++    guard let defaults else { return }
++    lock.lock()
++    defer { lock.unlock() }
++    if on {
++      defaults.set(true, forKey: recordingKey)
++    } else {
++      defaults.removeObject(forKey: recordingKey)
++      defaults.removeObject(forKey: recordsKey)
++    }
++  }
++
++  /// The kept timings, oldest first, removed from the App Group.
++  static func take(defaults: UserDefaults? = shared) -> [[String: Any]] {
++    guard let defaults else { return [] }
++    lock.lock()
++    defer { lock.unlock() }
++    let records = defaults.array(forKey: recordsKey) as? [[String: Any]] ?? []
++    defaults.removeObject(forKey: recordsKey)
++    return records
 +  }
 +}
 +
@@ -1093,10 +1155,10 @@ index 4d135c4e4eb1f846315654ed9d835a935d120d42..c2734644807f3b6d229f459e5b3c2dda
        LiveActivityBanner(context: context, nodes: nodes)
      } else if let node = nodes["banner"] as? [String: Any] {
 diff --git a/ios/WidgetsModule.swift b/ios/WidgetsModule.swift
-index 285136b3774e531b35c1a3e832506f93f61654be..2a45e9d3fbad9c78103b7e454be5441a86223939 100644
+index 285136b3774e531b35c1a3e832506f93f61654be..5a3556d47a6889c3206cc3a8db337f7360360177 100644
 --- a/ios/WidgetsModule.swift
 +++ b/ios/WidgetsModule.swift
-@@ -59,6 +59,54 @@ public final class WidgetsModule: Module {
+@@ -59,6 +59,63 @@ public final class WidgetsModule: Module {
        }
      }
  
@@ -1146,6 +1208,15 @@ index 285136b3774e531b35c1a3e832506f93f61654be..2a45e9d3fbad9c78103b7e454be5441a
 +    // Stage timings from Leve's JavaScript for a lock-screen tap. Stage names are fixed strings.
 +    Function("logLeveActivityTiming") { (stage: String, ms: Double) in
 +      LeveActivityTiming.stage(stage, ms)
++    }
++
++    // Diagnostics builds keep timings until the app sends them; other builds keep none.
++    Function("setLeveActivityTimingsRecorded") { (on: Bool) in
++      LeveActivityTiming.setRecording(on)
++    }
++
++    Function("takeLeveActivityTimings") { () -> [[String: Any]] in
++      LeveActivityTiming.take()
 +    }
 +
      Function("reloadAllWidgets") {

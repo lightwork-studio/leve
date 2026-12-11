@@ -4,3 +4,9 @@ packages:
 
 patchedDependencies:
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
+
+# posthog-react-native accepts newer releases of these. Hold them at releases that were out for a
+# while when it was added; raise them deliberately, together with it.
+overrides:
+  "@posthog/core": 1.69.2
+  "@posthog/types": 1.427.2
