@@ -122,7 +122,7 @@ it("loads PostHog only behind the build-time key, so App Store bundles leave it 
   // react-native.config.js only names the plugin, to unlink it from App Store builds.
   expect(users).toEqual(["react-native.config.js", "src/diagnostics/posthog.ios.ts"]);
   const loaders = sources().filter((file) =>
-    /posthog\.ios(\.ts)?["']/.test(readFileSync(join(app, file), "utf8")),
+    /\/posthog(\.ios)?(\.ts)?["']/.test(readFileSync(join(app, file), "utf8")),
   );
   expect(loaders).toEqual(["src/diagnostics/diagnostics.ios.tsx"]);
   const loader = readFileSync(join(app, "src/diagnostics/diagnostics.ios.tsx"), "utf8");

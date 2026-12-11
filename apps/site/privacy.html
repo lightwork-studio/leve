@@ -179,12 +179,13 @@
         <p>
           Before a version reaches the App Store, I test it in a separate build, Leve Preview, which Apple distributes
           through TestFlight. Unlike the App Store version, Leve Preview sends <strong>PostHog</strong> a recording of
-          the screen while it is open, the screens and taps, the app’s log and errors, how long Lock Screen buttons
-          take, and the addresses and durations of its network requests. The recording shows what is on screen,
+          the screen while it is open, the screens and taps, when the app is opened, installed or updated and when it
+          comes to the front or goes to the background, the app’s log and errors, how long Lock Screen buttons take,
+          and the addresses and durations of its network requests. The recording shows what is on screen,
           including workouts and, in Settings, the email address of the account you signed in with. Text being typed
           is hidden. Request addresses can include a sign-in session’s identifier; the query of a link that opened the
-          app is removed. Each recording carries a random identifier for the installation, the device type, iOS
-          version, language, time zone and Leve’s build. PostHog discards the IP address and derives no location.
+          app is removed. Each recording carries a random identifier for the installation, device details such as
+          the model and screen size, the iOS version, language, time zone and Leve’s build. PostHog discards the IP address and derives no location.
         </p>
         <p>
           Only I use Leve Preview, to find and fix bugs before they reach everyone. Before inviting anyone else to

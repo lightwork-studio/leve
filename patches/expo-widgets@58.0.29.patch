@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4ba0313706 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..d28adf6df20b703cf0fa74cb0a8abe85c95dfb69 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -72,7 +72,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
  
    @Parameter(title: "source")
    var source: String?
-@@ -119,6 +122,46 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -119,6 +122,47 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
    }
  
    func perform() async throws -> some IntentResult {
@@ -111,6 +111,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
 +        "log \(startsRuntime ? "cold" : "warm") \(applied ? "applied" : "unconfirmed")",
 +        LeveActivityTiming.ms(since: startedAt)
 +      )
++      LeveActivityTiming.flush()
 +      if !applied {
 +        await LeveLiveActivityRest.shared.offerLogReview(source: source, target: target, startedAt: startedAt)
 +      }
@@ -119,7 +120,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
        "source": source as Any,
        "target": target as Any,
-@@ -128,3 +171,36 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -128,3 +172,37 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
      return .result()
    }
  }
@@ -152,6 +153,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4b
 +      await LeveLiveActivityRest.shared.interact(source: source, target: target, action: action)
 +    }
 +    LeveActivityTiming.stage("button total", LeveActivityTiming.ms(since: startedAt))
++    LeveActivityTiming.flush()
 +    return .result()
 +  }
 +}
@@ -207,10 +209,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d0373c080a65bc4ef20e4ec281fd82c9ba5c35a
+index 0000000000000000000000000000000000000000..8dbcf8911152391773b7e01afaab0e6f93c8dcfb
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,549 @@
+@@ -0,0 +1,556 @@
 +import Foundation
 +import os
 +
@@ -668,11 +670,17 @@ index 0000000000000000000000000000000000000000..6d0373c080a65bc4ef20e4ec281fd82c
 +    return Date().timeIntervalSince1970 * 1000 - launch
 +  }
 +
-+  static func stage(_ name: String, _ ms: Double) {
++  static func stage(_ name: String, _ ms: Double, defaults: UserDefaults? = shared) {
 +    log.notice("\(name, privacy: .public) \(ms, format: .fixed(precision: 1), privacy: .public) ms")
-+    // Off the caller's path: a stage can sit inside another one being timed, or in a render.
++    // Off the caller's path, in order: a stage can sit inside another one being timed, or in a render.
 +    let now = Date()
-+    DispatchQueue.global(qos: .utility).async { LeveActivityTiming.record(name, ms, now: now) }
++    queue.async { LeveActivityTiming.record(name, ms, defaults: defaults, now: now) }
++  }
++
++  /// Waits for the timings already logged to be kept. An intent calls it before it returns, since
++  /// iOS can suspend the process right after.
++  static func flush() {
++    queue.sync {}
 +  }
 +
 +  // Builds with diagnostics (TestFlight and development) also keep the latest timings in the App
@@ -684,6 +692,7 @@ index 0000000000000000000000000000000000000000..6d0373c080a65bc4ef20e4ec281fd82c
 +  static let recordsKey = "LeveTimings"
 +  static let limit = 200
 +  private static let lock = NSLock()
++  private static let queue = DispatchQueue(label: "leve.activity.timing", qos: .utility)
 +  static let shared: UserDefaults? = {
 +    guard let group = Bundle.main.object(forInfoDictionaryKey: "ExpoWidgetsAppGroupIdentifier") as? String
 +    else { return nil }

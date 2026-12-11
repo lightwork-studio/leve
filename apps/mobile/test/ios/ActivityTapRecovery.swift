@@ -176,6 +176,14 @@ struct ActivityTapRecovery {
     // Taken once: the next look finds only what came after.
     precondition(LeveActivityTiming.take(defaults: defaults).isEmpty)
 
+    // Logged stages are kept in the order they finished once an intent flushes, before it returns.
+    for (i, name) in ["button process age", "rest work", "button total"].enumerated() {
+      LeveActivityTiming.stage(name, Double(i), defaults: defaults)
+    }
+    LeveActivityTiming.flush()
+    let flushed = LeveActivityTiming.take(defaults: defaults).compactMap { $0["stage"] as? String }
+    precondition(flushed == ["button process age", "rest work", "button total"])
+
     // Turning recording off also drops what was waiting.
     LeveActivityTiming.record("rest alert", 4, defaults: defaults, now: start)
     LeveActivityTiming.setRecording(false, defaults: defaults)
