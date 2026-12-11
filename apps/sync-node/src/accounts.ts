@@ -91,17 +91,24 @@ export interface AccountsOptions {
   path: string;
   wal?: boolean;
   now?: () => Date;
+  /** Test seams: new account and device ids, and new codes and tokens of the given byte length. */
+  randomId?: () => string;
+  randomSecret?: (bytes: number) => string;
 }
 
 export class Accounts {
   readonly #db: SqlConnection;
   readonly #now: () => Date;
+  readonly #randomId: () => string;
+  readonly #secret: (bytes: number) => string;
   /** When each device's last use was written, so it is written about once an hour. */
   readonly #touched = new Map<string, number>();
 
-  private constructor(db: SqlConnection, now: () => Date) {
+  private constructor(db: SqlConnection, options: AccountsOptions) {
     this.#db = db;
-    this.#now = now;
+    this.#now = options.now ?? (() => new Date());
+    this.#randomId = options.randomId ?? randomUUID;
+    this.#secret = options.randomSecret ?? secret;
   }
 
   /** Opens the database, creating it on first start. Refuses one from a newer server. */
@@ -141,7 +148,7 @@ export class Accounts {
       db.close();
       throw error;
     }
-    return new Accounts(db, options.now ?? (() => new Date()));
+    return new Accounts(db, options);
   }
 
   close(): void {
@@ -164,7 +171,7 @@ export class Accounts {
       throw new AccountsError(`there is already an account named ${trimmed}`);
     }
     // The id names the account's database file; it never comes from the operator or a phone.
-    const id = randomUUID();
+    const id = this.#randomId();
     const createdAt = this.#now().toISOString();
     this.#db.run("INSERT INTO accounts (id, name, created_at) VALUES (?, ?, ?)", [
       id,
@@ -208,7 +215,7 @@ export class Accounts {
   createPairing(nameOrId: string): { code: string; account: Account; expiresAt: string } {
     const account = this.#account(nameOrId);
     const now = this.#now();
-    const code = secret(16);
+    const code = this.#secret(16);
     const expiresAt = new Date(now.getTime() + PAIRING_MS).toISOString();
     transaction(this.#db, () => {
       this.#db.run("DELETE FROM pairings WHERE expires_at <= ?", [now.toISOString()]);
@@ -232,8 +239,8 @@ export class Accounts {
     if (typeof code !== "string" || code.length === 0 || code.length > 64) return null;
     const name = cleanDeviceName(deviceName);
     const now = this.#now().toISOString();
-    const token = secret(32);
-    const device = randomUUID();
+    const token = this.#secret(32);
+    const device = this.#randomId();
     return transaction(this.#db, () => {
       const row = this.#db.get(
         "SELECT account_id FROM pairings WHERE code_hash = ? AND expires_at > ?",

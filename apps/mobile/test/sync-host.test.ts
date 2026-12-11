@@ -682,7 +682,7 @@ describe("consent to keep workouts on the build's own server", () => {
   const recorded = {
     version: 1,
     recordedAt: "2026-11-28T10:00:00.000Z",
-    app: "leve-preview local",
+    app: "leve local",
     session: "sess_1",
   };
   const realFetch = globalThis.fetch;
@@ -742,7 +742,7 @@ describe("consent to keep workouts on the build's own server", () => {
       {
         url: "https://sync.test/account/consent",
         authorization: "Bearer token-user_1",
-        body: { version: 1, app: "leve-preview local" },
+        body: { version: 1, app: "leve local" },
       },
     ]);
     // The phone writes nothing to the account itself, and fetches the server's copy.

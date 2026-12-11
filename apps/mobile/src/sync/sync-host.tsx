@@ -71,7 +71,7 @@ const SAVE_SYNCED_MS = 5 * 60_000;
 
 const IDLE: SyncStatus = { prompt: null, lastSynced: null, failingSince: null };
 /** How this build names itself to the sync server. */
-const SYNC_APP = `leve-preview ${buildInfo.commit}`;
+const SYNC_APP = `leve ${buildInfo.commit}`;
 
 const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
