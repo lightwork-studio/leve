@@ -1,6 +1,8 @@
 import type { ImageSourcePropType } from "react-native";
 import abRoller from "../../media/exercises/ab-roller.webp";
 import arnoldDumbbellPress from "../../media/exercises/arnold-dumbbell-press.webp";
+import assistedPullUp from "../../media/exercises/assisted-pull-up.webp";
+import assistedTricepsDip from "../../media/exercises/assisted-triceps-dip.webp";
 import backSquat from "../../media/exercises/back-squat.webp";
 import barbellBenchPress from "../../media/exercises/barbell-bench-press.webp";
 import barbellCurl from "../../media/exercises/barbell-curl.webp";
@@ -9,6 +11,7 @@ import barbellHipThrust from "../../media/exercises/barbell-hip-thrust.webp";
 import barbellInclineBenchPressMediumGrip from "../../media/exercises/barbell-incline-bench-press-medium-grip.webp";
 import barbellRow from "../../media/exercises/barbell-row.webp";
 import barbellShrug from "../../media/exercises/barbell-shrug.webp";
+import beltSquat from "../../media/exercises/belt-squat.webp";
 import bicepsCurl from "../../media/exercises/biceps-curl.webp";
 import bodyweightCalfRaise from "../../media/exercises/bodyweight-calf-raise.webp";
 import bodyweightLunge from "../../media/exercises/bodyweight-lunge.webp";
@@ -16,8 +19,11 @@ import bodyweightSquat from "../../media/exercises/bodyweight-squat.webp";
 import buttLiftBridge from "../../media/exercises/butt-lift-bridge.webp";
 import butterfly from "../../media/exercises/butterfly.webp";
 import cableCrossover from "../../media/exercises/cable-crossover.webp";
+import cableHammerCurlsRopeAttachment from "../../media/exercises/cable-hammer-curls-rope-attachment.webp";
 import cableHipAbduction from "../../media/exercises/cable-hip-abduction.webp";
 import cableLateralRaise from "../../media/exercises/cable-lateral-raise.webp";
+import cableRearDeltFly from "../../media/exercises/cable-rear-delt-fly.webp";
+import cableRopeOverheadTricepsExtension from "../../media/exercises/cable-rope-overhead-triceps-extension.webp";
 import chinUp from "../../media/exercises/chin-up.webp";
 import closeGripBarbellBenchPress from "../../media/exercises/close-grip-barbell-bench-press.webp";
 import crossBodyHammerCurl from "../../media/exercises/cross-body-hammer-curl.webp";
@@ -32,6 +38,7 @@ import dumbbellRearLunge from "../../media/exercises/dumbbell-rear-lunge.webp";
 import dumbbellRomanianDeadlift from "../../media/exercises/dumbbell-romanian-deadlift.webp";
 import dumbbellShoulderPress from "../../media/exercises/dumbbell-shoulder-press.webp";
 import dumbbellShrug from "../../media/exercises/dumbbell-shrug.webp";
+import dumbbellSplitSquat from "../../media/exercises/dumbbell-split-squat.webp";
 import dumbbellSquat from "../../media/exercises/dumbbell-squat.webp";
 import dumbbellWalkingLunge from "../../media/exercises/dumbbell-walking-lunge.webp";
 import ezBarCurl from "../../media/exercises/ez-bar-curl.webp";
@@ -42,6 +49,7 @@ import gobletSquat from "../../media/exercises/goblet-squat.webp";
 import hackSquat from "../../media/exercises/hack-squat.webp";
 import hammerCurls from "../../media/exercises/hammer-curls.webp";
 import hangingKneeRaise from "../../media/exercises/hanging-knee-raise.webp";
+import horizontalLegPress from "../../media/exercises/horizontal-leg-press.webp";
 import hyperextensionsBackExtensions from "../../media/exercises/hyperextensions-back-extensions.webp";
 import inclineDumbbellPress from "../../media/exercises/incline-dumbbell-press.webp";
 import kettlebellSwing from "../../media/exercises/kettlebell-swing.webp";
@@ -50,30 +58,43 @@ import lateralRaise from "../../media/exercises/lateral-raise.webp";
 import legCurl from "../../media/exercises/leg-curl.webp";
 import legExtensions from "../../media/exercises/leg-extensions.webp";
 import legPress from "../../media/exercises/leg-press.webp";
+import lowCableCrossover from "../../media/exercises/low-cable-crossover.webp";
+import lyingTBarRow from "../../media/exercises/lying-t-bar-row.webp";
+import machineHipThrust from "../../media/exercises/machine-hip-thrust.webp";
+import machineLateralRaise from "../../media/exercises/machine-lateral-raise.webp";
 import machineSeatedRow from "../../media/exercises/machine-seated-row.webp";
+import oneArmDumbbellPreacherCurl from "../../media/exercises/one-arm-dumbbell-preacher-curl.webp";
 import oneArmDumbbellRow from "../../media/exercises/one-arm-dumbbell-row.webp";
 import oneArmSideLaterals from "../../media/exercises/one-arm-side-laterals.webp";
 import overheadPress from "../../media/exercises/overhead-press.webp";
 import parallelBarDip from "../../media/exercises/parallel-bar-dip.webp";
+import pendulumSquat from "../../media/exercises/pendulum-squat.webp";
 import preacherCurl from "../../media/exercises/preacher-curl.webp";
+import pullThrough from "../../media/exercises/pull-through.webp";
 import pullUp from "../../media/exercises/pull-up.webp";
 import pushups from "../../media/exercises/pushups.webp";
 import rackPulls from "../../media/exercises/rack-pulls.webp";
 import reverseBarbellCurl from "../../media/exercises/reverse-barbell-curl.webp";
+import reverseMachineFlyes from "../../media/exercises/reverse-machine-flyes.webp";
 import romanianDeadlift from "../../media/exercises/romanian-deadlift.webp";
 import seatedBarbellMilitaryPress from "../../media/exercises/seated-barbell-military-press.webp";
 import seatedCableRows from "../../media/exercises/seated-cable-rows.webp";
 import seatedLegCurl from "../../media/exercises/seated-leg-curl.webp";
 import seatedSideLateralRaise from "../../media/exercises/seated-side-lateral-raise.webp";
 import singleLegGluteBridge from "../../media/exercises/single-leg-glute-bridge.webp";
+import singleLegLegPress from "../../media/exercises/single-leg-leg-press.webp";
 import splitSquatWithDumbbells from "../../media/exercises/split-squat-with-dumbbells.webp";
+import standingCableChestPress from "../../media/exercises/standing-cable-chest-press.webp";
 import standingDumbbellCalfRaise from "../../media/exercises/standing-dumbbell-calf-raise.webp";
 import standingDumbbellPress from "../../media/exercises/standing-dumbbell-press.webp";
 import standingDumbbellTricepsExtension from "../../media/exercises/standing-dumbbell-triceps-extension.webp";
+import standingLegCurl from "../../media/exercises/standing-leg-curl.webp";
 import stiffLeggedBarbellDeadlift from "../../media/exercises/stiff-legged-barbell-deadlift.webp";
 import sumoDeadlift from "../../media/exercises/sumo-deadlift.webp";
 import abRollerThumb from "../../media/exercises/thumbs/ab-roller.webp";
 import arnoldDumbbellPressThumb from "../../media/exercises/thumbs/arnold-dumbbell-press.webp";
+import assistedPullUpThumb from "../../media/exercises/thumbs/assisted-pull-up.webp";
+import assistedTricepsDipThumb from "../../media/exercises/thumbs/assisted-triceps-dip.webp";
 import backSquatThumb from "../../media/exercises/thumbs/back-squat.webp";
 import barbellBenchPressThumb from "../../media/exercises/thumbs/barbell-bench-press.webp";
 import barbellCurlThumb from "../../media/exercises/thumbs/barbell-curl.webp";
@@ -82,6 +103,7 @@ import barbellHipThrustThumb from "../../media/exercises/thumbs/barbell-hip-thru
 import barbellInclineBenchPressMediumGripThumb from "../../media/exercises/thumbs/barbell-incline-bench-press-medium-grip.webp";
 import barbellRowThumb from "../../media/exercises/thumbs/barbell-row.webp";
 import barbellShrugThumb from "../../media/exercises/thumbs/barbell-shrug.webp";
+import beltSquatThumb from "../../media/exercises/thumbs/belt-squat.webp";
 import bicepsCurlThumb from "../../media/exercises/thumbs/biceps-curl.webp";
 import bodyweightCalfRaiseThumb from "../../media/exercises/thumbs/bodyweight-calf-raise.webp";
 import bodyweightLungeThumb from "../../media/exercises/thumbs/bodyweight-lunge.webp";
@@ -89,8 +111,11 @@ import bodyweightSquatThumb from "../../media/exercises/thumbs/bodyweight-squat.
 import buttLiftBridgeThumb from "../../media/exercises/thumbs/butt-lift-bridge.webp";
 import butterflyThumb from "../../media/exercises/thumbs/butterfly.webp";
 import cableCrossoverThumb from "../../media/exercises/thumbs/cable-crossover.webp";
+import cableHammerCurlsRopeAttachmentThumb from "../../media/exercises/thumbs/cable-hammer-curls-rope-attachment.webp";
 import cableHipAbductionThumb from "../../media/exercises/thumbs/cable-hip-abduction.webp";
 import cableLateralRaiseThumb from "../../media/exercises/thumbs/cable-lateral-raise.webp";
+import cableRearDeltFlyThumb from "../../media/exercises/thumbs/cable-rear-delt-fly.webp";
+import cableRopeOverheadTricepsExtensionThumb from "../../media/exercises/thumbs/cable-rope-overhead-triceps-extension.webp";
 import chinUpThumb from "../../media/exercises/thumbs/chin-up.webp";
 import closeGripBarbellBenchPressThumb from "../../media/exercises/thumbs/close-grip-barbell-bench-press.webp";
 import crossBodyHammerCurlThumb from "../../media/exercises/thumbs/cross-body-hammer-curl.webp";
@@ -105,6 +130,7 @@ import dumbbellRearLungeThumb from "../../media/exercises/thumbs/dumbbell-rear-l
 import dumbbellRomanianDeadliftThumb from "../../media/exercises/thumbs/dumbbell-romanian-deadlift.webp";
 import dumbbellShoulderPressThumb from "../../media/exercises/thumbs/dumbbell-shoulder-press.webp";
 import dumbbellShrugThumb from "../../media/exercises/thumbs/dumbbell-shrug.webp";
+import dumbbellSplitSquatThumb from "../../media/exercises/thumbs/dumbbell-split-squat.webp";
 import dumbbellSquatThumb from "../../media/exercises/thumbs/dumbbell-squat.webp";
 import dumbbellWalkingLungeThumb from "../../media/exercises/thumbs/dumbbell-walking-lunge.webp";
 import ezBarCurlThumb from "../../media/exercises/thumbs/ez-bar-curl.webp";
@@ -115,6 +141,7 @@ import gobletSquatThumb from "../../media/exercises/thumbs/goblet-squat.webp";
 import hackSquatThumb from "../../media/exercises/thumbs/hack-squat.webp";
 import hammerCurlsThumb from "../../media/exercises/thumbs/hammer-curls.webp";
 import hangingKneeRaiseThumb from "../../media/exercises/thumbs/hanging-knee-raise.webp";
+import horizontalLegPressThumb from "../../media/exercises/thumbs/horizontal-leg-press.webp";
 import hyperextensionsBackExtensionsThumb from "../../media/exercises/thumbs/hyperextensions-back-extensions.webp";
 import inclineDumbbellPressThumb from "../../media/exercises/thumbs/incline-dumbbell-press.webp";
 import kettlebellSwingThumb from "../../media/exercises/thumbs/kettlebell-swing.webp";
@@ -123,26 +150,37 @@ import lateralRaiseThumb from "../../media/exercises/thumbs/lateral-raise.webp";
 import legCurlThumb from "../../media/exercises/thumbs/leg-curl.webp";
 import legExtensionsThumb from "../../media/exercises/thumbs/leg-extensions.webp";
 import legPressThumb from "../../media/exercises/thumbs/leg-press.webp";
+import lowCableCrossoverThumb from "../../media/exercises/thumbs/low-cable-crossover.webp";
+import lyingTBarRowThumb from "../../media/exercises/thumbs/lying-t-bar-row.webp";
+import machineHipThrustThumb from "../../media/exercises/thumbs/machine-hip-thrust.webp";
+import machineLateralRaiseThumb from "../../media/exercises/thumbs/machine-lateral-raise.webp";
 import machineSeatedRowThumb from "../../media/exercises/thumbs/machine-seated-row.webp";
+import oneArmDumbbellPreacherCurlThumb from "../../media/exercises/thumbs/one-arm-dumbbell-preacher-curl.webp";
 import oneArmDumbbellRowThumb from "../../media/exercises/thumbs/one-arm-dumbbell-row.webp";
 import oneArmSideLateralsThumb from "../../media/exercises/thumbs/one-arm-side-laterals.webp";
 import overheadPressThumb from "../../media/exercises/thumbs/overhead-press.webp";
 import parallelBarDipThumb from "../../media/exercises/thumbs/parallel-bar-dip.webp";
+import pendulumSquatThumb from "../../media/exercises/thumbs/pendulum-squat.webp";
 import preacherCurlThumb from "../../media/exercises/thumbs/preacher-curl.webp";
+import pullThroughThumb from "../../media/exercises/thumbs/pull-through.webp";
 import pullUpThumb from "../../media/exercises/thumbs/pull-up.webp";
 import pushupsThumb from "../../media/exercises/thumbs/pushups.webp";
 import rackPullsThumb from "../../media/exercises/thumbs/rack-pulls.webp";
 import reverseBarbellCurlThumb from "../../media/exercises/thumbs/reverse-barbell-curl.webp";
+import reverseMachineFlyesThumb from "../../media/exercises/thumbs/reverse-machine-flyes.webp";
 import romanianDeadliftThumb from "../../media/exercises/thumbs/romanian-deadlift.webp";
 import seatedBarbellMilitaryPressThumb from "../../media/exercises/thumbs/seated-barbell-military-press.webp";
 import seatedCableRowsThumb from "../../media/exercises/thumbs/seated-cable-rows.webp";
 import seatedLegCurlThumb from "../../media/exercises/thumbs/seated-leg-curl.webp";
 import seatedSideLateralRaiseThumb from "../../media/exercises/thumbs/seated-side-lateral-raise.webp";
 import singleLegGluteBridgeThumb from "../../media/exercises/thumbs/single-leg-glute-bridge.webp";
+import singleLegLegPressThumb from "../../media/exercises/thumbs/single-leg-leg-press.webp";
 import splitSquatWithDumbbellsThumb from "../../media/exercises/thumbs/split-squat-with-dumbbells.webp";
+import standingCableChestPressThumb from "../../media/exercises/thumbs/standing-cable-chest-press.webp";
 import standingDumbbellCalfRaiseThumb from "../../media/exercises/thumbs/standing-dumbbell-calf-raise.webp";
 import standingDumbbellPressThumb from "../../media/exercises/thumbs/standing-dumbbell-press.webp";
 import standingDumbbellTricepsExtensionThumb from "../../media/exercises/thumbs/standing-dumbbell-triceps-extension.webp";
+import standingLegCurlThumb from "../../media/exercises/thumbs/standing-leg-curl.webp";
 import stiffLeggedBarbellDeadliftThumb from "../../media/exercises/thumbs/stiff-legged-barbell-deadlift.webp";
 import sumoDeadliftThumb from "../../media/exercises/thumbs/sumo-deadlift.webp";
 import trapBarDeadliftThumb from "../../media/exercises/thumbs/trap-bar-deadlift.webp";
@@ -150,6 +188,7 @@ import tricepsPushdownThumb from "../../media/exercises/thumbs/triceps-pushdown.
 import tricepsPushdownRopeAttachmentThumb from "../../media/exercises/thumbs/triceps-pushdown-rope-attachment.webp";
 import uprightBarbellRowThumb from "../../media/exercises/thumbs/upright-barbell-row.webp";
 import wallSitThumb from "../../media/exercises/thumbs/wall-sit.webp";
+import weightedBackExtensionThumb from "../../media/exercises/thumbs/weighted-back-extension.webp";
 import wideGripLatPulldownThumb from "../../media/exercises/thumbs/wide-grip-lat-pulldown.webp";
 import zottmanCurlThumb from "../../media/exercises/thumbs/zottman-curl.webp";
 import trapBarDeadlift from "../../media/exercises/trap-bar-deadlift.webp";
@@ -157,6 +196,7 @@ import tricepsPushdown from "../../media/exercises/triceps-pushdown.webp";
 import tricepsPushdownRopeAttachment from "../../media/exercises/triceps-pushdown-rope-attachment.webp";
 import uprightBarbellRow from "../../media/exercises/upright-barbell-row.webp";
 import wallSit from "../../media/exercises/wall-sit.webp";
+import weightedBackExtension from "../../media/exercises/weighted-back-extension.webp";
 import wideGripLatPulldown from "../../media/exercises/wide-grip-lat-pulldown.webp";
 import zottmanCurl from "../../media/exercises/zottman-curl.webp";
 
@@ -167,6 +207,8 @@ import zottmanCurl from "../../media/exercises/zottman-curl.webp";
 const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:ab-roller": abRoller,
   "builtin:arnold-dumbbell-press": arnoldDumbbellPress,
+  "builtin:assisted-pull-up": assistedPullUp,
+  "builtin:assisted-triceps-dip": assistedTricepsDip,
   "builtin:back-squat": backSquat,
   "builtin:barbell-bench-press": barbellBenchPress,
   "builtin:barbell-curl": barbellCurl,
@@ -175,6 +217,7 @@ const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:barbell-incline-bench-press-medium-grip": barbellInclineBenchPressMediumGrip,
   "builtin:barbell-row": barbellRow,
   "builtin:barbell-shrug": barbellShrug,
+  "builtin:belt-squat": beltSquat,
   "builtin:biceps-curl": bicepsCurl,
   "builtin:bodyweight-calf-raise": bodyweightCalfRaise,
   "builtin:bodyweight-lunge": bodyweightLunge,
@@ -182,8 +225,11 @@ const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:butt-lift-bridge": buttLiftBridge,
   "builtin:butterfly": butterfly,
   "builtin:cable-crossover": cableCrossover,
+  "builtin:cable-hammer-curls-rope-attachment": cableHammerCurlsRopeAttachment,
   "builtin:cable-hip-abduction": cableHipAbduction,
   "builtin:cable-lateral-raise": cableLateralRaise,
+  "builtin:cable-rear-delt-fly": cableRearDeltFly,
+  "builtin:cable-rope-overhead-triceps-extension": cableRopeOverheadTricepsExtension,
   "builtin:chin-up": chinUp,
   "builtin:close-grip-barbell-bench-press": closeGripBarbellBenchPress,
   "builtin:cross-body-hammer-curl": crossBodyHammerCurl,
@@ -198,6 +244,7 @@ const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:dumbbell-romanian-deadlift": dumbbellRomanianDeadlift,
   "builtin:dumbbell-shoulder-press": dumbbellShoulderPress,
   "builtin:dumbbell-shrug": dumbbellShrug,
+  "builtin:dumbbell-split-squat": dumbbellSplitSquat,
   "builtin:dumbbell-squat": dumbbellSquat,
   "builtin:dumbbell-walking-lunge": dumbbellWalkingLunge,
   "builtin:ez-bar-curl": ezBarCurl,
@@ -208,6 +255,7 @@ const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:hack-squat": hackSquat,
   "builtin:hammer-curls": hammerCurls,
   "builtin:hanging-knee-raise": hangingKneeRaise,
+  "builtin:horizontal-leg-press": horizontalLegPress,
   "builtin:hyperextensions-back-extensions": hyperextensionsBackExtensions,
   "builtin:incline-dumbbell-press": inclineDumbbellPress,
   "builtin:kettlebell-swing": kettlebellSwing,
@@ -216,26 +264,37 @@ const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:leg-curl": legCurl,
   "builtin:leg-extensions": legExtensions,
   "builtin:leg-press": legPress,
+  "builtin:low-cable-crossover": lowCableCrossover,
+  "builtin:lying-t-bar-row": lyingTBarRow,
+  "builtin:machine-hip-thrust": machineHipThrust,
+  "builtin:machine-lateral-raise": machineLateralRaise,
   "builtin:machine-seated-row": machineSeatedRow,
+  "builtin:one-arm-dumbbell-preacher-curl": oneArmDumbbellPreacherCurl,
   "builtin:one-arm-dumbbell-row": oneArmDumbbellRow,
   "builtin:one-arm-side-laterals": oneArmSideLaterals,
   "builtin:overhead-press": overheadPress,
   "builtin:parallel-bar-dip": parallelBarDip,
+  "builtin:pendulum-squat": pendulumSquat,
   "builtin:preacher-curl": preacherCurl,
+  "builtin:pull-through": pullThrough,
   "builtin:pull-up": pullUp,
   "builtin:pushups": pushups,
   "builtin:rack-pulls": rackPulls,
   "builtin:reverse-barbell-curl": reverseBarbellCurl,
+  "builtin:reverse-machine-flyes": reverseMachineFlyes,
   "builtin:romanian-deadlift": romanianDeadlift,
   "builtin:seated-barbell-military-press": seatedBarbellMilitaryPress,
   "builtin:seated-cable-rows": seatedCableRows,
   "builtin:seated-leg-curl": seatedLegCurl,
   "builtin:seated-side-lateral-raise": seatedSideLateralRaise,
   "builtin:single-leg-glute-bridge": singleLegGluteBridge,
+  "builtin:single-leg-leg-press": singleLegLegPress,
   "builtin:split-squat-with-dumbbells": splitSquatWithDumbbells,
+  "builtin:standing-cable-chest-press": standingCableChestPress,
   "builtin:standing-dumbbell-calf-raise": standingDumbbellCalfRaise,
   "builtin:standing-dumbbell-press": standingDumbbellPress,
   "builtin:standing-dumbbell-triceps-extension": standingDumbbellTricepsExtension,
+  "builtin:standing-leg-curl": standingLegCurl,
   "builtin:stiff-legged-barbell-deadlift": stiffLeggedBarbellDeadlift,
   "builtin:sumo-deadlift": sumoDeadlift,
   "builtin:trap-bar-deadlift": trapBarDeadlift,
@@ -243,6 +302,7 @@ const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:triceps-pushdown-rope-attachment": tricepsPushdownRopeAttachment,
   "builtin:upright-barbell-row": uprightBarbellRow,
   "builtin:wall-sit": wallSit,
+  "builtin:weighted-back-extension": weightedBackExtension,
   "builtin:wide-grip-lat-pulldown": wideGripLatPulldown,
   "builtin:zottman-curl": zottmanCurl,
 };
@@ -254,6 +314,8 @@ const IMAGES: Readonly<Record<string, ImageSourcePropType>> = {
 const THUMBS: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:ab-roller": abRollerThumb,
   "builtin:arnold-dumbbell-press": arnoldDumbbellPressThumb,
+  "builtin:assisted-pull-up": assistedPullUpThumb,
+  "builtin:assisted-triceps-dip": assistedTricepsDipThumb,
   "builtin:back-squat": backSquatThumb,
   "builtin:barbell-bench-press": barbellBenchPressThumb,
   "builtin:barbell-curl": barbellCurlThumb,
@@ -262,6 +324,7 @@ const THUMBS: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:barbell-incline-bench-press-medium-grip": barbellInclineBenchPressMediumGripThumb,
   "builtin:barbell-row": barbellRowThumb,
   "builtin:barbell-shrug": barbellShrugThumb,
+  "builtin:belt-squat": beltSquatThumb,
   "builtin:biceps-curl": bicepsCurlThumb,
   "builtin:bodyweight-calf-raise": bodyweightCalfRaiseThumb,
   "builtin:bodyweight-lunge": bodyweightLungeThumb,
@@ -269,8 +332,11 @@ const THUMBS: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:butt-lift-bridge": buttLiftBridgeThumb,
   "builtin:butterfly": butterflyThumb,
   "builtin:cable-crossover": cableCrossoverThumb,
+  "builtin:cable-hammer-curls-rope-attachment": cableHammerCurlsRopeAttachmentThumb,
   "builtin:cable-hip-abduction": cableHipAbductionThumb,
   "builtin:cable-lateral-raise": cableLateralRaiseThumb,
+  "builtin:cable-rear-delt-fly": cableRearDeltFlyThumb,
+  "builtin:cable-rope-overhead-triceps-extension": cableRopeOverheadTricepsExtensionThumb,
   "builtin:chin-up": chinUpThumb,
   "builtin:close-grip-barbell-bench-press": closeGripBarbellBenchPressThumb,
   "builtin:cross-body-hammer-curl": crossBodyHammerCurlThumb,
@@ -285,6 +351,7 @@ const THUMBS: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:dumbbell-romanian-deadlift": dumbbellRomanianDeadliftThumb,
   "builtin:dumbbell-shoulder-press": dumbbellShoulderPressThumb,
   "builtin:dumbbell-shrug": dumbbellShrugThumb,
+  "builtin:dumbbell-split-squat": dumbbellSplitSquatThumb,
   "builtin:dumbbell-squat": dumbbellSquatThumb,
   "builtin:dumbbell-walking-lunge": dumbbellWalkingLungeThumb,
   "builtin:ez-bar-curl": ezBarCurlThumb,
@@ -295,6 +362,7 @@ const THUMBS: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:hack-squat": hackSquatThumb,
   "builtin:hammer-curls": hammerCurlsThumb,
   "builtin:hanging-knee-raise": hangingKneeRaiseThumb,
+  "builtin:horizontal-leg-press": horizontalLegPressThumb,
   "builtin:hyperextensions-back-extensions": hyperextensionsBackExtensionsThumb,
   "builtin:incline-dumbbell-press": inclineDumbbellPressThumb,
   "builtin:kettlebell-swing": kettlebellSwingThumb,
@@ -303,26 +371,37 @@ const THUMBS: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:leg-curl": legCurlThumb,
   "builtin:leg-extensions": legExtensionsThumb,
   "builtin:leg-press": legPressThumb,
+  "builtin:low-cable-crossover": lowCableCrossoverThumb,
+  "builtin:lying-t-bar-row": lyingTBarRowThumb,
+  "builtin:machine-hip-thrust": machineHipThrustThumb,
+  "builtin:machine-lateral-raise": machineLateralRaiseThumb,
   "builtin:machine-seated-row": machineSeatedRowThumb,
+  "builtin:one-arm-dumbbell-preacher-curl": oneArmDumbbellPreacherCurlThumb,
   "builtin:one-arm-dumbbell-row": oneArmDumbbellRowThumb,
   "builtin:one-arm-side-laterals": oneArmSideLateralsThumb,
   "builtin:overhead-press": overheadPressThumb,
   "builtin:parallel-bar-dip": parallelBarDipThumb,
+  "builtin:pendulum-squat": pendulumSquatThumb,
   "builtin:preacher-curl": preacherCurlThumb,
+  "builtin:pull-through": pullThroughThumb,
   "builtin:pull-up": pullUpThumb,
   "builtin:pushups": pushupsThumb,
   "builtin:rack-pulls": rackPullsThumb,
   "builtin:reverse-barbell-curl": reverseBarbellCurlThumb,
+  "builtin:reverse-machine-flyes": reverseMachineFlyesThumb,
   "builtin:romanian-deadlift": romanianDeadliftThumb,
   "builtin:seated-barbell-military-press": seatedBarbellMilitaryPressThumb,
   "builtin:seated-cable-rows": seatedCableRowsThumb,
   "builtin:seated-leg-curl": seatedLegCurlThumb,
   "builtin:seated-side-lateral-raise": seatedSideLateralRaiseThumb,
   "builtin:single-leg-glute-bridge": singleLegGluteBridgeThumb,
+  "builtin:single-leg-leg-press": singleLegLegPressThumb,
   "builtin:split-squat-with-dumbbells": splitSquatWithDumbbellsThumb,
+  "builtin:standing-cable-chest-press": standingCableChestPressThumb,
   "builtin:standing-dumbbell-calf-raise": standingDumbbellCalfRaiseThumb,
   "builtin:standing-dumbbell-press": standingDumbbellPressThumb,
   "builtin:standing-dumbbell-triceps-extension": standingDumbbellTricepsExtensionThumb,
+  "builtin:standing-leg-curl": standingLegCurlThumb,
   "builtin:stiff-legged-barbell-deadlift": stiffLeggedBarbellDeadliftThumb,
   "builtin:sumo-deadlift": sumoDeadliftThumb,
   "builtin:trap-bar-deadlift": trapBarDeadliftThumb,
@@ -330,6 +409,7 @@ const THUMBS: Readonly<Record<string, ImageSourcePropType>> = {
   "builtin:triceps-pushdown-rope-attachment": tricepsPushdownRopeAttachmentThumb,
   "builtin:upright-barbell-row": uprightBarbellRowThumb,
   "builtin:wall-sit": wallSitThumb,
+  "builtin:weighted-back-extension": weightedBackExtensionThumb,
   "builtin:wide-grip-lat-pulldown": wideGripLatPulldownThumb,
   "builtin:zottman-curl": zottmanCurlThumb,
 };
