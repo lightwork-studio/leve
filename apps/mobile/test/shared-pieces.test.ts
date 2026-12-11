@@ -15,7 +15,7 @@ import { gridRows, RestDialog } from "../src/ui/live/rest-dialog.tsx";
 import { UndoToast } from "../src/ui/live/undo-toast.tsx";
 import { NewFolderDialog } from "../src/ui/new-folder-dialog.tsx";
 import { Banner, showToast, TOAST_MS, ToastHost } from "../src/ui/notice.tsx";
-import { MoreButton, menuPlacement } from "../src/ui/popover-menu.tsx";
+import { MoreButton, menuPlacement, PopoverMenu } from "../src/ui/popover-menu.tsx";
 import { SearchField } from "../src/ui/search-field.tsx";
 import { SheetPage, SheetPageHost } from "../src/ui/sheet-page.tsx";
 
@@ -212,6 +212,46 @@ describe("the ⋯ menu", () => {
     await press("Rename");
     expect(rename).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("stays open for a row that shows more of it, and scrolls past its row cap", async () => {
+    const onClose = vi.fn();
+    const more = vi.fn();
+    const open = vi.fn();
+    // A phone-sized window, which jsdom leaves at 0 by 0.
+    const html = document.documentElement;
+    const size = [
+      vi.spyOn(html, "clientWidth", "get").mockReturnValue(390),
+      vi.spyOn(html, "clientHeight", "get").mockReturnValue(844),
+    ];
+    await act(() => window.dispatchEvent(new Event("resize")));
+    await act(() =>
+      root.render(
+        h(PopoverMenu, {
+          anchor: { x: 100, y: 100, width: 44, height: 44 },
+          title: "Thursday",
+          maxRows: 2.5,
+          onClose,
+          items: [
+            { label: "Bench", onPress: open },
+            { label: "Row", onPress: open },
+            { label: "Squat", onPress: open },
+            { label: "Show all", keepOpen: true, onPress: more },
+          ],
+        }),
+      ),
+    );
+    await press("Show all");
+    expect(more).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    // The rows scroll in a list two and a half rows tall.
+    const list = document.querySelector('[role="menuitem"]')?.parentElement?.parentElement;
+    expect(list?.style.maxHeight).toBe("125px");
+    await press("Bench");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(1);
+    for (const spy of size) spy.mockRestore();
+    await act(() => window.dispatchEvent(new Event("resize")));
   });
 
   it("draws a given icon on the tile in place of the ⋯", async () => {

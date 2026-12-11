@@ -244,23 +244,57 @@ function uncomparedOf(
   return days;
 }
 
-/** The most ticks a day's column shows on Progress. */
-export const MAX_TICKS = 6;
+/**
+ * The most ticks a day's column shows on Progress, and the most lifts its popover lists before
+ * "Show all", so the column previews the list.
+ */
+export const MAX_TICKS = 5;
 
 /**
  * The changes a day's column draws a tick for, at most `max`, biggest gain first: the biggest
- * drops in up to half the room and the biggest gains in the rest, either side leaving room it
- * doesn't need to the other. A lift that stayed level only shows on a day with no gain or drop.
+ * drops in up to half the room, rounded down (two of five), and the biggest gains in the rest,
+ * either side leaving room it doesn't need to the other. Lifts that stayed level only fill room
+ * the gains and drops leave over.
  */
 export function tickedChanges(changes: readonly LiftChange[], max = MAX_TICKS): LiftChange[] {
   const gains = changes.filter((c) => c.percent > 0);
+  const level = changes.filter((c) => c.percent === 0);
   const drops = changes.filter((c) => c.percent < 0);
-  if (gains.length + drops.length === 0) return changes.slice(0, max);
-  const half = Math.floor(max / 2);
-  const dropCount = Math.min(drops.length, Math.max(half, max - gains.length));
+  const dropCount = Math.min(drops.length, Math.max(Math.floor(max / 2), max - gains.length));
   const gainCount = Math.min(gains.length, max - dropCount);
+  const levelCount = Math.min(level.length, max - dropCount - gainCount);
   // Changes come biggest gain first, so the biggest drops are the last ones.
-  return [...gains.slice(0, gainCount), ...drops.slice(drops.length - dropCount)];
+  return [
+    ...gains.slice(0, gainCount),
+    ...level.slice(0, levelCount),
+    ...drops.slice(drops.length - dropCount),
+  ];
+}
+
+/** The lifts a day's popover lists on Progress, and how many "Show all" would add. */
+export interface DayLifts {
+  changes: LiftChange[];
+  uncompared: UncomparedLift[];
+  /** How many lifts are left out until "Show all" is tapped; 0 when every one is listed. */
+  hidden: number;
+}
+
+/**
+ * The lifts a day's popover lists: the ones its column ticks (see tickedChanges), then lifts with
+ * nothing to compare in any room left, up to `max`. Every lift once `all` is asked for, or when
+ * "Show all" would add only one row.
+ */
+export function dayLifts(
+  day: Pick<WeekBarDay, "strength" | "uncompared">,
+  all = false,
+  max = MAX_TICKS,
+): DayLifts {
+  const changes = day.strength?.changes ?? [];
+  const total = changes.length + day.uncompared.length;
+  if (all || total <= max + 1) return { changes, uncompared: day.uncompared, hidden: 0 };
+  const shown = tickedChanges(changes, max);
+  const uncompared = day.uncompared.slice(0, Math.max(0, max - shown.length));
+  return { changes: shown, uncompared, hidden: total - shown.length - uncompared.length };
 }
 
 /** The most weeks before this one the bar pages back to, however old the first workout is. */
@@ -395,6 +429,19 @@ export function comparedLifts({ lifts }: { lifts: number }): string {
 export function liftsUp({ changes }: DayStrength): string {
   const up = changes.filter((c) => c.percent > 0).length;
   return `${up} of ${changes.length} ${changes.length === 1 ? "lift" : "lifts"} up`;
+}
+
+/** How a day's lifts went, as its popover heads them: "6 up · 1 level · 2 down". */
+export function liftsSplit({ changes }: Pick<DayStrength, "changes">): string {
+  const counts: [number, string][] = [
+    [changes.filter((c) => c.percent > 0).length, "up"],
+    [changes.filter((c) => c.percent === 0).length, "level"],
+    [changes.filter((c) => c.percent < 0).length, "down"],
+  ];
+  return counts
+    .filter(([count]) => count > 0)
+    .map(([count, word]) => `${count} ${word}`)
+    .join(" · ");
 }
 
 /** A change as the bar writes it: +2.4%, −1.1%, 0%. */
