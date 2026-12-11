@@ -5514,6 +5514,24 @@ function WorkoutCommitProbe({ onCommit }: { onCommit: () => void }) {
 }
 
 describe("the minimised workout", () => {
+  it("logs the set picked on the workout screen, as its dock would", async () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    addSet(store, bench);
+    const sets = () => store.list("workout_set", { parentId: bench });
+    for (const set of sets()) updateSet(store, set.id, { weightKg: 60, reps: 8 });
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await press("Log set 1 of Bench Press");
+    await typeInto("reps for set 3", "6");
+    await press("Done typing");
+    await act(() => root.render(h(MiniPlayer)));
+    expect(host.querySelector('[aria-label="Log set 3 of Bench Press"]')).not.toBeNull();
+    await press("Log set 3 of Bench Press");
+    expect(sets().map((set) => set.content?.completedAt !== null)).toEqual([true, false, true]);
+    expect(store.get("workout_set", sets()[2]?.id ?? "")?.content).toMatchObject({ reps: 6 });
+  });
+
   it("logs a superset in turn, moving to the next exercise after each set", async () => {
     supersetWorkout();
     const mini = () => act(() => root.render(h(MiniPlayer)));
