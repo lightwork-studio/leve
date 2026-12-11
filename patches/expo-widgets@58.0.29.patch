@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..b94e38ab38cb736b58c7e0e2cd9fe42afc2f2ef9 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..b655c48654c1312d59f6eae0d48dee4ba0313706 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -72,7 +72,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b94e38ab38cb736b58c7e0e2cd9fe42a
  
    @Parameter(title: "source")
    var source: String?
-@@ -119,6 +122,42 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -119,6 +122,46 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
    }
  
    func perform() async throws -> some IntentResult {
@@ -91,6 +91,10 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b94e38ab38cb736b58c7e0e2cd9fe42a
 +      return .result()
 +    }
 +    if let source, let target, target.hasPrefix("leve1.") {
++      // A second tap on Ready that lands on the Log drawn after it.
++      if LeveReadyTap.shared.blocksLog(target: target, now: Date().timeIntervalSince1970 * 1000) {
++        return .result()
++      }
 +      let startedAt = ContinuousClock.now
 +      LeveActivityTiming.stage("log process age", LeveActivityTiming.processAge())
 +      let inbox = LeveActivityInbox.shared
@@ -115,7 +119,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..b94e38ab38cb736b58c7e0e2cd9fe42a
      WidgetsEvents.shared.sendNotification(type: .userEvent, data: [
        "source": source as Any,
        "target": target as Any,
-@@ -128,3 +167,36 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
+@@ -128,3 +171,36 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
      return .result()
    }
  }
@@ -203,10 +207,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae15c8735a03e4c5e37155721a4fd63d245e8318
+index 0000000000000000000000000000000000000000..a7b76a8d841a16c7282e8f50ede8595a9f04a79e
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,498 @@
 +import Foundation
 +import os
 +
@@ -363,17 +367,21 @@ index 0000000000000000000000000000000000000000..ae15c8735a03e4c5e37155721a4fd63d
 +            (props["token"] as? String).map({ target == "\($0):\(rawValue)" }) == true,
 +          let start = props["restStart"] as? Double,
 +          let end = props["restEnd"] as? Double,
-+          start < end, end > now else { return nil }
++          start < end else { return nil }
 +    switch self {
 +    case .less:
++      guard end > now else { return nil }
 +      // Advance the displayed progress by 15 seconds at the existing pace.
 +      if end - 15_000 > now {
 +        return LeveRestChange(key: key, start: start - 15_000, end: end - 15_000)
 +      }
 +      return LeveRestChange(key: key, start: 0, end: 0)
 +    case .more:
++      guard end > now else { return nil }
 +      return LeveRestChange(key: key, start: start, end: end + 15_000)
 +    case .skip:
++      // The activity shows Ready once a rest has run out, with Leve suspended; it is this Skip,
++      // which takes the activity out of the rest so Log shows.
 +      return LeveRestChange(key: key, start: 0, end: 0)
 +    }
 +  }
@@ -387,6 +395,9 @@ index 0000000000000000000000000000000000000000..ae15c8735a03e4c5e37155721a4fd63d
 +  var staleDate: Date? {
 +    end > 0 ? Date(timeIntervalSince1970: end / 1000) : nil
 +  }
++
++  /// Skip, Ready, or a −15 past the end: the set's view follows.
++  var endsRest: Bool { end == 0 }
 +
 +  func apply(to props: inout [String: Any]) {
 +    props["restStart"] = start
@@ -430,6 +441,43 @@ index 0000000000000000000000000000000000000000..ae15c8735a03e4c5e37155721a4fd63d
 +      }
 +    }
 +    return latest?.key == key ? latest : nil
++  }
++}
++
++// Ready (drawn in Skip's place once a rest ran out with Leve suspended), Skip, or a −15 past the
++// end ends the rest, and the set's view follows with Log near where that button was. A Log tap
++// that arrives this soon after was most likely a second tap on the same button: it is dropped,
++// and Log stays for a deliberate tap.
++let leveLogPauseAfterReady: Double = 1_500
++
++func leveLogTooSoonAfterReady(readyAt: Double?, now: Double) -> Bool {
++  guard let readyAt else { return false }
++  return now >= readyAt && now < readyAt + leveLogPauseAfterReady
++}
++
++// Log, with or without an adjustment: `<ticket>:log`, `:log+2`, `:log-1`.
++func leveIsLogTarget(_ target: String) -> Bool {
++  guard let action = target.split(separator: ":", omittingEmptySubsequences: false).last else {
++    return false
++  }
++  return action == "log" || action.hasPrefix("log+") || action.hasPrefix("log-")
++}
++
++final class LeveReadyTap: @unchecked Sendable {
++  static let shared = LeveReadyTap()
++  private let lock = NSLock()
++  private var readyAt: Double?
++
++  func mark(now: Double) {
++    lock.lock()
++    defer { lock.unlock() }
++    readyAt = now
++  }
++
++  func blocksLog(target: String, now: Double) -> Bool {
++    lock.lock()
++    defer { lock.unlock() }
++    return leveIsLogTarget(target) && leveLogTooSoonAfterReady(readyAt: readyAt, now: now)
 +  }
 +}
 +
@@ -663,10 +711,10 @@ index 0000000000000000000000000000000000000000..ae15c8735a03e4c5e37155721a4fd63d
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..4c0ae0acecdae05f68ad9f76c49367f4e046fb24
+index 0000000000000000000000000000000000000000..055c2bff68893fe2b313d084be78aee6a30c8a1f
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,171 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -704,18 +752,22 @@ index 0000000000000000000000000000000000000000..4c0ae0acecdae05f68ad9f76c49367f4
 +
 +  func interact(source: String, target: String, action: LeveRestAction) async {
 +    await run("rest") {
++      // A rest that ran out can leave the activity stale; Ready (Skip) still takes it out of it.
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
-+            activity.activityState == .active,
++            activity.activityState == .active || activity.activityState == .stale,
 +            activity.content.state.name == "LeveWorkout",
 +            var props = Self.decode(activity.content.state.props) else { return }
 +      if let key = props["restKey"] as? String {
 +        LeveRestOverride.shared.change(for: key)?.apply(to: &props)
 +      }
-+      guard let change = action.change(target: target, props: props, now: Date().timeIntervalSince1970 * 1000)
-+        else { return }
++      let now = Date().timeIntervalSince1970 * 1000
++      guard let change = action.change(target: target, props: props, now: now) else { return }
 +      change.apply(to: &props)
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRestOverride.shared.store(change)
++      // Ending the rest brings in the set's view, with Log near where Ready or Skip was; marked
++      // before the update, so iOS can't draw it first.
++      if change.endsRest { LeveReadyTap.shared.mark(now: Date().timeIntervalSince1970 * 1000) }
 +      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
 +      // The alert moves alongside the update rather than before it, so the activity needn't wait
 +      // for Notification Center. Both finish inside this queue, so a second press can't reschedule
@@ -723,6 +775,8 @@ index 0000000000000000000000000000000000000000..4c0ae0acecdae05f68ad9f76c49367f4
 +      let started = ContinuousClock.now
 +      async let following: Void = LeveRestAlert.follow(change)
 +      await activity.update(ActivityContent(state: state, staleDate: change.staleDate))
++      // And again once it's drawn, so the pause runs from what the person sees.
++      if change.endsRest { LeveReadyTap.shared.mark(now: Date().timeIntervalSince1970 * 1000) }
 +      LeveActivityTiming.stage("rest update", LeveActivityTiming.ms(since: started))
 +      await following
 +      LeveActivityTiming.stage("rest alert", LeveActivityTiming.ms(since: started))

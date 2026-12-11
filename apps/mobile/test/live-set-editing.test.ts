@@ -12,11 +12,20 @@ import Yoga, { Edge, FlexDirection } from "yoga-layout";
 import { previewContract } from "../../../packages/contract/test/support/preview-contract.ts";
 import { World } from "../../../packages/sync/test/support/harness.ts";
 import ActiveWorkoutScreen from "../app/workout/active.tsx";
+import { workoutFrame } from "../src/activity/frame.ts";
+import { takeActivityLoggedSet } from "../src/data/activity-logged-set.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { addExerciseNote } from "../src/data/exercise-notes.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
-import { liveData, liveWorkoutRecords, progressData, readSettings } from "../src/data/read.ts";
-import { restTimer } from "../src/data/rest-timer.ts";
+import {
+  applyAppChange,
+  liveData,
+  liveWorkoutRecords,
+  progressData,
+  readSettings,
+  workoutTreesAt,
+} from "../src/data/read.ts";
+import { readWorkoutRest, restTimer } from "../src/data/rest-timer.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { saveTrackRir } from "../src/data/track-rir.ts";
 import {
@@ -27,6 +36,7 @@ import {
   logSet,
   updateSet,
 } from "../src/data/workout-actions.ts";
+import { currentEntryIndex } from "../src/model/live.ts";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import type { WorkoutRecord } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
@@ -41,7 +51,9 @@ import {
 } from "../src/ui/live/dock.tsx";
 import { RecordPop } from "../src/ui/live/record-pop.tsx";
 import { isSwipe, SWIPE_OPEN, swipeOffset } from "../src/ui/live/swipe-row.tsx";
+import { dockTarget } from "../src/ui/live/targets.ts";
 import { UndoToast } from "../src/ui/live/undo-toast.tsx";
+import { buildWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
 
 // The live workout's set editor in the dock, removing with Undo, and reps in reserve. Native views
 // and animations are inert in Node; the screen's controls and its writes are real.
@@ -1829,6 +1841,106 @@ it("finishes a workout with its RIR as logged", async () => {
   screen = undefined;
   finishWorkout(store, workout, { countForRoutine: false });
   expect(sets()[0]?.repsInReserve).toBe(4);
+});
+
+describe("reps in reserve for a set logged from the Live Activity", () => {
+  const prompt = (ui: Awaited<ReturnType<typeof mount>>, set: number) =>
+    ui.has(`Skip, no reps in reserve for set ${set}`);
+  /** The Live Activity as Leve in the background draws it: the intent's own player logs. */
+  const activityFrame = () => {
+    const live = liveData(store);
+    if (!live) throw Error("No workout");
+    const player = buildWorkoutPlayer({
+      store,
+      change: (write, scope) => applyAppChange(store, write, scope).result,
+      live,
+      history: workoutTreesAt(store),
+      rest: readWorkoutRest(store, live.tree.workout.id),
+      target: dockTarget(live.tree, currentEntryIndex(live.tree)),
+      drafts: {},
+      setDrafts: () => {},
+      distanceUnits: {},
+      focusExercise: () => {},
+      resume: () => {},
+    });
+    return workoutFrame(player, Date.now(), true, "dark");
+  };
+  const logOnActivity = () => activityFrame()?.act("log", 0);
+  const unmount = async () => {
+    await act(() => screen?.unmount());
+    screen = undefined;
+  };
+
+  it("asks once Leve shows the workout, and records the pick", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    expect(logOnActivity()).toBe(true);
+    const ui = await mount();
+    expect(prompt(ui, 1)).toBe(true);
+    await ui.press("2 reps in reserve");
+    expect(sets()[0]?.repsInReserve).toBe(2);
+    expect(prompt(ui, 1)).toBe(false);
+    // Asked once: showing the workout again doesn't ask again.
+    await unmount();
+    expect(prompt(await mount(), 1)).toBe(false);
+  });
+
+  it("asks on the workout screen left open behind the Lock Screen", async () => {
+    benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("Skip, no reps in reserve for set 1");
+    await act(() => logOnActivity());
+    expect(prompt(ui, 2)).toBe(true);
+  });
+
+  it("doesn't ask once the set's rest has ended, and forgets the set", async () => {
+    const { workout } = benchWorkout();
+    saveTrackRir(store, true);
+    expect(logOnActivity()).toBe(true);
+    restTimer.skip(store, workout);
+    const ui = await mount();
+    expect(prompt(ui, 1)).toBe(false);
+    expect(takeActivityLoggedSet()).toBeNull();
+  });
+
+  it("asks once the set editor left open behind the Lock Screen is closed", async () => {
+    benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await act(() => logOnActivity());
+    // The editor left open keeps the dock; the question waits for it, as long as the rest runs.
+    expect(prompt(ui, 1)).toBe(false);
+    await ui.press("Done typing");
+    expect(prompt(ui, 1)).toBe(true);
+  });
+
+  it("doesn't ask about a set logged in the app and skipped, or with Track RIR off", async () => {
+    benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("Log set 1 of Bench Press");
+    await ui.press("Skip, no reps in reserve for set 1");
+    await unmount();
+    expect(prompt(await mount(), 1)).toBe(false);
+    await unmount();
+    saveTrackRir(store, false);
+    expect(logOnActivity()).toBe(true);
+    expect(prompt(await mount(), 2)).toBe(false);
+  });
+
+  it("notes nothing when the activity's Log is refused", async () => {
+    const { sets } = benchWorkout();
+    saveTrackRir(store, true);
+    const frame = activityFrame();
+    // The set changed after the activity was drawn: its Log records nothing.
+    updateSet(store, sets()[0]?.id ?? "", { reps: 10 });
+    expect(frame?.act("log", 0)).toBe(false);
+    expect(sets()[0]?.completedAt).toBeNull();
+    expect(takeActivityLoggedSet()).toBeNull();
+  });
 });
 
 describe("the logging strip", () => {

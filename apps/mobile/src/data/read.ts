@@ -29,7 +29,7 @@ import type {
   WorkoutSet,
 } from "../model/types.ts";
 import { weekBarWeeks } from "../model/week-bar.ts";
-import { bestSet, loggedExercises } from "../model/workout-done.ts";
+import { bestSet, loggedExercises, recordPlaces } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
 import { customExerciseNames } from "./custom-exercises.ts";
 import { commentsByNote } from "./exercise-notes.ts";
@@ -60,6 +60,7 @@ export function readSettings(store: DeviceStore): Settings {
     defaultRestSeconds: defaults.defaultRestSeconds,
     countWarmups: defaults.countWarmups,
     previousValues: defaults.previousValues,
+    autoUpdateRoutineValues: defaults.autoUpdateRoutineValues,
     ...content,
     trackRepsInReserve: content?.trackRepsInReserve === true,
   };
@@ -546,5 +547,6 @@ export function finishPreview(store: DeviceStore, countForRoutine: boolean, now 
     bars: compareBarcodes(index, tree, recordSets),
     best: bestSet(tree, settings.countWarmups),
     exercises: loggedExercises(tree),
+    places: recordPlaces(tree, held),
   };
 }

@@ -3,7 +3,10 @@
   "paths": [
     "packages/contract/frozen",
     "packages/contract/history",
-    "packages/storage/src/migrations"
+    "packages/storage/src/migrations",
+    "packages/storage/test/fixtures/v1.0.0/device.sqlite",
+    "packages/sync/test/fixtures/v1.0.0/server.sqlite",
+    "apps/sync-node/test/fixtures/v1.0.0/accounts.sqlite"
   ],
-  "shipped": []
+  "shipped": ["1.0"]
 }

@@ -319,6 +319,16 @@ it("changes the other settings from their rows", async () => {
   const before = readSettings(store).countWarmups;
   await press("Warm-ups in stats");
   expect(readSettings(store).countWarmups).toBe(!before);
+  // On by default, so the summary of a routine workout offers its update switched on.
+  expect(readSettings(store).autoUpdateRoutineValues).toBe(true);
+  await press("Update routines");
+  expect(readSettings(store).autoUpdateRoutineValues).toBe(false);
+  await render();
+  expect(
+    document
+      .querySelector('[role="switch"][aria-label="Update routines"]')
+      ?.getAttribute("aria-checked"),
+  ).toBe("false");
 });
 
 it("opens a sample set that follows Previous values and Show targets as they change", async () => {
@@ -428,6 +438,7 @@ it("groups settings by what they change, with starting over last", async () => {
   expect(sectionOf("Previous values, Any workout")).toBe("Workout");
   expect(sectionOf("Show targets")).toBe("Workout");
   expect(sectionOf("Ask for effort")).toBe("Workout");
+  expect(sectionOf("Update routines")).toBe("Workout");
   expect(sectionOf("Week starts on, Monday")).toBe("Progress");
   expect(sectionOf("Warm-ups in stats")).toBe("Progress");
   expect(sectionOf("Appearance, System")).toBe("Display");

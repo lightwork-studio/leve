@@ -374,6 +374,7 @@ vi.mock("react-native", () => {
       accessibilityLabel,
       style,
       ref,
+      inert,
     }: {
       ref?: React.Ref<HTMLDivElement>;
       children: ReactNode;
@@ -382,11 +383,13 @@ vi.mock("react-native", () => {
       accessible?: boolean;
       accessibilityLabel?: string;
       style?: unknown;
+      inert?: boolean;
     }) =>
       h(
         "div",
         {
           ref,
+          inert,
           onMouseDown,
           "data-keyboard-accessory": dataSet?.keyboardAccessory,
           "data-accessible": accessible,
@@ -529,6 +532,16 @@ afterEach(async () => {
 function plankSet(durationSeconds: number | null): WorkoutSet {
   return { ...emptyWorkoutSet(""), durationSeconds };
 }
+
+/** Whether a button with this text or label is on screen. */
+const hasButton = (label: string) =>
+  Array.from(host.querySelectorAll("button")).some(
+    (el) => el.textContent === label || el.getAttribute("aria-label") === label,
+  );
+
+/** Whether the summary offers to update Push: its changes, and Update or Keep above Save. */
+const offersPushUpdate = () =>
+  !!host.textContent?.includes("Changes to Push") && hasButton("Update") && hasButton("Keep");
 
 /** Presses the button with this text or label; `nth` picks a later one of several (0 is the first). */
 async function press(label: string, nth = 0) {
@@ -1573,9 +1586,17 @@ it("shows the records before saving, then saves the workout and opens History at
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 105, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  // Records are worked out before saving, each with what it beats.
-  expect(host.textContent).toContain("New records");
-  expect(host.textContent).toContain("Heaviest weight · was 100 kg105 kg");
+  // Records are worked out before saving: counted up front, and in the exercise's row.
+  expect(host.textContent).toMatch(/\d records · 1 exercise/);
+  expect(host.textContent).toMatch(/105 kg heaviest · [\d.]+ kg e1RM/);
+  // A tap on the row shows what each beat.
+  expect(host.textContent).not.toContain("was 100 kg");
+  const row = Array.from(host.querySelectorAll("[aria-label]")).find((el) =>
+    el.getAttribute("aria-label")?.startsWith("Bench Press, "),
+  );
+  if (!(row instanceof HTMLElement)) throw Error("Missing Bench Press row");
+  await act(() => row.click());
+  expect(host.textContent).toContain("Heaviest weight105 kgwas 100 kg");
   expect(host.textContent).toContain("1 unfinished. Only logged sets will be saved.");
   // Nothing is saved by looking.
   expect(store.get("workout", id)?.content?.endedAt).toBeNull();
@@ -1799,18 +1820,26 @@ it("offers to update the routine from Finish only when the workout differs, and 
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 60, reps: 8 });
   await act(() => root.render(h(FinishScreen)));
-  expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+  expect(offersPushUpdate()).toBe(false);
 
   const entry = store.list("workout_exercise")[0];
   if (!entry) throw Error("Missing entry");
   logSet(store, addSet(store, entry.id), { weightKg: 62.5, reps: 6 });
   version++;
   await act(() => root.render(h(FinishScreen)));
-  const toggle = host.querySelector('[role="switch"][aria-label="Update Push"]');
-  expect(toggle?.getAttribute("aria-checked")).toBe("false");
+  expect(offersPushUpdate()).toBe(true);
+  // On, as the Update routines setting starts it.
+  expect(hasButton("Save and update Push")).toBe(true);
+  expect(host.textContent).toMatch(/Push1 change(?!s)/);
   expect(host.textContent).toContain("1 more set");
-  await press("Update Push");
-  await press("Save workout");
+  feedback.hold();
+  await press("Save and update Push");
+  // While saving, Update / Keep can't change the choice it saves with.
+  expect(
+    Array.from(host.querySelectorAll("button"))
+      .find((el) => el.textContent === "Keep")
+      ?.closest("[inert]"),
+  ).toBeInstanceOf(HTMLElement);
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
   expect(store.get("routine", routine)?.content?.exercises).toMatchObject([
@@ -1822,6 +1851,50 @@ it("offers to update the routine from Finish only when the workout differs, and 
     },
   ]);
   expect(toasts.at(-1)).toBe("Workout added to History. Push updated.");
+});
+
+it("leaves a skipped exercise off the Finish change list, and keeps it in the routine", async () => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+      {
+        id: "row",
+        exercise: EXERCISES.row,
+        sets: [{ id: "r", values: { weight: "50", reps: "10" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const planned = store.get("routine", routine)?.content?.exercises as { id: string }[];
+  const id = beginWorkout(store, routine);
+  const bench = store
+    .list("workout_exercise")
+    .find((entry) => entry.content?.exerciseId === EXERCISES.bench.id);
+  const set = store.list("workout_set", { parentId: bench?.id ?? "" })[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 62.5, reps: 8 });
+  await act(() => root.render(h(FinishScreen)));
+  expect(host.textContent).toContain("60 kg × 8 → 62.5 kg × 8");
+  // The row stays as planned: it isn't listed or counted.
+  expect(host.textContent).not.toContain("Barbell Row");
+  expect(host.textContent).toMatch(/Push1 change(?!s)/);
+  expect(host.textContent).not.toContain("skipped stay");
+  await press("Save and update Push");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  const saved = store.get("routine", routine)?.content?.exercises as {
+    id: string;
+    sets: unknown[];
+  }[];
+  expect(saved.map((exercise) => exercise.id)).toEqual(planned.map((exercise) => exercise.id));
+  expect(saved[1]).toEqual(planned[1]);
 });
 
 it("stops a Finish save once when the routine changed after its update was turned on", async () => {
@@ -1843,7 +1916,8 @@ it("stops a Finish save once when the routine changed after its update was turne
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 70, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  await press("Update Push");
+  expect(offersPushUpdate()).toBe(true);
+  expect(hasButton("Save and update Push")).toBe(true);
   // Edited on another device while the summary is open.
   const planned = store.get("routine", routine)?.content;
   if (!planned) throw Error("Missing routine");
@@ -1864,7 +1938,7 @@ it("stops a Finish save once when the routine changed after its update was turne
   store.put("routine", routine, edited as never);
   version++;
   await act(() => root.render(h(FinishScreen)));
-  expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+  expect(offersPushUpdate()).toBe(false);
   await press("Save workout");
   await act(feedback.release);
   expect(host.textContent).toContain("The routine can’t be updated from this workout anymore.");
@@ -1876,7 +1950,51 @@ it("stops a Finish save once when the routine changed after its update was turne
   expect(toasts.at(-1)).toBe("Workout added to History");
 });
 
-it("leaves the routine as it was when Finish saves without its update", async () => {
+it.each([
+  ["the workout went back to the plan", "matched"],
+  ["the routine changed before the summary opened", "edited"],
+] as const)("saves at once with Update routines on when %s", async (_, change) => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const id = beginWorkout(store, routine);
+  const set = store.list("workout_set")[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 60, reps: 7 });
+  const planned = store.get("routine", routine)?.content;
+  if (!planned) throw Error("Missing routine");
+  if (change === "edited") store.put("routine", routine, { ...planned, exercises: [] } as never);
+  await act(() => root.render(h(FinishScreen)));
+  expect(offersPushUpdate()).toBe(change === "matched");
+  if (change === "matched") {
+    updateSet(store, set.id, { reps: 8 });
+    version++;
+    await act(() => root.render(h(FinishScreen)));
+    expect(offersPushUpdate()).toBe(false);
+  }
+  const before = store.get("routine", routine)?.content;
+  await press("Save workout");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  expect(store.get("routine", routine)?.content).toEqual(before);
+  expect(toasts.at(-1)).toBe("Workout added to History");
+});
+
+it.each([
+  ["turned off on the summary", true],
+  ["off in Settings", false],
+])("leaves the routine as it was when Finish saves with its update %s", async (_, setting) => {
+  saveSettings(store, { autoUpdateRoutineValues: setting });
   const routine = createRoutine(
     store,
     "Push",
@@ -1896,7 +2014,15 @@ it("leaves the routine as it was when Finish saves without its update", async ()
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 70, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  expect(host.querySelector('[aria-label="Update Push"]')).not.toBeNull();
+  expect(offersPushUpdate()).toBe(true);
+  expect(hasButton("Save and update Push")).toBe(setting);
+  if (setting) await press("Keep");
+  expect(hasButton("Save and update Push")).toBe(false);
+  expect(host.textContent).toContain("Push stays as it is.");
+  // VoiceOver reads the change as words, and that Keep leaves it out.
+  expect(
+    host.querySelector('[aria-label^="Bench Press, changed"]')?.getAttribute("aria-label"),
+  ).toBe("Bench Press, changed, 60 kg by 8 to 70 kg by 5, not saved");
   await press("Save workout");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
