@@ -44,12 +44,13 @@ arbitrary set edits, undo, notes, exercise browsing, history, Watch-only workout
   deletion, finishing or a changed source end it. The countdown needs no updates. While a rest
   runs, the layout draws the rest view and the next set's view, each through a mask made from a
   `ProgressView(timerInterval:)` over the rest's last 50 ms, so the activity switches at the
-  rest's end by itself, with Leve suspended. Each button has one fixed place in both views, and
-  its intent decides when the tap arrives whether it is the rest's control or the set's. The set's
-  applies only 3 s after the end, since iOS may take that long to wake Leve for a tap made just
-  before it. The activity's stale
-  date is still `restEnd`: iOS marks it stale only minutes later, if at all, and the layout then
-  draws the set view alone.
+  rest's end by itself, with Leve suspended. A hidden button can still take a tap, so the set's
+  view offers only **Ready** in Skip's place, with Skip's own intent, and the rest's view lies on
+  top: no tap while resting can log a set. Ready ends the rest that ran out (native Skip works on
+  an expired or stale rest), and the set's own buttons follow. Log is then drawn partly where
+  Ready was, so a Log tap within 1.5 s of Ready's update is dropped as a second tap on Ready.
+  The activity's stale date is still `restEnd`: iOS marks it stale only minutes later, if at all,
+  and the layout then draws the set view alone.
 - **Nothing alerts when rest ends with the phone pocketed.** The only signal is
   `haptic.success()` in `active.tsx`, which fires only while the app is in the foreground.
   Before 1b Leve had no notifications. This was the largest gap, and the Watch is where it is felt.
@@ -115,8 +116,8 @@ exists.
 | All logged     | `All sets logged`     | `12/12`                 | `Finish on iPhone`     |
 
 The countdown uses `Text(timerInterval:)` and `ProgressView(timerInterval:)`, as the banner
-does. At the rest's end the layout shows the ready state through its timed masks, as it does
-today. A
+does. At the rest's end the layout shows the ready state through its timed masks, with Ready
+in place of Log until the rest is ended. A
 `sinceUpdate` check in the layout, for example after 5 minutes without an update during a
 workout, could add "Open Leve to refresh", but only if F1 shows that stale content is actually
 confusing. The small family is shared with CarPlay on supported iOS versions, so the layout

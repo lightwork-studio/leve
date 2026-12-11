@@ -616,6 +616,46 @@ it.each([true, false])(
   },
 );
 
+it("times each stage of a Lock Screen Log under fixed names only", async () => {
+  const { session, handle } = harness();
+  const next = frame();
+  await session.publish(next);
+  const token = handle.update.mock.calls[0]?.[0].token;
+  if (!token) throw Error("Missing activity ticket");
+  const logLeveActivityTiming = vi.fn();
+  const delivery = activityDelivery(
+    session,
+    {
+      pendingLeveActivityTaps: async () => [
+        {
+          id: "tap",
+          source: handle.getId(),
+          target: `${token}:log`,
+          timestamp: Date.now() - 40,
+          reviewOnly: false,
+        },
+      ],
+      finishLeveActivityTap: async () => {},
+      takeLeveReviewRequest: () => false,
+      canLogLeveActivity: () => true,
+      logLeveActivityTiming,
+    },
+    () => false,
+    vi.fn(),
+  );
+  await delivery.recover(next, handle.getId(), async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(next.act).toHaveBeenCalledOnce();
+  const stages = logLeveActivityTiming.mock.calls.map(([stage]) => stage);
+  expect(stages).toEqual(["js tap age", "js apply", "js refresh"]);
+  const ms = Object.fromEntries(logLeveActivityTiming.mock.calls);
+  expect(ms["js tap age"]).toBeGreaterThanOrEqual(40);
+  expect(ms["js refresh"]).toBeGreaterThanOrEqual(15);
+  // Nothing from the ticket or the set reaches the log.
+  expect(JSON.stringify(logLeveActivityTiming.mock.calls)).not.toContain(token.split(".")[1]);
+});
+
 describe("reps adjusted on the Live Activity", () => {
   const digestOf = (token: string | undefined) => token?.split(".")[4];
   async function shown(next: ActivityFrame = frame()) {

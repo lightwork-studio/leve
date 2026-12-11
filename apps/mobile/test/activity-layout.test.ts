@@ -106,9 +106,9 @@ const typeName = (node: unknown) =>
       : (node.type as { name?: string }).name
     : undefined;
 /**
- * While resting, a slot draws the rest's view and the set's, each through a mask that iOS's timer
- * switches at the rest's end: the rest's (0) until then, the set's (1) after. Any other slot is
- * returned as it is.
+ * While resting, a slot draws the set's view and, over it, the rest's, each through a mask that
+ * iOS's timer switches at the rest's end: the rest's (0) until then, the set's (1) after. Any other
+ * slot is returned as it is.
  */
 function layer(slot: unknown, which: 0 | 1): unknown {
   let node = slot as Node;
@@ -121,7 +121,7 @@ function layer(slot: unknown, which: 0 | 1): unknown {
     !masks.every((mask) => typeName(mask) === "Mask")
   )
     return slot;
-  return ((masks[which] as Node).props.children as unknown[])[0];
+  return ((masks[which === 0 ? 1 : 0] as Node).props.children as unknown[])[0];
 }
 /** The view as it shows until the rest's end (0) or after it (1). */
 function shown(view: LiveActivityLayout, which: 0 | 1) {
@@ -329,43 +329,25 @@ it("uses rest-specific intent targets for lock-screen and island buttons", () =>
   try {
     vi.setSystemTime(100_000);
     const env = { colorScheme: "dark", isStale: false } as const;
-    const resting = layout({ ...content, restKey: "timer-edit", restEnd: 120_000 }, env);
-    // A hidden button can still take a tap, so each place is the rest's control until the rest's
-    // end and the set's after it, in either state, and the patched intent resolves it then.
-    const timed = [
-      "120000|leveRest.timer-edit:less|1:fewer",
-      "120000|leveRest.timer-edit:more|1:extra",
-      "120000|leveRest.timer-edit:skip|1:log",
-    ];
-    for (const view of [atRest(resting), afterRest(resting)]) {
-      for (const slot of [view.banner, view.expandedBottom]) {
-        expect(targets(slot)).toEqual(timed);
-        expect(destinations(slot)).toEqual([]);
-      }
-    }
-    // A set without reps has Log alone after the rest; −15 and +15 then do nothing.
-    const timedSet = layout(
-      { ...content, reps: null, repsLead: "", restKey: "timer-edit", restEnd: 120_000 },
-      env,
-    );
-    expect(targets(atRest(timedSet).banner)).toEqual([
-      "120000|leveRest.timer-edit:less|",
-      "120000|leveRest.timer-edit:more|",
-      "120000|leveRest.timer-edit:skip|1:log",
-    ]);
-    expect(targets(afterRest(timedSet).banner)).toEqual(["120000|leveRest.timer-edit:skip|1:log"]);
-    // With no set Log can record, the rest keeps its own controls. No Open link lies over Skip
-    // after it: a tap on the activity opens Leve, and the link shows once iOS redraws it.
-    const unlogged = layout(
-      { ...content, canLog: false, restKey: "timer-edit", restEnd: 120_000 },
-      env,
-    );
-    expect(targets(atRest(unlogged).banner)).toEqual([
+    // A hidden button can still take a tap, so no button drawn while resting can log a set: the
+    // rest's controls until its end, and after it Ready, which is Skip.
+    const rest = [
       "leveRest.timer-edit:less",
       "leveRest.timer-edit:more",
       "leveRest.timer-edit:skip",
-    ]);
-    expect(destinations(unlogged.banner)).toEqual([]);
+    ];
+    for (const change of [{}, { reps: null, repsLead: "" }, { canLog: false }]) {
+      const view = layout(
+        { ...content, ...change, restKey: "timer-edit", restEnd: 120_000 } as WorkoutContent,
+        env,
+      );
+      for (const slot of ["banner", "expandedBottom"] as const) {
+        expect(targets(atRest(view)[slot])).toEqual(rest);
+        expect(targets(afterRest(view)[slot])).toEqual(["leveRest.timer-edit:skip"]);
+        // No Open link lies over Skip: a tap on the activity opens Leve anyway.
+        expect(destinations(view[slot])).toEqual([]);
+      }
+    }
     expect(targets(layout(content, env).banner)).toEqual(["1:fewer", "1:extra", "1:log"]);
   } finally {
     vi.useRealTimers();
@@ -548,13 +530,9 @@ it("leads with the countdown while resting and with the exercise between sets", 
   const restRow = second(120_000) as Node;
   expect(restRow.type).toBe("HStack");
   expect("timerInterval" in ((restRow.props.children as Node[])[0] as Node).props).toBe(true);
-  // The exercise over its values, beside the buttons.
   const setRow = second(0) as Node;
-  expect(setRow.type).toBe("HStack");
-  const [lead] = setRow.props.children as Node[];
-  expect(texts(lead)).toEqual(["Press", "50 kg × 8 reps"]);
-  // One height for both rows, so the buttons in them take the same place.
-  expect(modifier(restRow, "frame")).toEqual(modifier(setRow, "frame"));
+  expect(setRow.type).toBe("Text");
+  expect(textOf(setRow)).toBe("Press");
 });
 
 it.each([
@@ -568,7 +546,7 @@ it.each([
 });
 
 it("says what comes next under the countdown while resting", () => {
-  const view = render(120_000, "dark");
+  const view = atRest(render(120_000, "dark"));
   for (const slot of [view.banner, view.expandedBottom]) {
     const lines = texts(slot);
     expect(lines).toEqual(
@@ -617,7 +595,7 @@ it("prints secondary lines in the app's secondary ink for the ground", () => {
     ["light", 120_000, "#A9AEB8"],
   ] as const) {
     const title = collect(
-      render(end, scheme).banner,
+      atRest(render(end, scheme)).banner,
       (n) => n.type === "Text" && textOf(n) === "Push",
     );
     expect(modifier(title[0], "foregroundStyle")).toBe(muted);
@@ -659,9 +637,9 @@ it.each([
       }),
     );
     for (const slot of [view.banner, view.expandedBottom]) expect(controls(slot)).toEqual(expected);
-    // In the row Log has: the Lock Screen gets no extra row.
+    // In the slot Log has: the Lock Screen gets no extra row.
     const rows = (view.banner as Node).props.children as unknown[];
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength((expected as readonly string[]).includes("Skip") ? 4 : 5);
   } finally {
     clock.mockRestore();
   }
@@ -670,9 +648,9 @@ it.each([
 it("styles −1 and +1 as the rest's −15 and +15, and Log in vermilion", () => {
   const [fewer, more, log] = buttons(render(0, "dark", "dark").banner);
   // A rest inverts the ground, so the light appearance's rest is drawn on the same graphite.
-  const [less] = buttons(render(120_000, "light", "light").banner);
+  const [less] = buttons(atRest(render(120_000, "light", "light")).banner);
   const [islandFewer] = buttons(render(0, "dark", "dark").expandedBottom);
-  const [islandLess] = buttons(render(120_000, "dark", "dark").expandedBottom);
+  const [islandLess] = buttons(atRest(render(120_000, "dark", "dark")).expandedBottom);
   for (const button of [fewer, more]) {
     for (const name of ["tint", "foregroundStyle", "font"])
       expect(modifier(button, name)).toEqual(modifier(less, name));
@@ -849,7 +827,8 @@ describe("the switch at the rest's end", () => {
     // The banner's cards and their grounds, the island's bottom, leading and minimal slots, and
     // the small banner's figure.
     expect(switches(view)).toHaveLength(6);
-    for (const [until, from] of switches(view)) {
+    // The set's from the end, under the rest's until then.
+    for (const [from, until] of switches(view)) {
       for (const [mask, countsDown] of [
         [until, true],
         [from, false],
@@ -884,21 +863,38 @@ describe("the switch at the rest's end", () => {
     ["a timed set", { reps: null, repsLead: "" }],
     ["a set Log can't record", { canLog: false }],
     ["the last set's rest", { exercise: "All sets logged", set: "", finish: true }],
-  ] as const)("shows %s after the rest as it shows between rests", (_case, change) => {
-    const env = { colorScheme: "light", isStale: false } as const;
+  ] as const)(
+    "shows %s after the rest as between rests, with Ready for its buttons",
+    (_case, change) => {
+      const env = { colorScheme: "light", isStale: false } as const;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+      try {
+        const between = layout({ ...content, ...change } as WorkoutContent, env);
+        const after = afterRest(
+          layout({ ...content, ...change, restEnd: 120_000 } as WorkoutContent, env),
+        );
+        for (const slot of ["banner", "expandedBottom", "compactLeading", "minimal"] as const)
+          expect(texts(after[slot])).toEqual(texts(between[slot]));
+        for (const slot of ["banner", "expandedBottom"] as const)
+          expect(controls(after[slot])).toEqual(["Ready"]);
+      } finally {
+        clock.mockRestore();
+      }
+    },
+  );
+
+  it("keeps Open in both views when the activity takes no taps", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
     try {
-      const between = layout({ ...content, ...change } as WorkoutContent, env);
-      const after = afterRest(
-        layout({ ...content, ...change, restEnd: 120_000 } as WorkoutContent, env),
+      const view = layout(
+        { ...content, interactive: false, restEnd: 120_000 },
+        { colorScheme: "dark", isStale: false },
       );
-      for (const slot of ["banner", "expandedBottom", "compactLeading", "minimal"] as const) {
-        expect(texts(after[slot])).toEqual(texts(between[slot]));
-        // Without a set to log, the Open link waits for iOS's redraw, so it can't lie over Skip.
-        if (change === undefined || !("canLog" in change))
-          expect(controls(after[slot])).toEqual(controls(between[slot]));
-        else expect(controls(after[slot])).toEqual([]);
-      }
+      for (const shownView of [atRest(view), afterRest(view)])
+        for (const slot of ["banner", "expandedBottom"] as const) {
+          expect(controls(shownView[slot])).toEqual(["Open"]);
+          expect(targets(shownView[slot])).toEqual([]);
+        }
     } finally {
       clock.mockRestore();
     }
@@ -918,26 +914,6 @@ describe("the switch at the rest's end", () => {
       clock.mockRestore();
     }
   });
-
-  it("resolves a timed control in the patched intent before it is routed", () => {
-    // The installed, patched expo-widgets, as `pod install` will build it.
-    const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
-    const intent = readFileSync(join(widgets, "ios", "Widgets", "AppIntent.swift"), "utf8");
-    const perform = intent.match(
-      /struct LiveActivityUserInteraction: LiveActivityIntent \{[\s\S]*?func perform\(\)[\s\S]*?\n {2}\}/,
-    )?.[0];
-    if (!perform) throw Error("Missing the intent's perform");
-    const resolves = perform.indexOf("leveTimedTarget(");
-    expect(resolves).toBeGreaterThan(0);
-    // Before any rest, reps or Log handling reads the target.
-    expect(resolves).toBeLessThan(perform.indexOf("LeveRestAction(target:"));
-    expect(resolves).toBeLessThan(perform.indexOf("LeveRepsAction(target:"));
-    expect(resolves).toBeLessThan(perform.indexOf("inbox.deliver"));
-    // A timed target can't be mistaken for a rest or reps control when the button picks its intent,
-    // so it reaches this intent, which resolves it.
-    const tap = readFileSync(join(widgets, "ios", "Widgets", "LeveActivityTap.swift"), "utf8");
-    expect(tap).toMatch(/func leveTimedTarget\(_ target: String, now: Double\)/);
-  });
 });
 
 describe("the buttons while resting", () => {
@@ -951,63 +927,51 @@ describe("the buttons while resting", () => {
   it.each([
     ["a set with reps", {}],
     ["a timed set", { reps: null, repsLead: "" }],
-  ] as const)("put the rest's control and the set's in one place for %s", (_case, change) => {
+    ["a set Log can't record", { canLog: false }],
+  ] as const)("put Ready under Skip, with the rest's view on top, for %s", (_case, change) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
     try {
       const view = layout(
         { ...content, ...change, restKey: "k", restEnd: 120_000 } as WorkoutContent,
-        {
-          colorScheme: "dark",
-          isStale: false,
-        },
+        { colorScheme: "dark", isStale: false },
       );
       for (const slot of ["banner", "expandedBottom"] as const) {
         const until = places(atRest(view)[slot]);
         const after = places(afterRest(view)[slot]);
-        // Right-aligned rows of fixed-width places: the set's last places are the rest's last.
-        expect(after).toEqual(until.slice(until.length - after.length));
-        for (const { width } of until) expect(width).toBeGreaterThan(0);
+        // Right-aligned rows: Ready is centred in the width Skip is centred in, at the row's end.
+        expect(after).toEqual([until.at(-1)]);
+        expect(after[0]?.width).toBeGreaterThan(0);
       }
-      // The banner's two cards are drawn from the top, with the buttons' row second in each.
-      const cards = (
-        typeName(view.banner) === "Background"
-          ? ((view.banner as Node).props.children as Node[])[0]
-          : view.banner
-      ) as Node & { props: { alignment?: string } };
+      // The banner's two cards are drawn from the top, with the buttons' row second in each, at
+      // one height.
+      const cards = ((view.banner as Node).props.children as Node[])[0] as Node & {
+        props: { alignment?: string };
+      };
       expect(cards.props.alignment).toBe("top");
+      const rowOf = (card: unknown) =>
+        ((card as Node).props.children as unknown[]).filter(Boolean)[1] as Node;
+      const rows = [atRest(view).banner, afterRest(view).banner].map(rowOf);
+      for (const row of rows) expect(modifier(row, "frame")).toEqual({ height: 58 });
+      expect(controls(rows[0])).toContain("Skip");
+      expect(controls(rows[1])).toEqual(["Ready"]);
+      // The rest's view lies on top, so its buttons take the taps while it shows.
+      const [from, until] = cards.props.children as [Node, Node];
+      expect(layer(view.banner, 0)).toBe((until.props.children as unknown[])[0]);
+      expect(layer(view.banner, 1)).toBe((from.props.children as unknown[])[0]);
     } finally {
       clock.mockRestore();
     }
   });
 
-  it("leaves VoiceOver the rest's view, whose buttons say what they do after it", () => {
+  it("leaves VoiceOver the rest's view", () => {
     const view = render(120_000, "dark");
-    // The banner's cards: the rest's mask, then the set's.
+    // The banner's cards: the set's mask, then the rest's over it.
     const cards = ((view.banner as Node).props.children as Node[])[0] as Node;
-    const [, from] = cards.props.children as Node[];
+    const [from, until] = cards.props.children as Node[];
     expect(modifier(from, "accessibilityHidden")).toBe(true);
-    const spoken = buttons(atRest(view).banner).map((b) => modifier(b, "accessibilityLabel"));
-    expect(spoken).toEqual([
-      "15 seconds less, or one rep fewer once the rest is over",
-      "15 seconds more, or one rep more once the rest is over",
-      "Skip, or log the set once the rest is over",
+    expect(modifier(until, "accessibilityHidden")).toBeUndefined();
+    expect(buttons(afterRest(view).banner).map((b) => modifier(b, "accessibilityLabel"))).toEqual([
+      "Ready for the next set",
     ]);
-    // Without a set to log after it, the rest's buttons are only the rest's.
-    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
-    try {
-      const unlogged = atRest(
-        layout(
-          { ...content, canLog: false, restEnd: 120_000 },
-          { colorScheme: "dark", isStale: false },
-        ),
-      );
-      expect(buttons(unlogged.banner).map((b) => modifier(b, "accessibilityLabel"))).toEqual([
-        undefined,
-        undefined,
-        undefined,
-      ]);
-    } finally {
-      clock.mockRestore();
-    }
   });
 });

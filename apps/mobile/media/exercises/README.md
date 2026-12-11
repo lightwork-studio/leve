@@ -1,7 +1,7 @@
 # Exercise images
 
-One still per exercise, showing a key position of the movement on its equipment. There are 80 so
-far, chosen from common gym exercises and added in groups of 40. The app shows an exercise's image
+One still per exercise, showing a key position of the movement on its equipment. There are 100
+so far, chosen from common gym exercises. The app shows an exercise's image
 at the top of its screen and of its sheet in the current workout, and a small square crop of it (in
 `thumbs/`) beside its name in the exercise picker, the Exercises list, the current workout and the
 routine editor. Exercises without one keep the body figure, or their number in the workout and

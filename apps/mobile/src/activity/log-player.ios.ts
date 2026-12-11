@@ -1,6 +1,6 @@
 import type { DeviceStore } from "@leve/storage";
 import { readAppearanceSetting } from "../data/appearance-setting.ts";
-import { applyAppChange, liveData, readAllWorkoutTrees } from "../data/read.ts";
+import { applyAppChange, liveData, workoutTreesAt } from "../data/read.ts";
 import { readRestAlertSetting } from "../data/rest-alert-setting.ts";
 import { readWorkoutRest } from "../data/rest-timer.ts";
 import { noteWorkoutHere } from "../data/workout-here.ts";
@@ -27,7 +27,8 @@ export function playerWithoutScene(store: DeviceStore) {
       return result;
     },
     live,
-    history: readAllWorkoutTrees(store),
+    // Read once per change to past workouts, not on every Log.
+    history: workoutTreesAt(store),
     rest: readWorkoutRest(store, workoutId),
     target: dockTarget(live.tree, selection.focusIndex, selection.pickedSetId),
     drafts,

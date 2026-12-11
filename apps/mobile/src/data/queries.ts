@@ -18,12 +18,12 @@ import {
   liveData,
   liveWorkoutRecords,
   type ProgressData,
-  readAllWorkoutTrees,
   readSettings,
   sharedProgress,
   trainData,
   weekBarData,
   workoutDetail,
+  workoutTreesAt,
 } from "./read.ts";
 import { heldSet } from "./set-removal.ts";
 
@@ -170,20 +170,11 @@ export function useLive() {
   return data;
 }
 
-const pastWorkoutsCache = new WeakMap<
-  DeviceStore,
-  { historyVersion: number; data: ReturnType<typeof readAllWorkoutTrees> }
->();
-
 /** Use current history if another view has already read it. Defer a cold read if needed. */
 export function usePastWorkouts(allowRead: boolean) {
   const { store, historyVersion } = useAppData();
-  const cached = pastWorkoutsCache.get(store);
-  if (cached?.historyVersion === historyVersion) return cached.data;
-  if (!allowRead) return null;
-  const data = readAllWorkoutTrees(store);
-  pastWorkoutsCache.set(store, { historyVersion, data });
-  return data;
+  // Shared with a Lock Screen Log, which then needn't read the history again.
+  return workoutTreesAt(store, historyVersion, allowRead);
 }
 
 /**

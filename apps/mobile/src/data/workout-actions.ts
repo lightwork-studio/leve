@@ -13,6 +13,7 @@ import type { Routine, Workout, WorkoutEntry, WorkoutSet } from "../model/types.
 import { customExerciseNames, pickerLibrary } from "./custom-exercises.ts";
 import type { BuiltInExercise } from "./exercises.ts";
 import { newId } from "./ids.ts";
+import type { RoutineUpdate } from "./routine-update.ts";
 import { parseRestSeconds } from "./settings-actions.ts";
 import { checkedNoteText, workoutNoteReadOnlyReason } from "./workout-notes.ts";
 
@@ -731,6 +732,8 @@ export function durationEnd(startedAt: string, seconds: number, now = Date.now()
  * Ends the workout now, or after `durationSeconds` when the lifter set how long it lasted (see
  * durationEnd). Provisional rules: sets that were never logged are removed, and so are local-only
  * exercises left without sets; an untitled workout is named after the time of day it started.
+ * With `routineUpdate` (see routineUpdate), the routine it started from is saved with it, refused
+ * if that routine changed since the update was worked out.
  */
 export function finishWorkout(
   store: DeviceStore,
@@ -740,6 +743,7 @@ export function finishWorkout(
     durationSeconds?: number;
     /** A note on the whole workout, written on the finish screen; blank adds none. */
     note?: { text: string; pinned: boolean };
+    routineUpdate?: Pick<RoutineUpdate, "routineId" | "opened" | "next">;
   },
   original?: Partial<Pick<Workout, "title" | "startedAt" | "endedAt">>,
 ): void {
@@ -786,6 +790,7 @@ export function finishWorkout(
     endedAt,
   };
   const writes = [{ kind: "workout", id: workoutId, content: asJson(finished) }];
+  if (details.routineUpdate) writes.push(routineWrite(store, workout, details.routineUpdate));
   // Not counted for its routine, the workout has no later workouts for its pinned notes.
   if (finished.routineId === null)
     for (const note of store.list("workout_note", { parentId: workoutId }))
@@ -814,6 +819,31 @@ export function finishWorkout(
     });
   }
   store.putAndDelete(writes, removals);
+}
+
+/** The routine with the workout's plan, refused if it changed since the update was worked out. */
+function routineWrite(
+  store: DeviceStore,
+  workout: Workout,
+  { routineId, opened, next }: Pick<RoutineUpdate, "routineId" | "opened" | "next">,
+) {
+  const record = store.get("routine", routineId);
+  if (
+    routineId !== workout.routineId ||
+    !record?.content ||
+    record.deleted ||
+    record.problem ||
+    record.fromRestore ||
+    !jsonEqual(record.content.exercises, opened)
+  )
+    throw new WorkoutActionError(
+      "The routine changed while you trained. Review the summary and save again.",
+    );
+  return {
+    kind: "routine",
+    id: routineId,
+    content: asJson({ ...record.content, exercises: next }),
+  };
 }
 
 /** Deletes the workout and everything in it. */

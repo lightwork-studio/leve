@@ -38,7 +38,6 @@ struct ActivityTapRecovery {
       precondition(next.change(for: "rest-2") == extended && next.change(for: "rest-1") == nil)
       restDefaults.removePersistentDomain(forName: restSuite)
       verifyRestActions()
-      verifyTimedTargets()
       verifyLogDeadline()
       verifyLogReview()
       verifyRepsActions()
@@ -88,6 +87,8 @@ struct ActivityTapRecovery {
         preconditionFailure("A failed write cannot deliver a tap")
       }
       precondition(!applied && UserDefaults.standard.bool(forKey: "LeveReviewWorkout"))
+      try await verifyPromptReceipts(root: root.appendingPathComponent("receipts"))
+      verifyLayoutCache()
     default:
       preconditionFailure("Unexpected test phase")
     }
@@ -98,6 +99,104 @@ struct ActivityTapRecovery {
   static let skipped = LeveRestChange(key: "rest-1", start: 0, end: 0)
   static let repsSuite = "LeveActivityTapRecovery.reps"
   static let repsDefaults = UserDefaults(suiteName: repsSuite)!
+
+  // The intent learns the app's answer as soon as the app has it: five Logs answered after 5 ms
+  // each take well under the 100 ms a single poll used to wait. An unanswered Log still gives up.
+  static func verifyPromptReceipts(root: URL) async throws {
+    let inbox = LeveActivityInbox(root: root)
+    _ = try await inbox.pending() // The app is running and reading the inbox.
+    let started = ContinuousClock.now
+    for index in 0..<5 {
+      let tap = try await inbox.enqueue(source: "activity", target: "prompt-\(index):log")
+      let answer = Task {
+        try await Task.sleep(nanoseconds: 5_000_000)
+        try await inbox.finish(id: tap.id.uuidString, applied: index != 2, reviewed: index == 2)
+      }
+      let applied = try await inbox.result(for: tap.id)
+      precondition(applied == (index != 2))
+      try await answer.value
+    }
+    let elapsed = ContinuousClock.now - started
+    precondition(elapsed < .milliseconds(300), "Receipts took \(elapsed)")
+
+    let unanswered = try await inbox.enqueue(source: "activity", target: "unanswered:log")
+    let waiting = ContinuousClock.now
+    let applied = try await inbox.result(for: unanswered.id)
+    precondition(!applied && ContinuousClock.now - waiting >= .milliseconds(1_900))
+    // A late answer after the timeout changes nothing and keeps the ticket handled.
+    try await inbox.finish(id: unanswered.id.uuidString, applied: true, reviewed: false)
+
+    // A cancelled intent stops waiting at once and throws, so deliver asks for a review.
+    let cancelled = try await inbox.enqueue(source: "activity", target: "cancelled:log")
+    let wait = Task { try await inbox.result(for: cancelled.id) }
+    try await Task.sleep(nanoseconds: 20_000_000)
+    let cancelling = ContinuousClock.now
+    wait.cancel()
+    do {
+      _ = try await wait.value
+      preconditionFailure("A cancelled wait must throw")
+    } catch is CancellationError {}
+    precondition(ContinuousClock.now - cancelling < .milliseconds(500))
+    try await inbox.finish(id: cancelled.id.uuidString, applied: false, reviewed: true)
+    let left = try await inbox.pending()
+    precondition(left.isEmpty)
+
+    // A cold start, which loads Leve's JavaScript first, gets eight seconds.
+    let cold = LeveActivityInbox(root: root.appendingPathComponent("cold"))
+    let slow = try await cold.enqueue(source: "activity", target: "slow:log")
+    let coldStart = ContinuousClock.now
+    let coldApplied = try await cold.result(for: slow.id, waitForStartup: true)
+    precondition(!coldApplied && ContinuousClock.now - coldStart >= .milliseconds(7_900))
+  }
+
+  // The presentations of one update share a layout run per environment, for a second at most.
+  static func verifyLayoutCache() {
+    let cache = LeveLayoutCache<[String: Any]>(capacity: 2)
+    var runs = 0
+    let make = { () -> [String: Any]? in
+      runs += 1
+      return ["banner": runs]
+    }
+    let light = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["colorScheme": "light", "isStale": false]
+    )
+    let lightAgain = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["isStale": false, "colorScheme": "light"]
+    )
+    let dark = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["colorScheme": "dark", "isStale": false]
+    )
+    let stale = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":1}",
+      environment: ["colorScheme": "light", "isStale": true]
+    )
+    let nextSet = LeveLayoutCache<[String: Any]>.key(
+      name: "LeveWorkout", layout: "layout", props: "{\"set\":2}",
+      environment: ["colorScheme": "light", "isStale": false]
+    )
+    precondition(light == lightAgain && light != dark && light != stale && light != nextSet)
+
+    let start = ContinuousClock.now
+    precondition(cache.value(for: light, now: start, make: make)?["banner"] as? Int == 1)
+    precondition(cache.value(for: lightAgain, now: start, make: make)?["banner"] as? Int == 1)
+    precondition(cache.value(for: dark, now: start, make: make)?["banner"] as? Int == 2)
+    precondition(cache.value(for: light, now: start, make: make)?["banner"] as? Int == 1)
+    precondition(runs == 2)
+    // Only the latest two are kept: the next set's run pushes out the oldest.
+    precondition(cache.value(for: nextSet, now: start, make: make)?["banner"] as? Int == 3)
+    precondition(cache.value(for: dark, now: start, make: make)?["banner"] as? Int == 2)
+    precondition(cache.value(for: light, now: start, make: make)?["banner"] as? Int == 4)
+    // The layout reads the clock, so a result lasts a second.
+    precondition(cache.value(for: light, now: start + .milliseconds(999), make: make)?["banner"] as? Int == 4)
+    precondition(cache.value(for: light, now: start + .seconds(1), make: make)?["banner"] as? Int == 5)
+    // A failed run isn't kept.
+    precondition(cache.value(for: stale, now: start + .seconds(1)) { nil } == nil)
+    precondition(cache.value(for: stale, now: start + .seconds(1), make: make)?["banner"] as? Int == 6)
+    precondition(runs == 6)
+  }
 
   static func verifyLogDeadline() {
     let button = "leve1.process.1.90000.digest:log"
@@ -263,28 +362,6 @@ struct ActivityTapRecovery {
     repsDefaults.removePersistentDomain(forName: repsSuite)
   }
 
-  // A control drawn for both a rest and the set after it is the rest's until well after the rest
-  // end it was drawn with, then the set's; an empty side does nothing.
-  static func verifyTimedTargets() {
-    let skipOrLog = "150000|leveRest.rest-1:skip|leve1.e.2.150000.digest:log"
-    precondition(leveTimedTarget(skipOrLog, now: 149_999) == "leveRest.rest-1:skip")
-    // An intent that runs just after the end may be a tap from before it: it never logs then.
-    precondition(leveTimedTarget(skipOrLog, now: 150_000) == "leveRest.rest-1:skip")
-    precondition(leveTimedTarget(skipOrLog, now: 152_999) == "leveRest.rest-1:skip")
-    precondition(leveTimedTarget(skipOrLog, now: 153_000) == "leve1.e.2.150000.digest:log")
-    precondition(leveTimedTarget("150000|leveRest.rest-1:less|", now: 160_000) == "")
-    precondition(leveTimedTarget("leveRest.rest-1:skip", now: 100_000) == nil)
-    precondition(leveTimedTarget("leveRest.rest-1:skip|leve1.x:log", now: 100_000) == nil)
-    precondition(leveTimedTarget("soon|a|b", now: 100_000) == nil)
-    precondition(leveTimedTarget("1|a|b|c", now: 100_000) == nil)
-    // The button picks its intent before any of this: a timed target is never taken for a rest or
-    // reps control there, so it reaches the intent that resolves it.
-    for timed in [skipOrLog, "150000|leveRest.rest-1:less|leve1.e.2.150000.digest:fewer",
-                  "150000|leveRest.rest-1:less|", "150000|leveRest.rest-1:more|leve1.e.2.150000.digest:extra"] {
-      precondition(LeveRestAction(target: timed) == nil && LeveRepsAction(target: timed) == nil)
-    }
-  }
-
   static func verifyRestActions() {
     let less = "leveRest.rest-1:less"
     let more = "leveRest.rest-1:more"
@@ -302,9 +379,26 @@ struct ActivityTapRecovery {
     precondition(LeveRestAction.more.change(target: more, props: props, now: 101_000)?.end == 150_000)
     precondition(LeveRestAction.less.change(target: less, props: props, now: 125_000)?.end == 0)
     precondition(LeveRestAction.more.change(target: more, props: props, now: 135_000) == nil)
-    // A rest that ran out while Leve was suspended still leaves the activity on Skip.
+    // Ready, shown once a rest ran out with Leve suspended, is Skip: it still ends that rest.
     precondition(LeveRestAction.skip.change(target: skip, props: props, now: 140_000)
       == LeveRestChange(key: "rest-1", start: 0, end: 0))
+    // −15 and +15 change nothing once the rest is over.
+    precondition(LeveRestAction.less.change(target: less, props: props, now: 140_000) == nil)
+    // A Log tap this soon after Ready ended a rest is a second tap on Ready: it never logs.
+    precondition(leveIsLogTarget("leve1.e.2.0.digest:log"))
+    precondition(leveIsLogTarget("leve1.e.2.0.digest:log+2") && leveIsLogTarget("leve1.e.2.0.digest:log-1"))
+    precondition(!leveIsLogTarget("leve1.e.2.0.digest:fewer") && !leveIsLogTarget("leveRest.rest-1:skip"))
+    precondition(!leveLogTooSoonAfterReady(readyAt: nil, now: 140_000))
+    precondition(leveLogTooSoonAfterReady(readyAt: 140_000, now: 140_000))
+    precondition(leveLogTooSoonAfterReady(readyAt: 140_000, now: 141_499))
+    precondition(!leveLogTooSoonAfterReady(readyAt: 140_000, now: 141_500))
+    precondition(!leveLogTooSoonAfterReady(readyAt: 140_000, now: 139_000))
+    let readyTap = LeveReadyTap()
+    precondition(!readyTap.blocksLog(target: "leve1.e.2.0.digest:log", now: 140_000))
+    readyTap.mark(now: 140_000)
+    precondition(readyTap.blocksLog(target: "leve1.e.2.0.digest:log", now: 140_500))
+    precondition(!readyTap.blocksLog(target: "leve1.e.2.0.digest:extra", now: 140_500))
+    precondition(!readyTap.blocksLog(target: "leve1.e.2.0.digest:log", now: 142_000))
     precondition(LeveRestAction.skip.change(target: "leveRest.old:skip", props: props, now: 101_000) == nil)
     precondition(LeveRestAction(target: "leve1.previous-ticket:skip") == .skip)
     precondition(LeveRestAction(target: "leve1.previous-ticket:log") == nil)
