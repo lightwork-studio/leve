@@ -463,14 +463,15 @@ it.each([
 );
 
 // What the banner and the island show besides the usual controls, each in a state that shows it.
-const states: [string, Partial<WorkoutContent>, number][] = [
-  ["between sets", {}, 0],
-  ["while resting", {}, 120_000],
-  ["with an adjusted count", { repsDelta: 2 }, 0],
-  ["with Open", { interactive: false }, 0],
-  ["with Open while resting", { interactive: false }, 120_000],
-  ["with Finish", { canLog: false, finish: true, set: "" }, 0],
-  ["with Review", { logReviewTarget: "1:log+1", repsDelta: 1 }, 0],
+// The last item is the link each card and the island draw, if any.
+const states: [string, Partial<WorkoutContent>, number, string[]][] = [
+  ["between sets", {}, 0, []],
+  ["while resting", {}, 120_000, []],
+  ["with an adjusted count", { repsDelta: 2 }, 0, []],
+  ["with Open", { interactive: false }, 0, ["Open"]],
+  ["with Open while resting", { interactive: false }, 120_000, ["Open"]],
+  ["with Finish", { canLog: false, finish: true, set: "" }, 0, ["Finish"]],
+  ["with Review", { logReviewTarget: "1:log+1", repsDelta: 1 }, 0, ["Review"]],
 ];
 function renderWith(
   change: Partial<WorkoutContent>,
@@ -489,11 +490,13 @@ function renderWith(
 }
 it.each(
   (["dark", "light"] as const).flatMap((scheme) =>
-    states.map(([state, change, restEnd]) => [scheme, state, change, restEnd] as const),
+    states.map(
+      ([state, change, restEnd, links]) => [scheme, state, change, restEnd, links] as const,
+    ),
   ),
 )(
   "keeps the banner's text legible on its ground in the %s appearance %s",
-  (scheme, _, change, restEnd) => {
+  (scheme, _, change, restEnd, links) => {
     const view = renderWith(change, restEnd, scheme);
     // While resting, each card against the ground shown with it.
     for (const which of [0, 1] as const) {
@@ -504,13 +507,22 @@ it.each(
       ).toBeGreaterThanOrEqual(7);
       // Every text and link that sets its own colour, on the banner's ground and on the island's
       // black. The wordmark's full stop is vermilion: a mark beside the name, not text to read.
-      for (const [slot, on] of [
-        [banner, ground],
-        [expandedBottom, "#000000"],
+      for (const [slot, on, ink] of [
+        [banner, ground, modifier(banner, "foregroundStyle")],
+        [expandedBottom, "#000000", bone],
       ] as const) {
-        // A link without its own colour would take the system's tint, so each link sets one.
-        for (const link of collect(slot, (n) => n.type === "Link"))
-          expect(modifier(link, "foregroundStyle")).toMatch(/^#[0-9A-F]{6}$/i);
+        // The link this state shows, in the ink of its ground and underlined in vermilion. A link
+        // without its own colour would take the system's tint.
+        const found = collect(slot, (n) => n.type === "Link");
+        expect(found.map((l) => (l.props as { label?: string }).label)).toEqual(links);
+        for (const link of found) {
+          expect(modifier(link, "foregroundStyle")).toBe(ink);
+          expect(modifier(link, "underline")).toEqual({
+            isActive: true,
+            pattern: "solid",
+            color: "#FF5A32",
+          });
+        }
         const inks = collect(slot, (n) => n.type === "Text" || n.type === "Link")
           .filter((n) => n.props.children !== ".")
           .map((n) => modifier(n, "foregroundStyle") as string | undefined)
