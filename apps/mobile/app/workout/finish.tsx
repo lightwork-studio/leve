@@ -45,6 +45,7 @@ import { MuscleStrip } from "../../src/ui/muscle-strip.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
 import { showToast } from "../../src/ui/notice.tsx";
 import { Readouts } from "../../src/ui/readout.tsx";
+import { RoutineChanges, RoutineChoice } from "../../src/ui/routine-changes.tsx";
 import { BackButton } from "../../src/ui/screen.tsx";
 import { SetEditor } from "../../src/ui/set-editor.tsx";
 import { SheetOutline, sheetBorderWidth, sheetRadius } from "../../src/ui/sheet-outline.tsx";
@@ -324,6 +325,10 @@ export default function FinishScreen() {
             />
           )}
 
+          {routineChange && (
+            <RoutineChanges update={routineChange} on={updateRoutine} settings={settings} />
+          )}
+
           {editingTime && (
             <DurationSheet
               startedAt={startedAt}
@@ -350,16 +355,6 @@ export default function FinishScreen() {
                 on={countForRoutine}
                 onChange={setCountForRoutine}
               />
-              {routineChange && (
-                <ToggleRow
-                  divider
-                  label={`Update ${routineChange.title}`}
-                  hint={routineChange.changes.join(" · ")}
-                  disabled={saving}
-                  on={updateRoutine}
-                  onChange={setUpdateRoutine}
-                />
-              )}
             </Group>
           )}
 
@@ -441,6 +436,9 @@ export default function FinishScreen() {
               onClose={() => setReviewingId(null)}
             />
           )}
+          {routineChange && (
+            <RoutineChoice update={routineChange} on={updateRoutine} onChange={setUpdateRoutine} />
+          )}
           {problem && (
             // Keyed by the refusal, so each one is shown (and announced) again, even with the same message.
             <Enter key={refusals}>
@@ -448,7 +446,13 @@ export default function FinishScreen() {
             </Enter>
           )}
           <CommitButton
-            label={saving ? "Saving workout…" : "Save workout"}
+            label={
+              saving
+                ? "Saving workout…"
+                : routineChange && updateRoutine
+                  ? `Save and update ${routineChange.title}`
+                  : "Save workout"
+            }
             detail={[
               [effort.amount, effort.unit].filter(Boolean).join(" "),
               `${summary.sets} ${summary.sets === 1 ? "set" : "sets"}`,

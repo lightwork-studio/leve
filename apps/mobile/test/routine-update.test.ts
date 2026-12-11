@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { EXERCISES } from "../src/data/exercises.ts";
 import { readSettings, readWorkoutTree } from "../src/data/read.ts";
 import { createRoutine, type StoredPlan } from "../src/data/routine-actions.ts";
-import { routineUpdate } from "../src/data/routine-update.ts";
+import { type RoutineUpdate, routineUpdate } from "../src/data/routine-update.ts";
 import {
   addExercise,
   addSet,
@@ -20,6 +20,7 @@ import {
   supersetWithPrevious,
 } from "../src/data/workout-actions.ts";
 import { routineTarget } from "../src/model/live.ts";
+import { changeDetail } from "../src/ui/routine-change-text.ts";
 
 const SQL = await initSqlJs();
 let n = 0;
@@ -84,6 +85,15 @@ function entries(workoutId: string) {
   }));
 }
 
+/** Each exercise's part in the update as the summary lists it: name, kind and detail. */
+const described = (update: RoutineUpdate | null) =>
+  update?.exercises.map((change) => [
+    (change.kind === "added" || change.kind === "changed" ? change.after : change.before)
+      .exerciseName,
+    change.kind,
+    changeDetail(change, { ...readSettings(store), weightUnit: "kg" }),
+  ]);
+
 function at<T>(list: readonly T[], index: number): T {
   const item = list[index];
   if (item === undefined) throw new Error(`Missing item ${index}`);
@@ -109,8 +119,13 @@ it("plans the finished workout in the routine: added, removed and extra sets, ne
   });
 
   const update = routineUpdate(store, workout);
-  // The skipped row stays in the routine as planned.
-  expect(update?.changes).toEqual(["Adds Biceps Curl", "1 more set", "New targets"]);
+  expect(described(update)).toEqual([
+    ["Bench Press", "changed", "60 kg × 8 → 62.5 kg × 8 · 1 more set"],
+    // The skipped row stays in the routine as planned.
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+    ["Lateral Raise", "changed", "8 kg × 10–15 → 9 kg × 10–15"],
+    ["Biceps Curl", "added", "1 set · 14 kg × 10"],
+  ]);
   if (!update) throw new Error("No update");
   finishWorkout(store, workout, { countForRoutine: true, routineUpdate: update });
 
@@ -196,7 +211,11 @@ it("offers nothing without a routine, and refuses to save over a routine edited 
   // The lateral raise is removed during the workout; the row and bench set 2 are only skipped.
   removeWorkoutExercise(store, workout, lateral?.id ?? "");
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual(["Removes Lateral Raise", "New targets"]);
+  expect(described(update)).toEqual([
+    ["Bench Press", "changed", "60 kg × 8 → 70 kg × 5"],
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+    ["Lateral Raise", "removed", "Removed in this workout · leaves the routine"],
+  ]);
   expect(update?.next.map(({ id }) => id)).toEqual(
     routine(id)
       .exercises.slice(0, 2)
@@ -235,12 +254,12 @@ it("keeps a reordered or rested exercise's plan, treats a replaced one as new, a
   for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
 
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual([
-    "Adds Face Pull",
-    "Removes Barbell Row",
-    "New order",
-    "New rest times",
-    "New supersets",
+  expect(described(update)).toEqual([
+    ["Lateral Raise", "changed", "now in a superset · moved"],
+    ["Bench Press", "changed", "rest 2:00 → 1:30 · now in a superset · moved"],
+    // Listed where it was, after the bench press.
+    ["Barbell Row", "removed", "Removed in this workout · leaves the routine"],
+    ["Face Pull", "added", "1 set · 20 kg × 15"],
   ]);
   if (!update) throw new Error("No update");
   finishWorkout(store, workout, { countForRoutine: false, routineUpdate: update });
@@ -274,7 +293,11 @@ it("keeps a planned exercise whose planned sets were all replaced, and ranges se
   logSet(store, addSet(store, lateral.id), { weightKg: 8, reps: 10 });
 
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual(["2 more sets", "2 fewer sets"]);
+  expect(described(update)).toEqual([
+    ["Bench Press", "changed", "60 kg × 8 → 65 kg × 5 · 1 more set · 2 fewer sets"],
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+    ["Lateral Raise", "changed", "1 more set"],
+  ]);
   expect(update?.next[0]).toMatchObject({
     id: planned[0]?.id,
     sets: [{ weightKg: 65, reps: 5, rpe: null }],

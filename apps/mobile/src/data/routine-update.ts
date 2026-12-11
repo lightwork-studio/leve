@@ -19,11 +19,33 @@ export interface RoutineUpdate {
   /** The routine's exercises as stored now: saving refuses if they change before it. */
   opened: StoredPlan;
   next: StoredPlan;
-  /** What changes, in a few words each, for the summary. */
-  changes: string[];
+  /** What happens to each exercise, in the routine's new order, removed ones where they were. */
+  exercises: ExerciseChange[];
 }
 
 type PlanExercise = StoredPlan[number];
+
+/**
+ * One exercise's part in the update. An exercise done as planned has none; one skipped (nothing
+ * logged) stays as planned and says so.
+ */
+export type ExerciseChange =
+  | { kind: "added"; after: PlanExercise }
+  | { kind: "removed"; before: PlanExercise }
+  | { kind: "skipped"; before: PlanExercise }
+  | {
+      kind: "changed";
+      before: PlanExercise;
+      after: PlanExercise;
+      setsAdded: number;
+      setsRemoved: number;
+      /** A kept set's targets or the order of the kept sets changed. */
+      targets: boolean;
+      rest: boolean;
+      superset: boolean;
+      /** Its place among the exercises the routine keeps changed. */
+      moved: boolean;
+    };
 type PlanSet = PlanExercise["sets"][number];
 
 /**
@@ -93,6 +115,7 @@ export function routineUpdateOutcome(
   }
 
   const next: StoredPlan = [];
+  const skipped = new Set<string>();
   for (const { entry, sets } of tree.entries) {
     const { exerciseId, exerciseName, supersetId, restSeconds } = entry.content;
     const exerciseType = entry.content.exerciseType as ExerciseType;
@@ -131,6 +154,8 @@ export function routineUpdateOutcome(
     // Every set of it removed, or added and never logged: the exercise goes.
     if (!planSets.length) continue;
     if (planSets.length > LIMITS.routineMaxSets) return "blocked";
+    if (planned && !sets.some(({ content }) => content.completedAt !== null))
+      skipped.add(planned.id);
     next.push({
       ...(planned ?? {
         id: newId(),
@@ -152,8 +177,73 @@ export function routineUpdateOutcome(
     title: String(record.content.title),
     opened,
     next,
-    changes: describeChanges(opened, next),
+    exercises: exerciseChanges(opened, next, skipped),
   };
+}
+
+/** Each exercise's part in going from `opened` to `next`; `skipped` holds the plan ids not done. */
+export function exerciseChanges(
+  opened: StoredPlan,
+  next: StoredPlan,
+  skipped: ReadonlySet<string>,
+): ExerciseChange[] {
+  const before = new Map(opened.map((exercise) => [exercise.id, exercise]));
+  const nextIds = new Set(next.map(({ id }) => id));
+  const keptBefore = opened.filter(({ id }) => nextIds.has(id)).map(({ id }) => id);
+  const keptAfter = next.filter(({ id }) => before.has(id)).map(({ id }) => id);
+  // A removed exercise is listed after the kept one it followed in the routine.
+  const removedAfter = new Map<string | null, PlanExercise[]>();
+  let last: string | null = null;
+  for (const exercise of opened) {
+    if (nextIds.has(exercise.id)) last = exercise.id;
+    else removedAfter.set(last, [...(removedAfter.get(last) ?? []), exercise]);
+  }
+  const removed = (id: string | null): ExerciseChange[] =>
+    (removedAfter.get(id) ?? []).map((exercise) => ({ kind: "removed", before: exercise }));
+
+  const result: ExerciseChange[] = removed(null);
+  for (const after of next) {
+    const was = before.get(after.id);
+    if (!was) {
+      result.push({ kind: "added", after });
+      continue;
+    }
+    const wasSets = new Map(was.sets.map((set) => [set.id, set]));
+    const afterIds = new Set(after.sets.map(({ id }) => id));
+    const setsAdded = after.sets.filter(({ id }) => !wasSets.has(id)).length;
+    const setsRemoved = was.sets.filter(({ id }) => !afterIds.has(id)).length;
+    const targets =
+      after.sets.some((set) => {
+        const old = wasSets.get(set.id);
+        return old !== undefined && !jsonEqual(setShape(old), setShape(set));
+      }) ||
+      was.sets
+        .filter(({ id }) => afterIds.has(id))
+        .map(({ id }) => id)
+        .join() !==
+        after.sets
+          .filter(({ id }) => wasSets.has(id))
+          .map(({ id }) => id)
+          .join();
+    const rest = was.restSeconds !== after.restSeconds;
+    const superset = (was.supersetId ?? null) !== (after.supersetId ?? null);
+    const moved = keptBefore.indexOf(after.id) !== keptAfter.indexOf(after.id);
+    if (setsAdded || setsRemoved || targets || rest || superset || moved)
+      result.push({
+        kind: "changed",
+        before: was,
+        after,
+        setsAdded,
+        setsRemoved,
+        targets,
+        rest,
+        superset,
+        moved,
+      });
+    else if (skipped.has(after.id)) result.push({ kind: "skipped", before: was });
+    result.push(...removed(after.id));
+  }
+  return result;
 }
 
 type AnySet = PlanSet | WorkoutPlan["exercises"][number]["sets"][number];
@@ -182,51 +272,4 @@ function planShape(exercises: StoredPlan | WorkoutPlan["exercises"]) {
     useRepRange: exercise.useRepRange ?? false,
     sets: exercise.sets.map(setShape),
   }));
-}
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
-
-/** The update in a few words each: "Adds Row", "2 more sets", "New targets". */
-export function describeChanges(opened: StoredPlan, next: StoredPlan): string[] {
-  const openedIds = new Set(opened.map(({ id }) => id));
-  const nextIds = new Set(next.map(({ id }) => id));
-  const added = next.filter(({ id }) => !openedIds.has(id));
-  const removed = opened.filter(({ id }) => !nextIds.has(id));
-  const kept = next.flatMap((exercise) => {
-    const before = opened.find(({ id }) => id === exercise.id);
-    return before ? [{ before, after: exercise }] : [];
-  });
-  let setsAdded = 0;
-  let setsRemoved = 0;
-  let targets = false;
-  let rest = false;
-  let supersets = false;
-  for (const { before, after } of kept) {
-    const beforeSets = new Map(before.sets.map((set) => [set.id, set]));
-    const afterIds = new Set(after.sets.map(({ id }) => id));
-    setsAdded += after.sets.filter(({ id }) => !beforeSets.has(id)).length;
-    setsRemoved += before.sets.filter(({ id }) => !afterIds.has(id)).length;
-    targets ||= after.sets.some((set) => {
-      const was = beforeSets.get(set.id);
-      return was !== undefined && !jsonEqual(setShape(was), setShape(set));
-    });
-    rest ||= before.restSeconds !== after.restSeconds;
-    supersets ||= (before.supersetId ?? null) !== (after.supersetId ?? null);
-  }
-  const keptOrder = opened.filter(({ id }) => nextIds.has(id)).map(({ id }) => id);
-  const reordered = keptOrder.join() !== kept.map(({ after }) => after.id).join();
-  const name = (list: StoredPlan) => (list.length === 1 ? list[0]?.exerciseName : undefined);
-  const changes = [
-    added.length > 0 && (name(added) ? `Adds ${name(added)}` : `Adds ${added.length} exercises`),
-    removed.length > 0 &&
-      (name(removed) ? `Removes ${name(removed)}` : `Removes ${removed.length} exercises`),
-    setsAdded > 0 && plural(setsAdded, "more set", "more sets"),
-    setsRemoved > 0 && plural(setsRemoved, "fewer set", "fewer sets"),
-    reordered && "New order",
-    targets && "New targets",
-    rest && "New rest times",
-    supersets && "New supersets",
-  ].filter((change): change is string => typeof change === "string");
-  // Anything else, such as the sets of an exercise in a new order.
-  return changes.length ? changes : ["New targets"];
 }

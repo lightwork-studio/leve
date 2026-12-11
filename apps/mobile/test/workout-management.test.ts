@@ -522,6 +522,16 @@ function plankSet(durationSeconds: number | null): WorkoutSet {
 }
 
 /** Presses the button with this text or label; `nth` picks a later one of several (0 is the first). */
+/** Whether a button with this text or label is on screen. */
+const hasButton = (label: string) =>
+  Array.from(host.querySelectorAll("button")).some(
+    (el) => el.textContent === label || el.getAttribute("aria-label") === label,
+  );
+
+/** Whether the summary offers to update Push: its changes, and Update or Keep above Save. */
+const offersPushUpdate = () =>
+  !!host.textContent?.includes("Changes to Push") && hasButton("Update") && hasButton("Keep");
+
 async function press(label: string, nth = 0) {
   const button = Array.from(host.querySelectorAll("button")).filter(
     (el) => el.textContent === label || el.getAttribute("aria-label") === label,
@@ -1790,18 +1800,19 @@ it("offers to update the routine from Finish only when the workout differs, and 
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 60, reps: 8 });
   await act(() => root.render(h(FinishScreen)));
-  expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+  expect(offersPushUpdate()).toBe(false);
 
   const entry = store.list("workout_exercise")[0];
   if (!entry) throw Error("Missing entry");
   logSet(store, addSet(store, entry.id), { weightKg: 62.5, reps: 6 });
   version++;
   await act(() => root.render(h(FinishScreen)));
-  const toggle = host.querySelector('[role="switch"][aria-label="Update Push"]');
+  expect(offersPushUpdate()).toBe(true);
   // On, as the Update routines setting starts it.
-  expect(toggle?.getAttribute("aria-checked")).toBe("true");
+  expect(hasButton("Save and update Push")).toBe(true);
+  expect(host.textContent).toContain("1 change");
   expect(host.textContent).toContain("1 more set");
-  await press("Save workout");
+  await press("Save and update Push");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
   expect(store.get("routine", routine)?.content?.exercises).toMatchObject([
@@ -1834,9 +1845,8 @@ it("stops a Finish save once when the routine changed after its update was turne
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 70, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  expect(
-    host.querySelector('[role="switch"][aria-label="Update Push"]')?.getAttribute("aria-checked"),
-  ).toBe("true");
+  expect(offersPushUpdate()).toBe(true);
+  expect(hasButton("Save and update Push")).toBe(true);
   // Edited on another device while the summary is open.
   const planned = store.get("routine", routine)?.content;
   if (!planned) throw Error("Missing routine");
@@ -1857,7 +1867,7 @@ it("stops a Finish save once when the routine changed after its update was turne
   store.put("routine", routine, edited as never);
   version++;
   await act(() => root.render(h(FinishScreen)));
-  expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+  expect(offersPushUpdate()).toBe(false);
   await press("Save workout");
   await act(feedback.release);
   expect(host.textContent).toContain("The routine can’t be updated from this workout anymore.");
@@ -1894,12 +1904,12 @@ it.each([
   if (!planned) throw Error("Missing routine");
   if (change === "edited") store.put("routine", routine, { ...planned, exercises: [] } as never);
   await act(() => root.render(h(FinishScreen)));
-  expect(host.querySelector('[aria-label="Update Push"]') !== null).toBe(change === "matched");
+  expect(offersPushUpdate()).toBe(change === "matched");
   if (change === "matched") {
     updateSet(store, set.id, { reps: 8 });
     version++;
     await act(() => root.render(h(FinishScreen)));
-    expect(host.querySelector('[aria-label="Update Push"]')).toBeNull();
+    expect(offersPushUpdate()).toBe(false);
   }
   const before = store.get("routine", routine)?.content;
   await press("Save workout");
@@ -1933,11 +1943,11 @@ it.each([
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 70, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  const toggle = () =>
-    host.querySelector('[role="switch"][aria-label="Update Push"]')?.getAttribute("aria-checked");
-  expect(toggle()).toBe(String(setting));
-  if (setting) await press("Update Push");
-  expect(toggle()).toBe("false");
+  expect(offersPushUpdate()).toBe(true);
+  expect(hasButton("Save and update Push")).toBe(setting);
+  if (setting) await press("Keep");
+  expect(hasButton("Save and update Push")).toBe(false);
+  expect(host.textContent).toContain("Push stays as it is.");
   await press("Save workout");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
