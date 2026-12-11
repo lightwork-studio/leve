@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { Routine, Workout } from "../src/model/types.ts";
 import {
   weekBarDayLabel as dayLabel,
+  dayLifts,
   dayMonograms,
   FOLD_PAST,
+  liftsSplit,
   MAX_WEEKS_BACK,
   monogram,
   OPEN_BELOW,
@@ -430,16 +432,73 @@ describe("Progress ticks", () => {
   const ticked = (...percents: number[]) =>
     tickedChanges(changes(...percents)).map((c) => c.percent);
 
-  it("keep a day's biggest drops, up to three, and fill the rest of six with its biggest gains", () => {
-    expect(ticked(9, 8, 7, 6, 5, -1, -2, -3, -4)).toEqual([9, 8, 7, -2, -3, -4]);
-    expect(ticked(9, 8, 7, 6, 5, 4, 3, -1)).toEqual([9, 8, 7, 6, 5, -1]);
-    expect(ticked(2, -1, -2, -3, -4, -5, -6)).toEqual([2, -2, -3, -4, -5, -6]);
+  it("keep a day's two worst drops and fill the rest of five with its biggest gains", () => {
+    expect(ticked(9, 8, 7, 6, 5, -1, -2, -3, -4)).toEqual([9, 8, 7, -3, -4]);
+    expect(ticked(9, 8, 7, 6, 5, 4, 3, -1)).toEqual([9, 8, 7, 6, -1]);
+    expect(ticked(9, 8, 7, 6, 5, 4)).toEqual([9, 8, 7, 6, 5]);
     expect(ticked(3, 1, -1)).toEqual([3, 1, -1]);
   });
 
-  it("leave out lifts that stayed level unless nothing changed", () => {
-    expect(ticked(2, 0, 0, -1)).toEqual([2, -1]);
-    expect(ticked(0, 0, 0, 0, 0, 0, 0)).toEqual([0, 0, 0, 0, 0, 0]);
+  it("give room the gains don't need to more drops", () => {
+    expect(ticked(2, -1, -2, -3, -4, -5, -6)).toEqual([2, -3, -4, -5, -6]);
+    expect(ticked(-1, -2, -3, -4, -5, -6)).toEqual([-2, -3, -4, -5, -6]);
+  });
+
+  it("show lifts that stayed level only in room the gains and drops leave over", () => {
+    expect(ticked(5, 4, 3, 2, 1, 0)).toEqual([5, 4, 3, 2, 1]);
+    expect(ticked(2, 0, 0, -1)).toEqual([2, 0, 0, -1]);
+    expect(ticked(3, 2, 1, 0, 0, -1, -2)).toEqual([3, 2, 1, -1, -2]);
+    expect(ticked(0, 0, 0, 0, 0, 0, 0)).toEqual([0, 0, 0, 0, 0]);
+  });
+
+  it("head a day's lifts with how many went up, stayed level and went down", () => {
+    expect(liftsSplit({ changes: changes(5, 4, 3, 2, 1, 1, 1, 1, 1, 1, 0) })).toBe(
+      "10 up · 1 level",
+    );
+    expect(liftsSplit({ changes: changes(4, 1, -1, -2) })).toBe("2 up · 2 down");
+    expect(liftsSplit({ changes: changes(-1) })).toBe("1 down");
+  });
+
+  describe("in a day's popover", () => {
+    const day = (percents: number[], uncompared: string[] = []) => ({
+      strength: { percent: 0, lifts: percents.length, changes: changes(...percents) },
+      uncompared: uncompared.map((name) => ({ exerciseId: name, name, first: true })),
+    });
+    const listed = (lifts: ReturnType<typeof dayLifts>) => [
+      ...lifts.changes.map((c) => c.percent),
+      ...lifts.uncompared.map((l) => l.name),
+      lifts.hidden,
+    ];
+
+    it("list the lifts the column ticks and count the rest for Show all", () => {
+      // Ten gains and a lift that held: the five best gains, six more behind Show all.
+      const thursday = day([5.9, 5.9, 5, 4.8, 4.6, 2.6, 2.6, 2.4, 2.4, 1.4, 0]);
+      expect(listed(dayLifts(thursday))).toEqual([5.9, 5.9, 5, 4.8, 4.6, 6]);
+      expect(dayLifts(thursday).total).toBe(11);
+      expect(listed(dayLifts(day([4, 3, 2, 1, -1, -2, -3])))).toEqual([4, 3, 2, -2, -3, 2]);
+    });
+
+    it("fill room the changes leave with lifts that have nothing to compare", () => {
+      expect(listed(dayLifts(day([3, -1], ["A", "B", "C", "D", "E"])))).toEqual([
+        3,
+        -1,
+        "A",
+        "B",
+        "C",
+        2,
+      ]);
+      expect(
+        listed(dayLifts({ strength: null, uncompared: day([], [..."ABCDEFG"]).uncompared })),
+      ).toEqual(["A", "B", "C", "D", "E", 2]);
+    });
+
+    it("list every lift when Show all would add only one, or once it is tapped", () => {
+      expect(listed(dayLifts(day([6, 5, 4, 3, 2, -1])))).toEqual([6, 5, 4, 3, 2, -1, 0]);
+      expect(listed(dayLifts(day([6, 5, 4, 3, 2], ["A"])))).toEqual([6, 5, 4, 3, 2, "A", 0]);
+      expect(listed(dayLifts(day([6, 5, 4, 3, 2, 1, -1]), true))).toEqual([
+        6, 5, 4, 3, 2, 1, -1, 0,
+      ]);
+    });
   });
 
   it("scale a change up to full height at 3%, keep a small one visible, and flatten none", () => {

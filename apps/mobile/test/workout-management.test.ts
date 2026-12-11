@@ -1577,9 +1577,17 @@ it("shows the records before saving, then saves the workout and opens History at
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 105, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
-  // Records are worked out before saving, each with what it beats.
-  expect(host.textContent).toContain("New records");
-  expect(host.textContent).toContain("Heaviest weight · was 100 kg105 kg");
+  // Records are worked out before saving: counted up front, and in the exercise's row.
+  expect(host.textContent).toMatch(/\d records · 1 exercise/);
+  expect(host.textContent).toMatch(/105 kg heaviest · [\d.]+ kg e1RM/);
+  // A tap on the row shows what each beat.
+  expect(host.textContent).not.toContain("was 100 kg");
+  const row = Array.from(host.querySelectorAll("[aria-label]")).find((el) =>
+    el.getAttribute("aria-label")?.startsWith("Bench Press, "),
+  );
+  if (!(row instanceof HTMLElement)) throw Error("Missing Bench Press row");
+  await act(() => row.click());
+  expect(host.textContent).toContain("Heaviest weight105 kgwas 100 kg");
   expect(host.textContent).toContain("1 unfinished. Only logged sets will be saved.");
   // Nothing is saved by looking.
   expect(store.get("workout", id)?.content?.endedAt).toBeNull();
