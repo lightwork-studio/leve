@@ -1894,18 +1894,26 @@ describe("reps in reserve for a set logged from the Live Activity", () => {
     expect(prompt(ui, 2)).toBe(true);
   });
 
-  it("doesn't ask once the set's rest has ended, nor later", async () => {
+  it("doesn't ask once the set's rest has ended, and forgets the set", async () => {
     const { workout } = benchWorkout();
     saveTrackRir(store, true);
     expect(logOnActivity()).toBe(true);
     restTimer.skip(store, workout);
     const ui = await mount();
     expect(prompt(ui, 1)).toBe(false);
-    // A rest started later, for another set, doesn't bring the question back.
-    await ui.press("Log set 2 of Bench Press");
-    await ui.press("Skip, no reps in reserve for set 2");
-    await unmount();
-    expect(prompt(await mount(), 1)).toBe(false);
+    expect(takeActivityLoggedSet()).toBeNull();
+  });
+
+  it("asks once the set editor left open behind the Lock Screen is closed", async () => {
+    benchWorkout();
+    saveTrackRir(store, true);
+    const ui = await mount();
+    await ui.press("kg for set 1");
+    await act(() => logOnActivity());
+    // The editor left open keeps the dock; the question waits for it, as long as the rest runs.
+    expect(prompt(ui, 1)).toBe(false);
+    await ui.press("Done typing");
+    expect(prompt(ui, 1)).toBe(true);
   });
 
   it("doesn't ask about a set logged in the app and skipped, or with Track RIR off", async () => {
