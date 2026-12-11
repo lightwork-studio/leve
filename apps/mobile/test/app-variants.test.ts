@@ -84,6 +84,15 @@ it("fails closed when production has no version or project ID", () => {
   expect(resolveApp).toThrow("requires its EAS project ID");
 });
 
+it("refuses an App Store build that would carry the PostHog key", () => {
+  vi.stubEnv("LEVE_APP_VARIANT", "production");
+  vi.stubEnv("LEVE_PRODUCTION_EAS_PROJECT_ID", storeProject);
+  vi.stubEnv("LEVE_STORE_VERSION", "1.2.3");
+  expect(resolveApp().ios.bundleIdentifier).toBe("app.leve.production");
+  vi.stubEnv("EXPO_PUBLIC_POSTHOG_KEY", "phc_fromTheEasEnvironment");
+  expect(resolveApp).toThrow("must not send diagnostics");
+});
+
 it("rejects reusing the TestFlight project for a development build", () => {
   vi.stubEnv("LEVE_APP_VARIANT", "development");
   vi.stubEnv("LEVE_DEV_EAS_PROJECT_ID", preview.extra.eas.projectId);

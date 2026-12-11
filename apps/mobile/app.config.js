@@ -12,6 +12,11 @@ module.exports = ({ config }) => {
     throw new Error(`Unknown Leve app variant: ${variant}`);
 
   const production = variant === "production";
+  // Only TestFlight builds send diagnostics (src/diagnostics). An App Store bundle with the key
+  // would load PostHog for everyone, so refuse it wherever it was set.
+  if (production && process.env.EXPO_PUBLIC_POSTHOG_KEY) {
+    throw new Error("App Store builds must not send diagnostics: unset EXPO_PUBLIC_POSTHOG_KEY.");
+  }
   const projectId = production
     ? process.env.LEVE_PRODUCTION_EAS_PROJECT_ID
     : process.env.LEVE_DEV_EAS_PROJECT_ID;
