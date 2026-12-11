@@ -48,7 +48,8 @@ arbitrary set edits, undo, notes, exercise browsing, history, Watch-only workout
   view offers only **Ready** in Skip's place, with Skip's own intent, and the rest's view lies on
   top: no tap while resting can log a set. Ready ends the rest that ran out (native Skip works on
   an expired or stale rest), and the set's own buttons follow. Log is then drawn partly where
-  Ready was, so a Log tap within 1.5 s of Ready's update is dropped as a second tap on Ready.
+  Ready (or Skip) was, so a Log tap within 1.5 s of a native update that ended the rest is
+  dropped as a second tap on the same button.
   The activity's stale date is still `restEnd`: iOS marks it stale only minutes later, if at all,
   and the layout then draws the set view alone.
 - **Nothing alerts when rest ends with the phone pocketed.** The only signal is

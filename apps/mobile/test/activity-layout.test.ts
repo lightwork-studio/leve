@@ -970,8 +970,5 @@ describe("the buttons while resting", () => {
     const [from, until] = cards.props.children as Node[];
     expect(modifier(from, "accessibilityHidden")).toBe(true);
     expect(modifier(until, "accessibilityHidden")).toBeUndefined();
-    expect(buttons(afterRest(view).banner).map((b) => modifier(b, "accessibilityLabel"))).toEqual([
-      "Ready for the next set",
-    ]);
   });
 });

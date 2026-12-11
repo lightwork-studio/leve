@@ -207,10 +207,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e1e44b3323c30bfe53d2feae570fa9b4
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d66ecdfa07ab3d4a1e0542a5c64c8f48cf8f2f5
+index 0000000000000000000000000000000000000000..a7b76a8d841a16c7282e8f50ede8595a9f04a79e
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,495 @@
+@@ -0,0 +1,498 @@
 +import Foundation
 +import os
 +
@@ -396,6 +396,9 @@ index 0000000000000000000000000000000000000000..3d66ecdfa07ab3d4a1e0542a5c64c8f4
 +    end > 0 ? Date(timeIntervalSince1970: end / 1000) : nil
 +  }
 +
++  /// Skip, Ready, or a −15 past the end: the set's view follows.
++  var endsRest: Bool { end == 0 }
++
 +  func apply(to props: inout [String: Any]) {
 +    props["restStart"] = start
 +    props["restEnd"] = end
@@ -441,10 +444,10 @@ index 0000000000000000000000000000000000000000..3d66ecdfa07ab3d4a1e0542a5c64c8f4
 +  }
 +}
 +
-+// Ready, drawn in Skip's place once a rest ran out with Leve suspended, ends that rest, and the
-+// set's view follows with Log near where Ready was. A Log tap that arrives this soon after Ready
-+// ended a rest was most likely a second tap on Ready: it is dropped, and Log stays for a
-+// deliberate tap.
++// Ready (drawn in Skip's place once a rest ran out with Leve suspended), Skip, or a −15 past the
++// end ends the rest, and the set's view follows with Log near where that button was. A Log tap
++// that arrives this soon after was most likely a second tap on the same button: it is dropped,
++// and Log stays for a deliberate tap.
 +let leveLogPauseAfterReady: Double = 1_500
 +
 +func leveLogTooSoonAfterReady(readyAt: Double?, now: Double) -> Bool {
@@ -708,10 +711,10 @@ index 0000000000000000000000000000000000000000..3d66ecdfa07ab3d4a1e0542a5c64c8f4
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..16189a5774b36925e47480393d638b2594b5f817
+index 0000000000000000000000000000000000000000..055c2bff68893fe2b313d084be78aee6a30c8a1f
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,171 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -759,11 +762,12 @@ index 0000000000000000000000000000000000000000..16189a5774b36925e47480393d638b25
 +      }
 +      let now = Date().timeIntervalSince1970 * 1000
 +      guard let change = action.change(target: target, props: props, now: now) else { return }
-+      // Ready: Skip on a rest that had already run out.
-+      let ready = action == .skip && (props["restEnd"] as? Double).map { $0 <= now } == true
 +      change.apply(to: &props)
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRestOverride.shared.store(change)
++      // Ending the rest brings in the set's view, with Log near where Ready or Skip was; marked
++      // before the update, so iOS can't draw it first.
++      if change.endsRest { LeveReadyTap.shared.mark(now: Date().timeIntervalSince1970 * 1000) }
 +      let state = LiveActivityAttributes.ContentState(name: "LeveWorkout", props: encoded)
 +      // The alert moves alongside the update rather than before it, so the activity needn't wait
 +      // for Notification Center. Both finish inside this queue, so a second press can't reschedule
@@ -771,8 +775,8 @@ index 0000000000000000000000000000000000000000..16189a5774b36925e47480393d638b25
 +      let started = ContinuousClock.now
 +      async let following: Void = LeveRestAlert.follow(change)
 +      await activity.update(ActivityContent(state: state, staleDate: change.staleDate))
-+      // From the update on, the set's view (with Log) can be drawn where Ready was.
-+      if ready { LeveReadyTap.shared.mark(now: Date().timeIntervalSince1970 * 1000) }
++      // And again once it's drawn, so the pause runs from what the person sees.
++      if change.endsRest { LeveReadyTap.shared.mark(now: Date().timeIntervalSince1970 * 1000) }
 +      LeveActivityTiming.stage("rest update", LeveActivityTiming.ms(since: started))
 +      await following
 +      LeveActivityTiming.stage("rest alert", LeveActivityTiming.ms(since: started))

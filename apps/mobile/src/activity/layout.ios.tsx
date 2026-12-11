@@ -83,8 +83,9 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // the near-white fill survives the threshold: the bar's track, however light the system draws
   // it, goes black. A hidden button still takes taps, so nothing in either state can log a set:
   // after the end the set's view offers only Ready, which is Skip, and Log shows once a tap on
-  // it (or Leve) has ended the rest. A Log tap right after Ready is dropped (Leve's expo-widgets
-  // patch): Log is drawn partly where Ready was.
+  // it (or Leve) has ended the rest. A Log tap right after Ready or Skip is dropped (Leve's
+  // expo-widgets patch): Log is drawn partly where they were. VoiceOver keeps the rest's view,
+  // whose Skip then does what Ready does.
   const switchStart = new Date(p.restEnd - 50);
   const switchEnd = new Date(p.restEnd);
   const step = (after: boolean) => (
@@ -296,7 +297,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       ) : kind === "ready" ? (
         // The rest is over but Leve, suspended, hasn't ended it. Ready is Skip, styled as the
         // rest's: it ends the rest, and the set's own buttons follow, Log in a place of its own.
-        control("Ready", skipTarget, fg, bg, skipSlot, "Ready for the next set")
+        control("Ready", skipTarget, fg, bg, skipSlot)
       ) : !p.canLog || p.logReviewTarget ? (
         open
       ) : hasReps ? (

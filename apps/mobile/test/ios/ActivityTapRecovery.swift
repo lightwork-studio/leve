@@ -382,6 +382,10 @@ struct ActivityTapRecovery {
     // Ready, shown once a rest ran out with Leve suspended, is Skip: it still ends that rest.
     precondition(LeveRestAction.skip.change(target: skip, props: props, now: 140_000)
       == LeveRestChange(key: "rest-1", start: 0, end: 0))
+    // Ending the rest, by Skip, Ready or a −15 past the end, starts Log's pause; a nudge doesn't.
+    precondition(LeveRestAction.skip.change(target: skip, props: props, now: 140_000)?.endsRest == true)
+    precondition(LeveRestAction.less.change(target: less, props: props, now: 125_000)?.endsRest == true)
+    precondition(LeveRestAction.more.change(target: more, props: props, now: 101_000)?.endsRest == false)
     // −15 and +15 change nothing once the rest is over.
     precondition(LeveRestAction.less.change(target: less, props: props, now: 140_000) == nil)
     // A Log tap this soon after Ready ended a rest is a second tap on Ready: it never logs.
