@@ -5,7 +5,12 @@ import type { BarcodeSet } from "../model/barcode.ts";
 import type { ExerciseMetric } from "../model/progress.ts";
 import type { ExerciseChange, VersusLastTime } from "../model/session-compare.ts";
 import type { Settings } from "../model/types.ts";
-import type { BestSet, loggedExercises } from "../model/workout-done.ts";
+import {
+  type BestSet,
+  type loggedExercises,
+  RECORD_HEADLINE,
+  type RecordPlace,
+} from "../model/workout-done.ts";
 import { numeral, radius, space, type } from "../theme.ts";
 import { SetBarcode } from "./barcode.tsx";
 import { metricLabel, metricParts, recordName } from "./exercise-metrics.ts";
@@ -166,21 +171,6 @@ function increase(change: ExerciseChange, unit: WeightUnit, settings: Settings) 
   return metricParts(change.metric, change.now - change.before, unit, settings);
 }
 
-/**
- * The order records lead an exercise's line in: heaviest, then the estimate, then reps, distance
- * or time.
- */
-const HEADLINE: readonly ExerciseMetric[] = [
-  "heaviest",
-  "oneRepMax",
-  "mostReps",
-  "longestDistance",
-  "longestDuration",
-  "sessionReps",
-  "bestSetVolume",
-  "sessionVolume",
-];
-
 /** A record in a few words, value first: "95 kg heaviest", "120.3 kg e1RM", "15 reps in a set". */
 function recordPhrase(
   metric: ExerciseMetric,
@@ -210,7 +200,9 @@ function recordPhrase(
 
 /** An exercise's records in headline order. */
 const inHeadlineOrder = (records: ExerciseRecords["records"]) =>
-  [...records].sort((a, b) => HEADLINE.indexOf(a.metric) - HEADLINE.indexOf(b.metric));
+  [...records].sort(
+    (a, b) => RECORD_HEADLINE.indexOf(a.metric) - RECORD_HEADLINE.indexOf(b.metric),
+  );
 
 /**
  * Each exercise done, with its sets as a barcode in front of last time's, and a key under them. An
@@ -222,26 +214,32 @@ export function ExercisesCompared({
   bars,
   best,
   records = [],
+  places,
   settings,
 }: {
   exercises: ReturnType<typeof loggedExercises>;
   bars: ReadonlyMap<string, BarcodeSet[]>;
   best: BestSet | null;
   records?: readonly ExerciseRecords[];
+  /** Where each exercise's records show, by exercise id (see recordPlaces). */
+  places?: ReadonlyMap<string, RecordPlace>;
   settings: Settings;
 }) {
   const styles = useStyles(sheet);
   const unit = settings.weightUnit;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const sets = (n: number) => `${n} ${n === 1 ? "set" : "sets"}`;
-  // An exercise done twice shows its records once: on the entry whose sets set them, or (for
-  // records over the whole session) on its first entry.
+  // An exercise done twice shows its records once: on the entry holding its leading record's set
+  // (see recordPlaces), else on the first entry whose sets hold a record, else on its first entry.
   const recordsOf = new Map<string, ExerciseRecords>();
   for (const group of records) {
     if (!group.records.length) continue;
     const entries = exercises.filter((exercise) => exercise.exerciseId === group.exerciseId);
+    const placed = places?.get(group.exerciseId)?.entryId;
     const holder =
-      entries.find((exercise) => bars.get(exercise.id)?.some((bar) => bar.record)) ?? entries[0];
+      entries.find((exercise) => exercise.id === placed) ??
+      entries.find((exercise) => bars.get(exercise.id)?.some((bar) => bar.record)) ??
+      entries[0];
     if (holder) recordsOf.set(holder.id, group);
   }
   return (
@@ -279,11 +277,11 @@ export function ExercisesCompared({
             record.before === null
               ? "first time"
               : `was ${metricLabel(record.metric, record.before, unit, settings)}`;
-          // The best set may be in another entry of the same exercise.
-          const bestSet = group && best?.exerciseId === group.exerciseId ? best : null;
+          // The set the estimate came from, which may be in another entry of the same exercise.
+          const estimate = group ? places?.get(group.exerciseId)?.oneRepMaxFrom : null;
           const from = (record: (typeof held)[number]) =>
-            record.metric === "oneRepMax" && bestSet
-              ? `from ${weightValue(bestSet.weightKg, unit)} ${unit} × ${bestSet.reps}`
+            record.metric === "oneRepMax" && estimate
+              ? `from ${weightValue(estimate.weightKg, unit)} ${unit} × ${estimate.reps}`
               : null;
           const spoken = held.length
             ? `${held.length} ${held.length === 1 ? "record" : "records"}: ${held

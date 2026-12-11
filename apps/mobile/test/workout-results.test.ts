@@ -8,7 +8,7 @@ import { summarize, type WorkoutSummary, type WorkoutTree } from "../src/model/p
 import { buildProgress, recordsByWorkout, workoutRecords } from "../src/model/progress.ts";
 import { compareBarcodes, versusLastTime } from "../src/model/session-compare.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
-import { bestSet, loggedExercises } from "../src/model/workout-done.ts";
+import { bestSet, loggedExercises, recordPlaces } from "../src/model/workout-done.ts";
 import { palettes } from "../src/theme.ts";
 import { MuscleStrip } from "../src/ui/muscle-strip.tsx";
 import { RecordMark } from "../src/ui/record-mark.tsx";
@@ -122,6 +122,7 @@ function show(trees: WorkoutTree[], done: WorkoutTree, last: WorkoutTree | null)
       bars: compareBarcodes(index, done, recordSets),
       best,
       records,
+      places: recordPlaces(done, held),
       settings,
     }),
     createElement(MuscleStrip, {
@@ -273,6 +274,74 @@ it("puts the records of an exercise done twice on the entry that set them, with 
   const second = all.find((label) => /^Bench Press, \d records:/.test(label));
   expect(second).toContain("Best estimated 1RM 121 kg from 110 kg × 3, was 116.7 kg");
   expect(second).toMatch(/, 1 set · best 110 kg × 3$/);
+});
+
+it("puts an exercise's records on the entry that lifted its heaviest, when both entries hold some", async () => {
+  const before = tree(1, [{ kg: 100, reps: 5 }]);
+  const done = treeOf(3, [
+    // Most reps in a set: a record of its own.
+    { type: "weight_reps", sets: [{ kg: 60, reps: 12 }] },
+    { type: "weight_reps", sets: [{ kg: 110, reps: 3 }] },
+  ]);
+  show([before, done], done, null);
+  const root = await render();
+  const all = labels(root);
+  // The first row keeps its record mark; the records are listed on the row that lifted 110 kg.
+  expect(all.filter((label) => label.startsWith("Bench Press"))[0]).toBe(
+    "Bench Press, record, 1 set",
+  );
+  const holder = all.find((label) => /^Bench Press, \d records:/.test(label));
+  expect(holder).toContain("Heaviest weight 110 kg, was 100 kg");
+  expect(holder).toContain("from 110 kg × 3");
+  expect(holder).toMatch(/, 1 set · best 110 kg × 3$/);
+});
+
+it("names the set an estimate came from even when another exercise had the workout's best set", async () => {
+  const done = treeOf(3, [{ type: "weight_reps", sets: [{ kg: 60, reps: 8 }] }]);
+  shown = createElement(ExercisesCompared, {
+    exercises: loggedExercises(done),
+    bars: new Map(),
+    best: null,
+    records: [
+      {
+        exerciseId: "bench",
+        exerciseName: "Bench Press",
+        type: "weight_reps",
+        records: [{ metric: "oneRepMax", value: 76, before: 70 }],
+      },
+    ],
+    places: new Map([
+      ["bench", { entryId: `${done.workout.id}-e0`, oneRepMaxFrom: { weightKg: 60, reps: 8 } }],
+    ]),
+    settings: { ...defaultSettings(), weightUnit: "kg" },
+  });
+  const root = await render();
+  expect(labels(root)[0]).toContain("Best estimated 1RM 76 kg from 60 kg × 8, was 70 kg");
+});
+
+it("leads a run's line with its distance, then its time", async () => {
+  const done = treeOf(3, [{ type: "distance_duration", sets: [{ kg: 0, reps: 0 }] }]);
+  shown = createElement(ExercisesCompared, {
+    exercises: loggedExercises(done),
+    bars: new Map(),
+    best: null,
+    records: [
+      {
+        exerciseId: "bench",
+        exerciseName: "Run",
+        type: "distance_duration",
+        records: [
+          { metric: "longestDuration", value: 1800, before: null },
+          { metric: "longestDistance", value: 5200, before: null },
+        ],
+      },
+    ],
+    settings: { ...defaultSettings(), weightUnit: "kg" },
+  });
+  const root = await render();
+  expect(texts(root).find((text) => text.includes("longest"))).toMatch(
+    /^5\.2 km longest · 30:00 longest$/,
+  );
 });
 
 it("leads an exercise's line with its heaviest, then its estimate, whatever order they come in", async () => {

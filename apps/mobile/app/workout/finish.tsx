@@ -308,6 +308,7 @@ export default function FinishScreen() {
               bars={preview.bars}
               best={preview.best}
               records={preview.records}
+              places={preview.places}
               settings={settings}
             />
           )}
