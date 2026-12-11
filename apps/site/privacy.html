@@ -185,12 +185,14 @@
           including workouts and, in Settings, the email address of the account you signed in with. Text being typed
           is hidden. Request addresses can include a sign-in session’s identifier; the query of a link that opened the
           app is removed. Each recording carries a random identifier for the installation, device details such as
-          the model, screen size and network type, the iOS version, language, time zone and Leve’s build. PostHog discards the IP address and derives no location.
+          the model, screen size and network type, the iOS version, language, time zone and Leve’s build. PostHog
+          also receives your IP address with each request, can keep it with the recorded events and can derive an
+          approximate location from it, such as city, region and postal code.
         </p>
         <p>
           Only I use Leve Preview, to find and fix bugs before they reach everyone. Before inviting anyone else to
-          test it, I’ll ask for their explicit consent to these recordings (Art. 9 (2) (a) GDPR). If you use the App
-          Store version, none of this applies to you.
+          test it, I’ll ask for their explicit consent to these recordings (Art. 6 (1) (a) and Art. 9 (2) (a)
+          GDPR). If you use the App Store version, none of this applies to you.
         </p>
       </section>
 
@@ -277,7 +279,7 @@
           <li><strong>Deleting your account</strong>: in Leve, go to Settings and choose Delete account. This deletes your account at Clerk and your account’s database on the sync server right away, ends Leve’s access to your Apple sign-in, and stops sync. So that the account can’t be filled again, the sync server keeps only its identifier and the time it was deleted. The copy on your iPhone stays until you delete it or the app. Cloudflare can keep recovery copies of the database for up to 30 days before they are gone too. If you can’t use the app, email me and I’ll delete your account for you.</li>
           <li><strong>Server logs</strong> are deleted after 7 days, and receipts for synced changes after 90 days.</li>
           <li>The <strong>sync server</strong> keeps the record of your consent, and <strong>Clerk</strong> keeps your account, a copy of your consent to sync and your sessions, until your account is deleted. <strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
-          <li><strong>PostHog</strong> deletes recordings from test builds after 30 days and their other events after a year.</li>
+          <li><strong>PostHog</strong> deletes recordings from test builds after 30 days and their other events, with any IP address or location kept in them, after a year.</li>
         </ul>
       </section>
 

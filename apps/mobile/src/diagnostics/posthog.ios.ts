@@ -8,8 +8,10 @@ const host = "https://eu.i.posthog.com";
 /**
  * PostHog for TestFlight builds, never the App Store. It records the screen unmasked apart from text
  * being typed (a pasted pairing link, say), because these builds are the maintainer's own: a replay
- * has to show what went wrong. Nothing identifies the person; sessions are found by time and
- * release. PostHog gets no location, and addresses lose their query, where a pairing code can be.
+ * has to show what went wrong. Nothing names the person, though PostHog can store the IP address;
+ * sessions are found by time and release. Addresses lose their query, where a pairing code can be.
+ * disableGeoip covers only events sent from JavaScript: the native replay SDK's own events can
+ * still be located.
  */
 export function startPostHog(key: string) {
   const client = new PostHog(key, {
