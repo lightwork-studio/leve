@@ -59,6 +59,8 @@ export interface Settings {
   defaultRestSeconds: number;
   countWarmups: boolean;
   previousValues: "any_workout" | "same_routine";
+  /** Start a routine workout's Summary with Update <routine> on. */
+  autoUpdateRoutineValues: boolean;
   /** Ask for reps in reserve after each logged set. */
   trackRepsInReserve: boolean;
 }

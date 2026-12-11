@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { EXERCISES } from "../src/data/exercises.ts";
 import { readSettings, readWorkoutTree } from "../src/data/read.ts";
 import { createRoutine, type StoredPlan } from "../src/data/routine-actions.ts";
-import { routineUpdate } from "../src/data/routine-update.ts";
+import { type RoutineUpdate, routineUpdate } from "../src/data/routine-update.ts";
 import {
   addExercise,
   addSet,
@@ -13,12 +13,14 @@ import {
   finishWorkout,
   logSet,
   moveWorkoutExercise,
+  removeWorkoutExercise,
   removeWorkoutSet,
   replaceWorkoutExercise,
   setExerciseRest,
   supersetWithPrevious,
 } from "../src/data/workout-actions.ts";
 import { routineTarget } from "../src/model/live.ts";
+import { changeDetail } from "../src/ui/routine-change-text.ts";
 
 const SQL = await initSqlJs();
 let n = 0;
@@ -83,6 +85,15 @@ function entries(workoutId: string) {
   }));
 }
 
+/** Each exercise's part in the update as the summary lists it: name, kind and detail. */
+const described = (update: RoutineUpdate | null) =>
+  update?.exercises.map((change) => [
+    (change.kind === "added" || change.kind === "changed" ? change.after : change.before)
+      .exerciseName,
+    change.kind,
+    changeDetail(change, { ...readSettings(store), weightUnit: "kg" }),
+  ]);
+
 function at<T>(list: readonly T[], index: number): T {
   const item = list[index];
   if (item === undefined) throw new Error(`Missing item ${index}`);
@@ -108,11 +119,12 @@ it("plans the finished workout in the routine: added, removed and extra sets, ne
   });
 
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual([
-    "Adds Biceps Curl",
-    "Removes Barbell Row",
-    "1 more set",
-    "New targets",
+  expect(described(update)).toEqual([
+    ["Bench Press", "changed", "60 kg × 8 → 62.5 kg × 8 · 1 more set"],
+    // The skipped row stays in the routine as planned.
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+    ["Lateral Raise", "changed", "8 kg × 10–15 → 9 kg × 10–15"],
+    ["Biceps Curl", "added", "1 set · 14 kg × 10"],
   ]);
   if (!update) throw new Error("No update");
   finishWorkout(store, workout, { countForRoutine: true, routineUpdate: update });
@@ -120,8 +132,9 @@ it("plans the finished workout in the routine: added, removed and extra sets, ne
   expect(store.get("workout", workout)?.content?.endedAt).toEqual(expect.any(String));
   const saved = routine(id);
   expect(saved).toMatchObject({ title: "Push", folderId: "folder" });
-  const [benchPlan, lateralPlan, curlPlan] = saved.exercises;
-  expect(saved.exercises).toHaveLength(3);
+  const [benchPlan, rowPlan, lateralPlan, curlPlan] = saved.exercises;
+  expect(saved.exercises).toHaveLength(4);
+  expect(rowPlan).toEqual(planned[1]);
   // The planned exercises and sets keep their ids, and their effort targets.
   expect(benchPlan?.id).toBe(planned[0]?.id);
   expect(benchPlan?.sets.map(({ id }) => id).slice(0, 2)).toEqual(
@@ -193,10 +206,25 @@ it("offers nothing without a routine, and refuses to save over a routine edited 
 
   const id = push();
   const workout = beginWorkout(store, id);
-  const [bench] = entries(workout);
+  const [bench, , lateral] = entries(workout);
   logSet(store, at(bench?.sets ?? [], 0), { weightKg: 70, reps: 5 });
+  // The lateral raise is removed during the workout; the row and bench set 2 are only skipped.
+  removeWorkoutExercise(store, workout, lateral?.id ?? "");
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual(["Removes 2 exercises", "1 fewer set", "New targets"]);
+  expect(described(update)).toEqual([
+    ["Bench Press", "changed", "60 kg × 8 → 70 kg × 5"],
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+    ["Lateral Raise", "removed", "Removed in this workout · leaves the routine"],
+  ]);
+  expect(update?.next.map(({ id }) => id)).toEqual(
+    routine(id)
+      .exercises.slice(0, 2)
+      .map(({ id }) => id),
+  );
+  expect(update?.next[0]?.sets).toEqual([
+    expect.objectContaining({ weightKg: 70, reps: 5 }),
+    routine(id).exercises[0]?.sets[1],
+  ]);
   if (!update) throw new Error("No update");
 
   // Edited on another device while this workout ran.
@@ -226,12 +254,13 @@ it("keeps a reordered or rested exercise's plan, treats a replaced one as new, a
   for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
 
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual([
-    "Adds Face Pull",
-    "Removes Barbell Row",
-    "New order",
-    "New rest times",
-    "New supersets",
+  expect(described(update)).toEqual([
+    ["Lateral Raise", "changed", "now in a superset · moved"],
+    // Only the lateral raise moved; the bench press kept its place among the rest.
+    ["Bench Press", "changed", "rest 2:00 → 1:30 · now in a superset"],
+    // Listed where it was, after the bench press.
+    ["Barbell Row", "removed", "Removed in this workout · leaves the routine"],
+    ["Face Pull", "added", "1 set · 20 kg × 15"],
   ]);
   if (!update) throw new Error("No update");
   finishWorkout(store, workout, { countForRoutine: false, routineUpdate: update });
@@ -265,16 +294,74 @@ it("keeps a planned exercise whose planned sets were all replaced, and ranges se
   logSet(store, addSet(store, lateral.id), { weightKg: 8, reps: 10 });
 
   const update = routineUpdate(store, workout);
-  expect(update?.changes).toEqual(["Removes Barbell Row", "2 more sets", "2 fewer sets"]);
+  expect(described(update)).toEqual([
+    ["Bench Press", "changed", "60 kg × 8 → 65 kg × 5 · 1 more set · 2 fewer sets"],
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+    ["Lateral Raise", "changed", "1 more set"],
+  ]);
   expect(update?.next[0]).toMatchObject({
     id: planned[0]?.id,
     sets: [{ weightKg: 65, reps: 5, rpe: null }],
   });
-  expect(update?.next[1]?.sets).toMatchObject([
+  expect(update?.next[2]?.sets).toMatchObject([
     { repRangeMin: 10, repRangeMax: 15 },
     { repRangeMin: 10, repRangeMax: 15 },
     { weightKg: 8, reps: null, repRangeMin: 10, repRangeMax: 15 },
   ]);
+});
+
+it("marks only the exercise that moved, keeps a skipped one's place in the list, and drops a superset left alone", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  // The row is skipped. A curl added in a superset with the lateral raise and never logged leaves
+  // the routine, and so does the superset.
+  const curl = addExercise(store, workout, EXERCISES.curl, 60);
+  supersetWithPrevious(store, workout, curl, lateral.id);
+  expect(routineUpdate(store, workout)).toBeNull();
+  logSet(store, addSet(store, bench.id), { weightKg: 60, reps: 8 });
+  expect(described(routineUpdate(store, workout))).toEqual([
+    ["Bench Press", "changed", "1 more set"],
+    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+  ]);
+  expect(routineUpdate(store, workout)?.next.map(({ supersetId }) => supersetId)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+
+  moveWorkoutExercise(store, workout, lateral.id, -1);
+  moveWorkoutExercise(store, workout, lateral.id, -1);
+  // The skipped row gets a new rest.
+  setExerciseRest(store, workout, row.id, "90");
+  const update = routineUpdate(store, workout);
+  expect(described(update)).toEqual([
+    ["Lateral Raise", "changed", "moved"],
+    ["Bench Press", "changed", "1 more set"],
+    ["Barbell Row", "changed", "Skipped · rest 2:00 → 1:30"],
+  ]);
+});
+
+it("offers nothing when only a superset number would change", () => {
+  const id = push();
+  // Older data: the lateral raise holds a superset number with no partner.
+  const planned = routine(id);
+  store.put("routine", id, {
+    ...planned,
+    exercises: planned.exercises.map((exercise, i) =>
+      i === 2 ? { ...exercise, supersetId: 5 } : exercise,
+    ),
+  } as never);
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  logSet(store, at(row.sets, 0), { weightKg: 50, reps: 10 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  expect(routineUpdate(store, workout)).toBeNull();
 });
 
 it("offers nothing once the routine is deleted", () => {

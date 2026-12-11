@@ -7,7 +7,7 @@ import { useAppData } from "../../src/data/app-data.tsx";
 import { useLive } from "../../src/data/queries.ts";
 import { finishPreview } from "../../src/data/read.ts";
 import { restTimer } from "../../src/data/rest-timer.ts";
-import { routineUpdate } from "../../src/data/routine-update.ts";
+import { routineUpdate, routineUpdateOutcome } from "../../src/data/routine-update.ts";
 import {
   beginRoutineWorkout,
   finishWorkout,
@@ -45,6 +45,7 @@ import { MuscleStrip } from "../../src/ui/muscle-strip.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
 import { showToast } from "../../src/ui/notice.tsx";
 import { Readouts } from "../../src/ui/readout.tsx";
+import { RoutineChanges, RoutineChoice } from "../../src/ui/routine-changes.tsx";
 import { BackButton } from "../../src/ui/screen.tsx";
 import { SetEditor } from "../../src/ui/set-editor.tsx";
 import { SheetOutline, sheetBorderWidth, sheetRadius } from "../../src/ui/sheet-outline.tsx";
@@ -97,7 +98,10 @@ export default function FinishScreen() {
   }>();
   const [editingTime, setEditingTime] = useState(false);
   const [countForRoutine, setCountForRoutine] = useState(true);
-  const [updateRoutine, setUpdateRoutine] = useState(false);
+  // Starts as the setting says; it only applies when the workout differs from its routine.
+  const [updateRoutine, setUpdateRoutine] = useState(
+    () => data?.settings.autoUpdateRoutineValues ?? false,
+  );
   const [pinNote, setPinNote] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -119,6 +123,12 @@ export default function FinishScreen() {
     () => (data ? routineUpdate(store, data.tree.workout.id) : null),
     [store, version, data],
   );
+  // Whether the update was offered on this summary: an update on by default that never applied
+  // (no routine, nothing changed) doesn't stop saving.
+  const offered = useRef(false);
+  useEffect(() => {
+    if (routineChange) offered.current = true;
+  }, [routineChange]);
 
   const back = () => {
     if (scheduledSave.current) return;
@@ -178,8 +188,11 @@ export default function FinishScreen() {
       change((store) => {
         // Worked out again from the workout as it is now, and saved with it. When the routine
         // can't take it anymore (it changed meanwhile, say), saving stops once to say so.
-        const update = updateRoutine ? routineUpdate(store, tree.workout.id) : null;
-        if (updateRoutine && !update) throw new RoutineUpdateRefused();
+        // When the workout now matches the routine, there is simply nothing to update.
+        const wanted = updateRoutine && (offered.current || !!routineChange);
+        const outcome = wanted ? routineUpdateOutcome(store, tree.workout.id) : "unchanged";
+        if (outcome === "blocked") throw new RoutineUpdateRefused();
+        const update = typeof outcome === "object" ? outcome : null;
         finishWorkout(
           store,
           tree.workout.id,
@@ -313,6 +326,10 @@ export default function FinishScreen() {
             />
           )}
 
+          {routineChange && (
+            <RoutineChanges update={routineChange} on={updateRoutine} settings={settings} />
+          )}
+
           {editingTime && (
             <DurationSheet
               startedAt={startedAt}
@@ -339,16 +356,6 @@ export default function FinishScreen() {
                 on={countForRoutine}
                 onChange={setCountForRoutine}
               />
-              {routineChange && (
-                <ToggleRow
-                  divider
-                  label={`Update ${routineChange.title}`}
-                  hint={routineChange.changes.join(" · ")}
-                  disabled={saving}
-                  on={updateRoutine}
-                  onChange={setUpdateRoutine}
-                />
-              )}
             </Group>
           )}
 
@@ -430,6 +437,14 @@ export default function FinishScreen() {
               onClose={() => setReviewingId(null)}
             />
           )}
+          {routineChange && (
+            <RoutineChoice
+              update={routineChange}
+              on={updateRoutine}
+              onChange={setUpdateRoutine}
+              disabled={saving}
+            />
+          )}
           {problem && (
             // Keyed by the refusal, so each one is shown (and announced) again, even with the same message.
             <Enter key={refusals}>
@@ -437,7 +452,13 @@ export default function FinishScreen() {
             </Enter>
           )}
           <CommitButton
-            label={saving ? "Saving workout…" : "Save workout"}
+            label={
+              saving
+                ? "Saving workout…"
+                : routineChange && updateRoutine
+                  ? `Save and update ${routineChange.title}`
+                  : "Save workout"
+            }
             detail={[
               [effort.amount, effort.unit].filter(Boolean).join(" "),
               `${summary.sets} ${summary.sets === 1 ? "set" : "sets"}`,
