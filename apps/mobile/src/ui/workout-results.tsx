@@ -166,13 +166,16 @@ function increase(change: ExerciseChange, unit: WeightUnit, settings: Settings) 
   return metricParts(change.metric, change.now - change.before, unit, settings);
 }
 
-/** The order records lead an exercise's line in: heaviest, then the estimate, then reps or time. */
+/**
+ * The order records lead an exercise's line in: heaviest, then the estimate, then reps, distance
+ * or time.
+ */
 const HEADLINE: readonly ExerciseMetric[] = [
   "heaviest",
   "oneRepMax",
   "mostReps",
-  "longestDuration",
   "longestDistance",
+  "longestDuration",
   "sessionReps",
   "bestSetVolume",
   "sessionVolume",
@@ -231,11 +234,15 @@ export function ExercisesCompared({
   const unit = settings.weightUnit;
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const sets = (n: number) => `${n} ${n === 1 ? "set" : "sets"}`;
-  // An exercise done twice shows its records once, on its first entry.
+  // An exercise done twice shows its records once: on the entry whose sets set them, or (for
+  // records over the whole session) on its first entry.
   const recordsOf = new Map<string, ExerciseRecords>();
   for (const group of records) {
-    const first = exercises.find((exercise) => exercise.exerciseId === group.exerciseId);
-    if (first && group.records.length) recordsOf.set(first.id, group);
+    if (!group.records.length) continue;
+    const entries = exercises.filter((exercise) => exercise.exerciseId === group.exerciseId);
+    const holder =
+      entries.find((exercise) => bars.get(exercise.id)?.some((bar) => bar.record)) ?? entries[0];
+    if (holder) recordsOf.set(holder.id, group);
   }
   return (
     <>
@@ -272,15 +279,17 @@ export function ExercisesCompared({
             record.before === null
               ? "first time"
               : `was ${metricLabel(record.metric, record.before, unit, settings)}`;
+          // The best set may be in another entry of the same exercise.
+          const bestSet = group && best?.exerciseId === group.exerciseId ? best : null;
           const from = (record: (typeof held)[number]) =>
-            record.metric === "oneRepMax" && bestHere
-              ? `from ${weightValue(bestHere.weightKg, unit)} ${unit} × ${bestHere.reps}`
+            record.metric === "oneRepMax" && bestSet
+              ? `from ${weightValue(bestSet.weightKg, unit)} ${unit} × ${bestSet.reps}`
               : null;
           const spoken = held.length
             ? `${held.length} ${held.length === 1 ? "record" : "records"}: ${held
                 .map(
                   (record) =>
-                    `${recordName(record.metric, type)} ${metricLabel(record.metric, record.value, unit, settings)}, ${was(record)}`,
+                    `${[recordName(record.metric, type), metricLabel(record.metric, record.value, unit, settings), from(record)].filter(Boolean).join(" ")}, ${was(record)}`,
                 )
                 .join("; ")}`
             : holdsRecord

@@ -169,7 +169,7 @@ it("counts the records up front, and shows each exercise's in its row, in brass"
   // 110 kg beats 100 kg; its estimate 110 × (1 + 3/30) = 121 beats 100 × (1 + 5/30) = 116.7.
   // VoiceOver reads them, and what each beat, as one stop.
   expect(all).toContain(
-    "Bench Press, 2 records: Heaviest weight 110 kg, was 100 kg; Best estimated 1RM 121 kg, was 116.7 kg, 1 set · best 110 kg × 3",
+    "Bench Press, 2 records: Heaviest weight 110 kg, was 100 kg; Best estimated 1RM 121 kg from 110 kg × 3, was 116.7 kg, 1 set · best 110 kg × 3",
   );
   const line = root.find(
     (n) => n.type === Text && n.props.children === "110 kg heaviest · 121 kg e1RM",
@@ -232,6 +232,71 @@ it("leaves the comparison out without an earlier session", async () => {
   expect(texts(root)).toContain("60 kg heaviest · 76 kg e1RM · +3");
   expect(all.some((label) => label.includes("last time"))).toBe(false);
   expect(root.findAll((n) => n.type === View && n.props.accessible).length).toBeGreaterThan(0);
+});
+
+/** `tree` with one entry per item, each its own exercise type and sets, same exercise id. */
+function treeOf(day: number, items: { type: string; sets: SetSpec[] }[]): WorkoutTree {
+  const base = tree(day, []);
+  const [template] = base.entries;
+  if (!template) throw Error("Missing entry");
+  return {
+    ...base,
+    entries: items.map(({ type, sets }, i) => {
+      const id = `${base.workout.id}-e${i}`;
+      const one = tree(day, sets).entries[0];
+      if (!one) throw Error("Missing entry");
+      return {
+        entry: {
+          id,
+          content: { ...template.entry.content, exerciseType: type, position: i + 1 },
+        },
+        sets: one.sets.map((set, j) => ({
+          id: `${id}-s${j}`,
+          content: { ...set.content, workoutExerciseId: id },
+        })),
+      };
+    }) as WorkoutTree["entries"],
+  };
+}
+
+it("puts the records of an exercise done twice on the entry that set them, with its best set", async () => {
+  const before = tree(1, [{ kg: 100, reps: 5 }]);
+  const done = treeOf(3, [
+    { type: "weight_reps", sets: [{ kg: 60, reps: 5 }] },
+    { type: "weight_reps", sets: [{ kg: 110, reps: 3 }] },
+  ]);
+  show([before, done], done, null);
+  const root = await render();
+  const all = labels(root);
+  const first = all.find((label) => label.startsWith("Bench Press, 1 set"));
+  expect(first).toBe("Bench Press, 1 set");
+  const second = all.find((label) => /^Bench Press, \d records:/.test(label));
+  expect(second).toContain("Best estimated 1RM 121 kg from 110 kg × 3, was 116.7 kg");
+  expect(second).toMatch(/, 1 set · best 110 kg × 3$/);
+});
+
+it("leads an exercise's line with its heaviest, then its estimate, whatever order they come in", async () => {
+  const done = tree(3, [{ kg: 60, reps: 8 }]);
+  shown = createElement(ExercisesCompared, {
+    exercises: loggedExercises(done),
+    bars: new Map(),
+    best: null,
+    records: [
+      {
+        exerciseId: "bench",
+        exerciseName: "Bench Press",
+        type: "weight_reps",
+        records: [
+          { metric: "sessionVolume", value: 480, before: null },
+          { metric: "oneRepMax", value: 76, before: null },
+          { metric: "heaviest", value: 60, before: null },
+        ],
+      },
+    ],
+    settings: { ...defaultSettings(), weightUnit: "kg" },
+  });
+  const root = await render();
+  expect(texts(root)).toContain("60 kg heaviest · 76 kg e1RM · +1");
 });
 
 it("shows the muscles worked under the readouts, opening the full list past four", async () => {
