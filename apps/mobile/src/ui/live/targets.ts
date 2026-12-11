@@ -97,8 +97,19 @@ export function labelOf(entry: Entry, setIndex: number): string {
 }
 
 /**
- * The set the dock logs next: the one picked, else the next of the selected exercise, else the
- * next anywhere in the workout. Nothing when every set is logged.
+ * An exercise's next set in order: the first open one after its last logged set, so a set skipped
+ * on the way doesn't come back first. With none after it, the first open one. -1 when none is left.
+ */
+export function nextInOrder(sets: Entry["sets"]): number {
+  const last = sets.findLastIndex((set) => set.content.completedAt !== null);
+  const after = sets.findIndex((set, index) => index > last && loggable(set));
+  return after >= 0 ? after : sets.findIndex(loggable);
+}
+
+/**
+ * The set the dock logs next: the one picked, else the selected exercise's next in order, else the
+ * next anywhere in the workout. Nothing when every set is logged. Away from the workout screen (the
+ * Live Activity, the rest alert) no pick is passed, so they follow the order.
  */
 export function dockTarget(
   tree: WorkoutTree,
@@ -118,7 +129,8 @@ export function dockTarget(
     if (set && loggable(set)) return at(focusIndex, picked);
   }
   for (const entryIndex of [focusIndex, ...tree.entries.keys()]) {
-    const next = tree.entries[entryIndex]?.sets.findIndex(loggable) ?? -1;
+    const entry = tree.entries[entryIndex];
+    const next = entry ? nextInOrder(entry.sets) : -1;
     if (next >= 0) return at(entryIndex, next);
   }
   return null;

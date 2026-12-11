@@ -68,6 +68,7 @@ vi.mock("react-native", () => ({
   Modal: "Modal",
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "ios" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Keyboard: {
     dismiss: () => dismissKeyboard(),
     isVisible: () => false,
@@ -1682,28 +1683,28 @@ describe("reps in reserve", () => {
   it("closes the 5+ pad without recording anything", async () => {
     const { sets } = benchWorkout();
     saveTrackRir(store, true);
-    logSet(store, sets()[1]?.id ?? "", { weightKg: 60, reps: 8, repsInReserve: 7 });
+    logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8, repsInReserve: 7 });
     const ui = await mount();
     // Asked after logging: closing the pad leaves it empty, and the question stays.
-    await ui.press("Log set 1 of Bench Press");
+    await ui.press("Log set 2 of Bench Press");
     await ui.press("5 or more: opens the number pad");
     await ui.press("Close without saving");
-    expect(sets()[0]?.repsInReserve).toBeNull();
-    expect(prompt(ui, 1)).toBe(true);
-    await ui.press("Skip, no reps in reserve for set 1");
+    expect(sets()[1]?.repsInReserve).toBeNull();
+    expect(prompt(ui, 2)).toBe(true);
+    await ui.press("Skip, no reps in reserve for set 2");
     // A set with RIR keeps it.
-    await ui.press("reps in reserve for set 2");
+    await ui.press("reps in reserve for set 1");
     await ui.press("5 or more: opens the number pad");
-    expect(rirCell(ui, 2)).toBe("7");
+    expect(rirCell(ui, 1)).toBe("7");
     await ui.press("Close without saving");
-    expect(sets()[1]?.repsInReserve).toBe(7);
-    expect(rirCell(ui, 2)).toBe("7");
+    expect(sets()[0]?.repsInReserve).toBe(7);
+    expect(rirCell(ui, 1)).toBe("7");
     // Typed, then closed: still kept.
-    await ui.press("reps in reserve for set 2");
+    await ui.press("reps in reserve for set 1");
     await ui.press("5 or more: opens the number pad");
     await ui.press("9");
     await ui.press("Close without saving");
-    expect(sets()[1]?.repsInReserve).toBe(7);
+    expect(sets()[0]?.repsInReserve).toBe(7);
   });
 
   it("doesn't ask after a warm-up, or when Track RIR is off or can't be stored", async () => {

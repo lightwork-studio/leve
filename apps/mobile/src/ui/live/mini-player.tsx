@@ -40,7 +40,7 @@ export function MiniPlayer({ fallback = null }: { fallback?: ReactNode }) {
 function VisibleMiniPlayer({ fallback }: { fallback: ReactNode }) {
   const styles = useStyles(sheet);
   const c = useColors();
-  const player = useWorkoutPlayer();
+  const player = useWorkoutPlayer({ picked: true });
   const { store, version, historyVersion } = useAppData();
   const workoutId = player?.tree.workout.id;
   useEffect(() => {

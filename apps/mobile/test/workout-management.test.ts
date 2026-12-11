@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { LIMITS } from "@leve/core";
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
-import { act, createElement as h, type ReactNode, useLayoutEffect } from "react";
+import { act, Fragment, createElement as h, type ReactNode, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Platform } from "react-native";
 import initSqlJs from "sql.js";
@@ -99,6 +99,8 @@ let detailReturn: { back?: string; fromExercise?: string; from?: string; workout
 let activeEntryId: string | undefined;
 /** When on, a press on anything that drags (a sheet's header) acts as a long drag down. */
 const dragging = vi.hoisted(() => ({ onPress: false }));
+/** What the app hears when it goes to the background or comes back. */
+const appState = vi.hoisted(() => ({ listeners: new Set<(state: string) => void>() }));
 const { pushRoute, replaceRoute, backRoute, canGoBack, navigateRoute, blurListeners } = vi.hoisted(
   () => ({
     backRoute: vi.fn(),
@@ -276,6 +278,13 @@ vi.mock("react-native", () => {
     useColorScheme: () => "dark",
     Easing: { linear: (value: number) => value },
     Platform: { OS: "web" },
+    AppState: {
+      currentState: "active",
+      addEventListener: (_event: string, listener: (state: string) => void) => {
+        appState.listeners.add(listener);
+        return { remove: () => appState.listeners.delete(listener) };
+      },
+    },
     useWindowDimensions: () => ({ width: 390, height: 844 }),
     Keyboard: { dismiss: () => (document.activeElement as HTMLElement | null)?.blur() },
     AccessibilityInfo: { sendAccessibilityEvent: vi.fn() },
@@ -5307,6 +5316,89 @@ describe("the logging dock and the number pad", () => {
     expect(host.textContent).toContain("Finish workout");
   });
 
+  /** The workout screen with the Live Activity beside it, which records what it offers. */
+  const withLockScreen = () => {
+    const shown = { set: "" };
+    const render = () =>
+      act(() =>
+        root.render(h(Fragment, null, h(ActiveWorkoutScreen), h(LockScreenProbe, { shown }))),
+      );
+    return { shown, render };
+  };
+  const toBackground = () =>
+    act(() => {
+      for (const listener of appState.listeners) listener("background");
+    });
+  const dockOffers = (label: string) => host.querySelector(`[aria-label="Log ${label}"]`) !== null;
+
+  it("logs an edited later set from the dock, while the lock screen keeps to the order", async () => {
+    benchBefore(3);
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    addSet(store, bench);
+    const { shown, render } = withLockScreen();
+    await render();
+    await press("Log set 1 of Bench Press");
+    // Set 3 changed ahead of time: in the app the dock offers the set it shows.
+    await typeInto("reps for set 3", "6");
+    await press("Done typing");
+    expect(dockOffers("set 3 of Bench Press")).toBe(true);
+    expect(shown.set).toBe("Bench Press · set 2");
+    // Locking the phone drops the pick, so the app agrees with the lock screen when it is back.
+    await toBackground();
+    expect(dockOffers("set 2 of Bench Press")).toBe(true);
+    expect(shown.set).toBe("Bench Press · set 2");
+    expect(fieldText("reps for set 3")).toBe("6");
+    await press("Log set 2 of Bench Press");
+    expect(sets(bench).map((set) => set.completedAt !== null)).toEqual([true, true, false]);
+    expect(dockOffers("set 3 of Bench Press")).toBe(true);
+  });
+
+  it("keeps a set picked while it is still being typed as the app goes to the background", async () => {
+    benchBefore(3);
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    addSet(store, bench);
+    const { shown, render } = withLockScreen();
+    await render();
+    await press("Log set 1 of Bench Press");
+    await typeInto("reps for set 3", "6");
+    await toBackground();
+    // Back in the app, the pad is still on set 3 and the dock agrees with it.
+    await pressKey("5");
+    await press("Done typing");
+    expect(fieldText("reps for set 3")).toBe("65");
+    expect(fieldText("reps for set 2")).toBe("8");
+    expect(dockOffers("set 3 of Bench Press")).toBe(true);
+    expect(shown.set).toBe("Bench Press · set 2");
+    // Left again with nothing open, the pick goes.
+    await toBackground();
+    expect(dockOffers("set 2 of Bench Press")).toBe(true);
+  });
+
+  it("keeps the selected exercise through the background, at its next set in order", async () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    const squat = addExercise(store, workout, EXERCISES.squat, 0);
+    addSet(store, squat);
+    for (const set of [...sets(bench), ...sets(squat)]) expect(set.completedAt).toBeNull();
+    const { shown, render } = withLockScreen();
+    await render();
+    expect(shown.set).toBe("Bench Press · set 1");
+    // Squat's second set, picked by typing into it, moves the workout over to squat.
+    await press("reps for set 2", 1);
+    await pressKey("5");
+    await press("Done typing");
+    expect(dockOffers("set 2 of Squat")).toBe(true);
+    expect(shown.set).toBe("Squat · set 1");
+    await toBackground();
+    expect(dockOffers("set 1 of Squat")).toBe(true);
+    expect(shown.set).toBe("Squat · set 1");
+  });
+
   it("opens the missing reps on the pad when the dock can't log a set, then logs what was typed", async () => {
     const workout = beginWorkout(store);
     const bench = addExercise(store, workout, EXERCISES.bench, 0);
@@ -5535,12 +5627,37 @@ function PlayerProbe({ capture }: { capture: (frame: ReturnType<typeof workoutFr
   return null;
 }
 
+/** What the Live Activity offers to log: the selected exercise's next set in order. */
+function LockScreenProbe({ shown }: { shown: { set: string } }) {
+  const player = useWorkoutPlayer();
+  shown.set = player ? `${player.name} · ${player.setName}` : "";
+  return null;
+}
+
 function WorkoutCommitProbe({ onCommit }: { onCommit: () => void }) {
   useLayoutEffect(onCommit, [onCommit]);
   return h(ActiveWorkoutScreen);
 }
 
 describe("the minimised workout", () => {
+  it("logs the set picked on the workout screen, as its dock would", async () => {
+    const workout = beginWorkout(store);
+    const bench = addExercise(store, workout, EXERCISES.bench, 0);
+    addSet(store, bench);
+    addSet(store, bench);
+    const sets = () => store.list("workout_set", { parentId: bench });
+    for (const set of sets()) updateSet(store, set.id, { weightKg: 60, reps: 8 });
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    await press("Log set 1 of Bench Press");
+    await typeInto("reps for set 3", "6");
+    await press("Done typing");
+    await act(() => root.render(h(MiniPlayer)));
+    expect(host.querySelector('[aria-label="Log set 3 of Bench Press"]')).not.toBeNull();
+    await press("Log set 3 of Bench Press");
+    expect(sets().map((set) => set.content?.completedAt !== null)).toEqual([true, false, true]);
+    expect(store.get("workout_set", sets()[2]?.id ?? "")?.content).toMatchObject({ reps: 6 });
+  });
+
   it("logs a superset in turn, moving to the next exercise after each set", async () => {
     supersetWorkout();
     const mini = () => act(() => root.render(h(MiniPlayer)));

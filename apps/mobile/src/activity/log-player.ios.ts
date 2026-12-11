@@ -30,7 +30,8 @@ export function playerWithoutScene(store: DeviceStore) {
     // Read once per change to past workouts, not on every Log.
     history: workoutTreesAt(store),
     rest: readWorkoutRest(store, workoutId),
-    target: dockTarget(live.tree, selection.focusIndex, selection.pickedSetId),
+    // Logged from the lock screen: the next set in order, never one picked in the app.
+    target: dockTarget(live.tree, selection.focusIndex),
     drafts,
     setDrafts: (update) =>
       inputs.update(workoutId, (values) => ({ ...values, drafts: update(values.drafts) })),

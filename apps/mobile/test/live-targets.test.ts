@@ -83,6 +83,22 @@ describe("the set the dock logs", () => {
     expect(dockTarget(finished, 1)).toBeNull();
   });
 
+  it("goes on after the last logged set, and comes back to a skipped one at the end", () => {
+    const skipped = workout([entry("bench", "Bench Press", [{}, {}, {}, {}])]);
+    const log = (index: number) => {
+      const set = skipped.entries[0]?.sets[index];
+      if (!set) throw new Error(`Missing set ${index}`);
+      set.content.completedAt = done;
+    };
+    log(1);
+    expect(dockTarget(skipped, 0)).toMatchObject({ setIndex: 2, label: "3" });
+    log(2);
+    log(3);
+    expect(dockTarget(skipped, 0)).toMatchObject({ setIndex: 0, label: "1" });
+    log(0);
+    expect(dockTarget(skipped, 0)).toBeNull();
+  });
+
   it("passes over a set that waits for a sync review", () => {
     const held = workout([entry("bench", "Bench Press", [{}, {}])]);
     Object.assign(held.entries[0]?.sets[0] ?? {}, { needsSyncReview: true });
