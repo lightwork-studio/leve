@@ -8,16 +8,16 @@ import { Group } from "./group.tsx";
 import { changeDetail, nameOf, plural } from "./routine-change-text.ts";
 import { themedStyles, useStyles } from "./themed.ts";
 
-const MARK = { added: "+", removed: "–", skipped: "=", changed: "~" } as const;
+const MARK = { added: "+", removed: "–", changed: "~" } as const;
 const TAG = { added: "New", removed: "Removed" } as const;
 /** A detail line as words, for VoiceOver: "60 kg × 8 → 62.5 kg × 8" as "60 kg by 8 to 62.5 kg by 8". */
 const spoken = (detail: string) =>
   detail.replaceAll(" → ", " to ").replaceAll(" × ", " by ").replaceAll("–", " to ");
 
-const SPOKEN = { added: "added", removed: "removed", skipped: "skipped", changed: "changed" };
+const SPOKEN = { added: "added", removed: "removed", changed: "changed" };
 
 /**
- * The routine's changes, one row per exercise that changes or was skipped, in its new order. With
+ * The routine's changes, one row per exercise that changes, in its new order. With
  * the update off (Keep), the rows fade: they show what saving would leave out.
  */
 export function RoutineChanges({
@@ -55,11 +55,7 @@ export function RoutineChanges({
             <View style={styles.main}>
               <View style={styles.nameLine}>
                 <Text
-                  style={[
-                    styles.name,
-                    change.kind === "skipped" && styles.quiet,
-                    change.kind === "removed" && styles.struck,
-                  ]}
+                  style={[styles.name, change.kind === "removed" && styles.struck]}
                   numberOfLines={1}
                 >
                   {name}
@@ -68,9 +64,7 @@ export function RoutineChanges({
                   <Text style={[styles.tag, change.kind === "added" && styles.strong]}>{tag}</Text>
                 )}
               </View>
-              <Text style={[styles.detail, change.kind === "skipped" && styles.quiet]}>
-                {detail}
-              </Text>
+              <Text style={styles.detail}>{detail}</Text>
             </View>
           </View>
         );
@@ -96,16 +90,7 @@ export function RoutineChoice({
   disabled?: boolean;
 }) {
   const styles = useStyles(sheet);
-  const changed = update.exercises.filter(({ kind }) => kind !== "skipped").length;
-  const skipped = update.exercises.length - changed;
-  const what = on
-    ? [
-        plural(changed, "change", "changes"),
-        skipped > 0 && `${plural(skipped, "skipped stays", "skipped stay")}`,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "stays as it is";
+  const what = on ? plural(update.exercises.length, "change", "changes") : "stays as it is";
   return (
     <View
       style={styles.choice}
@@ -148,7 +133,6 @@ const sheet = themedStyles((c) => ({
   main: { flex: 1, minWidth: 0 },
   nameLine: { flexDirection: "row", alignItems: "baseline", gap: space.sm },
   name: { ...type.body, fontSize: 14.5, lineHeight: 19, color: c.fg, flexShrink: 1 },
-  quiet: { color: c.fg3 },
   struck: { color: c.fg2, textDecorationLine: "line-through" },
   tag: { ...type.labelSmall, marginLeft: "auto", color: c.fg3 },
   detail: { ...type.meta, color: c.fg2, marginTop: 2 },

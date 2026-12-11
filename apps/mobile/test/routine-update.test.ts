@@ -121,8 +121,7 @@ it("plans the finished workout in the routine: added, removed and extra sets, ne
   const update = routineUpdate(store, workout);
   expect(described(update)).toEqual([
     ["Bench Press", "changed", "60 kg × 8 → 62.5 kg × 8 · 1 more set"],
-    // The skipped row stays in the routine as planned.
-    ["Barbell Row", "skipped", "Skipped · stays as planned"],
+    // The skipped row stays in the routine as planned, so it isn't listed.
     ["Lateral Raise", "changed", "8 kg × 10–15 → 9 kg × 10–15"],
     ["Biceps Curl", "added", "1 set · 14 kg × 10"],
   ]);
@@ -213,7 +212,6 @@ it("offers nothing without a routine, and refuses to save over a routine edited 
   const update = routineUpdate(store, workout);
   expect(described(update)).toEqual([
     ["Bench Press", "changed", "60 kg × 8 → 70 kg × 5"],
-    ["Barbell Row", "skipped", "Skipped · stays as planned"],
     ["Lateral Raise", "removed", "Removed in this workout · leaves the routine"],
   ]);
   expect(update?.next.map(({ id }) => id)).toEqual(
@@ -296,7 +294,6 @@ it("keeps a planned exercise whose planned sets were all replaced, and ranges se
   const update = routineUpdate(store, workout);
   expect(described(update)).toEqual([
     ["Bench Press", "changed", "60 kg × 8 → 65 kg × 5 · 1 more set · 2 fewer sets"],
-    ["Barbell Row", "skipped", "Skipped · stays as planned"],
     ["Lateral Raise", "changed", "1 more set"],
   ]);
   expect(update?.next[0]).toMatchObject({
@@ -310,7 +307,7 @@ it("keeps a planned exercise whose planned sets were all replaced, and ranges se
   ]);
 });
 
-it("marks only the exercise that moved, keeps a skipped one's place in the list, and drops a superset left alone", () => {
+it("marks only the exercise that moved, lists a skipped one only when it changes, and drops a superset left alone", () => {
   const id = push();
   const workout = beginWorkout(store, id);
   const [bench, row, lateral] = entries(workout);
@@ -325,7 +322,6 @@ it("marks only the exercise that moved, keeps a skipped one's place in the list,
   logSet(store, addSet(store, bench.id), { weightKg: 60, reps: 8 });
   expect(described(routineUpdate(store, workout))).toEqual([
     ["Bench Press", "changed", "1 more set"],
-    ["Barbell Row", "skipped", "Skipped · stays as planned"],
   ]);
   expect(routineUpdate(store, workout)?.next.map(({ supersetId }) => supersetId)).toEqual([
     null,

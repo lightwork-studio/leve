@@ -52,8 +52,6 @@ export function changeDetail(change: ExerciseChange, settings: Settings): string
     }
     case "removed":
       return "Removed in this workout · leaves the routine";
-    case "skipped":
-      return "Skipped · stays as planned";
     case "changed": {
       const { before, after } = change;
       const was = targetLabel(before, settings);
