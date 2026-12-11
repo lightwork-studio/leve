@@ -365,6 +365,7 @@ vi.mock("react-native", () => {
       accessibilityLabel,
       style,
       ref,
+      inert,
     }: {
       ref?: React.Ref<HTMLDivElement>;
       children: ReactNode;
@@ -373,11 +374,13 @@ vi.mock("react-native", () => {
       accessible?: boolean;
       accessibilityLabel?: string;
       style?: unknown;
+      inert?: boolean;
     }) =>
       h(
         "div",
         {
           ref,
+          inert,
           onMouseDown,
           "data-keyboard-accessory": dataSet?.keyboardAccessory,
           "data-accessible": accessible,
@@ -1812,7 +1815,14 @@ it("offers to update the routine from Finish only when the workout differs, and 
   expect(hasButton("Save and update Push")).toBe(true);
   expect(host.textContent).toMatch(/Push1 change(?!s)/);
   expect(host.textContent).toContain("1 more set");
+  feedback.hold();
   await press("Save and update Push");
+  // While saving, Update / Keep can't change the choice it saves with.
+  expect(
+    Array.from(host.querySelectorAll("button"))
+      .find((el) => el.textContent === "Keep")
+      ?.closest("[inert]"),
+  ).toBeInstanceOf(HTMLElement);
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
   expect(store.get("routine", routine)?.content?.exercises).toMatchObject([
@@ -1990,6 +2000,10 @@ it.each([
   if (setting) await press("Keep");
   expect(hasButton("Save and update Push")).toBe(false);
   expect(host.textContent).toContain("Push stays as it is.");
+  // VoiceOver reads the change as words, and that Keep leaves it out.
+  expect(
+    host.querySelector('[aria-label^="Bench Press, changed"]')?.getAttribute("aria-label"),
+  ).toBe("Bench Press, changed, 60 kg by 8 to 70 kg by 5, not saved");
   await press("Save workout");
   await act(feedback.release);
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));

@@ -345,6 +345,25 @@ it("marks only the exercise that moved, keeps a skipped one's place in the list,
   ]);
 });
 
+it("offers nothing when only a superset number would change", () => {
+  const id = push();
+  // Older data: the lateral raise holds a superset number with no partner.
+  const planned = routine(id);
+  store.put("routine", id, {
+    ...planned,
+    exercises: planned.exercises.map((exercise, i) =>
+      i === 2 ? { ...exercise, supersetId: 5 } : exercise,
+    ),
+  } as never);
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  logSet(store, at(row.sets, 0), { weightKg: 50, reps: 10 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  expect(routineUpdate(store, workout)).toBeNull();
+});
+
 it("offers nothing once the routine is deleted", () => {
   const id = push();
   const workout = beginWorkout(store, id);
