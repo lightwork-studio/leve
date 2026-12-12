@@ -42,12 +42,25 @@ function render(props: Record<string, unknown>) {
 
 it("marks a phone's field so the session replay hides what is typed", () => {
   native.os = "ios";
-  expect(render({ value: "pairing link" })?.testID).toBe("ph-no-capture");
+  expect(render({ value: "pairing link" })?.testID).toMatch(/^ph-no-capture \S+$/);
 });
 
 it("keeps a field's own testID beside the mark", () => {
   native.os = "ios";
-  expect(render({ testID: "note" })?.testID).toBe("note ph-no-capture");
+  expect(render({ testID: "note" })?.testID).toMatch(/^note ph-no-capture \S+$/);
+});
+
+it("gives each field its own mark, so a reused native view is labelled again", () => {
+  // React Native sets a reused view's identifier only when the testID differs from the last
+  // field's, and a view switching between one line and several loses it otherwise.
+  native.os = "ios";
+  const first = render({ multiline: true })?.testID;
+  act(() => root.unmount());
+  root = createRoot(host);
+  const next = render({})?.testID;
+  expect(first).toMatch(/ph-no-capture/);
+  expect(next).toMatch(/ph-no-capture/);
+  expect(next).not.toBe(first);
 });
 
 it("leaves the browser's fields as they are, where nothing records", () => {

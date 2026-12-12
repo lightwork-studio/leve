@@ -137,12 +137,23 @@ it("routes every text field through the one that hides typed text from session r
   // would show what is typed, since the replay no longer masks all text.
   const direct = sources().filter((file) => {
     const text = readFileSync(join(app, file), "utf8");
-    return [...text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']react-native["']/g)].some(
-      ([, names]) =>
-        (names ?? "").split(",").some((name) => /^TextInput(\s+as\s+\w+)?$/.test(name.trim())),
+    const named = [
+      ...text.matchAll(/(?:import|export)\s*\{([^}]*)\}\s*from\s*["']react-native["']/g),
+    ].some(([, names]) =>
+      (names ?? "").split(",").some((name) => /^TextInput(\s+as\s+\w+)?$/.test(name.trim())),
     );
+    // A namespace, default or require of React Native, then its TextInput.
+    const member = /["']react-native["']/.test(text) && /\w\s*(\)\s*)?\.\s*TextInput\b/.test(text);
+    return named || member;
   });
   expect(direct).toEqual(["src/ui/text-input.tsx"]);
+  // Nor a field iOS draws itself, or one from another package, which the mark can't reach.
+  const unmarked = sources().filter((file) =>
+    /Alert\.prompt|headerSearchBarOptions|import\s*\{[^}]*\bTextInput\b[^}]*\}\s*from\s*["'](?!react-native["']|\.{1,2}\/)/.test(
+      readFileSync(join(app, file), "utf8"),
+    ),
+  );
+  expect(unmarked).toEqual([]);
 });
 
 it("gives the PostHog key to TestFlight builds only", () => {

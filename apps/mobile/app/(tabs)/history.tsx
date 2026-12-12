@@ -68,6 +68,7 @@ import {
 } from "../../src/ui/screen.tsx";
 import { SearchField } from "../../src/ui/search-field.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
+import { noCapture } from "../../src/ui/text-input.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useToday } from "../../src/ui/use-now.ts";
 import { WorkoutSyncReview } from "../../src/ui/workout-sync-review.tsx";
@@ -450,7 +451,8 @@ function NoResults({
           <View style={styles.noResultsIcon}>
             <SearchIcon color={c.fg3} size={21} />
           </View>
-          <Text accessibilityRole="header" style={styles.noResultsTitle}>
+          {/* The search as typed, which session replays hide like the field itself. */}
+          <Text accessibilityRole="header" testID={noCapture()} style={styles.noResultsTitle}>
             {`Nothing matches “${query}”`}
           </Text>
           <Text style={styles.noResultsText}>
