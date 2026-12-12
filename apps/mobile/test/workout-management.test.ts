@@ -406,7 +406,9 @@ vi.mock("react-native", () => {
         },
         children,
       ),
-    Text: container,
+    // Keeps a line limit, so a test can tell a folded line from a whole one.
+    Text: ({ children, numberOfLines }: { children: ReactNode; numberOfLines?: number }) =>
+      h("div", numberOfLines ? { "data-lines": String(numberOfLines) } : null, children),
     TextInput: ({
       value,
       placeholder,
@@ -7352,6 +7354,47 @@ describe("notes where they apply", () => {
       "Warm-up felt heavy",
     ]);
     expect(store.list("exercise_note")).toHaveLength(4);
+  });
+
+  it("folds last time's notes on the live card under one header, a line each", async () => {
+    const { past } = benchWithNotes();
+    vi.setSystemTime(new Date("2026-03-01T09:20:00.000Z"));
+    const grip =
+      "Grip slipped on the third set, so chalk up next time and try the thicker bar for the top sets";
+    addExerciseNote(store, {
+      exerciseId: EXERCISES.bench.id,
+      workoutId: past,
+      text: grip,
+      pinned: false,
+    });
+    vi.setSystemTime(new Date("2026-03-02T09:10:00.000Z"));
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    const note = (label: string) => {
+      const button = host.querySelector(`button[aria-label="${label}"]`);
+      if (!button) throw Error(`Missing ${label}`);
+      return button;
+    };
+    /** How many lines a note's text may take, or "whole" without a limit. */
+    const lines = (label: string) =>
+      note(label).querySelector("[data-lines]")?.getAttribute("data-lines") ?? "whole";
+    // Each note still says it came from last time, newest first.
+    expect(labels(/tucked|sore|heavy|Grip/)).toEqual([
+      "Pinned. Feet tucked",
+      `Last time. ${grip}`,
+      "Last time. Elbow felt sore",
+      "Warm-up felt heavy",
+    ]);
+    // "Last time" shows once, as a header over both, and each of them takes one line.
+    expect(host.textContent?.match(/LAST TIME/g)).toEqual(["LAST TIME"]);
+    expect(note(`Last time. ${grip}`).textContent).toBe(grip);
+    expect(lines(`Last time. ${grip}`)).toBe("1");
+    expect(lines("Last time. Elbow felt sore")).toBe("1");
+    // Pinned and today's notes keep their three lines.
+    expect(lines("Pinned. Feet tucked")).toBe("3");
+    expect(lines("Warm-up felt heavy")).toBe("3");
+    // A tap opens the note whole, ready to edit.
+    await press(`Last time. ${grip}`);
+    expect(editField()?.value).toBe(grip);
   });
 
   it("saves a new note when its field loses focus, without a press on Save", async () => {
