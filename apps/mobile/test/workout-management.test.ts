@@ -1324,11 +1324,25 @@ it("moves, replaces and removes an exercise from the small menu off its ⋯ butt
     exerciseName: "Overhead Press",
   });
   expect(squat?.content?.exerciseId).toBe(EXERCISES.squat.id);
-  // The same type keeps both sets and what was typed.
+  // The sets stay, but what was typed was for the bench press: even the same type starts afresh.
   expect(store.list("workout_set", { parentId: bench })).toHaveLength(2);
-  expect(fieldText("kg for set 1")).toBe("60");
+  expect(fieldText("kg for set 1")).toBe("–");
   expect(host.querySelector('[aria-label="Manage Overhead Press"]')).not.toBeNull();
   expect(host.querySelector('[aria-label="Manage Bench Press"]')).toBeNull();
+  // Choosing the exercise it already is changes nothing, so what is typed stays.
+  await typeInto("kg for set 1", "50");
+  await press("Done typing");
+  await press("Manage Overhead Press");
+  await press("Replace");
+  const again = host.querySelector<HTMLInputElement>('input[aria-label="Search exercises"]');
+  if (!again) throw Error("Missing exercise search");
+  await act(() => {
+    again.value = "Overhead Press";
+    again.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await press("Replace with Overhead Press, Weight and reps");
+  expect(store.get("workout_exercise", bench)?.content?.exerciseId).toBe(EXERCISES.ohp.id);
+  expect(fieldText("kg for set 1")).toBe("50");
   // Another type clears it.
   await press("Manage Overhead Press");
   await press("Replace");
