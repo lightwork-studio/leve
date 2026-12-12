@@ -377,7 +377,7 @@ it("moves one exercise without editing its neighbours or source plan and handles
   }
 });
 
-it("replaces an exercise nothing is logged for, keeping its sets and their values only for the same type", async () => {
+it("replaces an exercise nothing is logged for, keeping its sets and their types but not their values", async () => {
   const store = await openDeviceStore({
     engine: createSqlJsEngine(SQL),
     path: "/replace.db",
@@ -425,6 +425,12 @@ it("replaces an exercise nothing is logged for, keeping its sets and their value
     ]);
     expect(sets().every(({ content }) => content?.planSlot === null)).toBe(true);
     expect(store.get("workout_exercise", curl.id)?.content).toEqual(neighbour);
+
+    // Choosing the exercise it already is changes nothing, values included.
+    updateSet(store, first.id, { weightKg: 40, reps: 5 });
+    const unchanged = sets();
+    replaceWorkoutExercise(store, id, bench.id, EXERCISES.ohp.id, EXERCISES.ohp);
+    expect(sets()).toEqual(unchanged);
 
     // The exercise shown has to be the one stored.
     expect(() =>

@@ -2454,6 +2454,15 @@ export default function ActiveWorkoutScreen() {
                         setDrafts((d) =>
                           Object.fromEntries(Object.entries(d).filter(([id]) => !ids.has(id))),
                         );
+                        // So was a suggestion taken with Next (its key is `${setId}:${metric}`).
+                        setAccepted(
+                          (known) =>
+                            new Set(
+                              [...known].filter(
+                                (key) => !ids.has(key.slice(0, key.lastIndexOf(":"))),
+                              ),
+                            ),
+                        );
                       }
                       focusExercise(entryId);
                       focusNext.current = () => headings.current.get(entryId);
