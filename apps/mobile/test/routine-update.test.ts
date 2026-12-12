@@ -5,7 +5,13 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { EXERCISES } from "../src/data/exercises.ts";
 import { readSettings, readWorkoutTree } from "../src/data/read.ts";
 import { createRoutine, type StoredPlan } from "../src/data/routine-actions.ts";
-import { pickedPlan, type RoutineUpdate, routineUpdate } from "../src/data/routine-update.ts";
+import {
+  exerciseChanges,
+  pickedPlan,
+  planSlots,
+  type RoutineUpdate,
+  routineUpdate,
+} from "../src/data/routine-update.ts";
 import {
   addExercise,
   addSet,
@@ -466,9 +472,11 @@ it("puts back a move left out, and keeps supersets whole when picking", () => {
   expect(plan?.map(({ id }) => id)).toEqual(planned.map(({ id }) => id));
   expect(plan?.map(({ supersetId }) => supersetId)).toEqual([null, null, null]);
   expect(plan?.[1]?.sets).toMatchObject([{ weightKg: 52.5, reps: 10 }]);
-  // Only the row left out: the superset stays, numbered afresh.
+  // Only the row left out: the superset stays, with the workout's number.
   const kept = pickedPlan(update, new Set([keyOf(update, "Barbell Row")]));
-  expect(kept?.map(({ supersetId }) => supersetId)).toEqual([1, 1, null]);
+  const number = update.next[0]?.supersetId;
+  expect(number).toEqual(expect.any(Number));
+  expect(kept?.map(({ supersetId }) => supersetId)).toEqual([number, number, null]);
   expect(kept?.[2]).toEqual(planned[1]);
   // Saved with the workout, the routine takes exactly the picked plan.
   if (!kept) throw new Error("No plan");
@@ -477,4 +485,89 @@ it("puts back a move left out, and keeps supersets whole when picking", () => {
     routineUpdate: { ...update, next: kept },
   });
   expect(routine(id).exercises).toEqual(kept);
+});
+
+/** A plan exercise with one set, in superset `group`, for building updates by hand. */
+const planned = (id: string, group: number | null = null, weightKg = 50): StoredPlan[number] => ({
+  id,
+  exerciseId: id,
+  exerciseName: id,
+  exerciseType: "weight_reps",
+  supersetId: group,
+  restSeconds: 90,
+  useRepRange: false,
+  sets: [
+    {
+      id: `${id}-1`,
+      type: "normal",
+      weightKg,
+      reps: 8,
+      repRangeMin: null,
+      repRangeMax: null,
+      durationSeconds: null,
+      distanceMeters: null,
+      count: null,
+      rpe: null,
+    },
+  ],
+});
+
+/** The update from `opened` to `next` as routineUpdate would offer it. */
+function updateOf(opened: StoredPlan, next: StoredPlan): RoutineUpdate {
+  const slots = planSlots(opened, next);
+  return {
+    routineId: "r",
+    title: "Push",
+    opened,
+    next,
+    exercises: exerciseChanges(opened, next, new Set(), slots),
+    slots,
+  };
+}
+
+const shape = (plan: StoredPlan | null) =>
+  plan?.map(({ id, supersetId, sets }) => `${id}${supersetId ?? ""}:${sets[0]?.weightKg}`);
+
+it("keeps a superset whole when one member's new targets are left out", () => {
+  const update = updateOf(
+    [planned("a", 0), planned("b", 0), planned("c")],
+    [planned("a", 0, 60), planned("b", 0, 60), planned("c")],
+  );
+  expect(shape(pickedPlan(update, new Set(["a"])))).toEqual(["a0:50", "b0:60", "c:50"]);
+});
+
+it("doesn't join supersets that only share a number across the routine and the workout", () => {
+  // The routine pairs a+b (0) and c+d (1). The workout splits a+b and pairs c+d again as 0.
+  const update = updateOf(
+    [planned("a", 0), planned("b", 0), planned("c", 1), planned("d", 1)],
+    [planned("a"), planned("b"), planned("c", 0), planned("d", 0)],
+  );
+  expect(shape(pickedPlan(update, new Set(["a"])))).toEqual(["a:50", "b:50", "c0:50", "d0:50"]);
+});
+
+it("puts back a removal kept and a move left out where the routine had them", () => {
+  // The routine is a, b, c, d. The workout removes b, moves a to the end and loads c heavier.
+  const update = updateOf(
+    [planned("a"), planned("b"), planned("c"), planned("d")],
+    [planned("c", null, 60), planned("d"), planned("a")],
+  );
+  expect(shape(pickedPlan(update, new Set(["a", "b"])))).toEqual(["a:50", "b:50", "c:60", "d:50"]);
+});
+
+it("puts a move left out after the whole superset of the exercise it followed", () => {
+  // The routine is a, m, b, c. The workout moves m to the end and pairs b with a.
+  const update = updateOf(
+    [planned("a"), planned("m"), planned("b"), planned("c")],
+    [planned("a", 3), planned("b", 3), planned("c"), planned("m")],
+  );
+  expect(shape(pickedPlan(update, new Set(["m"])))).toEqual(["a3:50", "b3:50", "m:50", "c:50"]);
+});
+
+it("drops a superset whose members no longer sit together", () => {
+  // The routine pairs a+b; the workout splits them and moves c between them.
+  const update = updateOf(
+    [planned("a", 0), planned("b", 0), planned("c")],
+    [planned("a"), planned("c"), planned("b")],
+  );
+  expect(shape(pickedPlan(update, new Set(["a", "b"])))).toEqual(["a:50", "c:50", "b:50"]);
 });
