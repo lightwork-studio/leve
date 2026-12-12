@@ -6,8 +6,9 @@ import type { ExerciseCardNotes as CardNotes } from "../model/workout-notes.ts";
 import { type NoteLine, NoteLines } from "./note-lines.tsx";
 
 /**
- * An exercise's notes on its card, always shown: pinned ones, the ones from last time, then
- * today's, and a field to write one. Each note is edited, pinned and answered where it is.
+ * An exercise's notes on its card, always shown: pinned ones, the ones from last time under one
+ * header at a line each, then today's, and a field to write one. Each note is edited, pinned
+ * and answered where it is.
  */
 export function ExerciseCardNotes({
   exerciseId,
@@ -65,6 +66,7 @@ export function ExerciseCardNotes({
       kind="exercise_note"
       variant={variant}
       notes={lines}
+      foldLabels
       {...(onInteract ? { onInteract } : {})}
       {...(onBusy ? { onBusy } : {})}
       {...(add

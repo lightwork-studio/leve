@@ -1,5 +1,5 @@
 import { LIMITS } from "@leve/core";
-import { type ComponentRef, type Ref, useEffect, useRef, useState } from "react";
+import { type ComponentRef, Fragment, type Ref, useEffect, useRef, useState } from "react";
 import { Platform, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
@@ -35,6 +35,11 @@ export interface NoteLine {
   pinTo: string | null;
   pinnedHint: string;
   unpinnedHint: string;
+}
+
+/** The label a note is listed under when labels fold into a header; a pinned note has none. */
+function foldedLabel(note: NoteLine) {
+  return note.label && !note.pinned ? note.label : null;
 }
 
 /** Writing a new note where the notes are. */
@@ -96,11 +101,17 @@ export function NoteLines({
   add,
   boxed = "auto",
   variant = "inset",
+  foldLabels = false,
   onInteract,
   onBusy,
 }: {
   kind: NoteKind;
   notes: readonly NoteLine[];
+  /**
+   * Notes with a label, such as "Last time", share one small header with it and show one line
+   * each, read whole once tapped. Otherwise each note carries its label and up to three lines.
+   */
+  foldLabels?: boolean;
   add?: NoteAdd;
   /** "always" keeps the box even with no notes, for a list that is its own card. */
   boxed?: "auto" | "always";
@@ -140,28 +151,46 @@ export function NoteLines({
   const box = boxed === "always" || notes.length > 0 || writing;
   return (
     <View style={variant === "card" ? styles.card : [styles.box, !box && styles.unboxed]}>
-      {notes.map((note) => (
-        <NoteItem
-          key={note.id}
-          kind={kind}
-          note={note}
-          editing={editing === note.id}
-          onEdit={(on) => {
-            onInteract?.();
-            setChosen(on ? note.id : null);
-          }}
-          onReplying={(on) =>
-            setAnswering((before) => {
-              if (before.has(note.id) === on) return before;
-              const next = new Set(before);
-              if (on) next.add(note.id);
-              else next.delete(note.id);
-              return next;
-            })
-          }
-          onInteract={onInteract}
-        />
-      ))}
+      {notes.map((note, index) => {
+        const folded = foldLabels && foldedLabel(note) !== null;
+        const before = notes[index - 1];
+        // A header opens each run of notes with the same label; each note still says it aloud.
+        const header = folded && foldedLabel(note) !== (before ? foldedLabel(before) : null);
+        return (
+          <Fragment key={note.id}>
+            {header && (
+              <Text
+                style={[styles.prefix, styles.header]}
+                aria-hidden
+                importantForAccessibility="no-hide-descendants"
+                accessibilityElementsHidden
+              >
+                {note.label?.toUpperCase()}
+              </Text>
+            )}
+            <NoteItem
+              kind={kind}
+              note={note}
+              folded={folded}
+              editing={editing === note.id}
+              onEdit={(on) => {
+                onInteract?.();
+                setChosen(on ? note.id : null);
+              }}
+              onReplying={(on) =>
+                setAnswering((before) => {
+                  if (before.has(note.id) === on) return before;
+                  const next = new Set(before);
+                  if (on) next.add(note.id);
+                  else next.delete(note.id);
+                  return next;
+                })
+              }
+              onInteract={onInteract}
+            />
+          </Fragment>
+        );
+      })}
       {add && <AddField add={add} onWriting={setWriting} />}
     </View>
   );
@@ -175,6 +204,7 @@ export function NoteLines({
 function NoteItem({
   kind,
   note,
+  folded = false,
   editing,
   onEdit,
   onReplying,
@@ -182,6 +212,8 @@ function NoteItem({
 }: {
   kind: NoteKind;
   note: NoteLine;
+  /** Listed under its label's header: one line, without the label, until it is opened. */
+  folded?: boolean;
   editing: boolean;
   onEdit: (on: boolean) => void;
   /** Told whether a reply is being typed under this note. */
@@ -367,8 +399,8 @@ function NoteItem({
             hitSlop={{ top: 4, bottom: 4 }}
             style={styles.flex}
           >
-            <Text style={styles.text} numberOfLines={editing ? undefined : 3}>
-              {note.label && !note.pinned && (
+            <Text style={styles.text} numberOfLines={editing ? undefined : folded ? 1 : 3}>
+              {note.label && !note.pinned && !folded && (
                 <Text style={styles.prefix}>{`${note.label.toUpperCase()}  `}</Text>
               )}
               {note.agent && <Text style={styles.prefix}>{`${note.agent.toUpperCase()}  `}</Text>}
@@ -782,6 +814,7 @@ const sheet = themedStyles((c) => ({
   flex: { flex: 1, minWidth: 0 },
   text: { flex: 1, minWidth: 0, ...font.body, fontSize: 14, lineHeight: 19, color: c.fg2 },
   prefix: { ...font.mono, fontSize: 10, letterSpacing: 1, color: c.fg3 },
+  header: { paddingTop: 5, paddingBottom: 1 },
   replies: { flexDirection: "row", alignItems: "center", gap: 4, paddingTop: 2 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.fg },
   replyCount: { ...font.mono, fontSize: 11, color: c.fg3 },
