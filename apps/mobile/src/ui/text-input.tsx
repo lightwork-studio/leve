@@ -24,7 +24,8 @@ type Field = ComponentRef<typeof NativeTextInput>;
  * rather than React Native's, so no field goes without it. The mark is unique to each field:
  * React Native reuses a field's native view for the next one, and a reused view that switches
  * between one line and several gets a new inner view, which it labels only when the testID
- * changes. With one shared mark the next field would come up unmarked, and recorded.
+ * changes. With one shared mark the next field would come up unmarked, and recorded. For the
+ * same reason the mark changes with multiline, should a field ever switch while on screen.
  */
 export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
   { autoFocus, testID, ...props },
@@ -54,7 +55,7 @@ export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
     <NativeTextInput
       ref={attach}
       {...props}
-      testID={web ? testID : noCapture(testID, mark)}
+      testID={web ? testID : noCapture(testID, props.multiline ? `${mark}m` : mark)}
       {...(!web && autoFocus !== undefined ? { autoFocus } : {})}
     />
   );

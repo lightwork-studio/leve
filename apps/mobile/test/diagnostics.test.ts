@@ -143,7 +143,10 @@ it("routes every text field through the one that hides typed text from session r
       (names ?? "").split(",").some((name) => /^TextInput(\s+as\s+\w+)?$/.test(name.trim())),
     );
     // A namespace, default or require of React Native, then its TextInput.
-    const member = /["']react-native["']/.test(text) && /\w\s*(\)\s*)?\.\s*TextInput\b/.test(text);
+    const member =
+      /["']react-native["']/.test(text) &&
+      (/[\w)]\s*\.\s*TextInput\b/.test(text) ||
+        /\{[^}]*\bTextInput\b[^}]*\}\s*=\s*require\(\s*["']react-native["']/.test(text));
     return named || member;
   });
   expect(direct).toEqual(["src/ui/text-input.tsx"]);

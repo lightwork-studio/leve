@@ -1194,6 +1194,11 @@ it("finds a workout by its fourth movement, shows the match on its card, and cle
       "Search looks at workout names and the exercises in them.",
       "Clear search",
     ]);
+    // The heading repeats the search, so session replays hide it like the field.
+    const echo = empty.root
+      .findAllByType(Text)
+      .find((node) => node.children.join("").startsWith("Nothing"));
+    expect(echo?.props.testID).toMatch(/\bph-no-capture\b/);
     const clear = empty.root.findAll((n) => n.props.accessibilityLabel === "Clear search");
     expect(clear).toHaveLength(1);
     await act(() => clear[0]?.props.onPress());
