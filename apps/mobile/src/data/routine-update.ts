@@ -21,6 +21,22 @@ export interface RoutineUpdate {
   next: StoredPlan;
   /** What happens to each exercise, in the routine's new order, removed ones where they were. */
   exercises: ExerciseChange[];
+  /**
+   * Every exercise of the routine before and after, in the order the changes are listed: what
+   * pickedPlan builds from when some changes are left out.
+   */
+  slots: Slot[];
+}
+
+/**
+ * One place in the routine: the exercise as planned (`before`), as the workout plans it (`after`),
+ * or both. Both with different ids is a replaced exercise. `key` stays the same each time the
+ * update is worked out, so a change left out on the summary is still found when it saves.
+ */
+export interface Slot {
+  key: string;
+  before?: PlanExercise;
+  after?: PlanExercise;
 }
 
 type PlanExercise = StoredPlan[number];
@@ -29,9 +45,11 @@ type PlanExercise = StoredPlan[number];
  * One exercise's part in the update. An exercise done as planned has none, and neither has one
  * skipped (nothing logged): it stays as planned.
  */
-export type ExerciseChange =
+export type ExerciseChange = { key: string } & (
   | { kind: "added"; after: PlanExercise }
   | { kind: "removed"; before: PlanExercise }
+  /** Removed where an exercise was added in its place, as replacing one in a workout does. */
+  | { kind: "replaced"; before: PlanExercise; after: PlanExercise }
   | {
       kind: "changed";
       before: PlanExercise;
@@ -47,7 +65,8 @@ export type ExerciseChange =
       moved: boolean;
       /** Nothing of it was logged: its sets stay as planned. */
       skipped: boolean;
-    };
+    }
+);
 type PlanSet = PlanExercise["sets"][number];
 
 /**
@@ -118,6 +137,8 @@ export function routineUpdateOutcome(
 
   const next: StoredPlan = [];
   const skipped = new Set<string>();
+  // A new exercise gets a new id each time this runs: it is known by its workout entry instead.
+  const keys = new Map<string, string>();
   for (const { entry, sets } of tree.entries) {
     const { exerciseId, exerciseName, supersetId, restSeconds } = entry.content;
     const exerciseType = entry.content.exerciseType as ExerciseType;
@@ -158,9 +179,11 @@ export function routineUpdateOutcome(
     if (planSets.length > LIMITS.routineMaxSets) return "blocked";
     if (planned && !sets.some(({ content }) => content.completedAt !== null))
       skipped.add(planned.id);
+    const id = planned?.id ?? newId();
+    if (!planned) keys.set(id, `entry:${entry.id}`);
     next.push({
       ...(planned ?? {
-        id: newId(),
+        id,
         exerciseId,
         // A new exercise of the user's own is planned under its current name.
         exerciseName: names.get(exerciseId) ?? exerciseName,
@@ -181,7 +204,8 @@ export function routineUpdateOutcome(
     if (exercise.supersetId != null && members.get(exercise.supersetId) === 1)
       next[index] = { ...exercise, supersetId: null };
   if (!next.length || jsonEqual(planShape(opened), planShape(next))) return "unchanged";
-  const exercises = exerciseChanges(opened, next, skipped);
+  const places = planSlots(opened, next, keys);
+  const exercises = exerciseChanges(opened, next, skipped, places);
   // Only what the summary can show counts, so the list always matches the offer.
   if (!exercises.length) return "unchanged";
   return {
@@ -190,7 +214,58 @@ export function routineUpdateOutcome(
     opened,
     next,
     exercises,
+    slots: places,
   };
+}
+
+/**
+ * The routine's exercises before and after, in the routine's new order with each removed exercise
+ * listed after the kept one it followed. A run of removed exercises followed straight away by a run
+ * of added ones is paired up in order, first with first: replacing an exercise in a workout leaves
+ * the new one where the old one was. `keys` names the new exercises (by plan id); without one, a
+ * new exercise is known by its plan id.
+ */
+export function planSlots(
+  opened: StoredPlan,
+  next: StoredPlan,
+  keys: ReadonlyMap<string, string> = new Map(),
+): Slot[] {
+  const before = new Map(opened.map((exercise) => [exercise.id, exercise]));
+  const nextIds = new Set(next.map(({ id }) => id));
+  const removedAfter = new Map<string | null, PlanExercise[]>();
+  let last: string | null = null;
+  for (const exercise of opened) {
+    if (nextIds.has(exercise.id)) last = exercise.id;
+    else removedAfter.set(last, [...(removedAfter.get(last) ?? []), exercise]);
+  }
+  const listed: Slot[] = [];
+  const removed = (id: string | null) => {
+    for (const exercise of removedAfter.get(id) ?? [])
+      listed.push({ key: exercise.id, before: exercise });
+  };
+  removed(null);
+  for (const after of next) {
+    const was = before.get(after.id);
+    listed.push(
+      was ? { key: was.id, before: was, after } : { key: keys.get(after.id) ?? after.id, after },
+    );
+    removed(after.id);
+  }
+  const slots: Slot[] = [];
+  for (let i = 0; i < listed.length; ) {
+    const gone: Slot[] = [];
+    while (listed[i]?.before && !listed[i]?.after) gone.push(listed[i++] as Slot);
+    const come: Slot[] = [];
+    while (gone.length && listed[i]?.after && !listed[i]?.before) come.push(listed[i++] as Slot);
+    const pairs = Math.min(gone.length, come.length);
+    for (let j = 0; j < pairs; j++) {
+      const { key, before } = gone[j] as Slot;
+      slots.push({ key, before, after: (come[j] as Slot).after });
+    }
+    slots.push(...gone.slice(pairs), ...come.slice(pairs));
+    if (!gone.length) slots.push(listed[i++] as Slot);
+  }
+  return slots;
 }
 
 /** Each exercise's part in going from `opened` to `next`; `skipped` holds the plan ids not done. */
@@ -198,36 +273,27 @@ export function exerciseChanges(
   opened: StoredPlan,
   next: StoredPlan,
   skipped: ReadonlySet<string>,
+  slots: readonly Slot[] = planSlots(opened, next),
 ): ExerciseChange[] {
   const before = new Map(opened.map((exercise) => [exercise.id, exercise]));
-  const nextIds = new Set(next.map(({ id }) => id));
-  const keptBefore = opened.filter(({ id }) => nextIds.has(id)).map(({ id }) => id);
+  const keptBefore = opened
+    .filter(({ id }) => next.some((after) => after.id === id))
+    .map(({ id }) => id);
   const keptAfter = next.filter(({ id }) => before.has(id)).map(({ id }) => id);
   const stayed = inOrder(keptAfter.map((id) => keptBefore.indexOf(id)));
-  const partners = (plan: StoredPlan, id: string) => {
-    const group = plan.find((exercise) => exercise.id === id)?.supersetId;
-    if (group == null) return "";
-    const others = plan.filter((other) => other.id !== id && other.supersetId === group);
-    return others
-      .map((other) => other.id)
-      .sort()
-      .join();
-  };
-  // A removed exercise is listed after the kept one it followed in the routine.
-  const removedAfter = new Map<string | null, PlanExercise[]>();
-  let last: string | null = null;
-  for (const exercise of opened) {
-    if (nextIds.has(exercise.id)) last = exercise.id;
-    else removedAfter.set(last, [...(removedAfter.get(last) ?? []), exercise]);
-  }
-  const removed = (id: string | null): ExerciseChange[] =>
-    (removedAfter.get(id) ?? []).map((exercise) => ({ kind: "removed", before: exercise }));
 
-  const result: ExerciseChange[] = removed(null);
-  for (const after of next) {
-    const was = before.get(after.id);
+  const result: ExerciseChange[] = [];
+  for (const { key, before: was, after } of slots) {
+    if (!after) {
+      if (was) result.push({ key, kind: "removed", before: was });
+      continue;
+    }
     if (!was) {
-      result.push({ kind: "added", after });
+      result.push({ key, kind: "added", after });
+      continue;
+    }
+    if (was.id !== after.id) {
+      result.push({ key, kind: "replaced", before: was, after });
       continue;
     }
     const wasSets = new Map(was.sets.map((set) => [set.id, set]));
@@ -248,8 +314,8 @@ export function exerciseChanges(
           .map(({ id }) => id)
           .join();
     const rest = was.restSeconds !== after.restSeconds;
-    const partnersBefore = partners(opened, was.id);
-    const partnersAfter = partners(next, after.id);
+    const partnersBefore = partnerIds(opened, was.id);
+    const partnersAfter = partnerIds(next, after.id);
     const superset =
       partnersBefore === partnersAfter
         ? null
@@ -261,6 +327,7 @@ export function exerciseChanges(
     const moved = !stayed.has(keptAfter.indexOf(after.id));
     if (setsAdded || setsRemoved || targets || rest || superset || moved)
       result.push({
+        key,
         kind: "changed",
         before: was,
         after,
@@ -272,9 +339,173 @@ export function exerciseChanges(
         moved,
         skipped: skipped.has(after.id),
       });
-    result.push(...removed(after.id));
   }
   return result;
+}
+
+/** The ids of the exercise's superset partners in `plan`, sorted and joined; "" for none. */
+function partnerIds(plan: StoredPlan, id: string) {
+  const group = plan.find((exercise) => exercise.id === id)?.supersetId;
+  if (group == null) return "";
+  return plan
+    .filter((other) => other.id !== id && other.supersetId === group)
+    .map((other) => other.id)
+    .sort()
+    .join();
+}
+
+/**
+ * The keys of the changes that tick together with the one keyed `key`: exercises in one superset,
+ * in the routine or in the workout, are taken or left out as one, so a superset is always saved
+ * whole as one plan has it. Just `key` for an exercise outside supersets.
+ */
+export function partnerKeys(update: RoutineUpdate, key: string): string[] {
+  const group = linked(update).get(key);
+  const changed = new Set(update.exercises.map((change) => change.key));
+  return (group ?? [key]).filter((other) => changed.has(other));
+}
+
+/** Each slot's key with the keys of every slot it shares a superset with, in either plan. */
+function linked(update: RoutineUpdate): Map<string, string[]> {
+  const { slots } = update;
+  const root = slots.map((_, i) => i);
+  const find = (i: number): number => (root[i] === i ? i : find(root[i] as number));
+  for (const side of ["before", "after"] as const) {
+    const first = new Map<number, number>();
+    for (const [i, slot] of slots.entries()) {
+      const group = slot[side]?.supersetId;
+      if (group == null) continue;
+      const at = first.get(group);
+      if (at === undefined) first.set(group, i);
+      else root[find(i)] = find(at);
+    }
+  }
+  const members = new Map<number, string[]>();
+  for (const [i, { key }] of slots.entries())
+    members.set(find(i), [...(members.get(find(i)) ?? []), key]);
+  return new Map(slots.map(({ key }, i) => [key, members.get(find(i)) ?? [key]]));
+}
+
+/**
+ * The routine as saving the update with the changes keyed in `left` left out, or null when that
+ * leaves the routine as it is. A change left out also leaves out its superset partners' (see
+ * partnerKeys), and keeps each exercise as the routine plans it: an added exercise isn't added, a
+ * replaced one stays in its replacement's place, a changed one keeps its plan, and a removed one,
+ * or one whose move is left out, goes back after the exercise it followed in the routine (past that
+ * exercise's superset, unless it belongs to it).
+ *
+ * So each superset comes whole from one plan. A routine superset's members are gathered after its
+ * first one, should a change taken from the workout sit between them. Supersets keep their numbers, the workout's first; a routine superset whose number
+ * the workout's took gets a free one.
+ */
+export function pickedPlan(update: RoutineUpdate, left: ReadonlySet<string>): StoredPlan | null {
+  const changes = new Map(update.exercises.map((change) => [change.key, change]));
+  const groups = linked(update);
+  const out = new Set<string>();
+  for (const key of left)
+    if (changes.has(key)) for (const other of groups.get(key) ?? [key]) out.add(other);
+  if (!out.size) return update.next;
+  type Pick = { exercise: PlanExercise; from: "before" | "after" };
+  const picked: Pick[] = [];
+  const restored: Pick[] = [];
+  for (const { key, before, after } of update.slots) {
+    if (!out.has(key)) {
+      if (after) picked.push({ exercise: after, from: "after" });
+      continue;
+    }
+    // An added exercise left out isn't saved.
+    if (!before) continue;
+    const change = changes.get(key);
+    const pick: Pick = { exercise: before, from: "before" };
+    if (after && !(change?.kind === "changed" && change.moved)) picked.push(pick);
+    else restored.push(pick);
+  }
+  const together = (a: Pick | undefined, b: Pick | undefined) =>
+    !!a &&
+    !!b &&
+    a.from === b.from &&
+    a.exercise.supersetId != null &&
+    a.exercise.supersetId === b.exercise.supersetId;
+  // Back in the routine's order, each after the exercise it followed there.
+  const place = (id: string) => update.opened.findIndex((exercise) => exercise.id === id);
+  restored.sort((a, b) => place(a.exercise.id) - place(b.exercise.id));
+  for (const pick of restored) {
+    const previous = update.opened
+      .slice(0, place(pick.exercise.id))
+      .reverse()
+      .find(({ id }) => picked.some((other) => other.exercise.id === id));
+    let index = previous ? picked.findIndex((other) => other.exercise.id === previous.id) + 1 : 0;
+    if (!together(picked[index - 1], pick))
+      while (index > 0 && index < picked.length && together(picked[index - 1], picked[index]))
+        index++;
+    picked.splice(index, 0, pick);
+  }
+  // A routine superset kept whole: a change taken from the workout may sit between its members, so
+  // they gather after its first one, in the routine's order.
+  for (const group of new Set(
+    picked.flatMap(({ from, exercise }) =>
+      from === "before" && exercise.supersetId != null ? [exercise.supersetId] : [],
+    ),
+  )) {
+    const member = (pick: Pick) => pick.from === "before" && pick.exercise.supersetId === group;
+    const first = picked.findIndex(member);
+    const members = picked.filter(member);
+    const rest = picked.filter((pick) => !member(pick));
+    members.sort((a, b) => place(a.exercise.id) - place(b.exercise.id));
+    const at = rest.findIndex((pick) => pick === picked[first - 1]) + 1;
+    picked.splice(0, picked.length, ...rest.slice(0, at), ...members, ...rest.slice(at));
+  }
+  // Supersets that still sit together, each once, with at least two members.
+  const label = ({ from, exercise }: Pick) => `${from}:${exercise.supersetId}`;
+  const runs: number[][] = [];
+  for (const i of picked.keys()) {
+    const run = runs.at(-1);
+    if (run && together(picked[i - 1], picked[i])) run.push(i);
+    else runs.push([i]);
+  }
+  const runsOf = new Map<string, number>();
+  for (const run of runs) {
+    const first = picked[run[0] as number] as Pick;
+    if (first.exercise.supersetId != null)
+      runsOf.set(label(first), (runsOf.get(label(first)) ?? 0) + 1);
+  }
+  const supersets = runs.filter(
+    (run) => run.length > 1 && runsOf.get(label(picked[run[0] as number] as Pick)) === 1,
+  );
+  supersets.sort(
+    (a, b) =>
+      Number((picked[a[0] as number] as Pick).from === "before") -
+      Number((picked[b[0] as number] as Pick).from === "before"),
+  );
+  const used = new Set<number>();
+  const supersetIds: (number | null)[] = picked.map(() => null);
+  for (const run of supersets) {
+    let number = (picked[run[0] as number] as Pick).exercise.supersetId as number;
+    if (used.has(number)) {
+      number = 0;
+      while (
+        used.has(number) ||
+        supersets.some(
+          (other) =>
+            other !== run && (picked[other[0] as number] as Pick).exercise.supersetId === number,
+        )
+      )
+        number++;
+    }
+    used.add(number);
+    for (const i of run) supersetIds[i] = number;
+  }
+  const plan: StoredPlan = picked.map(({ exercise }, i) => ({
+    ...exercise,
+    supersetId: supersetIds[i] ?? null,
+  }));
+  // The same routine with its supersets numbered differently is no change.
+  if (jsonEqual(planShape(numbered(update.opened)), planShape(numbered(plan)))) return null;
+  if (plan.length > LIMITS.routineMaxExercises)
+    throw new Error(
+      `${update.title} can hold ${LIMITS.routineMaxExercises} exercises. Leave out fewer of the changes that add one.`,
+    );
+  return plan;
 }
 
 /**
@@ -300,6 +531,20 @@ function inOrder(order: readonly number[]): Set<number> {
     at = previous[at] ?? -1;
   }
   return result;
+}
+
+/** The plan with its supersets of two or more numbered 1, 2, … in order, and the rest null. */
+function numbered(plan: StoredPlan): StoredPlan {
+  const count = new Map<number, number>();
+  for (const { supersetId } of plan)
+    if (supersetId != null) count.set(supersetId, (count.get(supersetId) ?? 0) + 1);
+  const numbers = new Map<number, number>();
+  return plan.map((exercise) => {
+    const group = exercise.supersetId;
+    if (group == null || (count.get(group) ?? 0) < 2) return { ...exercise, supersetId: null };
+    if (!numbers.has(group)) numbers.set(group, numbers.size + 1);
+    return { ...exercise, supersetId: numbers.get(group) ?? null };
+  });
 }
 
 type AnySet = PlanSet | WorkoutPlan["exercises"][number]["sets"][number];

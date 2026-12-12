@@ -7,7 +7,13 @@ import { useAppData } from "../../src/data/app-data.tsx";
 import { useLive } from "../../src/data/queries.ts";
 import { finishPreview } from "../../src/data/read.ts";
 import { restTimer } from "../../src/data/rest-timer.ts";
-import { routineUpdate, routineUpdateOutcome } from "../../src/data/routine-update.ts";
+import {
+  partnerKeys,
+  pickedPlan,
+  routineUpdate,
+  routineUpdateOutcome,
+} from "../../src/data/routine-update.ts";
+import { saveSettings } from "../../src/data/settings-actions.ts";
 import {
   beginRoutineWorkout,
   finishWorkout,
@@ -98,10 +104,24 @@ export default function FinishScreen() {
   }>();
   const [editingTime, setEditingTime] = useState(false);
   const [countForRoutine, setCountForRoutine] = useState(true);
-  // Starts as the setting says; it only applies when the workout differs from its routine.
+  // Starts as the setting says, which is the choice saved last time; it only applies when the
+  // workout differs from its routine.
   const [updateRoutine, setUpdateRoutine] = useState(
     () => data?.settings.autoUpdateRoutineValues ?? false,
   );
+  // The choice the lifter made, remembered on saving. Switching to Keep because the update no
+  // longer applies isn't one.
+  const chosen = useRef<boolean | null>(null);
+  // The changes left out (by key), and whether their ticks are showing.
+  const [left, setLeft] = useState<ReadonlySet<string>>(() => new Set());
+  const [choosing, setChoosing] = useState(false);
+  const choose = (on: boolean) => {
+    chosen.current = on;
+    setUpdateRoutine(on);
+    // Update takes every change again; Keep has none to pick.
+    setLeft(new Set());
+    setChoosing(false);
+  };
   const [pinNote, setPinNote] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
@@ -192,7 +212,9 @@ export default function FinishScreen() {
         const wanted = updateRoutine && (offered.current || !!routineChange);
         const outcome = wanted ? routineUpdateOutcome(store, tree.workout.id) : "unchanged";
         if (outcome === "blocked") throw new RoutineUpdateRefused();
-        const update = typeof outcome === "object" ? outcome : null;
+        // Only the changes still ticked, whether or not Done was tapped.
+        const plan = typeof outcome === "object" ? pickedPlan(outcome, left) : null;
+        const update = typeof outcome === "object" && plan ? { ...outcome, next: plan } : null;
         finishWorkout(
           store,
           tree.workout.id,
@@ -220,6 +242,12 @@ export default function FinishScreen() {
       return;
     }
     haptic.success();
+    // The choice made here is where the next summary starts. Only a nicety: the workout is saved.
+    const remembered = chosen.current;
+    if (remembered !== null && offered.current && remembered !== settings.autoUpdateRoutineValues)
+      try {
+        change((store) => saveSettings(store, { autoUpdateRoutineValues: remembered }));
+      } catch {}
     restTimer.skip(store, tree.workout.id);
     setSaving(false);
     allowRemoval();
@@ -327,7 +355,25 @@ export default function FinishScreen() {
           )}
 
           {routineChange && (
-            <RoutineChanges update={routineChange} on={updateRoutine} settings={settings} />
+            <RoutineChanges
+              update={routineChange}
+              on={updateRoutine}
+              settings={settings}
+              left={left}
+              choosing={choosing}
+              onChoosing={setChoosing}
+              onToggle={(key) => {
+                haptic.select();
+                // Superset partners go together, so each superset saves whole.
+                const keys = partnerKeys(routineChange, key);
+                const out = new Set(left);
+                if (left.has(key)) for (const other of keys) out.delete(other);
+                else for (const other of keys) out.add(other);
+                // Nothing left to save: that's Keep.
+                if (routineChange.exercises.every((change) => out.has(change.key))) choose(false);
+                else setLeft(out);
+              }}
+            />
           )}
 
           {editingTime && (
@@ -441,7 +487,8 @@ export default function FinishScreen() {
             <RoutineChoice
               update={routineChange}
               on={updateRoutine}
-              onChange={setUpdateRoutine}
+              picked={routineChange.exercises.filter((change) => !left.has(change.key)).length}
+              onChange={choose}
               disabled={saving}
             />
           )}

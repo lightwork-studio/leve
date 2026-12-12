@@ -33,9 +33,33 @@ export function targetLabel(exercise: PlanExercise, settings: Settings): string 
   return parts.join(" × ");
 }
 
+/** The exercise a change is about: the one the routine plans after it, or the one removed. */
 export const nameOf = (change: ExerciseChange) =>
-  (change.kind === "added" || change.kind === "changed" ? change.after : change.before)
-    .exerciseName;
+  (change.kind === "removed" ? change.before : change.after).exerciseName;
+
+/** An exercise's sets and plan in a few words: "3 sets · 60 kg × 8". */
+export const planLabel = (exercise: PlanExercise, settings: Settings) =>
+  [plural(exercise.sets.length, "set", "sets"), targetLabel(exercise, settings)]
+    .filter(Boolean)
+    .join(" · ");
+
+/**
+ * What the routine keeps when the change is left out, as its row's detail line: "Stays at 60 kg ×
+ * 8", "Stays in Push", "Not added to Push". For a replaced exercise, the old one's line.
+ */
+export function keptDetail(change: ExerciseChange, title: string, settings: Settings): string {
+  switch (change.kind) {
+    case "added":
+      return `Not added to ${title}`;
+    case "removed":
+    case "replaced":
+      return `Stays in ${title}`;
+    case "changed": {
+      const target = targetLabel(change.before, settings);
+      return target ? `Stays at ${target}` : "Stays as planned";
+    }
+  }
+}
 
 const SUPERSET = {
   joined: "now in a superset",
@@ -46,10 +70,9 @@ const SUPERSET = {
 /** What happens to one exercise, as its row's detail line. */
 export function changeDetail(change: ExerciseChange, settings: Settings): string {
   switch (change.kind) {
-    case "added": {
-      const target = targetLabel(change.after, settings);
-      return [plural(change.after.sets.length, "set", "sets"), target].filter(Boolean).join(" · ");
-    }
+    case "added":
+    case "replaced":
+      return planLabel(change.after, settings);
     case "removed":
       return "Removed in this workout · leaves the routine";
     case "changed": {

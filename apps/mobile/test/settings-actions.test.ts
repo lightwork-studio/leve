@@ -54,7 +54,7 @@ describe("settingsContent", () => {
       rpeEnabled: false,
       countWarmups: false,
       previousValues: "any_workout",
-      autoUpdateRoutineValues: true,
+      autoUpdateRoutineValues: false,
     });
   });
 
@@ -76,7 +76,7 @@ describe("settingsContent", () => {
       rpeEnabled: false,
       countWarmups: true,
       previousValues: "any_workout",
-      autoUpdateRoutineValues: true,
+      autoUpdateRoutineValues: false,
     });
   });
 
@@ -210,7 +210,7 @@ describe("saveSettings", () => {
       rpeEnabled: false,
       countWarmups: true,
       previousValues: "any_workout",
-      autoUpdateRoutineValues: true,
+      autoUpdateRoutineValues: false,
       trackRepsInReserve: null,
     });
     store.close();
