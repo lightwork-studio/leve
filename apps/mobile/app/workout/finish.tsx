@@ -7,7 +7,12 @@ import { useAppData } from "../../src/data/app-data.tsx";
 import { useLive } from "../../src/data/queries.ts";
 import { finishPreview } from "../../src/data/read.ts";
 import { restTimer } from "../../src/data/rest-timer.ts";
-import { pickedPlan, routineUpdate, routineUpdateOutcome } from "../../src/data/routine-update.ts";
+import {
+  partnerKeys,
+  pickedPlan,
+  routineUpdate,
+  routineUpdateOutcome,
+} from "../../src/data/routine-update.ts";
 import { saveSettings } from "../../src/data/settings-actions.ts";
 import {
   beginRoutineWorkout,
@@ -359,8 +364,11 @@ export default function FinishScreen() {
               onChoosing={setChoosing}
               onToggle={(key) => {
                 haptic.select();
+                // Superset partners go together, so each superset saves whole.
+                const keys = partnerKeys(routineChange, key);
                 const out = new Set(left);
-                if (!out.delete(key)) out.add(key);
+                if (left.has(key)) for (const other of keys) out.delete(other);
+                else for (const other of keys) out.add(other);
                 // Nothing left to save: that's Keep.
                 if (routineChange.exercises.every((change) => out.has(change.key))) choose(false);
                 else setLeft(out);

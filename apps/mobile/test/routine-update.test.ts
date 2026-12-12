@@ -7,6 +7,7 @@ import { readSettings, readWorkoutTree } from "../src/data/read.ts";
 import { createRoutine, type StoredPlan } from "../src/data/routine-actions.ts";
 import {
   exerciseChanges,
+  partnerKeys,
   pickedPlan,
   planSlots,
   type RoutineUpdate,
@@ -528,21 +529,41 @@ function updateOf(opened: StoredPlan, next: StoredPlan): RoutineUpdate {
 const shape = (plan: StoredPlan | null) =>
   plan?.map(({ id, supersetId, sets }) => `${id}${supersetId ?? ""}:${sets[0]?.weightKg}`);
 
-it("keeps a superset whole when one member's new targets are left out", () => {
-  const update = updateOf(
+it("leaves out a superset's changes together, so it saves whole from one plan", () => {
+  // Both members load heavier. Leaving out one leaves out the other.
+  const heavier = updateOf(
     [planned("a", 0), planned("b", 0), planned("c")],
-    [planned("a", 0, 60), planned("b", 0, 60), planned("c")],
+    [planned("a", 0, 60), planned("b", 0, 60), planned("c", null, 60)],
   );
-  expect(shape(pickedPlan(update, new Set(["a"])))).toEqual(["a0:50", "b0:60", "c:50"]);
+  expect(partnerKeys(heavier, "a")).toEqual(["a", "b"]);
+  expect(partnerKeys(heavier, "c")).toEqual(["c"]);
+  expect(shape(pickedPlan(heavier, new Set(["a"])))).toEqual(["a0:50", "b0:50", "c:60"]);
+  // b is replaced by x in the superset: leaving out the replacement keeps a's old plan too.
+  const replaced = updateOf(
+    [planned("a", 0), planned("b", 0), planned("c")],
+    [planned("a", 0, 60), planned("x", 0), planned("c", null, 60)],
+  );
+  expect(replaced.exercises.map(({ kind }) => kind)).toEqual(["changed", "replaced", "changed"]);
+  expect(shape(pickedPlan(replaced, new Set(["b"])))).toEqual(["a0:50", "b0:50", "c:60"]);
+  // Leaving out every change is no update at all.
+  expect(pickedPlan(replaced, new Set(["b", "c"]))).toBeNull();
 });
 
-it("doesn't join supersets that only share a number across the routine and the workout", () => {
+it("gives a routine superset a free number when the workout's took it", () => {
   // The routine pairs a+b (0) and c+d (1). The workout splits a+b and pairs c+d again as 0.
   const update = updateOf(
     [planned("a", 0), planned("b", 0), planned("c", 1), planned("d", 1)],
-    [planned("a"), planned("b"), planned("c", 0), planned("d", 0)],
+    [planned("a"), planned("b"), planned("c", 0, 60), planned("d", 0)],
   );
-  expect(shape(pickedPlan(update, new Set(["a"])))).toEqual(["a:50", "b:50", "c0:50", "d0:50"]);
+  expect(shape(pickedPlan(update, new Set(["b"])))).toEqual(["a1:50", "b1:50", "c0:60", "d0:50"]);
+});
+
+it("puts a removed superset member back inside its superset", () => {
+  const update = updateOf(
+    [planned("a", 0), planned("b", 0), planned("c", 0), planned("d")],
+    [planned("a", 0), planned("c", 0), planned("d", null, 60)],
+  );
+  expect(shape(pickedPlan(update, new Set(["b"])))).toEqual(["a0:50", "b0:50", "c0:50", "d:60"]);
 });
 
 it("puts back a removal kept and a move left out where the routine had them", () => {

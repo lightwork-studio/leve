@@ -25,7 +25,7 @@ const SPOKEN = { added: "added", removed: "removed", changed: "changed" };
  * the rows fade: they show what saving would leave out.
  *
  * Choose (in the header) shows a tick on each row; tapping a row leaves its change out or takes it
- * back, and Done hides the ticks again. A change left out fades and says what the routine keeps.
+ * back, with its superset partners' (see partnerKeys), and Done hides the ticks again. A change left out fades and says what the routine keeps.
  * What is ticked is what saves, whether or not Done was tapped.
  */
 export function RoutineChanges({
@@ -128,7 +128,7 @@ function ChangeRow({
           </View>
           <View style={[styles.text, styles.pairTop]}>
             <View style={styles.nameLine}>
-              <Text style={[styles.name, styles.struck]} numberOfLines={1}>
+              <Text style={[styles.name, !kept && styles.struck]} numberOfLines={1}>
                 {change.before.exerciseName}
               </Text>
               <Text style={[styles.tag, styles.strong]}>Replaced</Text>
@@ -170,7 +170,7 @@ function ChangeRow({
         <View style={styles.text}>
           <View style={styles.nameLine}>
             <Text
-              style={[styles.name, change.kind === "removed" && styles.struck]}
+              style={[styles.name, change.kind === "removed" && !kept && styles.struck]}
               numberOfLines={1}
             >
               {name}

@@ -2114,6 +2114,56 @@ it("saves only the ticked changes, Done or not, and bundles a replaced exercise"
   expect(saved[2]?.sets).toMatchObject([{ weightKg: 20, reps: 12 }]);
 });
 
+it("unticks superset partners together and saves their superset as the routine had it", async () => {
+  saveSettings(store, { autoUpdateRoutineValues: true });
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        supersetId: 0,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+      {
+        id: "row",
+        exercise: EXERCISES.row,
+        supersetId: 0,
+        sets: [{ id: "r", values: { weight: "50", reps: "10" } }],
+      },
+      {
+        id: "lateral",
+        exercise: EXERCISES.lateral,
+        sets: [{ id: "l", values: { weight: "8", reps: "12" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const planned = store.get("routine", routine)?.content?.exercises as StoredPlan;
+  expect(planned.map(({ supersetId }) => supersetId)).toEqual([0, 0, null]);
+  const id = beginWorkout(store, routine);
+  for (const set of store.list("workout_set")) logSet(store, set.id, { weightKg: 70, reps: 12 });
+  await act(() => root.render(h(FinishScreen)));
+  expect(host.textContent).toMatch(/Push3 changes/);
+  await press("Choose");
+  const box = (name: string) =>
+    host.querySelector<HTMLElement>(`[role="checkbox"][aria-label^="${name}"]`);
+  await act(() => box("Bench Press")?.click());
+  expect(box("Barbell Row")?.getAttribute("aria-checked")).toBe("false");
+  expect(box("Lateral Raise")?.getAttribute("aria-checked")).toBe("true");
+  expect(host.textContent).toMatch(/Push1 of 3 changes/);
+  await press("Done");
+  expect(box("Bench Press")).toBeNull();
+  await press("Save and update Push");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  const saved = store.get("routine", routine)?.content?.exercises as StoredPlan;
+  expect(saved.slice(0, 2)).toEqual(planned.slice(0, 2));
+  expect(saved[2]?.sets).toMatchObject([{ weightKg: 70, reps: 12 }]);
+});
+
 it("switches to Keep when every change is unticked, and Update ticks them all again", async () => {
   saveSettings(store, { autoUpdateRoutineValues: true });
   const routine = createRoutine(
