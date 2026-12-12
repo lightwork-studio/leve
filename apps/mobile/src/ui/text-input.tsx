@@ -16,9 +16,14 @@ type Field = ComponentRef<typeof NativeTextInput>;
  * autoFocus field with focus(), which scrolls every page around the app to show it, so a note
  * opened for editing in the web demo moved the landing page. Here the browser focuses it without
  * that and only the list it sits in moves. Phones keep React Native's own autoFocus.
+ *
+ * On phones every field also carries PostHog's ph-no-capture mark in its testID (the view's
+ * accessibilityIdentifier, which VoiceOver doesn't read), so a TestFlight session replay hides
+ * what is typed while showing the rest of the screen. The app's other files use this component
+ * rather than React Native's, so no field goes without it.
  */
 export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
-  { autoFocus, ...props },
+  { autoFocus, testID, ...props },
   ref,
 ) {
   const web = Platform.OS === "web";
@@ -44,10 +49,16 @@ export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
     <NativeTextInput
       ref={attach}
       {...props}
+      testID={web ? testID : noCapture(testID)}
       {...(!web && autoFocus !== undefined ? { autoFocus } : {})}
     />
   );
 });
+
+/** PostHog's replay masks a view whose accessibilityIdentifier contains this, and all it holds. */
+export function noCapture(testID?: string) {
+  return testID ? `${testID} ph-no-capture` : "ph-no-capture";
+}
 
 function assign<T>(ref: Ref<T> | undefined, value: T | null) {
   if (typeof ref === "function") ref(value);

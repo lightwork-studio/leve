@@ -69,7 +69,9 @@ profile in `eas.json` sets the project's public key, `EXPO_PUBLIC_POSTHOG_KEY`. 
 JavaScript from your development server, so set the key in your shell or `.env` to try it there.
 App Store builds never get it: `app.config.js` refuses the key for the production variant, so keep
 it out of the EAS `production` environment, and `react-native.config.js` leaves PostHog's native
-code out of them. The project's settings live in the infra repository.
+code out of them. The project's settings live in the infra repository. The replay shows the screen
+as it is but hides what is typed: use `TextInput` from `src/ui/text-input.tsx`, never React
+Native's, since that one marks the field for PostHog to mask (a test checks this).
 
 ## Sync
 

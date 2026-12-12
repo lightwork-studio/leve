@@ -132,6 +132,19 @@ it("loads PostHog only behind the build-time key, so App Store bundles leave it 
   expect(loader).not.toMatch(/^import .*posthog\.ios/m);
 });
 
+it("routes every text field through the one that hides typed text from session replays", () => {
+  // src/ui/text-input.tsx marks its fields ph-no-capture. A field taken straight from React Native
+  // would show what is typed, since the replay no longer masks all text.
+  const direct = sources().filter((file) => {
+    const text = readFileSync(join(app, file), "utf8");
+    return [...text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']react-native["']/g)].some(
+      ([, names]) =>
+        (names ?? "").split(",").some((name) => /^TextInput(\s+as\s+\w+)?$/.test(name.trim())),
+    );
+  });
+  expect(direct).toEqual(["src/ui/text-input.tsx"]);
+});
+
 it("gives the PostHog key to TestFlight builds only", () => {
   expect(profiles.production.env.EXPO_PUBLIC_POSTHOG_KEY).toBeUndefined();
   // Leve Dev loads its JavaScript from the local development server, which reads .env instead.

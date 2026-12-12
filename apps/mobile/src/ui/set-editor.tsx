@@ -1,6 +1,6 @@
 import type { SetDistanceUnit, SetMetric, WeightUnit } from "@leve/core";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../data/app-data.tsx";
 import { canRecordSetReserve, removeWorkoutSet, updateSet } from "../data/workout-actions.ts";
@@ -21,6 +21,7 @@ import { SetTypeChoices } from "./set-type-choices.tsx";
 import { inputValue, setColumns } from "./set-values.ts";
 import { SheetOutline, sheetBorderWidth, sheetRadius } from "./sheet-outline.tsx";
 import { Tap } from "./tap.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 export function SetEditor({
