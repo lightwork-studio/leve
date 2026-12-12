@@ -9,6 +9,7 @@ import initSqlJs from "sql.js";
 import { expect, it, vi } from "vitest";
 import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import { liveData, liveWorkoutRecords, progressData, readSettings } from "../src/data/read.ts";
+import { saveSettings } from "../src/data/settings-actions.ts";
 import { addExercise, addSet, beginWorkout } from "../src/data/workout-actions.ts";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
 
@@ -117,12 +118,16 @@ it("signs the weight heading for assisted and weighted bodyweight exercises", {
       screen = create(createElement(ActiveWorkoutScreen));
     });
     if (!screen) throw new Error("Workout did not open");
-    const texts = screen.root
-      .findAllByType(Text)
-      .map((node) => node.props.children)
-      .filter((child): child is string => typeof child === "string");
-    const headings = texts.filter((text) => /^[−+]?(KG|LBS)$/.test(text));
-    expect(headings).toEqual(["−KG", "+KG", "KG"]);
+    const headings = () =>
+      (screen as ReactTestRenderer).root
+        .findAllByType(Text)
+        .map((node) => node.props.children)
+        .filter((child): child is string => typeof child === "string")
+        .filter((text) => /^[−+]?(KG|LBS)$/.test(text));
+    expect(headings()).toEqual(["−KG", "+KG", "KG"]);
+    saveSettings(store, { weightUnit: "lbs" });
+    await act(() => screen?.update(createElement(ActiveWorkoutScreen)));
+    expect(headings()).toEqual(["−LBS", "+LBS", "LBS"]);
   } finally {
     await act(() => screen?.unmount());
     store.close();
