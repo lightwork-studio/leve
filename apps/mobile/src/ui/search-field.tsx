@@ -3,7 +3,6 @@ import {
   ScrollView,
   type StyleProp,
   Text,
-  TextInput,
   type TextInputProps,
   View,
   type ViewStyle,
@@ -11,6 +10,7 @@ import {
 import { type } from "../theme.ts";
 import { CloseIcon, SearchIcon } from "./icons.tsx";
 import { Tap } from "./tap.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 /**

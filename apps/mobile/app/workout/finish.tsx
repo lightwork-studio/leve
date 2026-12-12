@@ -1,7 +1,7 @@
 import { LIMITS, type WeightUnit } from "@leve/core";
 import { router, useLocalSearchParams, usePreventRemove } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { useLive } from "../../src/data/queries.ts";
@@ -56,6 +56,7 @@ import { BackButton } from "../../src/ui/screen.tsx";
 import { SetEditor } from "../../src/ui/set-editor.tsx";
 import { SheetOutline, sheetBorderWidth, sheetRadius } from "../../src/ui/sheet-outline.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
+import { TextInput } from "../../src/ui/text-input.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useTicker } from "../../src/ui/use-ticker.ts";
 import { ExercisesCompared, WorkoutResults } from "../../src/ui/workout-results.tsx";

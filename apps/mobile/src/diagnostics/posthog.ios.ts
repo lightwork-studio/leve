@@ -18,7 +18,9 @@ export function startPostHog(key: string) {
     host,
     enableSessionReplay: true,
     sessionReplayConfig: {
-      maskAllTextInputs: true,
+      // On iOS this hides every label too, not only fields. Fields hide what is typed through
+      // ph-no-capture instead (src/ui/text-input.tsx).
+      maskAllTextInputs: false,
       maskAllImages: false,
       captureLog: true,
       captureNetworkTelemetry: true,

@@ -679,6 +679,25 @@ describe("fields, search and notices", () => {
     expect(document.body.textContent).toContain("No notes on this workout");
   });
 
+  it("hides an empty state's text from session replays when it repeats a search", async () => {
+    await act(() =>
+      root.render(
+        h(
+          "div",
+          null,
+          h(EmptyState, {
+            title: "No matching exercises",
+            text: "Nothing matches “knee”.",
+            textTyped: true,
+          }),
+          h(EmptyState, { title: "No exercises yet", text: "Tap + to make one." }),
+        ),
+      ),
+    );
+    const marked = [...document.querySelectorAll('[data-testid~="ph-no-capture"]')];
+    expect(marked.map((element) => element.textContent)).toEqual(["Nothing matches “knee”."]);
+  });
+
   it("draws the toast, the Undo toast and a banner on one pop-up card", async () => {
     vi.useFakeTimers();
     try {

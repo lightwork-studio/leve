@@ -106,6 +106,7 @@ export default function ExercisesScreen() {
               inset={false}
               label="Exercises"
               title="No matching exercises"
+              textTyped={!!query.trim()}
               text={
                 query.trim()
                   ? `Nothing matches “${query.trim()}”. Try another name or muscle, or show all.`

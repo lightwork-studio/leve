@@ -7,7 +7,7 @@ import {
   type SetType,
 } from "@leve/core";
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Text, View } from "react-native";
 import { newId } from "../data/ids.ts";
 import { changePlanEffort, type PlannedExercise } from "../data/routine-actions.ts";
 import { parseRestSeconds } from "../data/settings-actions.ts";
@@ -34,6 +34,7 @@ import { SetMetricInput } from "./set-metric-input.tsx";
 import { SetTypeChoices, setTypeNames } from "./set-type-choices.tsx";
 import { inputValue, setColumns } from "./set-values.ts";
 import { Tap } from "./tap.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 import { clock } from "./use-ticker.ts";
 

@@ -1,6 +1,6 @@
 import type { EffortScale, SetDistanceUnit, WeightUnit } from "@leve/core";
 import { useMemo, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { PickerExercise } from "../data/exercises.ts";
 import { newId } from "../data/ids.ts";
@@ -34,6 +34,7 @@ import { SetMetricInput } from "./set-metric-input.tsx";
 import { setTypeNames } from "./set-type-choices.tsx";
 import { inputValue, sessionSetLabel, setColumns } from "./set-values.ts";
 import { Tap } from "./tap.tsx";
+import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 type Drafted = { entryId: string; rows: LogRow[] };
