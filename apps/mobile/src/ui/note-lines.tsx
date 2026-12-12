@@ -26,7 +26,10 @@ export interface NoteLine {
   createdAt: string;
   /** The workout a workout note belongs to; unused for exercise notes. */
   workoutId?: string | null;
-  /** Shown before the text in small caps, such as "Last time"; none for today's notes. */
+  /**
+   * Shown in small caps, such as "Last time": before the text, or as a header over the run of
+   * notes that share it when labels fold. None for today's notes.
+   */
   label?: string;
   /** The agent that wrote it; null for the lifter. */
   agent: string | null;
