@@ -2447,12 +2447,21 @@ export default function ActiveWorkoutScreen() {
                         { entryId },
                       );
                       if (!replaced || !before) return;
-                      if (before.entry.content.exerciseType !== exercise.type) {
-                        // What was typed or timed was measured for the other type.
+                      if (before.entry.content.exerciseId !== exercise.id) {
+                        // What was typed or timed was for the exercise replaced.
                         const ids = new Set(before.sets.map((set) => set.id));
                         for (const id of ids) clearSetStopwatch(store, tree.workout.id, id);
                         setDrafts((d) =>
                           Object.fromEntries(Object.entries(d).filter(([id]) => !ids.has(id))),
+                        );
+                        // So was a suggestion taken with Next (its key is `${setId}:${metric}`).
+                        setAccepted(
+                          (known) =>
+                            new Set(
+                              [...known].filter(
+                                (key) => !ids.has(key.slice(0, key.lastIndexOf(":"))),
+                              ),
+                            ),
                         );
                       }
                       focusExercise(entryId);

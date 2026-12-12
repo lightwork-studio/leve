@@ -660,10 +660,9 @@ const SET_VALUES = [
 
 /**
  * Swap the exercise of an entry nothing has been logged for yet, keeping its place, rest and
- * number of sets. The sets keep their values when the new exercise is measured the same way and
- * are cleared otherwise; either way they lose their routine targets, which were for the exercise
- * replaced. `shownExerciseId` is the exercise the lifter chose to replace: a change meanwhile
- * refuses the swap.
+ * its sets with their types. The sets' values and routine targets are cleared, even when the new
+ * exercise is measured the same way: they were for the exercise replaced. `shownExerciseId` is the
+ * exercise the lifter chose to replace: a change meanwhile refuses the swap.
  */
 export function replaceWorkoutExercise(
   store: DeviceStore,
@@ -689,7 +688,6 @@ export function replaceWorkoutExercise(
     throw new WorkoutActionError(
       "A set of this exercise is logged. Undo it to replace the exercise.",
     );
-  const sameType = exercise.type === entry.exerciseType;
   const writes: WorkoutWrite[] = [
     {
       kind: "workout_exercise",
@@ -708,9 +706,7 @@ export function replaceWorkoutExercise(
     const values = set.content as unknown as WorkoutSet;
     // Only fields the set already has: an older sync server may not know the newer ones.
     const updated: WorkoutSet = { ...values, ...(values.planSlot != null && { planSlot: null }) };
-    if (!sameType) {
-      for (const field of SET_VALUES) if (field in updated) updated[field] = null;
-    }
+    for (const field of SET_VALUES) if (field in updated) updated[field] = null;
     if (!jsonEqual(asJson(updated), asJson(values)))
       writes.push({ kind: "workout_set", id: set.id, content: asJson(updated) });
   }

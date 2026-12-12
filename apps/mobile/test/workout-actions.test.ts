@@ -377,7 +377,7 @@ it("moves one exercise without editing its neighbours or source plan and handles
   }
 });
 
-it("replaces an exercise nothing is logged for, keeping its sets and their values only for the same type", async () => {
+it("replaces an exercise nothing is logged for, keeping its sets and their types but not their values", async () => {
   const store = await openDeviceStore({
     engine: createSqlJsEngine(SQL),
     path: "/replace.db",
@@ -410,7 +410,7 @@ it("replaces an exercise nothing is logged for, keeping its sets and their value
     // As if counted twice for the bench (another app's choice): not carried to another exercise.
     store.put("workout_exercise", bench.id, { ...bench.content, doubleDumbbellVolume: true });
 
-    // Same type: the sets keep their values, type and order, but not the bench's targets.
+    // Same type: the sets keep their type and order, but not the bench's values or targets.
     replaceWorkoutExercise(store, id, bench.id, EXERCISES.bench.id, EXERCISES.ohp);
     expect(store.get("workout_exercise", bench.id)?.content).toEqual({
       ...bench.content,
@@ -420,11 +420,17 @@ it("replaces an exercise nothing is logged for, keeping its sets and their value
     });
     expect(sets().map((set) => set.id)).toEqual([first.id, second.id]);
     expect(sets().map(({ content }) => [content?.type, content?.weightKg, content?.reps])).toEqual([
-      ["normal", 80, 6],
-      ["warmup", 40, null],
+      ["normal", null, null],
+      ["warmup", null, null],
     ]);
     expect(sets().every(({ content }) => content?.planSlot === null)).toBe(true);
     expect(store.get("workout_exercise", curl.id)?.content).toEqual(neighbour);
+
+    // Choosing the exercise it already is changes nothing, values included.
+    updateSet(store, first.id, { weightKg: 40, reps: 5 });
+    const unchanged = sets();
+    replaceWorkoutExercise(store, id, bench.id, EXERCISES.ohp.id, EXERCISES.ohp);
+    expect(sets()).toEqual(unchanged);
 
     // The exercise shown has to be the one stored.
     expect(() =>

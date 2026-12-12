@@ -86,6 +86,8 @@ vi.mock("react-native", () => ({
   // A view's drag handlers are its props, so a test can move a finger over it.
   PanResponder: { create: (config: object) => ({ panHandlers: config }) },
   StyleSheet: { create: (s: object) => s, absoluteFill: {} },
+  // A phone's window, for the exercise picker's layout.
+  useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: 1 }),
 }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path", Line: "Line" }));
 vi.mock("react-native-reanimated", () => ({
@@ -137,6 +139,8 @@ vi.mock("../src/ui/icons.tsx", () => ({
   PinIcon: "Icon",
   CommentIcon: "Icon",
   TrashIcon: "Icon",
+  ArrowIcon: "Icon",
+  SwapIcon: "Icon",
 }));
 vi.mock("../src/ui/muscle-map.tsx", () => ({ WorkoutMuscleSummary: "WorkoutMuscleSummary" }));
 vi.mock("../src/ui/progress.tsx", () => ({ Fill: "Fill" }));
@@ -147,6 +151,8 @@ vi.mock("../src/ui/use-ticker.ts", () => ({ useTicker: () => 0, clock: () => "0:
 vi.mock("../src/ui/count-up.tsx", () => ({ useRolling: (n: number) => n }));
 
 let store: DeviceStore;
+/** Whether the screen reads the finished workouts, for last time's values. */
+let withHistory = false;
 /** Where focus was sent, latest last, and whether a screen reader runs. */
 let focused: (string | undefined)[] = [];
 let screenReader = false;
@@ -166,7 +172,7 @@ vi.mock("../src/data/queries.ts", () => ({
   // Records judged as the app does, against the finished workouts in the store.
   useLiveRecords: (tree: WorkoutTree | undefined) =>
     tree ? liveWorkoutRecords(store, progressData(store), tree) : null,
-  usePastWorkouts: () => [],
+  usePastWorkouts: () => (withHistory ? workoutTreesAt(store) : []),
   useSettings: () => readSettings(store),
 }));
 vi.mock("../src/data/app-data.tsx", () => ({
@@ -183,6 +189,7 @@ let n = 0;
 
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  withHistory = false;
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   store = await openDeviceStore({
@@ -2472,5 +2479,43 @@ describe("bringing a superset's next exercise into view after a log", () => {
     await nextFrame();
     expect(ui.has("Log set 2 of Bench Press")).toBe(true);
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe("replacing an exercise", () => {
+  it("forgets a suggestion taken with Next, which was for the exercise replaced", async () => {
+    // Last time's values for both lifts, so each one suggests a weight.
+    for (const [exercise, weightKg] of [
+      [EXERCISES.bench, 80],
+      [EXERCISES.ohp, 40],
+    ] as const) {
+      const past = beginWorkout(store);
+      const entry = addExercise(store, past, exercise, 0);
+      const [set] = store.list("workout_set", { parentId: entry });
+      logSet(store, set?.id ?? "", { weightKg, reps: 8 });
+      finishWorkout(store, past, { title: "Earlier", countForRoutine: false });
+    }
+    withHistory = true;
+    const workout = beginWorkout(store);
+    addExercise(store, workout, EXERCISES.bench, 0);
+    const ui = await mount();
+    const hint = () => ui.control("kg for set 1").props.accessibilityHint;
+    expect(cell(ui, "kg for set 1")).toBe("80");
+    expect(hint()).toBe("Suggested");
+    // Next on the suggestion takes it: it shows as entered.
+    await ui.press("kg for set 1");
+    await ui.press("Next: reps");
+    await ui.press("Done typing");
+    expect(hint()).toBeUndefined();
+    await ui.press("Manage Bench Press");
+    await ui.press("Replace");
+    // On iOS the menu closes before its choice runs.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 350)));
+    const picker = ui.root.find((node) => (node.type as unknown) === "Picker");
+    expect(picker.props.title).toBe("Replace exercise");
+    await act(() => picker.props.onPick(EXERCISES.ohp));
+    // The overhead press's own suggestion, still only a suggestion.
+    expect(cell(ui, "kg for set 1")).toBe("40");
+    expect(hint()).toBe("Suggested");
   });
 });
