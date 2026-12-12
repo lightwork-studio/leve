@@ -394,8 +394,8 @@ function linked(update: RoutineUpdate): Map<string, string[]> {
  * or one whose move is left out, goes back after the exercise it followed in the routine (past that
  * exercise's superset, unless it belongs to it).
  *
- * So each superset comes whole from one plan. One whose members no longer sit next to each other
- * is dropped. Supersets keep their numbers, the workout's first; a routine superset whose number
+ * So each superset comes whole from one plan. A routine superset's members are gathered after its
+ * first one, should a change taken from the workout sit between them. Supersets keep their numbers, the workout's first; a routine superset whose number
  * the workout's took gets a free one.
  */
 export function pickedPlan(update: RoutineUpdate, left: ReadonlySet<string>): StoredPlan | null {
@@ -439,6 +439,21 @@ export function pickedPlan(update: RoutineUpdate, left: ReadonlySet<string>): St
       while (index > 0 && index < picked.length && together(picked[index - 1], picked[index]))
         index++;
     picked.splice(index, 0, pick);
+  }
+  // A routine superset kept whole: a change taken from the workout may sit between its members, so
+  // they gather after its first one, in the routine's order.
+  for (const group of new Set(
+    picked.flatMap(({ from, exercise }) =>
+      from === "before" && exercise.supersetId != null ? [exercise.supersetId] : [],
+    ),
+  )) {
+    const member = (pick: Pick) => pick.from === "before" && pick.exercise.supersetId === group;
+    const first = picked.findIndex(member);
+    const members = picked.filter(member);
+    const rest = picked.filter((pick) => !member(pick));
+    members.sort((a, b) => place(a.exercise.id) - place(b.exercise.id));
+    const at = rest.findIndex((pick) => pick === picked[first - 1]) + 1;
+    picked.splice(0, picked.length, ...rest.slice(0, at), ...members, ...rest.slice(at));
   }
   // Supersets that still sit together, each once, with at least two members.
   const label = ({ from, exercise }: Pick) => `${from}:${exercise.supersetId}`;

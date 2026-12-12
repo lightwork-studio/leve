@@ -584,11 +584,44 @@ it("puts a move left out after the whole superset of the exercise it followed", 
   expect(shape(pickedPlan(update, new Set(["m"])))).toEqual(["a3:50", "b3:50", "m:50", "c:50"]);
 });
 
-it("drops a superset whose members no longer sit together", () => {
+it("gathers a routine superset left out around a change kept between its members", () => {
   // The routine pairs a+b; the workout splits them and moves c between them.
   const update = updateOf(
     [planned("a", 0), planned("b", 0), planned("c")],
-    [planned("a"), planned("c"), planned("b")],
+    [planned("a"), planned("c", null, 60), planned("b")],
   );
-  expect(shape(pickedPlan(update, new Set(["a", "b"])))).toEqual(["a:50", "c:50", "b:50"]);
+  expect(shape(pickedPlan(update, new Set(["a"])))).toEqual(["a0:50", "b0:50", "c:60"]);
+  // An added exercise kept inside a three-member superset left out.
+  const added = updateOf(
+    [planned("a", 2), planned("b", 2), planned("c", 2), planned("d")],
+    [planned("a"), planned("n"), planned("b"), planned("c"), planned("d", null, 60)],
+  );
+  expect(shape(pickedPlan(added, new Set(["a"])))).toEqual([
+    "a2:50",
+    "b2:50",
+    "c2:50",
+    "n:50",
+    "d:60",
+  ]);
+});
+
+it("ties exercises the workout put in a superset, even when the routine had none", () => {
+  const update = updateOf(
+    [planned("a"), planned("b"), planned("c")],
+    [planned("a", 4, 60), planned("b", 4, 60), planned("c", null, 60)],
+  );
+  expect(partnerKeys(update, "a")).toEqual(["a", "b"]);
+  expect(shape(pickedPlan(update, new Set(["a"])))).toEqual(["a:50", "b:50", "c:60"]);
+});
+
+it("lists an exercise replaced and never logged as removed, as before", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench, row] = entries(workout);
+  if (!bench || !row) throw new Error("Missing entries");
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  logSet(store, at(bench.sets, 0), { weightKg: 60, reps: 8 });
+  expect(described(routineUpdate(store, workout))).toEqual([
+    ["Barbell Row", "removed", "Removed in this workout · leaves the routine"],
+  ]);
 });
