@@ -18,10 +18,15 @@ import {
 
 type Unit = "kg" | "lbs";
 
+/** How a weight column's heading marks assistance (−) or added load (+) on bodyweight. */
+export function weightSign(type: string): "−" | "+" | "" {
+  return type === "assisted_bodyweight" ? "−" : type === "weighted_bodyweight" ? "+" : "";
+}
+
 /** The columns an exercise type records, with their headings. */
 export function setColumns(type: string, unit: Unit): { metric: SetMetric; heading: string }[] {
   const metrics = METRICS_BY_TYPE[type as ExerciseType] ?? ["weight", "reps"];
-  const sign = type === "assisted_bodyweight" ? "−" : type === "weighted_bodyweight" ? "+" : "";
+  const sign = weightSign(type);
   const headings: Record<SetMetric, string> = {
     weight: `${sign}${unit.toUpperCase()}`,
     reps: "REPS",

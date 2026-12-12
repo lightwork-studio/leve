@@ -198,7 +198,7 @@ import { sameData } from "../../src/ui/same-data.ts";
 import { SetChip, setNumbers } from "../../src/ui/set-chip.tsx";
 import { SetSyncReview } from "../../src/ui/set-sync-review.tsx";
 import { recordColumn } from "../../src/ui/set-table.tsx";
-import { inputValue } from "../../src/ui/set-values.ts";
+import { inputValue, weightSign } from "../../src/ui/set-values.ts";
 import { SheetOutline, sheetBorderWidth } from "../../src/ui/sheet-outline.tsx";
 import { SheetPageHost } from "../../src/ui/sheet-page.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
@@ -3072,7 +3072,8 @@ function EntryCard({
                     key={m}
                     style={[styles.headCell, styles.center, valueWidth(metrics, m, showRir)]}
                   >
-                    {HEADINGS[m](unit, distanceUnit)}
+                    {/* Assistance and added load keep their sign, as in History (−KG, +KG). */}
+                    {`${m === "weight" ? weightSign(type) : ""}${HEADINGS[m](unit, distanceUnit)}`}
                   </Text>
                 ),
               )}
