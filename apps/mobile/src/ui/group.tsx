@@ -53,12 +53,15 @@ export function SectionHeading({ title, aside }: { title: string; aside?: string
 export function Group({
   label,
   aside,
+  action,
   footnote,
   children,
   style,
 }: {
   label?: string;
   aside?: string;
+  /** A small control at the end of the label line, in place of `aside`. */
+  action?: ReactNode;
   footnote?: string;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -67,10 +70,11 @@ export function Group({
   return (
     <View style={[styles.group, style]}>
       {label ? (
-        <View style={styles.groupHead}>
-          <SectionLabel aside={aside} header>
+        <View style={[styles.groupHead, action ? styles.withAction : null]}>
+          <SectionLabel aside={action ? undefined : aside} header>
             {label}
           </SectionLabel>
+          {action}
         </View>
       ) : null}
       <View style={styles.card}>{children}</View>
@@ -159,6 +163,12 @@ const sheet = themedStyles((c) => ({
   headingText: { ...type.heading, color: c.fg },
   group: { marginHorizontal: gutter.group, marginBottom: 22 },
   groupHead: { paddingHorizontal: 6, paddingBottom: 9 },
+  withAction: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "baseline",
+    gap: 10,
+  },
   card: {
     backgroundColor: c.s1,
     borderWidth: 1,

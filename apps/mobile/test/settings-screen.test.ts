@@ -319,16 +319,16 @@ it("changes the other settings from their rows", async () => {
   const before = readSettings(store).countWarmups;
   await press("Warm-ups in stats");
   expect(readSettings(store).countWarmups).toBe(!before);
-  // On by default, so the summary of a routine workout offers its update switched on.
-  expect(readSettings(store).autoUpdateRoutineValues).toBe(true);
-  await press("Update routines");
+  // Off by default, so the summary of a routine workout starts on Keep.
   expect(readSettings(store).autoUpdateRoutineValues).toBe(false);
+  await press("Update routines");
+  expect(readSettings(store).autoUpdateRoutineValues).toBe(true);
   await render();
   expect(
     document
       .querySelector('[role="switch"][aria-label="Update routines"]')
       ?.getAttribute("aria-checked"),
-  ).toBe("false");
+  ).toBe("true");
 });
 
 it("opens a sample set that follows Previous values and Show targets as they change", async () => {

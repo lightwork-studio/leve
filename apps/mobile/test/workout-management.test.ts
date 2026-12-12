@@ -47,7 +47,7 @@ import {
   workoutDetail,
 } from "../src/data/read.ts";
 import { readWorkoutRest, restTimer } from "../src/data/rest-timer.ts";
-import { createRoutine, writePlan } from "../src/data/routine-actions.ts";
+import { createRoutine, type StoredPlan, writePlan } from "../src/data/routine-actions.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { saveShowTargets } from "../src/data/show-targets.ts";
 import {
@@ -63,6 +63,7 @@ import {
   moveWorkoutExercise,
   removeWorkoutExercise,
   removeWorkoutSet,
+  replaceWorkoutExercise,
   supersetWithPrevious,
   updateSet,
 } from "../src/data/workout-actions.ts";
@@ -1830,7 +1831,15 @@ it("offers to update the routine from Finish only when the workout differs, and 
   version++;
   await act(() => root.render(h(FinishScreen)));
   expect(offersPushUpdate()).toBe(true);
-  // On, as the Update routines setting starts it.
+  // Keep, as the Update routines setting starts it, until the lifter picks Update.
+  expect(hasButton("Save and update Push")).toBe(false);
+  expect(host.textContent).toContain("Push stays as it is.");
+  // Keep comes first.
+  const choices = Array.from(host.querySelectorAll("button"))
+    .map((el) => el.textContent)
+    .filter((text) => text === "Keep" || text === "Update");
+  expect(choices).toEqual(["Keep", "Update"]);
+  await press("Update");
   expect(hasButton("Save and update Push")).toBe(true);
   expect(host.textContent).toMatch(/Push1 change(?!s)/);
   expect(host.textContent).toContain("1 more set");
@@ -1853,6 +1862,8 @@ it("offers to update the routine from Finish only when the workout differs, and 
     },
   ]);
   expect(toasts.at(-1)).toBe("Workout added to History. Push updated.");
+  // The next summary starts from Update.
+  expect(readSettings(store).autoUpdateRoutineValues).toBe(true);
 });
 
 it("leaves a skipped exercise off the Finish change list, and keeps it in the routine", async () => {
@@ -1883,6 +1894,7 @@ it("leaves a skipped exercise off the Finish change list, and keeps it in the ro
   if (!set) throw Error("Missing set");
   logSet(store, set.id, { weightKg: 62.5, reps: 8 });
   await act(() => root.render(h(FinishScreen)));
+  await press("Update");
   expect(host.textContent).toContain("60 kg × 8 → 62.5 kg × 8");
   // The row stays as planned: it isn't listed or counted.
   expect(host.textContent).not.toContain("Barbell Row");
@@ -1919,6 +1931,7 @@ it("stops a Finish save once when the routine changed after its update was turne
   logSet(store, set.id, { weightKg: 70, reps: 5 });
   await act(() => root.render(h(FinishScreen)));
   expect(offersPushUpdate()).toBe(true);
+  await press("Update");
   expect(hasButton("Save and update Push")).toBe(true);
   // Edited on another device while the summary is open.
   const planned = store.get("routine", routine)?.content;
@@ -1950,12 +1963,15 @@ it("stops a Finish save once when the routine changed after its update was turne
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
   expect(store.get("routine", routine)?.content).toEqual(edited);
   expect(toasts.at(-1)).toBe("Workout added to History");
+  // Leve switched to Keep, not the lifter: the next summary still starts from Update.
+  expect(readSettings(store).autoUpdateRoutineValues).toBe(true);
 });
 
 it.each([
   ["the workout went back to the plan", "matched"],
   ["the routine changed before the summary opened", "edited"],
 ] as const)("saves at once with Update routines on when %s", async (_, change) => {
+  saveSettings(store, { autoUpdateRoutineValues: true });
   const routine = createRoutine(
     store,
     "Push",
@@ -2030,6 +2046,104 @@ it.each([
   expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
   expect(store.get("routine", routine)?.content).toEqual(planned);
   expect(toasts.at(-1)).toBe("Workout added to History");
+  // Keep is where the next summary starts.
+  expect(readSettings(store).autoUpdateRoutineValues).toBe(false);
+});
+
+it("saves only the ticked changes, Done or not, and bundles a replaced exercise", async () => {
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+      {
+        id: "row",
+        exercise: EXERCISES.row,
+        sets: [{ id: "r", values: { weight: "50", reps: "10" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  const planned = store.get("routine", routine)?.content?.exercises as StoredPlan;
+  const id = beginWorkout(store, routine);
+  const [bench, row] = store
+    .list("workout_exercise")
+    .sort((a, b) => Number(a.content?.position) - Number(b.content?.position));
+  if (!bench || !row) throw Error("Missing entries");
+  replaceWorkoutExercise(store, id, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  const curl = addExercise(store, id, EXERCISES.curl, 60);
+  for (const entry of [bench.id, row.id, curl]) {
+    const set = store.list("workout_set", { parentId: entry })[0];
+    if (!set) throw Error("Missing set");
+    logSet(store, set.id, { weightKg: 20, reps: 12 });
+  }
+  await act(() => root.render(h(FinishScreen)));
+  await press("Update");
+  // The row and the face pull that replaced it are one change, under one tag.
+  expect(host.textContent).toMatch(
+    /–Barbell RowReplaced1 set · 50 kg × 10\+Face Pull1 set · 20 kg × 12\+Biceps CurlNew/,
+  );
+  expect(host.textContent).toMatch(/Push3 changes/);
+  // No ticks until Choose.
+  const box = (name: string) =>
+    host.querySelector<HTMLElement>(`[role="checkbox"][aria-label^="${name}"]`);
+  expect(box("Bench Press")).toBeNull();
+  await press("Choose");
+  await act(() => box("Bench Press")?.click());
+  await act(() => box("Barbell Row")?.click());
+  expect(box("Bench Press")?.getAttribute("aria-checked")).toBe("false");
+  expect(host.textContent).toContain("Stays at 60 kg × 8");
+  expect(host.textContent).toContain("Not added to Push");
+  expect(host.textContent).toMatch(/Push1 of 3 changes/);
+  // Saved straight away, without Done.
+  await press("Save and update Push");
+  await act(feedback.release);
+  expect(store.get("workout", id)?.content?.endedAt).toEqual(expect.any(String));
+  const saved = store.get("routine", routine)?.content?.exercises as StoredPlan;
+  expect(saved.slice(0, 2)).toEqual(planned);
+  expect(saved.map(({ exerciseId }) => exerciseId)).toEqual([
+    EXERCISES.bench.id,
+    EXERCISES.row.id,
+    EXERCISES.curl.id,
+  ]);
+  expect(saved[2]?.sets).toMatchObject([{ weightKg: 20, reps: 12 }]);
+});
+
+it("switches to Keep when every change is unticked, and Update ticks them all again", async () => {
+  saveSettings(store, { autoUpdateRoutineValues: true });
+  const routine = createRoutine(
+    store,
+    "Push",
+    null,
+    [
+      {
+        id: "bench",
+        exercise: EXERCISES.bench,
+        sets: [{ id: "b", values: { weight: "60", reps: "8" } }],
+      },
+    ],
+    { ...readSettings(store), weightUnit: "kg" },
+  );
+  beginWorkout(store, routine);
+  const set = store.list("workout_set")[0];
+  if (!set) throw Error("Missing set");
+  logSet(store, set.id, { weightKg: 70, reps: 5 });
+  await act(() => root.render(h(FinishScreen)));
+  expect(hasButton("Save and update Push")).toBe(true);
+  await press("Choose");
+  const box = () => host.querySelector<HTMLElement>('[role="checkbox"][aria-label^="Bench Press"]');
+  await act(() => box()?.click());
+  expect(hasButton("Save and update Push")).toBe(false);
+  expect(host.textContent).toContain("Push stays as it is.");
+  expect(box()).toBeNull();
+  await press("Update");
+  expect(host.textContent).toMatch(/Push1 change(?!s)/);
+  expect(host.textContent).toContain("60 kg × 8 → 70 kg × 5");
 });
 
 it("cancels rest when undoing its set and keeps rest when undoing an earlier set", async () => {

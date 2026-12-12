@@ -35,7 +35,7 @@ export const defaultSettings = (imperial = false): UserSettings => ({
   rpeEnabled: false,
   countWarmups: true,
   previousValues: "any_workout",
-  autoUpdateRoutineValues: true,
+  autoUpdateRoutineValues: false,
   trackRepsInReserve: false,
   keepScreenAwake: false,
 });
