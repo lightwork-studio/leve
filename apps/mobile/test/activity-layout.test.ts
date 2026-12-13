@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { LiveActivityEnvironment, LiveActivityLayout } from "expo-widgets";
-import { isValidElement } from "react";
+import { cloneElement, isValidElement, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { graphite as darkSurfaces, sheet } from "../../../design/surface-colors";
 import { workoutActivity } from "../src/activity/layout.ios.tsx";
@@ -43,11 +43,13 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "font",
       "foregroundStyle",
       "frame",
+      "invalidatableContent",
       "lineLimit",
       "luminanceToAlpha",
       "minimumScaleFactor",
       "monospacedDigit",
       "multilineTextAlignment",
+      "opacity",
       "padding",
       "privacySensitive",
       "progressViewStyle",
@@ -56,10 +58,26 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
     ].map((k) => [k, (...args: unknown[]) => ({ $type: k, args })]),
   ),
 );
-const layout = workoutActivity as unknown as (
+const layoutWithToggle = workoutActivity as unknown as (
   content: WorkoutContent,
   env: LiveActivityEnvironment,
 ) => LiveActivityLayout;
+/**
+ * Between sets, the card's lower part is the Log toggle, which holds the set and the set as
+ * logged. Before a tap only the set shows: the tests below read that.
+ */
+function untapped(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(untapped);
+  if (!isValidElement<{ children?: unknown; leveLogToggle?: string }>(node)) return node;
+  const children = node.props.leveLogToggle
+    ? (node.props.children as unknown[])[0]
+    : node.props.children;
+  return children === undefined ? node : cloneElement(node, {}, untapped(children) as ReactNode);
+}
+const layout = (content: WorkoutContent, env: LiveActivityEnvironment) =>
+  Object.fromEntries(
+    Object.entries(layoutWithToggle(content, env)).map(([slot, view]) => [slot, untapped(view)]),
+  ) as LiveActivityLayout;
 const content: WorkoutContent = {
   token: "1",
   openUrl: "leve-dev:///workout/active",
@@ -1047,5 +1065,118 @@ describe("the buttons while resting", () => {
     const [from, until] = cards.props.children as Node[];
     expect(modifier(from, "accessibilityHidden")).toBe(true);
     expect(modifier(until, "accessibilityHidden")).toBeUndefined();
+  });
+});
+
+describe("Log as a toggle", () => {
+  const env = { colorScheme: "dark", isStale: false } as const;
+  function drawn(change: Partial<WorkoutContent> = {}) {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      return layoutWithToggle({ ...content, token: "leve1.epoch.2.0.digest", ...change }, env);
+    } finally {
+      clock.mockRestore();
+    }
+  }
+  const toggles = (node: unknown) =>
+    collect(
+      node,
+      (n) => typeof (n.props as { leveLogToggle?: unknown }).leveLogToggle === "string",
+    );
+  function states(change: Partial<WorkoutContent> = {}) {
+    const [toggle, ...more] = toggles(drawn(change).banner);
+    if (!toggle || more.length) throw Error("Expected one Log toggle");
+    const [set, logged, ...rest] = toggle.props.children as Node[];
+    if (!set || !logged || rest.length) throw Error("Expected the set and the set as logged");
+    return { toggle, set, logged };
+  }
+  const marks = (button: Node) => button.props as { leveTogglesLog?: true; leveLogCheck?: true };
+
+  it("holds the set and the set as logged, and runs the Log the set shows", () => {
+    const { toggle, set, logged } = states();
+    expect((toggle.props as { leveLogToggle?: string }).leveLogToggle).toBe(
+      "leve1.epoch.2.0.digest:log",
+    );
+    expect((set.props as { leveLogged?: boolean }).leveLogged).toBeUndefined();
+    expect((logged.props as { leveLogged?: boolean }).leveLogged).toBe(true);
+    expect(controls(set)).toEqual(["−1", "+1", "Log"]);
+    expect(controls(logged)).toEqual(["−1", "+1", "Log"]);
+  });
+
+  it("flips on Log alone, keeping −1 and +1 on their own intents", () => {
+    const [fewer, more, log] = buttons(states().set);
+    expect(marks(log as Node)).toEqual(expect.objectContaining({ leveTogglesLog: true }));
+    for (const button of [fewer, more]) {
+      expect(marks(button as Node).leveTogglesLog).toBeUndefined();
+      expect(modifier(button, "opacity")).toBeUndefined();
+    }
+  });
+
+  it("draws the logged set with −1 and +1 faded, Log checked and the bar a step on", () => {
+    const { set, logged } = states();
+    const [fewer, more, check] = buttons(logged);
+    for (const button of [fewer, more]) expect(modifier(button, "opacity")).toBe(0.38);
+    expect(marks(check as Node)).toEqual(expect.objectContaining({ leveLogCheck: true }));
+    expect(marks(check as Node).leveTogglesLog).toBeUndefined();
+    expect(modifier(check, "accessibilityLabel")).toBe("Logged");
+    // A second tap sends Log again, which Leve ignores for a set it has logged.
+    expect(targets(logged)).toEqual(targets(set));
+    const bars = (node: Node) =>
+      collect(node, (n) => n.type === "ProgressView").map(
+        (n) => (n.props as { value?: number }).value,
+      );
+    expect(bars(set)).toEqual([1 / 3]);
+    expect(bars(logged)).toEqual([2 / 3]);
+    expect(texts(set)).toContain("1/3");
+    expect(texts(logged)).toContain("2/3");
+    // The weight the set is logged with isn't known here, so the volume stays.
+    expect(texts(logged)).toContain("400 kg");
+  });
+
+  it("counts no more sets than the workout has", () => {
+    expect(texts(states({ done: 3, total: 3 }).logged)).toContain("3/3");
+  });
+
+  it("runs the adjustment the set shows", () => {
+    const { toggle, logged } = states({ repsDelta: 2 });
+    expect((toggle.props as { leveLogToggle?: string }).leveLogToggle).toBe(
+      "leve1.epoch.2.0.digest:log+2",
+    );
+    expect(targets(logged)).toContain("leve1.epoch.2.0.digest:log+2");
+  });
+
+  it("toggles Log for a set without reps", () => {
+    const { set, logged } = states({ reps: null });
+    expect(controls(set)).toEqual(["Log"]);
+    expect(marks(buttons(logged)[0] as Node).leveLogCheck).toBe(true);
+  });
+
+  it.each([
+    ["while resting", { restEnd: 120_000 }],
+    ["once Log couldn't confirm the save", { logReviewTarget: "leve1.epoch.2.0.digest:log" }],
+    ["for a set Log can't record", { canLog: false }],
+    ["for an activity that takes no taps", { interactive: false }],
+  ] as const)("leaves the card as it is %s", (_, change) => {
+    expect(toggles(drawn(change).banner)).toEqual([]);
+  });
+
+  it("keeps the island's Log a button", () => {
+    const view = drawn();
+    expect(toggles(view.expandedBottom)).toEqual([]);
+    for (const button of buttons(view.expandedBottom)) {
+      expect(marks(button).leveTogglesLog).toBeUndefined();
+      expect(marks(button).leveLogCheck).toBeUndefined();
+    }
+  });
+
+  it("pulses the figures while a tap's intent runs", () => {
+    const figures = (node: unknown) =>
+      collect(node, (n) => n.type === "Text" && modifier(n, "minimumScaleFactor") === 0.6);
+    const resting = atRest(render(120_000, "dark")).banner;
+    const between = drawn().banner;
+    expect(figures(resting).length).toBeGreaterThan(0);
+    expect(figures(between).length).toBeGreaterThan(0);
+    for (const figure of [...figures(resting), ...figures(between)])
+      expect(figure.props.modifiers?.map((m) => m.$type)).toContain("invalidatableContent");
   });
 });

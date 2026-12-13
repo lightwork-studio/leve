@@ -25,11 +25,13 @@ import {
   font,
   foregroundStyle,
   frame,
+  invalidatableContent,
   lineLimit,
   luminanceToAlpha,
   minimumScaleFactor,
   monospacedDigit,
   multilineTextAlignment,
+  opacity,
   padding,
   privacySensitive,
   progressViewStyle,
@@ -63,14 +65,20 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // app's is: the paper ground in the dark appearance, the dark ground in the light one.
   const fixed = p.appearance === "light" || p.appearance === "dark";
   const light = (fixed ? p.appearance : env.colorScheme) === "light";
-  const fraction = p.total ? p.done / p.total : 0;
   // The countdown should show a changed deadline immediately, without a content fade.
   const timerTransition = contentTransition("identity");
   const interval = { lower: new Date(p.restStart), upper: new Date(p.restEnd) };
   const small = [font({ size: 12, design: "monospaced" }), lineLimit(1), privacySensitive()];
   // Each figure takes exactly one font: SwiftUI uses the one nearest the text, so a second font
-  // added after the first would be ignored.
-  const figure = [monospacedDigit(), lineLimit(1), minimumScaleFactor(0.6), privacySensitive()];
+  // added after the first would be ignored. While a tap's intent runs (−15, +15, −1, +1, Log),
+  // iOS pulses the figures, so the tap shows before the activity's update does.
+  const figure = [
+    monospacedDigit(),
+    lineLimit(1),
+    minimumScaleFactor(0.6),
+    privacySensitive(),
+    invalidatableContent(),
+  ];
   const big = [font({ size: 32, weight: "light" }), ...figure];
   const count = `${p.done}/${p.total}`;
   // Read by Leve's expo-widgets patch, which then draws the ring without its countdown.
@@ -159,10 +167,15 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     text: string,
     slot?: number,
     spoken?: string,
+    // Read by Leve's expo-widgets patch: Log inside the Log toggle flips it, and the check
+    // replaces Log in the set as logged.
+    marks: { leveTogglesLog?: true; leveLogCheck?: true } = {},
+    faded = false,
   ) => (
     <Button
       label={label}
       target={target}
+      {...marks}
       modifiers={[
         buttonStyle("borderedProminent"),
         tint(fill),
@@ -172,6 +185,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         fixedSize(),
         ...(slot ? [frame({ width: slot })] : []),
         ...(spoken ? [accessibilityLabel(spoken)] : []),
+        ...(faded ? [opacity(0.38)] : []),
       ]}
     />
   );
@@ -195,6 +209,14 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // +1 can't record a count the activity no longer shows.
   const logAction = repsDelta ? `log${repsDelta > 0 ? "+" : ""}${repsDelta}` : "log";
   const skipTarget = `${restTicket}:skip`;
+  // Between sets, Log is a toggle on the Lock Screen (Leve's expo-widgets patch). iOS draws a
+  // toggle's other state the moment it is tapped, while a button shows nothing new until Leve's
+  // update has been drawn. So the card's lower part is given twice: the set, and the set as
+  // logged, with −1 and +1 faded, Log checked and the sets bar a step on. The weight a set was
+  // logged with isn't known here, so the volume stays. Leve's update then draws the rest, or the
+  // set again if it wasn't logged.
+  const logToggle = { leveLogToggle: `${logTarget}:${logAction}` };
+  const loggedPart = { leveLogged: true };
   const name = (
     <Text
       modifiers={[
@@ -291,10 +313,22 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
     // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
     // appearance; the island's is always black, so its buttons take the dark ground's colours.
-    const controlsOn = (onPaper: boolean) => {
+    const controlsOn = (onPaper: boolean, toggle?: "set" | "logged") => {
       const fg = onPaper ? graphite : bone;
       const bg = onPaper ? paperGround : darkGround;
       const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
+      const faded = toggle === "logged";
+      // The check sends Log again, which Leve ignores for a set it has already logged.
+      const logPill =
+        toggle === "logged"
+          ? control("Log", `${logTarget}:${logAction}`, orange, commitInk, undefined, "Logged", {
+              leveLogCheck: true,
+            })
+          : toggle === "set"
+            ? control("Log", `${logTarget}:${logAction}`, orange, commitInk, undefined, undefined, {
+                leveTogglesLog: true,
+              })
+            : control("Log", `${logTarget}:${logAction}`, orange, commitInk);
       return !p.interactive ? (
         open(onPaper)
       ) : rest ? (
@@ -313,12 +347,12 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The
         // widget extension applies them to the activity without opening Leve.
         <HStack spacing={5}>
-          {control("−1", `${logTarget}:fewer`, nudge, fg, undefined, "One rep fewer")}
-          {control("+1", `${logTarget}:extra`, nudge, fg, undefined, "One rep more")}
-          {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
+          {control("−1", `${logTarget}:fewer`, nudge, fg, undefined, "One rep fewer", {}, faded)}
+          {control("+1", `${logTarget}:extra`, nudge, fg, undefined, "One rep more", {}, faded)}
+          {logPill}
         </HStack>
       ) : (
-        control("Log", `${logTarget}:log`, orange, commitInk)
+        logPill
       );
     };
     // Between sets the exercise leads, with its values beside Log. While resting the countdown
@@ -360,6 +394,42 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     );
     const captionLine = (color: string) => (
       <Text modifiers={[...quiet(color), minimumScaleFactor(0.75)]}>{caption}</Text>
+    );
+    // The workout's progress in sets. A rest has no bar: its countdown is its only timer.
+    const bar = (done: number) => (
+      <HStack spacing={8}>
+        <Text modifiers={[...quiet(muted), accessibilityLabel(`${done} of ${p.total} sets`)]}>
+          {`${done}/${p.total}`}
+        </Text>
+        <ProgressView value={p.total ? done / p.total : 0} modifiers={[tint(ink)]} />
+        <Text modifiers={quiet(muted)}>{p.volume}</Text>
+      </HStack>
+    );
+    // Log shows between sets, so the card's lower part can be the Log toggle.
+    const logShown = p.interactive && kind === "set" && p.canLog && !p.logReviewTarget;
+    // The card's values and buttons, under the exercise.
+    const valuesRow = (toggle?: "set" | "logged") => (
+      <HStack modifiers={kind === "ready" ? [row] : []}>
+        {kind === "ready" ? (
+          <VStack alignment="leading" spacing={2}>
+            {name}
+            {metric}
+          </VStack>
+        ) : (
+          metric
+        )}
+        <Spacer />
+        {controlsOn(paper, toggle)}
+      </HStack>
+    );
+    // The card below the exercise, in the Log toggle. In the set as logged, −1 and +1 fade, Log
+    // is checked and the bar counts the set.
+    const lower = (toggle: "set" | "logged") => (
+      <VStack alignment="leading" spacing={5} {...(toggle === "logged" ? loggedPart : {})}>
+        {valuesRow(toggle)}
+        {captionLine(muted)}
+        {bar(toggle === "logged" ? Math.min(p.done + 1, p.total) : p.done)}
+      </VStack>
     );
     // iOS can shift the activity's background tint on the Lock Screen (a bone tint came out
     // khaki), so paint the ground too. The tint stays for the system's own controls. While
@@ -410,27 +480,16 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         <VStack alignment="leading" spacing={5} modifiers={card}>
           {header}
           {kind === "ready" ? null : name}
-          <HStack modifiers={kind === "ready" ? [row] : []}>
-            {kind === "ready" ? (
-              <VStack alignment="leading" spacing={2}>
-                {name}
-                {metric}
-              </VStack>
-            ) : (
-              metric
-            )}
-            <Spacer />
-            {controlsOn(paper)}
-          </HStack>
-          {captionLine(muted)}
-          {/* The workout's progress in sets. A rest has no bar: its countdown is its only timer. */}
-          <HStack spacing={8}>
-            <Text modifiers={[...quiet(muted), accessibilityLabel(`${p.done} of ${p.total} sets`)]}>
-              {count}
-            </Text>
-            <ProgressView value={fraction} modifiers={[tint(ink)]} />
-            <Text modifiers={quiet(muted)}>{p.volume}</Text>
-          </HStack>
+          {logShown ? (
+            <ZStack {...logToggle}>
+              {lower("set")}
+              {lower("logged")}
+            </ZStack>
+          ) : (
+            valuesRow()
+          )}
+          {logShown ? null : captionLine(muted)}
+          {logShown ? null : bar(p.done)}
         </VStack>
       ),
     };
