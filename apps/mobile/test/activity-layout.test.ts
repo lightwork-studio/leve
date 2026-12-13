@@ -43,6 +43,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "font",
       "foregroundStyle",
       "frame",
+      "invalidatableContent",
       "lineLimit",
       "luminanceToAlpha",
       "minimumScaleFactor",
@@ -385,6 +386,13 @@ it("disables content fades for the countdown and its progress views", () => {
   for (const timer of timersIn(view)) expect(modifier(timer, "contentTransition")).toBe("identity");
 });
 
+/** Log on the Lock Screen: a node Leve's expo-widgets patch draws as a toggle. */
+function logToggles(node: unknown): Node[] {
+  if (Array.isArray(node)) return node.flatMap(logToggles);
+  if (!isValidElement<{ leveLogToggle?: boolean; children?: unknown }>(node)) return [];
+  if (node.props.leveLogToggle) return [node as unknown as Node];
+  return logToggles(node.props.children);
+}
 function buttons(node: unknown): Node[] {
   if (Array.isArray(node)) return node.flatMap(buttons);
   if (!isValidElement(node)) return [];
@@ -712,7 +720,8 @@ it.each([
 });
 
 it("styles −1 and +1 as the rest's −15 and +15, and Log in vermilion", () => {
-  const [fewer, more, log] = buttons(render(0, "dark", "dark").banner);
+  const [fewer, more] = buttons(render(0, "dark", "dark").banner);
+  const [log] = logToggles(render(0, "dark", "dark").banner);
   // A rest inverts the ground, so the light appearance's rest is drawn on the same graphite.
   const [less] = buttons(atRest(render(120_000, "light", "light")).banner);
   const [islandFewer] = buttons(render(0, "dark", "dark").expandedBottom);
@@ -1047,5 +1056,94 @@ describe("the buttons while resting", () => {
     const [from, until] = cards.props.children as Node[];
     expect(modifier(from, "accessibilityHidden")).toBe(true);
     expect(modifier(until, "accessibilityHidden")).toBeUndefined();
+  });
+});
+
+describe("Log on the Lock Screen", () => {
+  const env = { colorScheme: "dark", isStale: false } as const;
+  function drawn(change: Partial<WorkoutContent> = {}) {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(100_000);
+    try {
+      return layout({ ...content, token: "leve1.epoch.2.0.digest", ...change }, env);
+    } finally {
+      clock.mockRestore();
+    }
+  }
+  const props = (node: Node) =>
+    node.props as { label?: string; target?: string; children?: unknown };
+
+  it("is a toggle that holds Log alone, so iOS checks it at the tap", () => {
+    const { banner } = drawn();
+    const [log, ...more] = logToggles(banner);
+    expect(more).toEqual([]);
+    expect(props(log as Node).label).toBe("Log");
+    expect(props(log as Node).target).toBe("leve1.epoch.2.0.digest:log");
+    // Nothing else on the card is inside it: −1 and +1 keep their own intents.
+    expect(props(log as Node).children ?? null).toBeNull();
+    expect(buttons(banner).map((b) => props(b).label)).toEqual(["−1", "+1"]);
+  });
+
+  it("carries what the patched renderer reads", () => {
+    const [log] = logToggles(drawn().banner);
+    const flags = Object.keys((log as Node).props).filter((key) => key.startsWith("leve"));
+    expect(flags).toEqual(["leveLogToggle"]);
+    // The installed, patched expo-widgets, as `pod install` will build it.
+    const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+    const read = (file: string) => readFileSync(join(widgets, "ios", "Widgets", file), "utf8");
+    expect(read("ViewRenderer.swift")).toMatch(
+      new RegExp(
+        `\\["${flags[0]}"\\] as\\? Bool == true \\{\\s*return renderWithModifiers\\(LeveLogToggleView\\.self`,
+      ),
+    );
+    const toggle = read("LeveLogToggle.swift");
+    for (const field of ["leveLogToggle: Bool?", "label: String?", "target: String?"])
+      expect(toggle).toContain(`@Field var ${field}`);
+    expect(toggle).toContain(
+      "intent: LiveActivityUserInteraction(source: props.source, target: props.target)",
+    );
+  });
+
+  it("is styled as the button it replaces", () => {
+    const [log] = logToggles(drawn().banner);
+    const [islandLog] = buttons(drawn().expandedBottom).slice(-1);
+    for (const name of ["buttonStyle", "tint", "foregroundStyle", "font", "lineLimit", "fixedSize"])
+      expect(modifier(log, name)).toEqual(modifier(islandLog, name));
+  });
+
+  it("runs the adjustment the set shows", () => {
+    const [log] = logToggles(drawn({ repsDelta: 2 }).banner);
+    expect(props(log as Node).target).toBe("leve1.epoch.2.0.digest:log+2");
+  });
+
+  it("toggles Log for a set without reps", () => {
+    const [log] = logToggles(drawn({ reps: null }).banner);
+    expect(props(log as Node).target).toBe("leve1.epoch.2.0.digest:log");
+  });
+
+  it("keeps the island's Log a button", () => {
+    const view = drawn();
+    expect(logToggles(view.expandedBottom)).toEqual([]);
+    expect(controls(view.expandedBottom)).toEqual(["−1", "+1", "Log"]);
+  });
+
+  it.each([
+    ["while resting", { restEnd: 120_000 }],
+    ["once Log couldn't confirm the save", { logReviewTarget: "leve1.epoch.2.0.digest:log" }],
+    ["for a set Log can't record", { canLog: false }],
+    ["for an activity that takes no taps", { interactive: false }],
+  ] as const)("is not drawn %s", (_, change) => {
+    const view = drawn(change);
+    expect(logToggles(atRest(view).banner)).toEqual([]);
+    expect(logToggles(afterRest(view).banner)).toEqual([]);
+  });
+
+  it("pulses the figures while a tap's intent runs", () => {
+    const figures = (node: unknown) =>
+      collect(node, (n) => n.type === "Text" && modifier(n, "minimumScaleFactor") === 0.6);
+    for (const banner of [atRest(render(120_000, "dark")).banner, drawn().banner]) {
+      expect(figures(banner).length).toBeGreaterThan(0);
+      for (const figure of figures(banner))
+        expect(figure.props.modifiers?.map((m) => m.$type)).toContain("invalidatableContent");
+    }
   });
 });

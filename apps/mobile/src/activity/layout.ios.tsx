@@ -25,6 +25,7 @@ import {
   font,
   foregroundStyle,
   frame,
+  invalidatableContent,
   lineLimit,
   luminanceToAlpha,
   minimumScaleFactor,
@@ -69,8 +70,15 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const interval = { lower: new Date(p.restStart), upper: new Date(p.restEnd) };
   const small = [font({ size: 12, design: "monospaced" }), lineLimit(1), privacySensitive()];
   // Each figure takes exactly one font: SwiftUI uses the one nearest the text, so a second font
-  // added after the first would be ignored.
-  const figure = [monospacedDigit(), lineLimit(1), minimumScaleFactor(0.6), privacySensitive()];
+  // added after the first would be ignored. While a tap's intent runs (−15, +15, −1, +1, Log),
+  // iOS pulses the figures, so the tap shows before the activity's update does.
+  const figure = [
+    monospacedDigit(),
+    lineLimit(1),
+    minimumScaleFactor(0.6),
+    privacySensitive(),
+    invalidatableContent(),
+  ];
   const big = [font({ size: 32, weight: "light" }), ...figure];
   const count = `${p.done}/${p.total}`;
   // Read by Leve's expo-widgets patch, which then draws the ring without its countdown.
@@ -159,21 +167,30 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     text: string,
     slot?: number,
     spoken?: string,
-  ) => (
-    <Button
-      label={label}
-      target={target}
-      modifiers={[
-        buttonStyle("borderedProminent"),
-        tint(fill),
-        foregroundStyle(text),
-        font({ size: 15, weight: "semibold", design: "monospaced" }),
-        lineLimit(1),
-        fixedSize(),
-        ...(slot ? [frame({ width: slot })] : []),
-        ...(spoken ? [accessibilityLabel(spoken)] : []),
-      ]}
-    />
+  ) => <Button label={label} target={target} modifiers={controlStyle(fill, text, slot, spoken)} />;
+  const controlStyle = (fill: string, text: string, slot?: number, spoken?: string) => [
+    buttonStyle("borderedProminent"),
+    tint(fill),
+    foregroundStyle(text),
+    font({ size: 15, weight: "semibold", design: "monospaced" }),
+    lineLimit(1),
+    fixedSize(),
+    ...(slot ? [frame({ width: slot })] : []),
+    ...(spoken ? [accessibilityLabel(spoken)] : []),
+  ];
+  // On the Lock Screen, Log is a toggle (Leve's expo-widgets patch draws a node marked
+  // leveLogToggle as one). iOS draws a toggle's other state the moment it is tapped, while a
+  // button shows nothing new until Leve's update has been drawn, so the tap checks Log at once.
+  // The toggle holds Log alone, so no other tap on the card can log the set. The island's Log
+  // stays a button.
+  const logToggle = (target: string) => (
+    <ZStack
+      {...{ leveLogToggle: true, label: "Log", target }}
+      modifiers={controlStyle(orange, commitInk)}
+    >
+      {/* The patch draws the toggle's label itself. */}
+      {null}
+    </ZStack>
   );
   // In the vermilion for the ground the link sits on.
   const open = (onPaper: boolean) => (
@@ -291,10 +308,12 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     // the ink; Skip is solid ink, labelled in the ground's colour. Each button sets its own label
     // colour, since the surrounding ink would otherwise reach it. The banner's ground follows the
     // appearance; the island's is always black, so its buttons take the dark ground's colours.
-    const controlsOn = (onPaper: boolean) => {
+    const controlsOn = (onPaper: boolean, lockScreen = false) => {
       const fg = onPaper ? graphite : bone;
       const bg = onPaper ? paperGround : darkGround;
       const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
+      const log = (target: string) =>
+        lockScreen ? logToggle(target) : control("Log", target, orange, commitInk);
       return !p.interactive ? (
         open(onPaper)
       ) : rest ? (
@@ -315,10 +334,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         <HStack spacing={5}>
           {control("−1", `${logTarget}:fewer`, nudge, fg, undefined, "One rep fewer")}
           {control("+1", `${logTarget}:extra`, nudge, fg, undefined, "One rep more")}
-          {control("Log", `${logTarget}:${logAction}`, orange, commitInk)}
+          {log(`${logTarget}:${logAction}`)}
         </HStack>
       ) : (
-        control("Log", `${logTarget}:log`, orange, commitInk)
+        log(`${logTarget}:log`)
       );
     };
     // Between sets the exercise leads, with its values beside Log. While resting the countdown
@@ -401,7 +420,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
           <HStack modifiers={[row]}>
             {countdown}
             <Spacer />
-            {controlsOn(paper)}
+            {controlsOn(paper, true)}
           </HStack>
           {next(muted)}
           {captionLine(muted)}
@@ -420,7 +439,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
               metric
             )}
             <Spacer />
-            {controlsOn(paper)}
+            {controlsOn(paper, true)}
           </HStack>
           {captionLine(muted)}
           {/* The workout's progress in sets. A rest has no bar: its countdown is its only timer. */}
