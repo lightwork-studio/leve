@@ -6,15 +6,26 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - variant: development
             app: LeveDev
+            exp: control
           - variant: preview
             app: LevePreview
+            exp: control
+          - variant: development
+            app: LeveDev
+            exp: flags
+          - variant: development
+            app: LeveDev
+            exp: ccache
+          - variant: development
+            app: LeveDev
+            exp: xcache
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -33,14 +44,63 @@ jobs:
           for phase in tap recover review verify; do
             "$RUNNER_TEMP/activity-inbox" "$phase" "$RUNNER_TEMP/activity-recovery"
           done
+      - name: Install ccache
+        if: matrix.exp == 'ccache'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ccache.tar.gz" https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz
+          echo "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72  $RUNNER_TEMP/ccache.tar.gz" | shasum -a 256 -c
+          mkdir -p "$RUNNER_TEMP/ccache"
+          tar -xzf "$RUNNER_TEMP/ccache.tar.gz" -C "$RUNNER_TEMP/ccache" --strip-components 1
+          echo "$RUNNER_TEMP/ccache" >> "$GITHUB_PATH"
+          echo "CCACHE_DIR=$RUNNER_TEMP/ccache-dir" >> "$GITHUB_ENV"
+          echo "USE_CCACHE=1" >> "$GITHUB_ENV"
       - name: Compile the app and its Live Activity extension
         working-directory: apps/mobile
         env:
           LEVE_APP_VARIANT: ${{ matrix.variant }}
           IOS_APP_NAME: ${{ matrix.app }}
+          EXP: ${{ matrix.exp }}
         run: |
+          stamp() { echo "::notice::[$EXP] $1 at $(date +%s)"; date; }
+          flags=()
+          case "$EXP" in
+            flags|ccache) flags=(COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf ONLY_ACTIVE_ARCH=YES) ;;
+            xcache) flags=(COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf ONLY_ACTIVE_ARCH=YES
+              COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$RUNNER_TEMP/cas") ;;
+          esac
+          build() {
+            xcodebuild -workspace "$IOS_APP_NAME.xcworkspace" -scheme "$IOS_APP_NAME" -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" \
+              -showBuildTimingSummary ARCHS=arm64 CODE_SIGNING_ALLOWED=NO "${flags[@]}" build > "$RUNNER_TEMP/build-$1.log" 2>&1 || { tail -200 "$RUNNER_TEMP/build-$1.log"; exit 1; }
+            grep -A60 "Build Timing Summary" "$RUNNER_TEMP/build-$1.log" | head -60
+            grep -c "^CompileC" "$RUNNER_TEMP/build-$1.log" || true
+          }
+          stamp prebuild-start
           pnpm exec expo prebuild --platform ios --no-install
           cd ios
-          pod install
-          xcodebuild -workspace "$IOS_APP_NAME.xcworkspace" -scheme "$IOS_APP_NAME" -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+          stamp pod-start
+          pod install > "$RUNNER_TEMP/pod1.log"
+          stamp build-cold-start
+          build cold
+          stamp build-cold-end
+          if [ "$EXP" = ccache ]; then ccache -s -v; du -sh "$CCACHE_DIR"; ccache -z; fi
+          if [ "$EXP" = xcache ]; then du -sh "$RUNNER_TEMP/cas"; fi
+          if [ "$EXP" = ccache ] || [ "$EXP" = xcache ]; then
+            rm -rf "$RUNNER_TEMP/dd" Pods
+            stamp pod-warm-start
+            pod install > "$RUNNER_TEMP/pod2.log"
+            stamp build-warm-start
+            build warm
+            stamp build-warm-end
+            if [ "$EXP" = ccache ]; then ccache -s -v; ccache -z; fi
+            cd ..
+            rm -rf "$RUNNER_TEMP/dd" ios
+            export LEVE_APP_VARIANT=preview IOS_APP_NAME=LevePreview
+            pnpm exec expo prebuild --platform ios --no-install
+            cd ios
+            pod install > "$RUNNER_TEMP/pod3.log"
+            stamp build-preview-warm-start
+            build preview
+            stamp build-preview-warm-end
+            if [ "$EXP" = ccache ]; then ccache -s -v; fi
+          fi
