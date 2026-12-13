@@ -11,9 +11,9 @@ import { showToast } from "../ui/notice.tsx";
 import { type ActivityTapInbox, activityDelivery, activityUpdates } from "./delivery.ts";
 import { workoutFrame } from "./frame.ts";
 import { refreshAfterLog } from "./log-player.ios.ts";
-import { workoutSession } from "./session.ts";
+import { buildActivityMemory, workoutSession } from "./session.ts";
 
-/** The workout this phone last showed a Live Activity for. */
+/** The workout this phone last showed a Live Activity for, and the build that showed it. */
 const ACTIVITY_WORKOUT = "liveActivityWorkout";
 
 function loadWidgets() {
@@ -23,19 +23,18 @@ function loadWidgets() {
   if (!inbox?.pendingLeveActivityTaps || typeof scheme !== "string") return null;
   const { workoutActivity } = require("./layout.ios.tsx") as typeof import("./layout.ios.tsx");
   const { addUserInteractionListener } = require("expo-widgets") as typeof import("expo-widgets");
-  const activity = workoutSession(workoutActivity, scheme, {
-    shown: () => {
-      const id = readDevicePreference(ACTIVITY_WORKOUT);
-      return typeof id === "string" && id ? id : undefined;
-    },
-    remember: (id) => {
-      if (readDevicePreference(ACTIVITY_WORKOUT) !== id)
-        writeDevicePreference(ACTIVITY_WORKOUT, id);
-    },
-    forget: () => {
-      if (readDevicePreference(ACTIVITY_WORKOUT)) writeDevicePreference(ACTIVITY_WORKOUT, "");
-    },
-  });
+  const activity = workoutSession(
+    workoutActivity,
+    scheme,
+    buildActivityMemory(
+      {
+        read: () => readDevicePreference(ACTIVITY_WORKOUT),
+        write: (value) => writeDevicePreference(ACTIVITY_WORKOUT, value),
+      },
+      // CFBundleVersion: fixed for a native binary, new with every App Store or TestFlight build.
+      Constants.platform?.ios?.buildNumber ?? "",
+    ),
+  );
   return {
     activity,
     inbox,
