@@ -32,10 +32,14 @@ it("requires the native check for committed iOS inputs and fails when the PR bas
     const docs = commit("docs/example.md", "a docs-only change");
     expect(requiresIos(main)).toBe("false");
 
-    const activity = commit("apps/mobile/src/activity/frame.ts", "a native activity change");
-    expect(requiresIos(docs)).toBe("true");
-    const patch = commit("patches/example.patch", "a change to a build input");
+    // The Live Activity's TypeScript reaches the phone in the app's JS bundle, which a Debug
+    // simulator build doesn't compile, and the widget extension bundles only expo-widgets' own code.
+    const activity = commit("apps/mobile/src/activity/frame.ts", "an activity change in JS");
+    expect(requiresIos(docs)).toBe("false");
+    const native = commit("apps/mobile/modules/activity-background/ios/Module.swift", "native");
     expect(requiresIos(activity)).toBe("true");
+    const patch = commit("patches/example.patch", "a change to a build input");
+    expect(requiresIos(native)).toBe("true");
 
     const expo = commit("apps/mobile/app.config.ts", "a change to Expo configuration");
     expect(requiresIos(patch)).toBe("true");
