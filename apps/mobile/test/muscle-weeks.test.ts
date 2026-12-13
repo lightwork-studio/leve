@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { MuscleTargets } from "../src/model/muscle-map.ts";
 import {
+  averageByNow,
   averagedWeeks,
   muscleWeeks,
   WEEKLY_MUSCLES,
+  weekDaysGone,
   weeklyAverage,
   weeklyRows,
+  weeklyScale,
 } from "../src/model/muscle-weeks.ts";
 import type { ExerciseHistory } from "../src/model/progress.ts";
 
@@ -163,5 +166,34 @@ describe("weekly averages", () => {
     // A muscle trained only this week waits for a full week before it has an average.
     const fresh = muscleWeeks(exercises.slice(1), at(11, 1), NOW, MONDAY, lookup);
     expect(weeklyRows(fresh)[0]?.averages).toEqual({ 4: null, 13: null, 52: null });
+  });
+});
+
+describe("this week against the average", () => {
+  it("counts the week's days begun, today included, whichever day weeks start on", () => {
+    // Made here rather than at load, since an earlier test moves the time zone.
+    const wednesday = at(11, 2, 15);
+    const monday = muscleWeeks([], at(10, 24), wednesday, MONDAY, lookup);
+    expect(weekDaysGone(monday, wednesday)).toBe(3);
+    expect(weekDaysGone(monday, at(10, 30, 0))).toBe(1);
+    expect(weekDaysGone(monday, at(11, 6, 23))).toBe(7);
+    // Sunday weeks began on 29 November, so Wednesday is their fourth day.
+    const sunday = muscleWeeks([], at(10, 24), wednesday, SUNDAY, lookup);
+    expect(weekDaysGone(sunday, wednesday)).toBe(4);
+  });
+
+  it("spreads an average week evenly, reaching all of it on the last day", () => {
+    expect(averageByNow(14, 3)).toBe(6);
+    expect(averageByNow(10.5, 7)).toBe(10.5);
+  });
+
+  it("scales the bars to the most sets this week or on any average", () => {
+    const exercises = [
+      history("bench", [session(at(10, 24), 4), session(at(11, 1), 1)]),
+      history("row", [session(at(10, 24), 3), session(at(11, 1), 6)]),
+    ];
+    const rows = weeklyRows(muscleWeeks(exercises, at(10, 24), NOW, MONDAY, lookup));
+    expect(weeklyScale(rows)).toBe(6);
+    expect(weeklyScale([])).toBe(1);
   });
 });

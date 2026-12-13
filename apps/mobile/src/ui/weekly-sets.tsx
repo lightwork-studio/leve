@@ -2,13 +2,24 @@ import { Link } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
 import { choiceLabel } from "../data/custom-exercises.ts";
 import {
+  saveWeeklyOpen,
+  saveWeeklyWindow,
+  useWeeklyOpen,
+  useWeeklyWindow,
+} from "../data/weekly-sets-setting.ts";
+import {
   AVERAGE_WINDOWS,
+  type AverageWindow,
+  averageByNow,
   averagedWeeks,
   type MuscleWeeks,
   WEEKS_KEPT,
+  weekDaysGone,
   weeklyRows,
+  weeklyScale,
 } from "../model/muscle-weeks.ts";
-import { space, type } from "../theme.ts";
+import { numeral, space, touch, type } from "../theme.ts";
+import { Segmented } from "./chart-controls.tsx";
 import { Group } from "./group.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { Tap } from "./tap.tsx";
@@ -47,52 +58,99 @@ export function weeklyNote(history: number, secondaries: boolean): string {
     .join(" ");
 }
 
-const COLUMNS = [
-  { key: "current", label: "This wk", spoken: "this week" },
-  ...AVERAGE_WINDOWS.map((window) => ({
-    key: String(window),
-    label: `${window} wk`,
-    spoken: `${window}-week average`,
-  })),
-] as const;
+const SHOWN = 5;
+const WINDOWS = AVERAGE_WINDOWS.map((window) => ({
+  value: String(window) as `${AverageWindow}`,
+  label: `${window} weeks`,
+}));
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** A difference in sets, signed, to one decimal place: "±0" when it rounds to nothing. */
+export function weeklyDifference(value: number): string {
+  const figure = Math.abs(value).toFixed(1);
+  if (figure === "0.0") return "±0";
+  return `${value > 0 ? "+" : "−"}${figure}`;
+}
+
+/** What a row's bar, shading, tick and figure show, for the note under the weekly sets. */
+export function weeklyKey(window: number, days: number, today: number): string {
+  return days < 7
+    ? `The bar is this week so far, the shading where your ${window}-week average puts you by ${WEEKDAYS[new Date(today).getDay()]}, and the tick a whole average week. The figure beside each muscle compares this week with the shading.`
+    : `The bar is this week and the tick your average week over the last ${window} weeks. The figure beside each muscle is the difference.`;
+}
+
+/** A row for a screen reader: this week's sets, then how they compare with the average by today. */
+export function spokenWeeklyRow(
+  name: string,
+  current: number,
+  average: number | null,
+  window: number,
+  used: number,
+  days: number,
+): string {
+  const now = `${name}: ${spokenWeekly(current)} this week${days < 7 ? " so far" : ""}`;
+  if (average === null) return `${now}, no average yet`;
+  const usual = `your ${window}-week average of ${spokenWeekly(average)} a week${used < window ? ` over ${used} weeks` : ""}`;
+  const where = days < 7 ? `where ${usual} puts you by today` : usual;
+  const difference = current - averageByNow(average, days);
+  const compared =
+    weeklyDifference(difference) === "±0"
+      ? `level with ${where}`
+      : `${spokenWeekly(Math.abs(difference))} ${difference > 0 ? "over" : "under"} ${where}`;
+  return `${now}, ${compared}`;
+}
 
 /**
- * Progress's weekly sets: each muscle's sets so far this week and its average sets per week over
- * the last 4, 13 and 52 full weeks. A row opens the muscle's weeks.
+ * Progress's weekly sets: for each muscle, a bar of its sets this week against a tick at its
+ * average week over the last 4, 13 or 52 full weeks. Midweek, shading shows where that average
+ * would be by today, and the figure beside the muscle compares with it, so a week under way isn't
+ * read as a short one. The top five muscles show until the list is opened; the window and whether
+ * the list is open are kept on this phone. A row opens the muscle's weeks.
  */
-export function WeeklySets({ data, secondaries }: { data: MuscleWeeks; secondaries: boolean }) {
+export function WeeklySets({
+  data,
+  secondaries,
+  today,
+}: {
+  data: MuscleWeeks;
+  secondaries: boolean;
+  today: number;
+}) {
   const styles = useStyles(sheet);
   const c = useColors();
+  const window = useWeeklyWindow();
+  const open = useWeeklyOpen();
   const rows = weeklyRows(data);
-  const used = (window: number) => averagedWeeks(window, data.history);
   // Like Records and Main lifts, the group waits until there is something to show.
   if (rows.length === 0) return null;
+  const days = weekDaysGone(data, today);
+  const used = averagedWeeks(window, data.history);
+  const scale = weeklyScale(rows);
+  const at = (value: number) => `${Math.min(100, (value / scale) * 100)}%` as const;
+  const hidden = rows.length - SHOWN;
+  const shown = open ? rows : rows.slice(0, SHOWN);
   return (
     <Group
       label="Weekly sets"
       aside="Per muscle"
-      footnote={weeklyNote(data.history, secondaries)}
+      footnote={`${weeklyKey(window, days, today)} ${weeklyNote(data.history, secondaries)}`}
       style={styles.group}
     >
+      <View style={styles.control}>
+        <Segmented
+          kind="choice"
+          soft
+          label="Average over"
+          options={WINDOWS}
+          value={`${window}`}
+          onChange={(next) => saveWeeklyWindow(Number(next) as AverageWindow)}
+        />
+      </View>
       <View accessibilityRole="list">
-        <View style={styles.head} aria-hidden importantForAccessibility="no-hide-descendants">
-          <Text style={[styles.headText, styles.name]}>Muscle</Text>
-          {COLUMNS.map((column) => (
-            <Text key={column.key} style={[styles.headText, styles.cell]}>
-              {column.label}
-            </Text>
-          ))}
-          <View style={styles.chevron} />
-        </View>
-        {rows.map((row) => {
-          const values = [row.current, ...AVERAGE_WINDOWS.map((w) => row.averages[w])];
-          const spoken = COLUMNS.map((column, i) => {
-            const value = values[i];
-            if (value === null || value === undefined) return `${column.spoken} not yet`;
-            const window = Number(column.key);
-            const short = i > 0 && used(window) < window ? ` over ${used(window)} weeks` : "";
-            return `${column.spoken} ${spokenWeekly(value)}${short}`;
-          }).join(", ");
+        {shown.map((row) => {
+          const average = row.averages[window];
+          const pace = average === null ? null : averageByNow(average, days);
+          const difference = pace === null ? null : row.current - pace;
           return (
             <Link
               key={row.group}
@@ -104,63 +162,117 @@ export function WeeklySets({ data, secondaries }: { data: MuscleWeeks; secondari
             >
               <Tap
                 accessibilityRole="link"
-                accessibilityLabel={`${choiceLabel(row.group)}: ${spoken}`}
+                accessibilityLabel={spokenWeeklyRow(
+                  choiceLabel(row.group),
+                  row.current,
+                  average,
+                  window,
+                  used,
+                  days,
+                )}
                 accessibilityHint="Opens its sets week by week"
                 scaleTo={0.98}
                 style={StyleSheet.flatten([styles.row, styles.divider])}
               >
-                <Text style={[styles.rowName, styles.name]} numberOfLines={1}>
-                  {choiceLabel(row.group)}
-                </Text>
-                {values.map((value, i) => (
+                <View style={styles.line}>
+                  <Text style={styles.name} numberOfLines={1}>
+                    {choiceLabel(row.group)}
+                  </Text>
+                  <Text style={[styles.figure, !row.current && styles.dim]}>
+                    {row.current ? weeklyFigure(row.current) : "–"}
+                  </Text>
                   <Text
-                    key={COLUMNS[i]?.key}
                     style={[
-                      styles.value,
-                      styles.cell,
-                      i === 0 && styles.current,
-                      !value && styles.dim,
+                      styles.difference,
+                      difference !== null && weeklyDifference(difference).startsWith("−")
+                        ? styles.dim
+                        : null,
                     ]}
                   >
-                    {value ? weeklyFigure(value) : "–"}
+                    {difference === null ? "" : weeklyDifference(difference)}
                   </Text>
-                ))}
-                <View style={styles.chevron}>
                   <ChevronIcon color={c.fg3} size={14} strokeWidth={2} />
+                </View>
+                <View style={styles.track}>
+                  {pace !== null && days < 7 && (
+                    <View testID="pace" style={[styles.fill, styles.pace, { width: at(pace) }]} />
+                  )}
+                  {row.current > 0 && (
+                    <View
+                      testID="sets"
+                      style={[styles.fill, styles.sets, { width: at(row.current) }]}
+                    />
+                  )}
+                  {average ? (
+                    <View testID="average" style={[styles.tick, { left: at(average) }]}>
+                      <View style={styles.tickMark} />
+                    </View>
+                  ) : null}
                 </View>
               </Tap>
             </Link>
           );
         })}
       </View>
+      {hidden > 0 && (
+        <Tap
+          accessibilityRole="button"
+          accessibilityLabel={
+            open ? `Show the top ${SHOWN} muscles only` : `Show all ${rows.length} muscles`
+          }
+          accessibilityState={{ expanded: open }}
+          onPress={() => saveWeeklyOpen(!open)}
+          scaleTo={0.98}
+          style={StyleSheet.flatten([styles.more, styles.divider])}
+        >
+          <Text style={styles.moreText}>
+            {open ? `Top ${SHOWN} only` : `All ${rows.length} muscles`}
+          </Text>
+          {open ? null : <Text style={styles.moreCount}>+{hidden}</Text>}
+          <View style={open ? styles.flip : null}>
+            <ChevronIcon direction="down" color={c.fg3} size={12} strokeWidth={2} />
+          </View>
+        </Tap>
+      )}
     </Group>
   );
 }
 
 const sheet = themedStyles((c) => ({
   group: { marginHorizontal: -2, marginBottom: 0 },
-  head: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: space.lg,
-    paddingTop: 12,
-    paddingBottom: 8,
-  },
-  headText: { ...type.labelSmall, color: c.fg3 },
-  row: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    minHeight: 44,
-    paddingHorizontal: space.lg,
-  },
+  control: { paddingHorizontal: space.md, paddingTop: space.md, paddingBottom: 10 },
+  row: { minHeight: touch, paddingHorizontal: space.lg, paddingTop: 10, paddingBottom: 12 },
   divider: { borderTopWidth: 1, borderTopColor: c.line },
-  name: { flex: 1, minWidth: 0 },
-  rowName: { ...type.body, fontSize: 13.5, color: c.fg },
-  cell: { width: 42, textAlign: "right" },
-  value: { ...type.value, color: c.fg2, fontVariant: ["tabular-nums"] },
-  current: { color: c.fg },
+  line: { flexDirection: "row", alignItems: "center", gap: space.sm },
+  name: { ...type.body, fontSize: 14, color: c.fg, flex: 1, minWidth: 0 },
+  figure: { ...numeral(20), color: c.fg },
+  difference: { ...type.value, width: 44, textAlign: "right", color: c.fg },
   dim: { color: c.fg3 },
-  chevron: { width: 14, alignItems: "flex-end" },
+  // Ends under the figures, leaving the chevron's column clear.
+  track: { height: 6, borderRadius: 3, backgroundColor: c.s3, marginTop: 8, marginRight: 22 },
+  fill: { position: "absolute", left: 0, top: 0, bottom: 0, borderRadius: 3 },
+  pace: { backgroundColor: c.bar },
+  sets: { backgroundColor: c.fg },
+  // The tick stands clear of the bar on a sliver of the card's colour.
+  tick: {
+    position: "absolute",
+    top: -4,
+    width: 6,
+    height: 14,
+    marginLeft: -3,
+    alignItems: "center",
+    borderRadius: 2,
+    backgroundColor: c.s1,
+  },
+  tickMark: { width: 2, height: 14, borderRadius: 1, backgroundColor: c.fg2 },
+  more: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: space.sm,
+    minHeight: touch,
+  },
+  moreText: { ...type.action, color: c.fg2 },
+  moreCount: { ...type.action, color: c.fg3 },
+  flip: { transform: [{ rotate: "180deg" }] },
 }));
