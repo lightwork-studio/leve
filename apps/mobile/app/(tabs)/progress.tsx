@@ -83,7 +83,7 @@ export default function ProgressScreen() {
         />
       </Group>
 
-      <WeeklySets data={weekly} secondaries={secondaries} />
+      <WeeklySets data={weekly} secondaries={secondaries} today={today} />
 
       {records.length > 0 && (
         <Group label="Records" aside="Recent" style={styles.group}>
