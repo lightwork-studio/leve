@@ -15,9 +15,10 @@ import { EXERCISES } from "../src/data/exercises.ts";
 import { progressData } from "../src/data/read.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
+import { AboutSheet } from "../src/ui/about-sheet.tsx";
 import { BodyweightEditor } from "../src/ui/bodyweight-editor.tsx";
 import { dayLabel } from "../src/ui/format.ts";
-import { Group } from "../src/ui/group.tsx";
+import { Group, InfoAside } from "../src/ui/group.tsx";
 import { LineChart } from "../src/ui/line-chart.tsx";
 import { MuscleCard } from "../src/ui/muscle-map.tsx";
 
@@ -94,6 +95,7 @@ vi.mock("../src/ui/icons.tsx", () => ({
   PlusIcon: "Plus",
   DumbbellIcon: "Dumbbell",
   RulerIcon: "Ruler",
+  InfoIcon: "Info",
 }));
 vi.mock("../src/ui/screen.tsx", () => ({
   TabScreen: "Screen",
@@ -210,7 +212,7 @@ it("discards a draft and lets the user correct and save a weight in pounds", asy
   }
 });
 
-it("leaves out Records and Main lifts in a fresh app with nothing logged", async () => {
+it("leaves out Records and Most trained in a fresh app, keeping a row for every exercise", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   store = await openDeviceStore({
     engine: createSqlJsEngine(await initSqlJs()),
@@ -235,7 +237,7 @@ it("leaves out Records and Main lifts in a fresh app with nothing logged", async
   }
 });
 
-it("leads with muscles, then records and main lifts, and ends with bodyweight and exercises", async () => {
+it("leads with muscles, then records and the most trained lifts, each ending in all of them, then bodyweight", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   store = await openDeviceStore({
     engine: createSqlJsEngine(await initSqlJs()),
@@ -285,12 +287,29 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
     ]);
     expect(card.today).toBe(Date.parse("2026-11-12T12:00:00Z"));
     // Secondary muscles count by default; unticking them on the card changes the rule it states.
-    const muscles = () => root.find((n) => n.type === Group && n.props.label === "Muscles").props;
+    const group = (label: string) => root.find((n) => n.type === Group && n.props.label === label);
+    const muscles = () => group("Muscles").props;
+    const about = () => root.findAllByType(AboutSheet).map((sheet) => sheet.props);
+    /** Opens a group's ⓘ sheet and returns what it says, then closes it again. */
+    const read = async (label: string) => {
+      await act(() => group(label).findByType(InfoAside).props.onPress());
+      const [sheet] = about();
+      if (!sheet) throw Error(`No sheet for ${label}`);
+      await act(() => sheet.onClose());
+      expect(about()).toHaveLength(0);
+      return sheet as { title: string; paragraphs: string[]; marks?: { text: string }[] };
+    };
     expect(card.secondaries).toBe(true);
-    expect(muscles().aside).toBe("By primary and secondary");
-    expect(muscles().footnote).toMatch(/half toward its secondary ones/);
+    // The rule is one tap away, not a note under the card.
+    expect(muscles().footnote).toBeUndefined();
+    expect(muscles().action.props.aside).toBe("By primary and secondary");
+    expect(muscles().action.props.about).toBe("About muscles");
+    expect(about()).toHaveLength(0);
+    const musclesSheet = await read("Muscles");
+    expect(musclesSheet.title).toBe("Muscles");
+    expect(musclesSheet.paragraphs.join(" ")).toMatch(/half toward its secondary ones/);
     // Weekly sets: this week's two bench sets, and averages over the 36 full weeks since March.
-    const weekly = () => root.find((n) => n.type === Group && n.props.label === "Weekly sets");
+    const weekly = () => group("Weekly sets");
     const chest = () =>
       weekly().find((n) => n.type === Link && n.props.href.params?.group === "chest").props;
     expect(chest().href).toEqual({
@@ -300,32 +319,49 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
     expect(chest().children.props.accessibilityLabel).toBe(
       "Chest: 2 sets this week so far, none in the last 13 weeks",
     );
-    expect(weekly().props.footnote).toMatch(/puts you by Thursday/);
-    expect(weekly().props.footnote).toMatch(/36 full weeks of history/);
-    expect(weekly().props.footnote).toMatch(/half toward its secondary ones/);
+    expect(weekly().props.footnote).toBeUndefined();
+    const weeklySheet = await read("Weekly sets");
+    expect(weeklySheet.marks?.map((mark) => mark.text)).toEqual([
+      "This week so far",
+      "Where your 13-week average puts you by Thursday",
+      "Your average week over the last 13 weeks",
+      "This week against the shading",
+    ]);
+    expect(weeklySheet.paragraphs.join(" ")).toMatch(/36 full weeks of history/);
+    expect(weeklySheet.paragraphs.join(" ")).toMatch(/^Averages are per full calendar week/);
+    expect(weeklySheet.paragraphs.join(" ")).toMatch(/Secondary muscles count half\./);
     await act(() => root.findByType(MuscleCard).props.onSecondariesChange(false));
     expect(root.findByType(MuscleCard).props.secondaries).toBe(false);
-    expect(muscles().aside).toBe("By primary only");
-    expect(muscles().footnote).toMatch(/primary muscles only/);
+    expect(muscles().action.props.aside).toBe("By primary only");
+    expect((await read("Muscles")).paragraphs.join(" ")).toMatch(/primary muscles only/);
     // The weekly sets follow the same rule, and so does the muscle's page they open.
     expect(chest().href.params.secondaries).toBe("0");
-    expect(weekly().props.footnote).toMatch(/primary muscles only/);
+    expect((await read("Weekly sets")).paragraphs.join(" ")).toMatch(/Only primary muscles count/);
     await act(() => root.findByType(MuscleCard).props.onSecondariesChange(true));
-    expect(muscles().aside).toBe("By primary and secondary");
+    expect(muscles().action.props.aside).toBe("By primary and secondary");
     const links = root.findAllByType(Link).map((link) => link.props.href);
     expect(links).toContainEqual({
       pathname: "/exercise/[id]",
       params: { id: EXERCISES.bench.id },
     });
-    expect(links.slice(-2)).toEqual(["/bodyweight", "/exercises"]);
+    // Records shows the latest five and ends in the page with all of them: each exercise's first
+    // session set its heaviest, 1RM, best set, volume and reps; the second bench matched the first.
+    const records = group("Records").findAllByType(Link);
+    expect(records).toHaveLength(6);
+    expect(records.at(-1)?.props.href).toBe("/records");
+    expect(records.at(-1)?.props.children.props.accessibilityLabel).toBe("All 10 records");
+    // Most trained ends in every exercise; the bottom group keeps only bodyweight.
+    expect(group("Most trained").findAllByType(Link).at(-1)?.props.href).toBe("/exercises");
+    expect(links.slice(-1)).toEqual(["/bodyweight"]);
     // No week readouts or training load: the week bar over the tabs shows the week.
     expect(root.findAllByType(Group).map((g) => g.props.label)).toEqual([
       "Muscles",
       "Weekly sets",
       "Records",
-      "Main lifts",
+      "Most trained",
       undefined,
     ]);
+    expect(group("Most trained").props.aside).toBe("Last 3 months");
     // Two exercises done, and one of the user's own not logged yet; the archived one isn't counted.
     expect(
       root.findByProps({ accessibilityLabel: "All exercises. 2 done, 1 of your own." }),
@@ -334,7 +370,7 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
       .findAllByType(Text)
       .map((n) => [n.props.children].flat().join(""))
       .filter((text) => /done/.test(text));
-    expect(detail).toEqual(["2 done · 1 of your own"]);
+    expect(detail).toEqual([]);
   } finally {
     await act(() => screen?.unmount());
     store.close();

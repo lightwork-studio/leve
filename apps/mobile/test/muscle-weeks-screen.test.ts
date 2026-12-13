@@ -55,6 +55,7 @@ vi.mock("../src/ui/empty-state.tsx", () => ({ EmptyState: "Empty" }));
 vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "Tabs" }));
 vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "Chevron" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
+vi.mock("../src/ui/about-sheet.tsx", () => ({ AboutSheet: "About" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path" }));
 
 // Wednesday 2 December 2026; with Monday weeks, this week began on 30 November.

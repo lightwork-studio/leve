@@ -450,7 +450,10 @@ export interface DatedRecord extends WorkoutRecord {
 }
 
 /** The latest records, newest workout first (within a workout, in the order they were found). */
-export function recentRecords(index: ProgressIndex, limit: number): DatedRecord[] {
+export function recentRecords(
+  index: ProgressIndex,
+  limit = Number.POSITIVE_INFINITY,
+): DatedRecord[] {
   const byWorkout = recordsByWorkout(index);
   const found: DatedRecord[] = [];
   for (let i = index.workouts.length - 1; i >= 0 && found.length < limit; i--) {
@@ -459,7 +462,7 @@ export function recentRecords(index: ProgressIndex, limit: number): DatedRecord[
       found.push({ ...record, workoutId: workout.id, time: workout.time });
     }
   }
-  return found.slice(0, limit);
+  return Number.isFinite(limit) ? found.slice(0, limit) : found;
 }
 
 /** One of the lifts trained most, with its main measure over its latest sessions. */
