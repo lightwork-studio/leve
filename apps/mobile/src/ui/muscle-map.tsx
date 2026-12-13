@@ -26,6 +26,7 @@ import { ExercisePlate, PLATE_PRIMARY, PLATE_SECONDARY } from "./exercise-image.
 import { readoutWeight, wholeWeight } from "./format.ts";
 import { CheckIcon, ChevronIcon } from "./icons.tsx";
 import { MuscleFigure } from "./muscle-figure.tsx";
+import { FIGURE_MUSCLES } from "./muscle-geometry.ts";
 import { amountLabel, spokenMuscles } from "./muscle-strip.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -235,6 +236,9 @@ function MuscleLegend({ max, format }: { max: number; format: Format }) {
   );
 }
 
+/** The muscles the figure draws; the card lists any other trained group in full. */
+const DRAWN: ReadonlySet<string> = new Set(FIGURE_MUSCLES);
+
 const MEASURES: { value: MuscleMeasure; label: string }[] = [
   { value: "sets", label: "Sets" },
   { value: "volume", label: "Volume" },
@@ -292,7 +296,7 @@ export function MuscleCard({
   const max = rows[0]?.[1] ?? 0;
   const value = selected ? (activity.amounts[selected as keyof MuscleAmounts] ?? 0) : 0;
   // The top five, and a muscle picked on the figure further down; the figure shows the rest.
-  const listed = listedMuscles(rows, selected, activity.amounts);
+  const listed = listedMuscles(rows, selected, activity.amounts, DRAWN);
   const contributions = selected ? activity.byGroup.get(selected) : undefined;
   const toggle = (group: string) => setSelected((was) => (was === group ? null : group));
 
@@ -361,6 +365,7 @@ export function MuscleCard({
           labels
           selected={selected}
           onSelect={toggle}
+          nameOf={choiceLabel}
           accessibilityLabel={`Muscle map, ${measure} by muscle, ${periodName}${rows.length ? `: ${rows.map(([g, v]) => `${choiceLabel(g)} ${format.spoken(v)}`).join(", ")}` : ""}`}
         />
       </View>

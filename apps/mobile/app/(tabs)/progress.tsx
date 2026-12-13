@@ -32,7 +32,7 @@ const LIFTS_SHOWN = 5;
 /** What the ⓘ by Muscles says, with or without secondary muscles' half credit. */
 export function musclesAbout(secondaries: boolean): string[] {
   return [
-    "The figure and the list show each muscle's sets or volume over the period you pick. The list shows the top five; tap a muscle on the figure for its own figures.",
+    "The figure and the list show each muscle's sets or volume over the period you pick. The list shows the top five, plus any cardio, full-body or other sets, which the figure can't show. Tap a muscle on the figure for its own figures.",
     secondaries
       ? "A set counts in full toward its exercise's primary muscles and half toward its secondary ones. Untick Count secondary muscles to count primary muscles only."
       : "A set counts toward its exercise's primary muscles only. Tick Count secondary muscles to give secondary ones half.",

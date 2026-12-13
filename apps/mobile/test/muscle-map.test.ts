@@ -9,6 +9,7 @@ import type { ExerciseHistory, WorkoutPoint } from "../src/model/progress.ts";
 import { palettes } from "../src/theme.ts";
 import { ChartTabs, Segmented } from "../src/ui/chart-controls.tsx";
 import { PLATE_PRIMARY, PLATE_SECONDARY } from "../src/ui/exercise-image.tsx";
+import { FIGURE_MUSCLES } from "../src/ui/muscle-geometry.ts";
 import { ExerciseMuscles, MuscleCard, WorkoutMuscleSummary } from "../src/ui/muscle-map.tsx";
 import paths from "../src/ui/muscle-paths.json";
 
@@ -133,18 +134,25 @@ it("highlights the same muscle on the figure and in the list from either one", a
   }
 });
 
-it("lists the top five muscles, and adds one picked on the figure further down or untrained", async () => {
-  // One exercise per muscle, each with a set fewer than the last: chest 7 down to calves 2.
+it("lists the top five muscles and what the figure can't draw, and adds one picked further down", async () => {
+  // One exercise per muscle, each with a set fewer than the last: chest 7 down to calves 2, and
+  // one without known muscles, which counts as Other.
   const muscles = ["chest", "lats", "quadriceps", "hamstrings", "biceps", "calves"];
-  const many = muscles.map((muscle, i) =>
-    history(muscle, muscle, [session(1, muscles.length + 1 - i, null)]),
-  );
+  const many = [
+    ...muscles.map((muscle, i) =>
+      history(muscle, muscle, [session(1, muscles.length + 1 - i, null)]),
+    ),
+    history("mystery", "Mystery", [session(1, 1, null)]),
+  ];
   const screen = await mount(
     createElement(MuscleCard, {
       exercises: many,
       workouts: workouts as WorkoutPoint[],
       today: TODAY,
-      lookup: (id: string) => ({ primaryMuscles: [id], secondaryMuscles: [] }) as MuscleTargets,
+      lookup: (id: string) =>
+        id === "mystery"
+          ? undefined
+          : ({ primaryMuscles: [id], secondaryMuscles: [] } as MuscleTargets),
       unit: "kg",
       secondaries: true,
       onSecondariesChange: () => {},
@@ -167,22 +175,33 @@ it("lists the top five muscles, and adds one picked on the figure further down o
       ["Quadriceps, 5 sets", false],
       ["Hamstrings, 4 sets", false],
       ["Biceps, 3 sets", false],
+      // Seventh, but nowhere on the figure, so it keeps its row.
+      ["Other, 1 set", false],
     ]);
     // The figure shows the rest, so there is no fold to open them.
     expect(root.findAll((n) => n.props.accessibilityState?.expanded !== undefined)).toHaveLength(0);
     expect(texts(root).some((text) => /untrained/.test(text))).toBe(false);
-    // Calves, sixth, picked on the figure: its row joins the list, picked, until it is cleared.
-    await act(() => bigFigure(root).onSelect("calves"));
+    // A screen reader picks from the figure's actions, one per muscle drawn.
+    const figure = root.find((n) => n.props.accessibilityActions !== undefined);
+    expect(figure.props.accessibilityActions).toContainEqual({
+      name: "calves",
+      label: "Pick Calves",
+    });
+    expect(figure.props.accessibilityActions.map((a: { name: string }) => a.name)).toEqual(
+      FIGURE_MUSCLES,
+    );
+    // Calves, sixth, picked there: its row joins the list, picked, until it is cleared.
+    await act(() => figure.props.onAccessibilityAction({ nativeEvent: { actionName: "calves" } }));
     expect(listed().at(-1)).toEqual(["Calves, 2 sets", true]);
-    expect(listed()).toHaveLength(6);
-    // An untrained muscle takes its place, and the readout says so.
+    expect(listed()).toHaveLength(7);
+    // An untrained muscle picked on the figure takes its place, and the readout says so.
     await act(() => bigFigure(root).onSelect("glutes"));
     expect(listed().at(-1)).toEqual(["Glutes, not trained", true]);
-    expect(listed()).toHaveLength(6);
+    expect(listed()).toHaveLength(7);
     expect(texts(root)).toContain("Not trained in this period");
     // A muscle in the top five stays where it is.
     await act(() => bigFigure(root).onSelect("lats"));
-    expect(listed()).toHaveLength(5);
+    expect(listed()).toHaveLength(6);
     expect(listed()[1]).toEqual(["Lats, 6 sets", true]);
     await act(() => bigFigure(root).onSelect("lats"));
     expect(listed().every(([, selected]) => selected === false)).toBe(true);
