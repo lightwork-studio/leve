@@ -13,7 +13,9 @@ import { fileURLToPath } from "node:url";
  *
  * CLERK_JWT_KEY isn't stored anywhere: it is the Clerk instance's public signing key, read from
  * the issuer's JWKS at deploy time, so a key Clerk rotates reaches the Worker with the next deploy.
- * When CLERK_SECRET_KEY is set too, Clerk's Backend API must return the same key, so trusting it
+ * While Clerk rotates, the JWKS lists the outgoing and the incoming key, and the Worker gets both,
+ * so tokens signed with either are good until the next deploy after the rotation ends. When
+ * CLERK_SECRET_KEY is set too, Clerk's Backend API must return the same keys, so trusting them
  * doesn't rest on the issuer domain's DNS alone and the two settings can't name different
  * instances.
  *
@@ -52,9 +54,13 @@ export function secretsFrom(env: Record<string, string | undefined>): Record<str
   return secrets;
 }
 
+/** The most signing keys a JWKS may list: the current one and, while Clerk rotates, the next. */
+export const MAX_SIGNING_KEYS = 3;
+
 /**
- * The PEM public key the Worker verifies Clerk's tokens with, from the issuer's JWKS. Clerk signs
- * with one RS256 key per instance; any other shape is refused rather than guessed at.
+ * The PEM public keys the Worker verifies Clerk's tokens with, from the issuer's JWKS, one block
+ * after another in a stable order. Clerk signs with RS256; a JWKS with no such key, or more than
+ * a rotation explains, is refused rather than guessed at.
  */
 export function publicKeyPem(jwks: unknown): string {
   const keys = (jwks as { keys?: JsonWebKey[] } | null)?.keys;
@@ -67,13 +73,19 @@ export function publicKeyPem(jwks: unknown): string {
           (key.alg === undefined || key.alg === "RS256"),
       )
     : [];
-  if (signing.length !== 1) {
-    throw new Error(`expected one RSA signing key in the issuer's JWKS, found ${signing.length}`);
+  if (signing.length === 0 || signing.length > MAX_SIGNING_KEYS) {
+    throw new Error(
+      `expected 1 to ${MAX_SIGNING_KEYS} RSA signing keys in the issuer's JWKS, found ${signing.length}`,
+    );
   }
-  return createPublicKey({ key: signing[0] as JsonWebKey, format: "jwk" })
-    .export({ type: "spki", format: "pem" })
-    .toString()
-    .trim();
+  const pems = signing.map((key) =>
+    createPublicKey({ key: key as JsonWebKey, format: "jwk" })
+      .export({ type: "spki", format: "pem" })
+      .toString()
+      .trim(),
+  );
+  // Sorted and without repeats, so the issuer and the Backend API compare equal in any order.
+  return [...new Set(pems)].sort().join("\n");
 }
 
 async function readJson(
@@ -150,8 +162,8 @@ export async function checkMcpScopes(issuer: string, fetcher: typeof fetch = fet
 }
 
 /**
- * The PEM public key for an issuer. With the instance's secret key, Clerk's Backend API must agree
- * on the key.
+ * The PEM public keys for an issuer. With the instance's secret key, Clerk's Backend API must agree
+ * on the keys.
  */
 export async function clerkJwtKey(
   issuer: string,
@@ -169,7 +181,7 @@ export async function clerkJwtKey(
       }),
     );
     if (backend !== pem) {
-      throw new Error("the issuer's JWKS and Clerk's Backend API disagree on the signing key");
+      throw new Error("the issuer's JWKS and Clerk's Backend API disagree on the signing keys");
     }
   }
   return pem;

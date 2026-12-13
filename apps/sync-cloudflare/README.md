@@ -36,8 +36,10 @@ account. Each version keeps the secrets it was deployed with, so rolling back pa
 `secret delete` brings the deleted secret back. So does the next CI deploy (see
 [Workers](#workers)): to keep sync off, also remove the `CLERK_ISSUER` variable from the Worker's
 GitHub environment, which stops deploys from deriving `CLERK_JWT_KEY` again, and to keep the
-admin endpoints closed, remove its `ADMIN_TOKEN` secret. Clerk can rotate the instance key: the
-next deploy reads the new one from the issuer's JWKS. Add `--env=production` to any of these
+admin endpoints closed, remove its `ADMIN_TOKEN` secret. Clerk can rotate the instance key: while
+it does, the issuer's JWKS lists the outgoing and the incoming key, and a deploy passes both on, so
+the Worker accepts tokens signed with either. The first deploy after the rotation ends drops the
+outgoing key. A JWKS with no RS256 signing key, or more than three, stops the deploy. Add `--env=production` to any of these
 commands to act on the production Worker.
 
 ### Enable MCP in development
@@ -274,7 +276,7 @@ read fails, the deploy stops rather than sign everyone out. When the deploy turn
 could sign in but never get the access the Worker offers. A production deploy that stops this way
 also holds back the App Store publish. A value the environment doesn't hold
 is left as the Worker has it. With `CLERK_SECRET_KEY` set, Clerk's Backend API must return the same
-key, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
+keys, so trusting it doesn't rest on the issuer domain's DNS and TLS alone; without it, it does.
 Each deploy job skips with a warning while its GitHub environment (`sync-development`,
 `sync-production`) has neither the `CLOUDFLARE_API_TOKEN` secret nor the `CLOUDFLARE_ACCOUNT_ID`
 variable, and fails if it has only one of them. The production deploy in `lightwork-studio/leve`
@@ -333,7 +335,7 @@ CI normally deploys. To deploy or set up a Worker yourself, from `apps/sync-clou
 export CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=…   # token from the "Edit Cloudflare Workers" template
 pnpm run deploy:dev                                # or deploy:prod
 pnpm exec wrangler secret put CLERK_ISSUER   # Frontend API URL, e.g. https://x.clerk.accounts.dev (no trailing /)
-pnpm exec wrangler secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM
+pnpm exec wrangler secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM; while Clerk rotates, both PEMs
 pnpm exec wrangler secret put ADMIN_TOKEN    # any long random value, for the operator
 ```
 

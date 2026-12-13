@@ -11,7 +11,10 @@ import type { Authenticator } from "@leve/sync/server";
 export interface SessionKeys {
   /** The Clerk instance's Frontend API URL, which tokens name as their issuer. */
   issuer: string;
-  /** The instance's public key, from the dashboard's "PEM public key" or the JWKS endpoint. */
+  /**
+   * The instance's public key, from the dashboard's "PEM public key" or the JWKS endpoint. While
+   * Clerk rotates its key, several PEM blocks one after another; a token signed by any is good.
+   */
   publicKeyPem: string;
   /** Origins allowed to have asked for the token. Tokens from the native app name none. */
   authorizedParties?: readonly string[];
@@ -39,6 +42,17 @@ function importKey(pem: string): Promise<CryptoKey> {
     keys.set(pem, key);
   }
   return key;
+}
+
+const PEM_BLOCK = /-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g;
+
+/**
+ * The keys a setting holds: each PEM block in it, or, with no complete block, the whole value, so
+ * a single key keeps working as it was set. Every key has to import, or the setting can't be used.
+ */
+function importKeys(setting: string): Promise<CryptoKey[]> {
+  const blocks = setting.match(PEM_BLOCK) ?? [setting];
+  return Promise.all(blocks.map(importKey));
 }
 
 function bytesFromBase64(base64: string): Uint8Array<ArrayBuffer> {
@@ -72,7 +86,7 @@ function jsonPart(part: string): Record<string, unknown> | null {
 }
 
 /**
- * The header and claims of a JWT signed with the instance's key, or null when it isn't one:
+ * The header and claims of a JWT signed with one of the instance's keys, or null when it isn't one:
  * malformed, another algorithm than RS256, a `typ` that `acceptsType` refuses, an extension this
  * check doesn't understand, or a bad signature. Throws when the configured key can't be used.
  */
@@ -84,7 +98,7 @@ export async function verifiedJwt(
   const parts = token.split(".");
   if (parts.length !== 3) return null;
   const [headerPart, payloadPart, signaturePart] = parts as [string, string, string];
-  const key = await importKey(publicKeyPem);
+  const keys = await importKeys(publicKeyPem);
   const header = jsonPart(headerPart);
   // Only the algorithm Clerk signs with: never "none" or a symmetric one keyed by the public key.
   if (header?.alg !== "RS256") return null;
@@ -92,16 +106,15 @@ export async function verifiedJwt(
   if (header.crit !== undefined) return null;
   const signature = fromBase64Url(signaturePart);
   if (!signature) return null;
-  let valid: boolean;
-  try {
-    valid = await crypto.subtle.verify(
-      "RSASSA-PKCS1-v1_5",
-      key,
-      signature,
-      new TextEncoder().encode(`${headerPart}.${payloadPart}`),
-    );
-  } catch {
-    return null;
+  const signed = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
+  let valid = false;
+  for (const key of keys) {
+    try {
+      valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, signed);
+    } catch {
+      return null;
+    }
+    if (valid) break;
   }
   if (!valid) return null;
   const claims = jsonPart(payloadPart);

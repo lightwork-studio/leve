@@ -33,7 +33,7 @@ export interface GateEnv {
   ACCOUNTS: Pick<DurableObjectNamespace, "idFromName" | "get">;
   /** The Clerk instance's Frontend API URL. */
   CLERK_ISSUER?: string;
-  /** The Clerk instance's PEM public key. */
+  /** The Clerk instance's PEM public key, or several one after another while Clerk rotates it. */
   CLERK_JWT_KEY?: string;
   /** Comma-separated origins allowed to ask for tokens, for a web client. */
   CLERK_AUTHORIZED_PARTIES?: string;

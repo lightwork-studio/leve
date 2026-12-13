@@ -14,7 +14,7 @@ import { ACCOUNT_ID, inTime, verifiedJwt } from "./session-token.ts";
 export interface AccessTokenConfig {
   /** The Clerk instance's Frontend API URL, which is also its OAuth issuer. */
   issuer: string;
-  /** The instance's public key (PEM). */
+  /** The instance's public key (PEM), or several one after another while Clerk rotates it. */
   publicKeyPem: string;
   /** This MCP server's canonical URL. A token is only good here if its audience names it. */
   resource: string;

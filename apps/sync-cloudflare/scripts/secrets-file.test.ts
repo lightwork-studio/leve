@@ -13,6 +13,7 @@ import {
   checkMcpScopes,
   clerkJwtKey,
   LEVE_SCOPES,
+  MAX_SIGNING_KEYS,
   missingScopes,
   publicKeyPem,
   secretsFrom,
@@ -33,6 +34,14 @@ afterEach(() => {
 const { publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: "ins_test", use: "sig", alg: "RS256" };
 const pem = publicKey.export({ type: "spki", format: "pem" }).toString().trim();
+const next = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey;
+const nextJwk = {
+  ...next.export({ format: "jwk" }),
+  kid: "ins_test:jwk_next",
+  use: "sig",
+  alg: "RS256",
+};
+const nextPem = next.export({ type: "spki", format: "pem" }).toString().trim();
 
 /** A fetch that answers with the given status and body, and records what it was asked. */
 function fakeFetch(status: number, body: unknown) {
@@ -67,10 +76,30 @@ describe("the sync Worker's deploy secrets", () => {
     expect(pem.startsWith("-----BEGIN PUBLIC KEY-----")).toBe(true);
   });
 
+  it("passes on both keys, in a stable order, while Clerk rotates", () => {
+    const pems = publicKeyPem({ keys: [jwk, nextJwk] });
+    expect(pems.split("\n-----BEGIN").length).toBe(2);
+    expect(pems).toContain(pem);
+    expect(pems).toContain(nextPem);
+    expect(publicKeyPem({ keys: [nextJwk, jwk] })).toBe(pems);
+    // A key listed twice, as the same key under another kid, is passed on once.
+    expect(publicKeyPem({ keys: [jwk, { ...jwk, kid: "ins_again" }] })).toBe(pem);
+    // Keys the Worker can't use don't count.
+    expect(publicKeyPem({ keys: [jwk, { ...nextJwk, alg: "PS256" }] })).toBe(pem);
+  });
+
   it("refuses a JWKS it would have to guess from", () => {
     const { publicKey: ec } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const extra = (kid: string) => ({
+      ...generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ format: "jwk" }),
+      kid,
+      use: "sig",
+      alg: "RS256",
+    });
     expect(() => publicKeyPem({ keys: [] })).toThrow(/found 0/);
-    expect(() => publicKeyPem({ keys: [jwk, { ...jwk, kid: "ins_next" }] })).toThrow(/found 2/);
+    expect(() => publicKeyPem({ keys: [jwk, nextJwk, extra("ins_c"), extra("ins_d")] })).toThrow(
+      `expected 1 to ${MAX_SIGNING_KEYS} RSA signing keys in the issuer's JWKS, found 4`,
+    );
     expect(() => publicKeyPem({ keys: [ec.export({ format: "jwk" })] })).toThrow(/found 0/);
     expect(() => publicKeyPem(null)).toThrow(/found 0/);
   });
@@ -128,6 +157,20 @@ describe("the sync Worker's deploy secrets", () => {
     await expect(
       clerkJwtKey("https://clerk.example.com", disagree.fetcher, "sk_test_x"),
     ).rejects.toThrow(/disagree/);
+
+    // While Clerk rotates, both list both keys, in whatever order; one key short is a disagreement.
+    const rotating = (backend: unknown) => {
+      const fetcher = (async (url: URL | string) =>
+        new Response(
+          JSON.stringify(
+            String(url).startsWith("https://api.clerk.com/") ? backend : { keys: [jwk, nextJwk] },
+          ),
+          { status: 200 },
+        )) as typeof fetch;
+      return clerkJwtKey("https://clerk.example.com", fetcher, "sk_test_x");
+    };
+    expect(await rotating({ keys: [nextJwk, jwk] })).toBe(publicKeyPem({ keys: [jwk, nextJwk] }));
+    await expect(rotating({ keys: [jwk] })).rejects.toThrow(/disagree/);
   });
 
   it("requires leve:read and leve:write in the issuer's discovery document for MCP", async () => {

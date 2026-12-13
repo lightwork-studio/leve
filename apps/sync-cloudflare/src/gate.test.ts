@@ -40,6 +40,9 @@ async function keyPair() {
 
 const trusted = await keyPair();
 const stranger = await keyPair();
+/** The key Clerk rotates to: the Worker holds both while the JWKS lists both. */
+const incoming = await keyPair();
+const rotating = `${trusted.pem}\n${incoming.pem}`;
 
 const base64Url = (bytes: Uint8Array) =>
   btoa(String.fromCharCode(...bytes))
@@ -286,12 +289,39 @@ describe("signing in to sync", () => {
     expect(reached).toEqual([]);
   });
 
+  it("accepts either key while Clerk rotates, and still refuses any other", async () => {
+    const { send, reached } = setup({ CLERK_JWT_KEY: rotating });
+    expect((await send("/sync/hello", await sign({}))).status).toBe(200);
+    expect((await send("/sync/hello", await sign({}, { key: incoming.privateKey }))).status).toBe(
+      200,
+    );
+    expect((await send("/sync/hello", await sign({}, { key: stranger.privateKey }))).status).toBe(
+      401,
+    );
+    // Claims signed for by the incoming key are still checked.
+    const other = await sign(
+      { iss: "https://someone-else.clerk.accounts.dev" },
+      { key: incoming.privateKey },
+    );
+    expect((await send("/sync/hello", other)).status).toBe(401);
+    expect(reached.map((r) => r.account)).toEqual(["user_alice", "user_alice"]);
+
+    // Once the rotation is over and the outgoing key gone, its tokens are refused.
+    const after = setup({ CLERK_JWT_KEY: incoming.pem });
+    expect((await after.send("/sync/hello", await sign({}))).status).toBe(401);
+    expect(
+      (await after.send("/sync/hello", await sign({}, { key: incoming.privateKey }))).status,
+    ).toBe(200);
+  });
+
   it("is unavailable, not open, when sign-in isn't configured or its key is broken", async () => {
     const broken = "-----BEGIN PUBLIC KEY-----\nbm90IGEga2V5\n-----END PUBLIC KEY-----";
     for (const overrides of [
       { CLERK_JWT_KEY: undefined },
       { CLERK_ISSUER: undefined },
       { CLERK_JWT_KEY: broken },
+      // One broken key among good ones makes the whole setting unusable, not half open.
+      { CLERK_JWT_KEY: `${trusted.pem}\n${broken}` },
     ]) {
       const { send, reached } = setup(overrides);
       expect((await send("/sync/hello", await sign({}))).status).toBe(503);
@@ -474,6 +504,15 @@ describe("signing in to MCP", () => {
     expect(forwarded?.headers[SCOPES_HEADER]).toBe("leve:read");
     expect(forwarded?.headers.authorization).toBeUndefined();
     expect(forwarded?.body).toContain("tools/list");
+  });
+
+  it("accepts an access token from either key while Clerk rotates, but no session token", async () => {
+    const { send, reached } = mcpSetup({ CLERK_JWT_KEY: rotating });
+    expect((await send(await signAccess({}, { key: incoming.privateKey }))).status).toBe(200);
+    expect((await send(await signAccess())).status).toBe(200);
+    expect((await send(await signAccess({}, { key: stranger.privateKey }))).status).toBe(401);
+    expect((await send(await sign({}, { key: incoming.privateKey }))).status).toBe(401);
+    expect(reached).toHaveLength(2);
   });
 
   it("reads scopes from a space-separated scope claim too", async () => {
