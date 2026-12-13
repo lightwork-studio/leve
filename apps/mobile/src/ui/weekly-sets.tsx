@@ -43,7 +43,7 @@ export function weeklyNote(history: number, secondaries: boolean): string {
     history === 0
       ? "Averages start once your first week of training is over."
       : history < WEEKS_KEPT
-        ? `You have ${history} full ${history === 1 ? "week" : "weeks"} of history, so averages over more weeks use${history === 1 ? "that week" : `those ${history}`}.`
+        ? `You have ${history} full ${history === 1 ? "week" : "weeks"} of history, so averages over more weeks use ${history === 1 ? "that week" : `those ${history}`}.`
         : "";
   const credit = secondaries
     ? "Each set counts in full toward its exercise's primary muscles and half toward its secondary ones."
@@ -90,6 +90,7 @@ export function spokenWeeklyRow(
 ): string {
   const now = `${name}: ${spokenWeekly(current)} this week${days < 7 ? " so far" : ""}`;
   if (average === null) return `${now}, no average yet`;
+  if (average === 0) return `${now}, none in the last ${used} weeks`;
   const usual = `your ${window}-week average of ${spokenWeekly(average)} a week${used < window ? ` over ${used} weeks` : ""}`;
   const where = days < 7 ? `where ${usual} puts you by today` : usual;
   const difference = current - averageByNow(average, days);
@@ -133,7 +134,11 @@ export function WeeklySets({
     <Group
       label="Weekly sets"
       aside="Per muscle"
-      footnote={`${weeklyKey(window, days, today)} ${weeklyNote(data.history, secondaries)}`}
+      footnote={
+        data.history
+          ? `${weeklyKey(window, days, today)} ${weeklyNote(data.history, secondaries)}`
+          : weeklyNote(data.history, secondaries)
+      }
       style={styles.group}
     >
       <View style={styles.control}>

@@ -298,7 +298,7 @@ it("leads with muscles, then records and main lifts, and ends with bodyweight an
       params: { group: "chest", secondaries: "1" },
     });
     expect(chest().children.props.accessibilityLabel).toBe(
-      "Chest: 2 sets this week so far, 2 sets over where your 13-week average of 0 sets a week puts you by today",
+      "Chest: 2 sets this week so far, none in the last 13 weeks",
     );
     expect(weekly().props.footnote).toMatch(/puts you by Thursday/);
     expect(weekly().props.footnote).toMatch(/36 full weeks of history/);

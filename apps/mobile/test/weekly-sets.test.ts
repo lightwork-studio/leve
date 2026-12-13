@@ -157,3 +157,14 @@ it("lists every muscle without a button when there are five or fewer", async () 
     ),
   ).toHaveLength(0);
 });
+
+it("leaves out what the marks mean until there is a full week to average", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fresh = { ...DATA, history: 0 };
+  await act(() => {
+    card = create(createElement(WeeklySets, { data: fresh, secondaries: true, today: day(9) }));
+  });
+  const footnote = (card as ReactTestRenderer).root.findByType("Group" as never).props.footnote;
+  expect(footnote).toMatch(/^Averages are per full calendar week/);
+  expect(footnote).toMatch(/Averages start once your first week of training is over\./);
+});
