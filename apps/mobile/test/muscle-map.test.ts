@@ -9,6 +9,7 @@ import type { ExerciseHistory, WorkoutPoint } from "../src/model/progress.ts";
 import { palettes } from "../src/theme.ts";
 import { ChartTabs, Segmented } from "../src/ui/chart-controls.tsx";
 import { PLATE_PRIMARY, PLATE_SECONDARY } from "../src/ui/exercise-image.tsx";
+import { FIGURE_MUSCLES } from "../src/ui/muscle-geometry.ts";
 import { ExerciseMuscles, MuscleCard, WorkoutMuscleSummary } from "../src/ui/muscle-map.tsx";
 import paths from "../src/ui/muscle-paths.json";
 
@@ -133,29 +134,79 @@ it("highlights the same muscle on the figure and in the list from either one", a
   }
 });
 
-it("lists untrained muscles on request, and shows one picked on the figure", async () => {
-  const screen = await mount(card());
+it("lists the top five muscles and what the figure can't draw, and adds one picked further down", async () => {
+  // One exercise per muscle, each with a set fewer than the last: chest 7 down to calves 2, and
+  // one without known muscles, which counts as Other.
+  const muscles = ["chest", "lats", "quadriceps", "hamstrings", "biceps", "calves"];
+  const many = [
+    ...muscles.map((muscle, i) =>
+      history(muscle, muscle, [session(1, muscles.length + 1 - i, null)]),
+    ),
+    history("mystery", "Mystery", [session(1, 1, null)]),
+  ];
+  const screen = await mount(
+    createElement(MuscleCard, {
+      exercises: many,
+      workouts: workouts as WorkoutPoint[],
+      today: TODAY,
+      lookup: (id: string) =>
+        id === "mystery"
+          ? undefined
+          : ({ primaryMuscles: [id], secondaryMuscles: [] } as MuscleTargets),
+      unit: "kg",
+      secondaries: true,
+      onSecondariesChange: () => {},
+    }),
+  );
   try {
     const root = screen.root;
-    const untrained = () =>
-      root.findAll((n) => n.props.accessibilityLabel === "Glutes, not trained");
-    expect(untrained()).toHaveLength(0);
-    const toggle = () => root.find((n) => n.props.accessibilityState?.expanded !== undefined);
-    expect(texts(root)).toContain("Show 14 untrained");
-    await act(() => toggle().props.onPress());
-    expect(untrained()).toHaveLength(1);
-    await act(() => toggle().props.onPress());
-    expect(untrained()).toHaveLength(0);
-    // Glutes, from the back of the figure: the readout says so and its row appears, picked.
-    const back = root.findByProps({ testID: "muscle-figure-back" });
-    const scale = 1276 / 236;
-    await act(() =>
-      back.props.onResponderRelease({
-        nativeEvent: { locationX: (984 - 760) / scale, locationY: (678 - 86) / scale },
-      }),
+    const listed = () =>
+      root
+        .findAll(
+          (n) =>
+            n.type === "button" &&
+            n.props.accessibilityRole === "button" &&
+            /, (\d.* sets?|not trained)$/.test(n.props.accessibilityLabel ?? ""),
+        )
+        .map((n) => [n.props.accessibilityLabel, n.props.accessibilityState?.selected]);
+    expect(listed()).toEqual([
+      ["Chest, 7 sets", false],
+      ["Lats, 6 sets", false],
+      ["Quadriceps, 5 sets", false],
+      ["Hamstrings, 4 sets", false],
+      ["Biceps, 3 sets", false],
+      // Seventh, but nowhere on the figure, so it keeps its row.
+      ["Other, 1 set", false],
+    ]);
+    // The figure shows the rest, so there is no fold to open them.
+    expect(root.findAll((n) => n.props.accessibilityState?.expanded !== undefined)).toHaveLength(0);
+    expect(texts(root).some((text) => /untrained/.test(text))).toBe(false);
+    // A screen reader picks from the figure's actions, one per muscle drawn.
+    const figure = root.find((n) => n.props.accessibilityActions !== undefined);
+    expect(figure.props.accessibilityActions).toContainEqual({
+      name: "calves",
+      label: "Pick Calves",
+    });
+    expect(figure.props.accessibilityActions.map((a: { name: string }) => a.name)).toEqual(
+      FIGURE_MUSCLES,
     );
+    // Calves, sixth, picked there: its row joins the list, picked, until it is cleared.
+    await act(() => figure.props.onAccessibilityAction({ nativeEvent: { actionName: "calves" } }));
+    expect(listed().at(-1)).toEqual(["Calves, 2 sets", true]);
+    expect(listed()).toHaveLength(7);
+    const actions = root.find((n) => n.props.accessibilityActions !== undefined).props;
+    expect(actions.accessibilityActions).toContainEqual({ name: "calves", label: "Clear Calves" });
+    // An untrained muscle picked on the figure takes its place, and the readout says so.
+    await act(() => bigFigure(root).onSelect("glutes"));
+    expect(listed().at(-1)).toEqual(["Glutes, not trained", true]);
+    expect(listed()).toHaveLength(7);
     expect(texts(root)).toContain("Not trained in this period");
-    expect(untrained()[0]?.props.accessibilityState).toEqual({ selected: true });
+    // A muscle in the top five stays where it is.
+    await act(() => bigFigure(root).onSelect("lats"));
+    expect(listed()).toHaveLength(6);
+    expect(listed()[1]).toEqual(["Lats, 6 sets", true]);
+    await act(() => bigFigure(root).onSelect("lats"));
+    expect(listed().every(([, selected]) => selected === false)).toBe(true);
   } finally {
     await act(() => screen.unmount());
     vi.unstubAllGlobals();

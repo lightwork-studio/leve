@@ -10,13 +10,15 @@ import { mainLifts, recentRecords } from "../../src/model/progress.ts";
 import { calendarDaysBetween } from "../../src/model/time.ts";
 import { lastDoneLabel } from "../../src/model/train.ts";
 import { numeral, space, type } from "../../src/theme.ts";
+import { AboutSheet } from "../../src/ui/about-sheet.tsx";
 import { BodyweightEditor } from "../../src/ui/bodyweight-editor.tsx";
-import { metricLabel, metricParts, recordName } from "../../src/ui/exercise-metrics.ts";
+import { metricLabel, metricParts } from "../../src/ui/exercise-metrics.ts";
 import { shortDay, weightValue } from "../../src/ui/format.ts";
-import { Group } from "../../src/ui/group.tsx";
+import { Group, InfoAside } from "../../src/ui/group.tsx";
 import { ChevronIcon, PlusIcon } from "../../src/ui/icons.tsx";
+import { MoreLink } from "../../src/ui/more-link.tsx";
 import { MuscleCard } from "../../src/ui/muscle-map.tsx";
-import { RecordMark } from "../../src/ui/record-mark.tsx";
+import { RecordRow } from "../../src/ui/record-row.tsx";
 import { TabScreen } from "../../src/ui/screen.tsx";
 import { Sparkline } from "../../src/ui/sparkline.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
@@ -27,18 +29,33 @@ import { WeeklySets } from "../../src/ui/weekly-sets.tsx";
 const RECORDS_SHOWN = 5;
 const LIFTS_SHOWN = 5;
 
+/** What the ⓘ by Muscles says, with or without secondary muscles' half credit. */
+export function musclesAbout(secondaries: boolean): string[] {
+  return [
+    "The figure and the list show each muscle's sets or volume over the period you pick. The list shows the top five, plus any cardio, full-body or other sets, which the figure can't show. Tap a muscle on the figure for its own figures.",
+    secondaries
+      ? "A set counts in full toward its exercise's primary muscles and half toward its secondary ones. Untick Count secondary muscles to count primary muscles only."
+      : "A set counts toward its exercise's primary muscles only. Tick Count secondary muscles to give secondary ones half.",
+    "A picked muscle's readout opens the exercises its sets came from.",
+  ];
+}
+
 /**
- * Progress: the muscles trained, the latest records, the main lifts' trends, then bodyweight and
- * the list of every exercise. The week itself is in the bar over the tabs.
+ * Progress: the muscles trained, the weekly sets, the latest records and the most trained lifts'
+ * trends, each list ending in a way to see the rest, then bodyweight. The week itself is in the
+ * bar over the tabs.
  */
 export default function ProgressScreen() {
   const { settings, index, muscleTargets, measurements, catalog } = useProgress();
   const styles = useStyles(sheet);
-  const c = useColors();
   const unit = settings.weightUnit;
   // Muscles and lifts change with the day, not the minute: this renders again only when it turns.
   const today = useToday();
-  const records = useMemo(() => recentRecords(index, RECORDS_SHOWN), [index]);
+  const allRecords = useMemo(
+    () => recentRecords(index).filter((record) => index.byExercise.has(record.exerciseId)),
+    [index],
+  );
+  const records = allRecords.slice(0, RECORDS_SHOWN);
   const lifts = useMemo(() => mainLifts(index, today, LIFTS_SHOWN), [index, today]);
   // The user's own exercises still in use: archived ones are left out of the count.
   const own = useMemo(
@@ -47,6 +64,7 @@ export default function ProgressScreen() {
   );
   // Whether secondary muscles get their half credit on the muscle card, for this visit.
   const [secondaries, setSecondaries] = useState(true);
+  const [aboutMuscles, setAboutMuscles] = useState(false);
   const weekly = useMemo(
     () =>
       muscleWeeks(
@@ -64,11 +82,12 @@ export default function ProgressScreen() {
     <TabScreen hasTextInput>
       <Group
         label="Muscles"
-        aside={secondaries ? "By primary and secondary" : "By primary only"}
-        footnote={
-          secondaries
-            ? "Each set counts in full toward its exercise's primary muscles and half toward its secondary ones. Tap a muscle or a row."
-            : "Each set counts in full toward its exercise's primary muscles only. Tap a muscle or a row."
+        action={
+          <InfoAside
+            aside={secondaries ? "By primary and secondary" : "By primary only"}
+            about="About muscles"
+            onPress={() => setAboutMuscles(true)}
+          />
         }
         style={styles.group}
       >
@@ -90,43 +109,30 @@ export default function ProgressScreen() {
           {records.map((record, i) => {
             const history = index.byExercise.get(record.exerciseId);
             if (!history) return null;
-            const [figure, figureUnit] = metricParts(record.metric, record.value, unit, settings);
-            const what = recordName(record.metric, history.type);
             return (
-              <Link
+              <RecordRow
                 key={`${record.workoutId}-${record.exerciseId}-${record.metric}`}
-                href={{ pathname: "/exercise/[id]", params: { id: record.exerciseId } }}
-                asChild
-              >
-                <Tap
-                  accessibilityRole="link"
-                  accessibilityLabel={`Record: ${history.name}, ${what} ${metricLabel(record.metric, record.value, unit, settings)}, ${shortDay(record.time)}`}
-                  scaleTo={0.98}
-                  style={StyleSheet.flatten([styles.row, i > 0 && styles.divider])}
-                >
-                  <RecordMark />
-                  <View style={styles.rowMain}>
-                    <Text style={styles.rowTitle} numberOfLines={1}>
-                      {history.name}
-                    </Text>
-                    <Text style={styles.rowDetail} numberOfLines={1}>
-                      {what} · {shortDay(record.time)}
-                    </Text>
-                  </View>
-                  <Text style={styles.rowNumber}>
-                    {figure}
-                    {figureUnit ? <Text style={styles.unit}> {figureUnit}</Text> : null}
-                  </Text>
-                  <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
-                </Tap>
-              </Link>
+                record={record}
+                history={history}
+                unit={unit}
+                settings={settings}
+                divider={i > 0}
+              />
             );
           })}
+          {allRecords.length > records.length && (
+            <MoreLink
+              href="/records"
+              label="All records"
+              count={allRecords.length}
+              accessibilityLabel={`All ${allRecords.length} records`}
+            />
+          )}
         </Group>
       )}
 
       {lifts.length > 0 && (
-        <Group label="Main lifts" aside="Latest sessions" style={styles.group}>
+        <Group label="Most trained" aside="Last 3 months" style={styles.group}>
           {lifts.map((lift, i) => {
             const { history, metric } = lift;
             const [figure] = metricParts(metric, lift.latest, unit, settings);
@@ -166,6 +172,12 @@ export default function ProgressScreen() {
               </Link>
             );
           })}
+          <MoreLink
+            href="/exercises"
+            label="All exercises"
+            count={index.exercises.length}
+            accessibilityLabel={`All exercises. ${index.exercises.length} done${own ? `, ${own} of your own` : ""}.`}
+          />
         </Group>
       )}
 
@@ -177,15 +189,24 @@ export default function ProgressScreen() {
           measurements={measurements}
           exercisesDone={index.exercises.length}
           ownExercises={own}
+          // Most trained ends in All exercises; until there is a lift to show, this row leads there.
+          exercisesRow={lifts.length === 0}
         />
       </Group>
+      {aboutMuscles && (
+        <AboutSheet
+          title="Muscles"
+          paragraphs={musclesAbout(secondaries)}
+          onClose={() => setAboutMuscles(false)}
+        />
+      )}
     </TabScreen>
   );
 }
 
 /**
- * Bodyweight and the exercises done, each a row that opens its page, and a quiet row at the foot
- * that records bodyweight.
+ * Bodyweight as a row that opens its page, the exercises done as another until Most trained has a
+ * lift to show, and a quiet row at the foot that records bodyweight.
  */
 function MoreRows({
   unit,
@@ -193,12 +214,14 @@ function MoreRows({
   measurements,
   exercisesDone,
   ownExercises,
+  exercisesRow,
 }: {
   unit: WeightUnit;
   today: number;
   measurements: readonly { at: number; kg: number }[];
   exercisesDone: number;
   ownExercises: number;
+  exercisesRow: boolean;
 }) {
   const { change } = useAppData();
   const styles = useStyles(sheet);
@@ -231,22 +254,24 @@ function MoreRows({
           <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
         </Tap>
       </Link>
-      <Link href="/exercises" asChild>
-        <Tap
-          accessibilityRole="link"
-          accessibilityLabel={`All exercises. ${exercises.replace(" · ", ", ")}.`}
-          scaleTo={0.98}
-          style={StyleSheet.flatten([styles.row, styles.divider])}
-        >
-          <View style={styles.rowMain}>
-            <Text style={styles.rowTitle}>Exercises</Text>
-            <Text style={styles.rowDetail} numberOfLines={1}>
-              {exercises}
-            </Text>
-          </View>
-          <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
-        </Tap>
-      </Link>
+      {exercisesRow && (
+        <Link href="/exercises" asChild>
+          <Tap
+            accessibilityRole="link"
+            accessibilityLabel={`All exercises. ${exercises.replace(" · ", ", ")}.`}
+            scaleTo={0.98}
+            style={StyleSheet.flatten([styles.row, styles.divider])}
+          >
+            <View style={styles.rowMain}>
+              <Text style={styles.rowTitle}>Exercises</Text>
+              <Text style={styles.rowDetail} numberOfLines={1}>
+                {exercises}
+              </Text>
+            </View>
+            <ChevronIcon color={c.fg3} size={16} strokeWidth={2} />
+          </Tap>
+        </Link>
+      )}
       <Tap
         accessibilityRole="button"
         onPress={() => setEntryUnit(unit)}
@@ -290,7 +315,6 @@ const sheet = themedStyles((c) => ({
   rowTitle: { ...type.rowTitle, color: c.fg },
   rowDetail: { ...type.meta, color: c.fg3, marginTop: 4 },
   rowNumber: { ...numeral(24), color: c.fg, textAlign: "right" },
-  unit: { ...type.unit, color: c.fg3 },
   liftValue: { minWidth: 66, alignItems: "flex-end" },
   record: {
     flexDirection: "row",

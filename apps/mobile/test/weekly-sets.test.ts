@@ -79,10 +79,23 @@ const line = (row: ReactTestInstance) =>
   row.findAllByType(Text).map((text) => [text.props.children].flat().join(""));
 const width = (row: ReactTestInstance, id: string) =>
   row.findAll((node) => node.props.testID === id)[0]?.props.style.at(-1).width;
-const footnote = (root: ReactTestInstance) => root.findByType("Group" as never);
+/** Opens the ⓘ by the label and returns the sheet's key and paragraphs. */
+async function about(root: ReactTestInstance) {
+  const group = root.findByType("Group" as never);
+  expect(group.props.footnote).toBeUndefined();
+  await act(() => group.props.action.props.onPress());
+  const sheet = root.findByType("About" as never).props;
+  return {
+    marks: (sheet.marks as { mark: unknown; text: string }[]).map((item) => item.text),
+    shown: (sheet.marks as { mark: unknown }[]).map((item) => item.mark),
+    paragraphs: (sheet.paragraphs as string[]).join(" "),
+    close: () => act(() => sheet.onClose()),
+  };
+}
 const stored = () => JSON.parse(files.get(PREFERENCES) ?? "{}");
 
-vi.mock("../src/ui/group.tsx", () => ({ Group: "Group" }));
+vi.mock("../src/ui/group.tsx", () => ({ Group: "Group", InfoAside: "InfoAside" }));
+vi.mock("../src/ui/about-sheet.tsx", () => ({ AboutSheet: "About" }));
 
 it("compares a week under way with where the average would be by today, top five first", async () => {
   // Wednesday: three days of the week have begun.
@@ -104,9 +117,20 @@ it("compares a week under way with where the average would be by today, top five
   expect(shown[0]?.props.accessibilityLabel).toBe(
     "Chest: 9 sets this week so far, 3 sets over where your 13-week average of 14 sets a week puts you by today",
   );
-  expect(footnote(root).props.footnote).toMatch(
-    /^The bar is this week so far, the shading where your 13-week average puts you by Wednesday,/,
+  // The ⓘ draws each mark beside what it means; the figure compares with the shading midweek.
+  const key = await about(root);
+  expect(key.marks).toEqual([
+    "This week so far",
+    "Where your 13-week average puts you by Wednesday",
+    "Your average week over the last 13 weeks",
+    "This week against the shading",
+  ]);
+  expect(key.shown).toEqual(["sets", "pace", "average", { figure: "+2.0" }]);
+  expect(key.paragraphs).toBe(
+    "Averages are per full calendar week, without this one. Weeks without training count as zero. Secondary muscles count half. Untick Count secondary muscles on the muscle card to leave them out. Cardio, full body and unknown muscles aren't counted.",
   );
+  await key.close();
+  expect(root.findAllByType("About" as never)).toHaveLength(0);
 
   // The rest open below, and stay open on this phone.
   expect(more(root).props.accessibilityLabel).toBe("Show all 7 muscles");
@@ -138,9 +162,13 @@ it("compares the week's last day with a whole average week, without shading", as
   expect(chest.props.accessibilityLabel).toBe(
     "Chest: 9 sets this week, 5 sets under your 13-week average of 14 sets a week",
   );
-  expect(footnote(root).props.footnote).toMatch(
-    /^The bar is this week and the tick your average week over the last 13 weeks\./,
-  );
+  // No shading on the last day, so the key leaves it out and the figure compares with the tick.
+  const key = await about(root);
+  expect(key.marks).toEqual([
+    "This week",
+    "Your average week over the last 13 weeks",
+    "This week against your average week",
+  ]);
 });
 
 it("lists every muscle without a button when there are five or fewer", async () => {
@@ -158,13 +186,27 @@ it("lists every muscle without a button when there are five or fewer", async () 
   ).toHaveLength(0);
 });
 
-it("leaves out what the marks mean until there is a full week to average", async () => {
+it("keys only the bar until there is a full week to average", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const fresh = { ...DATA, history: 0 };
   await act(() => {
-    card = create(createElement(WeeklySets, { data: fresh, secondaries: true, today: day(9) }));
+    card = create(createElement(WeeklySets, { data: fresh, secondaries: false, today: day(9) }));
   });
-  const footnote = (card as ReactTestRenderer).root.findByType("Group" as never).props.footnote;
-  expect(footnote).toMatch(/^Averages are per full calendar week/);
-  expect(footnote).toMatch(/Averages start once your first week of training is over\./);
+  const key = await about((card as ReactTestRenderer).root);
+  expect(key.marks).toEqual(["This week so far"]);
+  expect(key.paragraphs).toBe(
+    "Averages start once your first week of training is over. Only primary muscles count. Tick Count secondary muscles on the muscle card to give secondary ones half. Cardio, full body and unknown muscles aren't counted.",
+  );
+});
+
+it("says how many weeks the averages use while there are fewer than a year", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const young = { ...DATA, history: 3 };
+  await act(() => {
+    card = create(createElement(WeeklySets, { data: young, secondaries: true, today: day(9) }));
+  });
+  const key = await about((card as ReactTestRenderer).root);
+  expect(key.paragraphs).toMatch(
+    /count as zero\. You have 3 full weeks of history, so averages over more weeks use those 3\. Secondary/,
+  );
 });

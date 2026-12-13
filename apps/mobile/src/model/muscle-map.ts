@@ -44,6 +44,30 @@ export function rankedMuscles(amounts: MuscleAmounts): [MuscleGroup, number][] {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
+/** The muscle card lists this many muscles; its figure shows the rest. */
+export const MUSCLES_LISTED = 5;
+
+/**
+ * The muscle card's list: the first few of the ranked muscles; then, further down, every trained
+ * group the figure can't draw (cardio, full body, other), since nothing else on the card shows
+ * them; then the picked muscle when it isn't listed yet, so a muscle picked on the figure always
+ * has its row.
+ */
+export function listedMuscles(
+  ranked: readonly [MuscleGroup, number][],
+  selected: string | null,
+  amounts: MuscleAmounts,
+  drawn: ReadonlySet<string>,
+  limit = MUSCLES_LISTED,
+): [string, number][] {
+  const listed: [string, number][] = [
+    ...ranked.slice(0, limit),
+    ...ranked.slice(limit).filter(([group]) => !drawn.has(group)),
+  ];
+  if (!selected || listed.some(([group]) => group === selected)) return listed;
+  return [...listed, [selected, amounts[selected as MuscleGroup] ?? 0]];
+}
+
 /** A strip names at most this many muscles before it shortens to the first few and a count. */
 export const STRIP_CAP = 4;
 const STRIP_SHOWN = 3;

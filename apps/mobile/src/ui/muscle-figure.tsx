@@ -36,6 +36,11 @@ export interface MuscleFigureProps {
    * 20 points. Offer the same choice another way too (a list or chips), for screen readers.
    */
   onSelect?: (muscle: string) => void;
+  /**
+   * A muscle's name. With `onSelect`, it gives screen readers an action per muscle drawn ("Pick
+   * Glutes", or "Clear Glutes" once picked), so they can pick any muscle without the taps.
+   */
+  nameOf?: (muscle: string) => string;
   /** Names each side under it. */
   labels?: boolean;
   /** Space between the sides. */
@@ -56,18 +61,34 @@ export const MuscleFigure = memo(function MuscleFigure({
   sides = SIDES,
   selected = null,
   onSelect,
+  nameOf,
   labels = false,
   gap = 6,
   accessibilityLabel,
 }: MuscleFigureProps) {
   const styles = useStyles(sheet);
   const steps = useMemo(() => muscleSteps(amounts), [amounts]);
+  const actions = useMemo(
+    () =>
+      onSelect && nameOf && accessibilityLabel
+        ? [...new Set(sides.flatMap(sideMuscles))].map((muscle) => ({
+            name: muscle,
+            // Picking the picked muscle again clears it, as a tap does.
+            label: `${muscle === selected ? "Clear" : "Pick"} ${nameOf(muscle)}`,
+          }))
+        : undefined,
+    [onSelect, nameOf, accessibilityLabel, sides, selected],
+  );
   return (
     <View
       // Without a label it is decoration beside text that says the same.
       accessible={accessibilityLabel !== ""}
       accessibilityRole={accessibilityLabel ? "image" : undefined}
       accessibilityLabel={accessibilityLabel || undefined}
+      accessibilityActions={actions}
+      onAccessibilityAction={
+        actions && onSelect ? (event) => onSelect(event.nativeEvent.actionName) : undefined
+      }
       style={[styles.figure, { gap }]}
     >
       {sides.map((side) => {

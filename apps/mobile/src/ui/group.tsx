@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { type StyleProp, Text, View, type ViewStyle } from "react-native";
 import { gutter, radius, space, type } from "../theme.ts";
-import { ChevronIcon } from "./icons.tsx";
+import { ChevronIcon, InfoIcon } from "./icons.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -42,6 +42,40 @@ export function SectionHeading({ title, aside }: { title: string; aside?: string
         {title}
       </Text>
       {aside ? <Text style={styles.label}>{aside}</Text> : null}
+    </View>
+  );
+}
+
+/**
+ * A group's note at the end of its label line, with an ⓘ after it that opens what the group
+ * shows and how it counts. Pass it as a `Group`'s `action`, so the explanation stays one tap away
+ * instead of under the card.
+ */
+export function InfoAside({
+  aside,
+  about,
+  onPress,
+}: {
+  aside?: string;
+  /** What the sheet explains, for screen readers: "About weekly sets". */
+  about: string;
+  onPress: () => void;
+}) {
+  const styles = useStyles(sheet);
+  const c = useColors();
+  return (
+    <View style={styles.infoAside}>
+      {aside ? <Text style={styles.label}>{aside}</Text> : null}
+      <Tap
+        accessibilityRole="button"
+        accessibilityLabel={about}
+        hitSlop={12}
+        onPress={onPress}
+        scaleTo={0.9}
+        style={styles.info}
+      >
+        <InfoIcon color={c.fg2} size={16} strokeWidth={1.7} />
+      </Tap>
     </View>
   );
 }
@@ -176,6 +210,9 @@ const sheet = themedStyles((c) => ({
     borderRadius: radius.card,
     overflow: "hidden",
   },
+  // The ⓘ sits on the label line without making it taller; its hit slop makes up the touch size.
+  infoAside: { flexDirection: "row", alignItems: "center", gap: space.sm, marginVertical: -4 },
+  info: { padding: 2, marginRight: -2 },
   footnote: { ...type.caption, fontSize: 12, color: c.fg3, paddingTop: 9, paddingHorizontal: 6 },
   row: {
     flexDirection: "row",

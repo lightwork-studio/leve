@@ -1,4 +1,5 @@
 import { Link } from "expo-router";
+import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { choiceLabel } from "../data/custom-exercises.ts";
 import {
@@ -19,8 +20,9 @@ import {
   weeklyScale,
 } from "../model/muscle-weeks.ts";
 import { numeral, space, touch, type } from "../theme.ts";
+import { type AboutKeyItem, AboutSheet } from "./about-sheet.tsx";
 import { Segmented } from "./chart-controls.tsx";
-import { Group } from "./group.tsx";
+import { Group, InfoAside } from "./group.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -34,28 +36,37 @@ export const spokenWeekly = (value: number) => {
   return `${figure} ${figure === "1" ? "set" : "sets"}`;
 };
 
+/** How many weeks of history the averages have, when that is fewer than the longest window. */
+function weeklySpan(history: number): string {
+  if (history === 0) return "Averages start once your first week of training is over.";
+  if (history >= WEEKS_KEPT) return "";
+  return `You have ${history} full ${history === 1 ? "week" : "weeks"} of history, so averages over more weeks use ${history === 1 ? "that week" : `those ${history}`}.`;
+}
+
+const AVERAGES =
+  "Averages are per full calendar week, without this one. Weeks without training count as zero.";
+const UNCOUNTED = "Cardio, full body and unknown muscles aren't counted.";
+
 /**
- * The note under the weekly figures: what the averages cover, how sets count and what is left out.
+ * The note under a muscle's weeks: what the averages cover, how sets count and what is left out.
  * With less history than a window, it says how many weeks the averages use.
  */
 export function weeklyNote(history: number, secondaries: boolean): string {
-  const span =
-    history === 0
-      ? "Averages start once your first week of training is over."
-      : history < WEEKS_KEPT
-        ? `You have ${history} full ${history === 1 ? "week" : "weeks"} of history, so averages over more weeks use ${history === 1 ? "that week" : `those ${history}`}.`
-        : "";
   const credit = secondaries
     ? "Each set counts in full toward its exercise's primary muscles and half toward its secondary ones."
     : "Each set counts toward its exercise's primary muscles only.";
-  return [
-    "Averages are per full calendar week, without this one. Weeks without training count as zero.",
-    span,
-    credit,
-    "Cardio, full body and unknown muscles aren't counted.",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  return [AVERAGES, weeklySpan(history), credit, UNCOUNTED].filter(Boolean).join(" ");
+}
+
+/**
+ * What Weekly sets' ⓘ says under its key: what the averages cover, how sets count, where to change
+ * that, and what is left out.
+ */
+export function weeklyAbout(history: number, secondaries: boolean): string[] {
+  const credit = secondaries
+    ? "Secondary muscles count half. Untick Count secondary muscles on the muscle card to leave them out."
+    : "Only primary muscles count. Tick Count secondary muscles on the muscle card to give secondary ones half.";
+  return [history ? AVERAGES : "", weeklySpan(history), credit, UNCOUNTED].filter(Boolean);
 }
 
 const SHOWN = 5;
@@ -72,11 +83,36 @@ export function weeklyDifference(value: number): string {
   return `${value > 0 ? "+" : "−"}${figure}`;
 }
 
-/** What a row's bar, shading, tick and figure show, for the note under the weekly sets. */
-export function weeklyKey(window: number, days: number, today: number): string {
-  return days < 7
-    ? `The bar is this week so far, the shading where your ${window}-week average puts you by ${WEEKDAYS[new Date(today).getDay()]}, and the tick a whole average week. The figure beside each muscle compares this week with the shading.`
-    : `The bar is this week and the tick your average week over the last ${window} weeks. The figure beside each muscle is the difference.`;
+/**
+ * Weekly sets' key: each mark a row draws and what it stands for. Midweek the figure compares with
+ * the shading; on the week's last day there is no shading and it compares with the tick. Before a
+ * full week of history there is only the bar.
+ */
+export function weeklyKey(
+  window: number,
+  days: number,
+  today: number,
+  history: number,
+): AboutKeyItem[] {
+  const midweek = days < 7;
+  const bar: AboutKeyItem = { mark: "sets", text: midweek ? "This week so far" : "This week" };
+  if (!history) return [bar];
+  return [
+    bar,
+    ...(midweek
+      ? [
+          {
+            mark: "pace" as const,
+            text: `Where your ${window}-week average puts you by ${WEEKDAYS[new Date(today).getDay()]}`,
+          },
+        ]
+      : []),
+    { mark: "average", text: `Your average week over the last ${window} weeks` },
+    {
+      mark: { figure: "+2.0" },
+      text: midweek ? "This week against the shading" : "This week against your average week",
+    },
+  ];
 }
 
 /** A row for a screen reader: this week's sets, then how they compare with the average by today. */
@@ -106,7 +142,8 @@ export function spokenWeeklyRow(
  * average week over the last 4, 13 or 52 full weeks. Midweek, shading shows where that average
  * would be by today, and the figure beside the muscle compares with it, so a week under way isn't
  * read as a short one. The top five muscles show until the list is opened; the window and whether
- * the list is open are kept on this phone. A row opens the muscle's weeks.
+ * the list is open are kept on this phone. A row opens the muscle's weeks, and the ⓘ by the label
+ * opens a key to the marks with how the sets count.
  */
 export function WeeklySets({
   data,
@@ -121,8 +158,9 @@ export function WeeklySets({
   const c = useColors();
   const window = useWeeklyWindow();
   const open = useWeeklyOpen();
+  const [about, setAbout] = useState(false);
   const rows = weeklyRows(data);
-  // Like Records and Main lifts, the group waits until there is something to show.
+  // Like Records and Most trained, the group waits until there is something to show.
   if (rows.length === 0) return null;
   const days = weekDaysGone(data, today);
   const used = averagedWeeks(window, data.history);
@@ -133,11 +171,8 @@ export function WeeklySets({
   return (
     <Group
       label="Weekly sets"
-      aside="Per muscle"
-      footnote={
-        data.history
-          ? `${weeklyKey(window, days, today)} ${weeklyNote(data.history, secondaries)}`
-          : weeklyNote(data.history, secondaries)
+      action={
+        <InfoAside aside="Per muscle" about="About weekly sets" onPress={() => setAbout(true)} />
       }
       style={styles.group}
     >
@@ -238,6 +273,14 @@ export function WeeklySets({
             <ChevronIcon direction="down" color={c.fg3} size={12} strokeWidth={2} />
           </View>
         </Tap>
+      )}
+      {about && (
+        <AboutSheet
+          title="Weekly sets"
+          marks={weeklyKey(window, days, today, data.history)}
+          paragraphs={weeklyAbout(data.history, secondaries)}
+          onClose={() => setAbout(false)}
+        />
       )}
     </Group>
   );

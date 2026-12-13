@@ -5,6 +5,7 @@ import { type ImageSourcePropType, Modal, ScrollView, StyleSheet, Text, View } f
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { choiceLabel } from "../data/custom-exercises.ts";
 import {
+  listedMuscles,
   MUSCLE_PERIODS,
   type MuscleAmounts,
   type MuscleContribution,
@@ -132,7 +133,7 @@ export function WorkoutMuscleSummary({ amounts, sets }: { amounts: MuscleAmounts
                 </View>
                 <MuscleRows
                   rows={rows}
-                  zeros={[]}
+                  max={rows[0]?.[1] ?? 0}
                   selected={selected}
                   onSelect={toggle}
                   format={setsFormat}
@@ -153,25 +154,25 @@ export function WorkoutMuscleSummary({ amounts, sets }: { amounts: MuscleAmounts
  */
 function MuscleRows({
   rows,
-  zeros,
+  max,
   selected,
   onSelect,
   format,
 }: {
+  /** Each muscle's amount, in order; an untrained one reads as a dash. */
   rows: readonly [string, number][];
-  zeros: readonly string[];
+  /** The most any muscle has, which fills a bar. */
+  max: number;
   selected: string | null;
   onSelect: (group: string) => void;
   format: Format;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
-  const max = rows[0]?.[1] ?? 0;
-  const all: [string, number][] = [...rows, ...zeros.map((g): [string, number] => [g, 0])];
-  if (!all.length) return null;
+  if (!rows.length) return null;
   return (
     <View accessibilityRole="list" style={styles.rows}>
-      {all.map(([group, value], i) => {
+      {rows.map(([group, value], i) => {
         const on = selected === group;
         const zero = value === 0;
         return (
@@ -235,6 +236,9 @@ function MuscleLegend({ max, format }: { max: number; format: Format }) {
   );
 }
 
+/** The muscles the figure draws; the card lists any other trained group in full. */
+const DRAWN: ReadonlySet<string> = new Set(FIGURE_MUSCLES);
+
 const MEASURES: { value: MuscleMeasure; label: string }[] = [
   { value: "sets", label: "Sets" },
   { value: "volume", label: "Volume" },
@@ -267,7 +271,6 @@ export function MuscleCard({
   const [measure, setMeasure] = useState<MuscleMeasure>("sets");
   const [period, setPeriod] = useState<MusclePeriod>("30d");
   const [selected, setSelected] = useState<string | null>(null);
-  const [showZeros, setShowZeros] = useState(false);
   const [sources, setSources] = useState(false);
   const bounds = useMemo(() => musclePeriodBounds(period, today), [period, today]);
   const activity = useMemo(
@@ -292,9 +295,8 @@ export function MuscleCard({
   const periodName = MUSCLE_PERIODS.find((p) => p.value === period)?.label ?? "";
   const max = rows[0]?.[1] ?? 0;
   const value = selected ? (activity.amounts[selected as keyof MuscleAmounts] ?? 0) : 0;
-  const zeros = FIGURE_MUSCLES.filter((g) => !activity.amounts[g as keyof MuscleAmounts]);
-  // A picked muscle that wasn't trained shows among the untrained, so its row is there too.
-  const zerosShown = showZeros || (!!selected && value === 0);
+  // The top five, and a muscle picked on the figure further down; the figure shows the rest.
+  const listed = listedMuscles(rows, selected, activity.amounts, DRAWN);
   const contributions = selected ? activity.byGroup.get(selected) : undefined;
   const toggle = (group: string) => setSelected((was) => (was === group ? null : group));
 
@@ -363,6 +365,7 @@ export function MuscleCard({
           labels
           selected={selected}
           onSelect={toggle}
+          nameOf={choiceLabel}
           accessibilityLabel={`Muscle map, ${measure} by muscle, ${periodName}${rows.length ? `: ${rows.map(([g, v]) => `${choiceLabel(g)} ${format.spoken(v)}`).join(", ")}` : ""}`}
         />
       </View>
@@ -392,28 +395,17 @@ export function MuscleCard({
           <Text style={styles.tickMeta}>Half credit</Text>
         </Tap>
       </View>
-      <View style={styles.list}>
-        <MuscleRows
-          rows={rows}
-          zeros={zerosShown ? zeros : []}
-          selected={selected}
-          onSelect={toggle}
-          format={format}
-        />
-        {zeros.length > 0 && !(selected && value === 0) && (
-          <Tap
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showZeros }}
-            onPress={() => setShowZeros(!showZeros)}
-            scaleTo={1}
-            style={[styles.more, rows.length > 0 && styles.rowDivider]}
-          >
-            <Text style={styles.action}>
-              {showZeros ? "Hide" : "Show"} {zeros.length} untrained
-            </Text>
-          </Tap>
-        )}
-      </View>
+      {listed.length > 0 && (
+        <View style={styles.list}>
+          <MuscleRows
+            rows={listed}
+            max={max}
+            selected={selected}
+            onSelect={toggle}
+            format={format}
+          />
+        </View>
+      )}
       {sources && selected && contributions && (
         <ContributionSheet
           group={selected}
@@ -714,7 +706,6 @@ const sheet = themedStyles((c) => ({
   rowValue: { ...type.value, color: c.fg2, minWidth: 46, textAlign: "right" },
   rowValueOn: { color: c.fg },
   dim: { color: c.fg3 },
-  more: { minHeight: 44, alignItems: "center", justifyContent: "center" },
   source: {
     flexDirection: "row",
     alignItems: "center",
