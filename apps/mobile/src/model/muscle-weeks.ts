@@ -144,3 +144,29 @@ export function weeklyRows(data: MuscleWeeks): WeeklyRow[] {
       a.group.localeCompare(b.group),
   );
 }
+
+/**
+ * The days of the week under way that have begun, today included: 1 on its first day, 7 on its
+ * last.
+ */
+export function weekDaysGone(data: MuscleWeeks, now: number): number {
+  return Math.min(7, Math.max(1, calendarDaysBetween(data.current, now) + 1));
+}
+
+/**
+ * The sets an average week has reached by the end of the day `days` into it, counting its days
+ * evenly: the whole average on the week's last day.
+ */
+export function averageByNow(average: number, days: number): number {
+  return (average * days) / 7;
+}
+
+/** The most sets a row reaches this week or on any average: where the weekly bars end. */
+export function weeklyScale(rows: readonly WeeklyRow[]): number {
+  let most = 1;
+  for (const row of rows) {
+    most = Math.max(most, row.current);
+    for (const window of AVERAGE_WINDOWS) most = Math.max(most, row.averages[window] ?? 0);
+  }
+  return most;
+}
