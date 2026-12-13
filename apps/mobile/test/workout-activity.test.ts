@@ -3,6 +3,7 @@ import { activityDelivery } from "../src/activity/delivery.ts";
 import {
   type ActivityFrame,
   type ActivityMemory,
+  buildActivityMemory,
   framePublisher,
   logActionDelta,
   type WorkoutContent,
@@ -297,6 +298,53 @@ describe("workout Live Activity", () => {
     dismiss();
     await workoutSession(factory, "leve-preview", memory).publish(frame());
     expect(factory.start).not.toHaveBeenCalled();
+  });
+  it("brings the workout's activity back after an app update ended it mid-workout", async () => {
+    // The device preference the phone keeps across launches and updates.
+    let stored: unknown;
+    const preference = {
+      read: () => stored,
+      write: (value: string) => {
+        stored = value;
+      },
+    };
+    const { factory, dismiss } = harness();
+    dismiss();
+    await workoutSession(factory, "leve-preview", buildActivityMemory(preference, "41")).publish(
+      frame(),
+    );
+    expect(factory.start).toHaveBeenCalledOnce();
+    // Installing build 42 ends the activity; the workout is still running when Leve opens.
+    dismiss();
+    await workoutSession(factory, "leve-preview", buildActivityMemory(preference, "42")).publish(
+      frame(),
+    );
+    expect(factory.start).toHaveBeenCalledTimes(2);
+    // Dismissed on build 42, it stays away on build 42's later launches.
+    dismiss();
+    await workoutSession(factory, "leve-preview", buildActivityMemory(preference, "42")).publish(
+      frame(),
+    );
+    expect(factory.start).toHaveBeenCalledTimes(2);
+  });
+  it("shows a workout again after the update that first records the build", async () => {
+    // Earlier builds kept the bare workout ID, so its build is unknown.
+    let stored: unknown = "session-A";
+    const memory = buildActivityMemory(
+      {
+        read: () => stored,
+        write: (value) => {
+          stored = value;
+        },
+      },
+      "42",
+    );
+    expect(memory.shown()).toBeUndefined();
+    memory.remember("session-A");
+    expect(memory.shown()).toBe("session-A");
+    memory.forget();
+    expect(memory.shown()).toBeUndefined();
+    expect(stored).toBe("");
   });
   it("shows the workout again on a later launch when Leve ended its activity itself", async () => {
     const { factory, memory, session } = harness();
