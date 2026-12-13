@@ -1083,6 +1083,26 @@ describe("Log on the Lock Screen", () => {
     expect(buttons(banner).map((b) => props(b).label)).toEqual(["−1", "+1"]);
   });
 
+  it("carries what the patched renderer reads", () => {
+    const [log] = logToggles(drawn().banner);
+    const flags = Object.keys((log as Node).props).filter((key) => key.startsWith("leve"));
+    expect(flags).toEqual(["leveLogToggle"]);
+    // The installed, patched expo-widgets, as `pod install` will build it.
+    const widgets = dirname(createRequire(import.meta.url).resolve("expo-widgets/package.json"));
+    const read = (file: string) => readFileSync(join(widgets, "ios", "Widgets", file), "utf8");
+    expect(read("ViewRenderer.swift")).toMatch(
+      new RegExp(
+        `\\["${flags[0]}"\\] as\\? Bool == true \\{\\s*return renderWithModifiers\\(LeveLogToggleView\\.self`,
+      ),
+    );
+    const toggle = read("LeveLogToggle.swift");
+    for (const field of ["leveLogToggle: Bool?", "label: String?", "target: String?"])
+      expect(toggle).toContain(`@Field var ${field}`);
+    expect(toggle).toContain(
+      "intent: LiveActivityUserInteraction(source: props.source, target: props.target)",
+    );
+  });
+
   it("is styled as the button it replaces", () => {
     const [log] = logToggles(drawn().banner);
     const [islandLog] = buttons(drawn().expandedBottom).slice(-1);

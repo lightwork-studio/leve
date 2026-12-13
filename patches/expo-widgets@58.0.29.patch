@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..355e570043037da2de157b41b12188a93505b802 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..38ee54df47dd0fcc7e74ec71e101b668b875c801 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -163,7 +163,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..355e570043037da2de157b41b12188a9
 +}
 +
 diff --git a/ios/Widgets/Buttons.swift b/ios/Widgets/Buttons.swift
-index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..233a3337f3575e78d8ba01ce1aed9d067cacf0aa 100644
+index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e4d27ce832249ed08fd9cdb2bc4f8dee09fd9fc1 100644
 --- a/ios/Widgets/Buttons.swift
 +++ b/ios/Widgets/Buttons.swift
 @@ -41,22 +41,30 @@ struct LiveActivityButtonView: ExpoSwiftUI.View {
@@ -775,10 +775,10 @@ index 0000000000000000000000000000000000000000..8dbcf8911152391773b7e01afaab0e6f
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..794579572761f1c49467d135a33826ecbc0572f0
+index 0000000000000000000000000000000000000000..d0f0d7ed0f46c7d0cf79ed7c5b3bfb0c581f15a3
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,201 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -875,8 +875,12 @@ index 0000000000000000000000000000000000000000..794579572761f1c49467d135a33826ec
 +  }
 +
 +  func offerLogReview(source: String, target: String, startedAt: ContinuousClock.Instant) async {
-+    // A Log that was already waiting when the workout opened has been handed to the app.
-+    if let reviewConsumedAt, startedAt <= reviewConsumedAt { return }
++    // A Log that was already waiting when the workout opened has been handed to the app, which
++    // reviews it there. Log is still drawn checked on the Lock Screen: draw it again.
++    if let reviewConsumedAt, startedAt <= reviewConsumedAt {
++      await redraw(source: source)
++      return
++    }
 +    await run("review") {
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source }),
 +            activity.activityState == .active || activity.activityState == .stale,
@@ -1117,7 +1121,7 @@ index 76b2199c2d3f879463fed5d2bd49038b0428a2e7..0bcf15a6c5ffaa9cd154dd9bdc9a618f
  
  public func getWidgetEnvironment(environment: EnvironmentValues) -> [String: Any] {
 diff --git a/ios/Widgets/ViewRenderer.swift b/ios/Widgets/ViewRenderer.swift
-index 68e376fdd5a4a1b088f6e2e28b0babb285feec12..67175a908554f4d71a6e478a83a4cc6642fd6365 100644
+index 68e376fdd5a4a1b088f6e2e28b0babb285feec12..fc514c8fabbf535632603daf1fb8a33d4c41703c 100644
 --- a/ios/Widgets/ViewRenderer.swift
 +++ b/ios/Widgets/ViewRenderer.swift
 @@ -23,6 +23,13 @@ struct WidgetsViewRenderer {
