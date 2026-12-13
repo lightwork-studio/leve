@@ -194,6 +194,8 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
     await act(() => figure.props.onAccessibilityAction({ nativeEvent: { actionName: "calves" } }));
     expect(listed().at(-1)).toEqual(["Calves, 2 sets", true]);
     expect(listed()).toHaveLength(7);
+    const actions = root.find((n) => n.props.accessibilityActions !== undefined).props;
+    expect(actions.accessibilityActions).toContainEqual({ name: "calves", label: "Clear Calves" });
     // An untrained muscle picked on the figure takes its place, and the readout says so.
     await act(() => bigFigure(root).onSelect("glutes"));
     expect(listed().at(-1)).toEqual(["Glutes, not trained", true]);

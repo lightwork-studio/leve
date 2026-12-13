@@ -160,7 +160,7 @@ export function WeeklySets({
   const open = useWeeklyOpen();
   const [about, setAbout] = useState(false);
   const rows = weeklyRows(data);
-  // Like Records and Main lifts, the group waits until there is something to show.
+  // Like Records and Most trained, the group waits until there is something to show.
   if (rows.length === 0) return null;
   const days = weekDaysGone(data, today);
   const used = averagedWeeks(window, data.history);

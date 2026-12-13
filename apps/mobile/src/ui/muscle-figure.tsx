@@ -38,7 +38,7 @@ export interface MuscleFigureProps {
   onSelect?: (muscle: string) => void;
   /**
    * A muscle's name. With `onSelect`, it gives screen readers an action per muscle drawn ("Pick
-   * Glutes"), so they can pick any muscle without the taps.
+   * Glutes", or "Clear Glutes" once picked), so they can pick any muscle without the taps.
    */
   nameOf?: (muscle: string) => string;
   /** Names each side under it. */
@@ -73,10 +73,11 @@ export const MuscleFigure = memo(function MuscleFigure({
       onSelect && nameOf && accessibilityLabel
         ? [...new Set(sides.flatMap(sideMuscles))].map((muscle) => ({
             name: muscle,
-            label: `Pick ${nameOf(muscle)}`,
+            // Picking the picked muscle again clears it, as a tap does.
+            label: `${muscle === selected ? "Clear" : "Pick"} ${nameOf(muscle)}`,
           }))
         : undefined,
-    [onSelect, nameOf, accessibilityLabel, sides],
+    [onSelect, nameOf, accessibilityLabel, sides, selected],
   );
   return (
     <View
