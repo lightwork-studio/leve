@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,4 +49,17 @@ it("requires the native check for committed iOS inputs and fails when the PR bas
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+it("keeps app code out of the widget extension's build, so the iOS check can skip src/activity", () => {
+  // The extension's build bundles the files named as a widget's `initialLayout`. Name one, and
+  // list it in requires-ios-check.sh.
+  const app = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8")) as {
+    expo: { plugins: unknown[] };
+  };
+  const widgets = app.expo.plugins.find(
+    (plugin): plugin is [string, { widgets: unknown[] }] =>
+      Array.isArray(plugin) && plugin[0] === "expo-widgets",
+  );
+  expect(widgets?.[1].widgets).toEqual([]);
 });
