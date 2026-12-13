@@ -12,8 +12,9 @@ export interface SessionKeys {
   /** The Clerk instance's Frontend API URL, which tokens name as their issuer. */
   issuer: string;
   /**
-   * The instance's public key, from the dashboard's "PEM public key" or the JWKS endpoint. While
-   * Clerk rotates its key, several PEM blocks one after another; a token signed by any is good.
+   * The instance's public key, from the dashboard's "PEM public key" or the JWKS endpoint. When the
+   * instance publishes several signing keys, their PEM blocks one after another; a token signed by
+   * any of them is good.
    */
   publicKeyPem: string;
   /** Origins allowed to have asked for the token. Tokens from the native app name none. */
@@ -48,10 +49,16 @@ const PEM_BLOCK = /-----BEGIN PUBLIC KEY-----[\s\S]*?-----END PUBLIC KEY-----/g;
 
 /**
  * The keys a setting holds: each PEM block in it, or, with no complete block, the whole value, so
- * a single key keeps working as it was set. Every key has to import, or the setting can't be used.
+ * a single key keeps working as it was set. Every key has to import, and nothing but whitespace
+ * may sit between the blocks, or the setting can't be used: a key cut short when pasted by hand
+ * would otherwise be dropped without a word, and its tokens refused.
  */
-function importKeys(setting: string): Promise<CryptoKey[]> {
-  const blocks = setting.match(PEM_BLOCK) ?? [setting];
+async function importKeys(setting: string): Promise<CryptoKey[]> {
+  const blocks = setting.match(PEM_BLOCK);
+  if (!blocks) return [await importKey(setting)];
+  if (setting.replace(PEM_BLOCK, "").replace(/\s|\\n/g, "") !== "") {
+    throw new Error("the key setting holds something other than PEM blocks");
+  }
   return Promise.all(blocks.map(importKey));
 }
 
@@ -112,7 +119,8 @@ export async function verifiedJwt(
     try {
       valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, signed);
     } catch {
-      return null;
+      // A signature that doesn't fit this key may still be another key's.
+      continue;
     }
     if (valid) break;
   }

@@ -322,6 +322,9 @@ describe("signing in to sync", () => {
       { CLERK_JWT_KEY: broken },
       // One broken key among good ones makes the whole setting unusable, not half open.
       { CLERK_JWT_KEY: `${trusted.pem}\n${broken}` },
+      // So does a second key cut short when pasted, or stray text between keys.
+      { CLERK_JWT_KEY: `${trusted.pem}\n${incoming.pem.slice(0, 200)}` },
+      { CLERK_JWT_KEY: `${trusted.pem}\nand then\n${incoming.pem}` },
     ]) {
       const { send, reached } = setup(overrides);
       expect((await send("/sync/hello", await sign({}))).status).toBe(503);

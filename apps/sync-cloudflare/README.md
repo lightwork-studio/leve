@@ -36,10 +36,10 @@ account. Each version keeps the secrets it was deployed with, so rolling back pa
 `secret delete` brings the deleted secret back. So does the next CI deploy (see
 [Workers](#workers)): to keep sync off, also remove the `CLERK_ISSUER` variable from the Worker's
 GitHub environment, which stops deploys from deriving `CLERK_JWT_KEY` again, and to keep the
-admin endpoints closed, remove its `ADMIN_TOKEN` secret. Clerk can rotate the instance key: while
-it does, the issuer's JWKS lists the outgoing and the incoming key, and a deploy passes both on, so
-the Worker accepts tokens signed with either. The first deploy after the rotation ends drops the
-outgoing key. A JWKS with no RS256 signing key, or more than three, stops the deploy. Add `--env=production` to any of these
+admin endpoints closed, remove its `ADMIN_TOKEN` secret. A deploy passes on every RS256 key the
+instance publishes, and the Worker accepts tokens signed with any of them: when Clerk moves the
+instance to a new key, its JWKS lists both for a while. The first deploy after Clerk stops
+publishing a key drops it. A JWKS with no RS256 signing key, or more than three, stops the deploy. Add `--env=production` to any of these
 commands to act on the production Worker.
 
 ### Enable MCP in development
@@ -335,7 +335,7 @@ CI normally deploys. To deploy or set up a Worker yourself, from `apps/sync-clou
 export CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_API_TOKEN=…   # token from the "Edit Cloudflare Workers" template
 pnpm run deploy:dev                                # or deploy:prod
 pnpm exec wrangler secret put CLERK_ISSUER   # Frontend API URL, e.g. https://x.clerk.accounts.dev (no trailing /)
-pnpm exec wrangler secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM; while Clerk rotates, both PEMs
+pnpm exec wrangler secret put CLERK_JWT_KEY  # API keys → JWT public key → PEM; one after another if the JWKS lists several
 pnpm exec wrangler secret put ADMIN_TOKEN    # any long random value, for the operator
 ```
 

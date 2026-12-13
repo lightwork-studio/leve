@@ -13,8 +13,9 @@ import { fileURLToPath } from "node:url";
  *
  * CLERK_JWT_KEY isn't stored anywhere: it is the Clerk instance's public signing key, read from
  * the issuer's JWKS at deploy time, so a key Clerk rotates reaches the Worker with the next deploy.
- * While Clerk rotates, the JWKS lists the outgoing and the incoming key, and the Worker gets both,
- * so tokens signed with either are good until the next deploy after the rotation ends. When
+ * When the instance publishes several RS256 keys, as while Clerk moves it to a new key, the Worker
+ * gets them all and a token signed with any of them is good; a key Clerk stops publishing goes
+ * with the next deploy. When
  * CLERK_SECRET_KEY is set too, Clerk's Backend API must return the same keys, so trusting them
  * doesn't rest on the issuer domain's DNS alone and the two settings can't name different
  * instances.
@@ -54,13 +55,16 @@ export function secretsFrom(env: Record<string, string | undefined>): Record<str
   return secrets;
 }
 
-/** The most signing keys a JWKS may list: the current one and, while Clerk rotates, the next. */
+/**
+ * The most signing keys a JWKS may list. Clerk publishes one per instance, or two while it moves
+ * the instance to a new key; one more leaves room for a move that starts before the last ends.
+ */
 export const MAX_SIGNING_KEYS = 3;
 
 /**
  * The PEM public keys the Worker verifies Clerk's tokens with, from the issuer's JWKS, one block
  * after another in a stable order. Clerk signs with RS256; a JWKS with no such key, or more than
- * a rotation explains, is refused rather than guessed at.
+ * a key change explains, is refused rather than guessed at.
  */
 export function publicKeyPem(jwks: unknown): string {
   const keys = (jwks as { keys?: JsonWebKey[] } | null)?.keys;
