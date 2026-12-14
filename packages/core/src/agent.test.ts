@@ -20,6 +20,13 @@ describe("agentLabel", () => {
     const host = `${"x".repeat(34)}.app.anthropic.com`;
     expect(host).toHaveLength(52);
     expect(agentLabel(`https://${host}`)).toBe(`${host}…`);
+    // A cut client ID with credentials before its host.
+    const credentialed = `https://x:y@${"x".repeat(31)}.app.anthropic.co`;
+    expect(credentialed).toHaveLength(60);
+    expect(agentLabel(credentialed)).toBe(`${"x".repeat(31)}.app.anthropic.co…`);
+    // A cut that dropped half of a character pair at its end is a character short.
+    const short = `${"x".repeat(33)}.app.anthropic.com`;
+    expect(agentLabel(`https://${short}`)).toBe(`${short}…`);
     expect(agentLabel("https://short.example")).toBe("short.example");
   });
 

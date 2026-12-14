@@ -18,7 +18,8 @@ export function agentLabel(name: string): string {
     return name;
   }
   if (!host) return name;
+  // A stored cut can be one character short: it never ends in half of a character pair.
   const cut =
-    name.length >= LIMITS.agentNameLength && !/[/?#:]/.test(trimmed.slice(scheme[0].length));
+    name.length >= LIMITS.agentNameLength - 1 && !/[/?#\\]/.test(trimmed.slice(scheme[0].length));
   return cut ? `${host}…` : host;
 }
