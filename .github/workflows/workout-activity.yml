@@ -15,13 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - variant: development
-            app: LeveDev
-          - variant: preview
-            app: LevePreview
         # Both variants compile the same sources, so one build warms the cache for both.
-        exclude: ${{ inputs.warm-cache && fromJSON('[{"variant":"preview"}]') || fromJSON('[]') }}
+        variant: ${{ fromJSON(inputs.warm-cache && '["development"]' || '["development", "preview"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -71,7 +66,7 @@ jobs:
         working-directory: apps/mobile
         env:
           LEVE_APP_VARIANT: ${{ matrix.variant }}
-          IOS_APP_NAME: ${{ matrix.app }}
+          IOS_APP_NAME: ${{ matrix.variant == 'preview' && 'LevePreview' || 'LeveDev' }}
         run: |
           pnpm exec expo prebuild --platform ios --no-install
           cd ios
