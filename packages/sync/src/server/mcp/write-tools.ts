@@ -9,7 +9,7 @@ import {
   type ReleaseId,
   type Submission,
 } from "@leve/contract";
-import { LIMITS } from "@leve/core";
+import { agentLabel, LIMITS } from "@leve/core";
 import { type McpServer, requireScopes } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import { allows, type Principal, SCOPES } from "../auth.ts";
@@ -106,7 +106,7 @@ export function registerWriteTools(
   } = {},
 ): void {
   const { account, client } = principal;
-  const agent = (client.name?.trim() || client.id)
+  const agent = (client.name?.trim() || agentLabel(client.id))
     .slice(0, LIMITS.agentNameLength)
     .replace(/[\uD800-\uDBFF]$/, "");
   const scopeChallenge = requireScopes(SCOPES.write);

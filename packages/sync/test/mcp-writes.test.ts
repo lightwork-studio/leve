@@ -296,6 +296,30 @@ describe("MCP writes through phone sync", () => {
     );
   });
 
+  it("names an unlisted client by its metadata URL's host, and an opaque one by its ID", async () => {
+    const { connect } = await setup();
+    const cases = [
+      [
+        "https://nousresearch.github.io/hermes-agent/docs/oauth/client-metadata.json",
+        "nousresearch.github.io",
+      ],
+      ["oauth-coach", "oauth-coach"],
+    ] as const;
+    for (const [id, expected] of cases) {
+      const { call, get } = await connect({ ...agent("alice"), client: { kind: "agent", id } });
+      const { lineage } = await get();
+      const note = await call("add_note", {
+        lineage,
+        requestId: `unlisted-${expected}`,
+        createdAt,
+        text: "A note",
+        target: { kind: "workout_note", workoutId: "workout-a" },
+      });
+      expect(note).toMatchObject({ status: "accepted" });
+      expect((await get("workout_note", String(note?.id))).record?.content.agent).toBe(expected);
+    }
+  });
+
   it("preserves built-in exercise IDs and the measurement type of a custom exercise", async () => {
     const { connect } = await setup();
     const { call, get } = await connect();
