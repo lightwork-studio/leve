@@ -81,10 +81,8 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.ios_required == 'true'
     # Restores the compilation cache saved from main (ios-build-cache.yml) but cannot save one.
-    cache-mode: write
+    cache-mode: read
     uses: ./.github/workflows/workout-activity.yml
-    with:
-      warm-cache: true
 
   check:
     needs: [preflight, verify, ios-native]
