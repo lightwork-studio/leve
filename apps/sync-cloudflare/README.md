@@ -78,8 +78,7 @@ ID for each write and reuse it with the same arguments on retry. An update sends
 change. A stale update returns the current copy for review if it would change any fields. A retry
 that matches the current fields is acknowledged without advancing the revision. For agent names,
 optionally set `MCP_CLIENT_NAMES` to a JSON object mapping OAuth client IDs to their registered
-names. Unlisted clients are attributed by their verified OAuth client ID, or by its host when the
-ID is a client metadata URL.
+names. Unlisted clients are attributed by their verified OAuth client ID.
 
 Writes have no switch of their own. A person stops a client by removing its connection (its token
 works until it expires); deleting `MCP_RESOURCE_URL` (above) turns off MCP for everyone at once.

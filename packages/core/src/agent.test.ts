@@ -6,14 +6,21 @@ describe("agentLabel", () => {
     expect(
       agentLabel("https://nousresearch.github.io/hermes-agent/docs/oauth/client-metadata.json"),
     ).toBe("nousresearch.github.io");
+    expect(agentLabel("HTTPS://Coach.Example:8443")).toBe("coach.example");
   });
 
-  it("reads the host from a URL that was cut short when it was stored", () => {
-    // What a write stored before: the client ID cut to 60 characters.
+  it("reads the host from a client ID that was cut to the name limit when it was stored", () => {
     expect(agentLabel("https://nousresearch.github.io/hermes-agent/docs/oauth/clien")).toBe(
       "nousresearch.github.io",
     );
-    expect(agentLabel("HTTPS://Coach.Example:8443")).toBe("coach.example");
+  });
+
+  it("marks a host that the cut may have ended in", () => {
+    // The real host was app.anthropic.com.attacker.example; only its first 52 characters remain.
+    const host = `${"x".repeat(34)}.app.anthropic.com`;
+    expect(host).toHaveLength(52);
+    expect(agentLabel(`https://${host}`)).toBe(`${host}…`);
+    expect(agentLabel("https://short.example")).toBe("short.example");
   });
 
   it("keeps configured names, opaque client IDs and text that only looks like a URL", () => {
