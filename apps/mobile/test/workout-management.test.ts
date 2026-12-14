@@ -8174,17 +8174,19 @@ describe("notes where they apply", () => {
 
   it("opens an agent's new reply under its note by itself, and adds and deletes the lifter's reply", async () => {
     const { lastTime } = benchWithNotes();
+    // An unlisted agent, stored by its client metadata URL cut to the name limit.
     store.put("exercise_note_comment", "reply", {
       noteId: lastTime,
       text: "Drop the weight 5 kg today",
       createdAt: "2026-03-01T20:00:00.000Z",
-      agent: "Coach",
+      agent: "https://nousresearch.github.io/hermes-agent/docs/oauth/clien",
     });
     const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
     await render();
     // Shown without a tap, and seen as soon as it shows: nothing calls it new any more.
     expect(host.textContent).toContain("Drop the weight 5 kg today");
-    expect(host.textContent).toContain("COACH");
+    expect(host.textContent).toContain("NOUSRESEARCH.GITHUB.IO");
+    expect(host.textContent).not.toContain("HTTPS://");
     expect(labels(/sore|repl/)).toEqual(["Last time. Elbow felt sore. 1 reply", "1 reply"]);
     expect(repliesButton("1 reply")?.getAttribute("aria-expanded")).toBe("true");
     // The agent's reply can't be deleted here, and Send waits for text.

@@ -1,4 +1,5 @@
 import { type JsonObject, jsonEqual, type RecordContent } from "@leve/contract";
+import { agentLabel } from "@leve/core";
 import type { DeviceRecord, Resolution } from "@leve/storage";
 import { router } from "expo-router";
 import { useState } from "react";
@@ -76,7 +77,7 @@ function Version({
       {note && (
         <Text style={styles.text}>
           {note.pinned ? "Pinned note" : "Note"}
-          {note.agent ? ` · by ${note.agent}` : ""}
+          {note.agent ? ` · by ${agentLabel(note.agent)}` : ""}
         </Text>
       )}
       {entry && (

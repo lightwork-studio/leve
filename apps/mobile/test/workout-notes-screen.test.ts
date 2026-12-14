@@ -18,6 +18,7 @@ import { SheetOutline } from "../src/ui/sheet-outline.tsx";
 import { WorkoutDetailsEditor } from "../src/ui/workout-details-editor.tsx";
 import { WorkoutSyncReview } from "../src/ui/workout-sync-review.tsx";
 
+const HERMES = "https://nousresearch.github.io/hermes-agent/docs/oauth/clien";
 let store: DeviceStore;
 let version = 0;
 let id = "first";
@@ -226,7 +227,7 @@ it("records a pinned note, shows its comments read-only, and brings it back in e
       noteId: original.id,
       text: "  Use a neutral grip  ",
       createdAt: "2026-11-01T12:00:00.000Z",
-      agent: "Coach",
+      agent: HERMES,
     });
     await press("Unpin note");
     root = await open("second");
@@ -247,6 +248,9 @@ it("records a pinned note, shows its comments read-only, and brings it back in e
     expect(labels()).not.toContain("  Check grip  ");
     root = await open("first");
     expect(labels()).toContain("Note");
+    // An unlisted agent stored by its client metadata URL, cut to the name limit, shows its host.
+    expect(labels()).toContain("nousresearch.github.io");
+    expect(labels().join("\n")).not.toContain("https://");
     expect(labels()).not.toContain("Pinned note");
     expect(labels()).toContain("  Check grip  ");
 
