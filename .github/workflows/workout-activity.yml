@@ -24,7 +24,11 @@ jobs:
       - name: Name the compilation cache
         id: cas
         env:
-          INPUTS_HASH: ${{ hashFiles('pnpm-lock.yaml', 'patches/**', '.github/workflows/workout-activity.yml') }}
+          # Inputs that change build settings across many targets. Other app sources only miss
+          # the cache for their own files.
+          INPUTS_HASH: >-
+            ${{ hashFiles('pnpm-lock.yaml', 'patches/**', 'apps/mobile/app.json', 'apps/mobile/app.config.*',
+            'apps/mobile/plugins/**', '.github/workflows/workout-activity.yml') }}
         run: |
           xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
           printf 'prefix=ios-xcode-cas-v1-%s-\nkey=ios-xcode-cas-v1-%s-%s\n' "$xcode" "$xcode" "$INPUTS_HASH" >> "$GITHUB_OUTPUT"
