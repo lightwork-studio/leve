@@ -1,0 +1,27 @@
+name: iOS build cache
+# Saves the Xcode compilation cache that the iOS simulator check restores in pull requests.
+# Pull requests can only read caches saved here, from main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - pnpm-lock.yaml
+      - patches/**
+      - .github/workflows/workout-activity.yml
+      - .github/workflows/ios-build-cache.yml
+  # A cache nobody restores for a week is evicted, and runner images update Xcode.
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-build-cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/workout-activity.yml
+    with:
+      warm-cache: true
