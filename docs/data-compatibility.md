@@ -546,9 +546,8 @@ to them are released.
 - Reading Apple Health is an import as well, repeated while the person keeps it on. Each weight
   another app or device saved there becomes a `body_measurement` whose id is `health:` plus the
   sample's own UUID, so reading it again, or on another phone, adds nothing twice, and the same
-  rules for untouched imports and kept deletions apply. A weight equal to one already recorded for
-  the same moment is skipped. If the recorded one is then deleted in Apple Health, the other takes
-  its place; if the person deletes it in Leve, the others are recorded as deleted with it.
+  rules for untouched imports and kept deletions apply. Each
+  sample is its own reading, so two apps that save the same weight give two.
   - These readings can't be edited in Leve or over MCP, only deleted: a sample never changes, so an
     edit would drift from its source. An app version from before this rule can still edit them; its
     edit stands, and reading Apple Health again doesn't undo it.
@@ -560,8 +559,8 @@ to them are released.
     deleted in Apple Health stays in Leve.
   - Whether it is on, how far it has read and which weights it has still to pass on stay on the
     phone. They are forgotten whenever its data is deleted or replaced, and it is then off. They
-    count only on the phone they were made on, which a keychain item that backups leave out shows:
-    on a phone set up from a backup it is off until the person turns it on there.
+    count only on the phone they were made on, which a keychain item bound to that phone shows: on
+    another phone set up from its backup it is off until the person turns it on there.
 - A routine shared from Hevy as a link (`hevy.com/routine/<short id>`) can be imported in every
   mode, with or without an account or server: the app asks Leve's import Worker
   (`apps/hevy-import`), which reads the routine from Hevy and stores nothing. It is not part of

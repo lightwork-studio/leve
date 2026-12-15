@@ -17,7 +17,8 @@ import {
   wasOnElsewhere,
 } from "../src/health/health-state.ts";
 import { healthReadingId, previewHealth, syncHealth } from "../src/health/health-sync.ts";
-import { files } from "./support/expo-file-system.ts";
+import { hasLocalData } from "../src/sync/sync-session.ts";
+import { File, files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
 import { healthKit } from "./support/healthkit.ts";
 
@@ -142,51 +143,6 @@ it("keeps a reading removed from Leve away, also when everything is read again",
   expect(() => correctBodyweight(store, { id, kg: 80, at: 0 }, "70", "kg")).toThrow("Apple Health");
 });
 
-it("takes the same weight at the same moment as one reading", async () => {
-  // A scale's app and an app that copies from it.
-  healthKit.add(80, "2026-11-01T07:00:00Z");
-  healthKit.add(80, "2026-11-01T07:00:00Z", "com.example.copy");
-  healthKit.add(80.4, "2026-11-01T07:00:00Z", "com.example.other");
-  turnOnHealth();
-  expect(await sync()).toBe(2);
-  expect(readings().sort()).toEqual([80, 80.4]);
-});
-
-it("keeps the other copy when one of two is deleted later, and neither once removed in Leve", async () => {
-  const first = healthKit.add(80, "2026-11-01T07:00:00Z");
-  turnOnHealth();
-  await sync();
-  healthKit.add(80, "2026-11-01T07:00:00.4Z", "com.example.copy");
-  expect(await sync()).toBe(0);
-  healthKit.delete(first);
-  await sync();
-  expect(readings()).toEqual([80]);
-
-  const third = healthKit.add(80, "2026-11-01T07:00:00Z", "com.example.other");
-  await sync();
-  const { id } = progressData(store).measurements[0] ?? {};
-  if (!id) throw new Error("Missing");
-  deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
-  turnOnHealth();
-  expect(await sync()).toBe(0);
-  expect(readings()).toEqual([]);
-  expect(store.get("body_measurement", healthReadingId(third))?.deleted).toBe(true);
-});
-
-it("doesn't add a weight typed in pounds again, from another Leve app or an app that copied it", async () => {
-  const { id } = recordBodyweight(store, "180", "lbs", new Date("2026-11-01T07:00:00Z"));
-  const kg = 180 * 0.45359237;
-  healthKit.add(kg, "2026-11-01T07:00:00Z", "com.example.copy");
-  // Typed in Leve Preview, whose data this app doesn't hold.
-  healthKit.add(70, "2026-11-02T07:00:00Z", "app.leve.preview", {
-    HKSyncIdentifier: "leve:another:abc",
-    HKSyncVersion: 1,
-  });
-  turnOnHealth();
-  expect(await sync()).toBe(0);
-  expect(progressData(store).measurements.map((row) => row.id)).toEqual([id]);
-});
-
 it("is off on a phone set up from another one's backup, and starts afresh there", async () => {
   healthKit.add(80, "2026-11-01T07:00:00Z");
   turnOnHealth();
@@ -222,25 +178,6 @@ it("stays off after a restart when the phone was too full to save that the data 
   expect(await sync()).toBe(0);
 });
 
-it("removes a reading for good, with the copies of it that were skipped", async () => {
-  const first = healthKit.add(80, "2026-11-01T07:00:00Z");
-  const copy = healthKit.add(80, "2026-11-01T07:00:00Z", "com.example.copy");
-  turnOnHealth();
-  await sync();
-  const id = healthReadingId(first);
-  deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
-  bodyweightEdited({ deleted: id });
-  await sync();
-  expect(readHealthState()?.pending).toEqual([]);
-  // The first is deleted in Apple Health as well: the copy doesn't take its place.
-  healthKit.delete(first);
-  turnOnHealth();
-  expect((await previewHealth(apple, store)).count).toBe(0);
-  expect(await sync()).toBe(0);
-  expect(readings()).toEqual([]);
-  expect(store.get("body_measurement", healthReadingId(copy))?.deleted).toBe(true);
-});
-
 it("saves the other weights when Apple Health refuses one, and keeps trying it", async () => {
   turnOnHealth();
   healthKit.refused = [79];
@@ -251,6 +188,98 @@ it("saves the other weights when Apple Health refuses one, and keeps trying it",
   healthKit.refused = [];
   await sync();
   expect(saved().sort()).toEqual([79, 80]);
+});
+
+it("treats each app's copy of a weight as its own reading, to delete on its own", async () => {
+  const first = healthKit.add(80, "2026-11-01T07:00:00Z");
+  const copy = healthKit.add(80, "2026-11-01T07:00:00Z", "com.example.copy");
+  turnOnHealth();
+  expect(await sync()).toBe(2);
+  healthKit.delete(first);
+  await sync();
+  expect(readings()).toEqual([80]);
+  const id = healthReadingId(copy);
+  deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
+  turnOnHealth();
+  expect(await sync()).toBe(0);
+  expect(readings()).toEqual([]);
+});
+
+it("leaves out what another Leve app saved", async () => {
+  // Typed in Leve Preview, which is another source to HealthKit.
+  healthKit.add(81.647, "2026-11-02T07:00:00Z", "app.leve.preview", {
+    HKSyncIdentifier: "leve:another:abc",
+    HKSyncVersion: 1,
+  });
+  turnOnHealth();
+  expect(await sync()).toBe(0);
+});
+
+it("doesn't add a weight that was saved and deleted between two reads", async () => {
+  healthKit.add(80, "2026-11-01T07:00:00Z");
+  turnOnHealth();
+  await sync();
+  healthKit.delete(healthKit.add(81, "2026-11-02T07:00:00Z"));
+  expect(await sync()).toBe(0);
+  expect(readings()).toEqual([80]);
+});
+
+it("never deletes from Apple Health what Leve merely lacks", async () => {
+  turnOnHealth();
+  record("79", "2026-11-01T07:00:00Z");
+  await sync();
+  // The same phone, its data brought back from before that weight.
+  store.close();
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(SQL),
+    path: "/older.db",
+    appVersion: "test",
+  });
+  await sync();
+  expect(saved()).toEqual([79]);
+});
+
+it("removes a weight deleted in Leve while it was being saved", async () => {
+  turnOnHealth();
+  const id = record("79", "2026-11-01T07:00:00Z");
+  const racing = {
+    ...apple,
+    save: async (weight: Parameters<typeof apple.save>[0]) => {
+      await apple.save(weight);
+      deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
+      bodyweightEdited({ deleted: id });
+    },
+  };
+  await syncHealth(racing, data);
+  await sync();
+  expect(saved()).toEqual([]);
+  expect(readHealthState()?.pending).toEqual([]);
+});
+
+it("doesn't count deletions kept after the account was deleted as data on the phone", () => {
+  expect(hasLocalData(store)).toBe(false);
+  store.put("body_measurement", "health:a", {
+    takenAt: "2026-11-01T07:00:00.000Z",
+    bodyweightKg: 80,
+    fatPercent: null,
+  });
+  expect(hasLocalData(store)).toBe(true);
+  store.delete("body_measurement", "health:a");
+  expect(store.get("body_measurement", "health:a")?.deleted).toBe(true);
+  expect(hasLocalData(store)).toBe(false);
+});
+
+it("says when turning it off couldn't be saved", () => {
+  turnOnHealth();
+  const write = vi.spyOn(File.prototype, "writeSync").mockImplementation(() => {
+    throw new Error("No space left");
+  });
+  try {
+    expect(turnOffHealth()).toBe(false);
+  } finally {
+    write.mockRestore();
+  }
+  expect(turnOffHealth()).toBe(true);
 });
 
 it("skips weights no record can hold", async () => {

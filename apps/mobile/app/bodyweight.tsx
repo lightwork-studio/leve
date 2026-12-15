@@ -62,7 +62,7 @@ export default function BodyweightHistory() {
       showToast((cause as Error).message);
       return;
     }
-    bodyweightEdited({ deleted: reading.id });
+    if (!isHealthReading(reading.id)) bodyweightEdited({ deleted: reading.id });
     haptic.tap();
     announce("Measurement deleted");
   };

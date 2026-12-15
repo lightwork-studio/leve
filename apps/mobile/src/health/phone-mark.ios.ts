@@ -2,8 +2,8 @@ import * as SecureStore from "expo-secure-store";
 
 /*
  * Ties what this phone remembers about Apple Health to the phone itself. Preferences come along in
- * a backup, and a phone set up from one has another health store and hasn't asked for access. This
- * keychain item stays behind.
+ * a backup, and another phone set up from one has another health store and hasn't asked for access.
+ * This keychain item is of no use there. Restoring a backup to the same phone can bring it back.
  */
 
 const KEY = "leve-apple-health-phone";
