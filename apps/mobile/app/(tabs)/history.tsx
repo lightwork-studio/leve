@@ -486,8 +486,8 @@ function NoResults({
 
 /** Room above and below the calendar's dates for a browser's focus ring, which the pages cut off. */
 const FOCUS_RING = 3;
-/** The text size from which the card's name and its Month and Year no longer share a line. */
-const LARGE_TEXT = 1.3;
+/** Whether the longest month's name fits beside Month and Year and the buttons, by the text size. */
+const headingFits = (width: number, fontScale: number) => width >= 138 + 184 * fontScale;
 
 type CalendarView = "month" | "year";
 const VIEWS = [
@@ -668,7 +668,7 @@ function CalendarCard({
     onDay(null);
     list.current?.goTo(to, !reduced);
   };
-  const largeText = fontScale > LARGE_TEXT;
+  const stacked = !headingFits(width, fontScale);
   const tabs = <ChartTabs quiet options={VIEWS} value={view} onChange={changeView} />;
   const unitName = inYear ? "year" : "month";
   const shownYearPage = years[current];
@@ -712,19 +712,18 @@ function CalendarCard({
               style={styles.calendarTitle}
             >
               <CrossFade id={title}>
-                <Text numberOfLines={largeText ? 2 : 1} style={styles.calendarName}>
+                <Text numberOfLines={stacked ? 2 : 1} style={styles.calendarName}>
                   {title}
                 </Text>
               </CrossFade>
             </View>
-            {!largeText && tabs}
+            {!stacked && tabs}
             <View style={styles.pagerControls}>
               <Tap
                 accessibilityRole="button"
                 accessibilityLabel={`Show older ${unitName}`}
                 accessibilityState={{ disabled: current === 0 }}
                 disabled={current === 0}
-                hitSlop={{ left: 6 }}
                 style={[styles.pagerButton, current === 0 && styles.disabled]}
                 onPress={() => goTo(current - 1)}
               >
@@ -735,7 +734,6 @@ function CalendarCard({
                 accessibilityLabel={`Show newer ${unitName}`}
                 accessibilityState={{ disabled: current === last }}
                 disabled={current === last}
-                hitSlop={{ right: 6 }}
                 style={[styles.pagerButton, current === last && styles.disabled]}
                 onPress={() => goTo(current + 1)}
               >
@@ -743,7 +741,7 @@ function CalendarCard({
               </Tap>
             </View>
           </View>
-          {largeText && <View style={styles.calendarInset}>{tabs}</View>}
+          {stacked && <View style={styles.calendarInset}>{tabs}</View>}
           {figures && (
             <CrossFade id={title} style={styles.calendarFigures}>
               <CalendarFigures figures={figures} unit={unit} />
@@ -1163,7 +1161,8 @@ const sheet = themedStyles((c) => ({
     alignItems: "center",
     minHeight: touch,
     paddingLeft: space.lg,
-    paddingRight: 6,
+    // The chevron, in the middle of its button, ends where the card's content does.
+    paddingRight: 2,
   },
   calendarTitle: { flex: 1, minWidth: 0 },
   calendarName: { ...type.label, color: c.fg },
@@ -1178,9 +1177,8 @@ const sheet = themedStyles((c) => ({
   calendarInset: { paddingHorizontal: space.lg },
   calendarWindow: { marginVertical: -FOCUS_RING },
   calendarPage: { paddingHorizontal: space.lg, paddingVertical: FOCUS_RING },
-  pagerControls: { flexDirection: "row", marginLeft: 6 },
-  // Bare, with less room between the two than around them.
-  pagerButton: { width: 38, height: touch, alignItems: "center", justifyContent: "center" },
+  pagerControls: { flexDirection: "row" },
+  pagerButton: { width: touch, height: touch, alignItems: "center", justifyContent: "center" },
   disabled: { opacity: 0.3 },
   over: { zIndex: 1 },
   popover: popupCard(c),

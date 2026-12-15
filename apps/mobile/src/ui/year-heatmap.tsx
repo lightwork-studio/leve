@@ -56,7 +56,9 @@ export const YearHeatmap = memo(function YearHeatmap({
   const draw = (month: YearMonth) => {
     const { key } = month;
     const name = monthLabel(month.year, month.month);
-    const content = <Month month={month} square={size.square} head={size.head} />;
+    const content = (
+      <Month month={month} square={size.square} head={size.head} counted={fontScale <= 1.5} />
+    );
     if (key === null)
       return (
         <View
@@ -97,7 +99,18 @@ export const YearHeatmap = memo(function YearHeatmap({
   );
 });
 
-function Month({ month, square, head }: { month: YearMonth; square: number; head: number }) {
+function Month({
+  month,
+  square,
+  head,
+  counted,
+}: {
+  month: YearMonth;
+  square: number;
+  head: number;
+  /** Whether its sessions fit beside its name. */
+  counted: boolean;
+}) {
   const styles = useStyles(sheet);
   const c = useColors();
   const current = month.cells.some((day) => day?.today);
@@ -108,7 +121,7 @@ function Month({ month, square, head }: { month: YearMonth; square: number; head
         <Text numberOfLines={1} style={[styles.label, styles.name, current && styles.current]}>
           {new Date(month.year, month.month, 1).toLocaleDateString(undefined, { month: "short" })}
         </Text>
-        {month.sessions > 0 && <Text style={styles.label}>{month.sessions}</Text>}
+        {counted && month.sessions > 0 && <Text style={styles.label}>{month.sessions}</Text>}
       </View>
       {/* Placed one by one rather than in rows, so a year is only its dates. */}
       <View>

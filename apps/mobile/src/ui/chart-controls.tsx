@@ -145,7 +145,9 @@ export function ChartTabs<T extends string>({
         <Animated.View
           pointerEvents="none"
           style={[styles.underline, quiet && styles.underlineQuiet, slider.mark]}
-        />
+        >
+          {quiet && <View style={styles.underlineLabel} />}
+        </Animated.View>
       )}
       {options.map((option, i) => {
         const active = i === index;
@@ -161,7 +163,6 @@ export function ChartTabs<T extends string>({
               haptic.select();
               onChange(option.value);
             }}
-            hitSlop={quiet ? { left: space.md / 2, right: space.md / 2 } : undefined}
             scaleTo={0.97}
             style={[
               styles.tab,
@@ -337,6 +338,9 @@ export function Segmented<T extends string>({
   );
 }
 
+/** Beside a quiet tab's label. */
+const QUIET_PADDING = 7;
+
 const sheet = themedStyles((c) => ({
   tabsScroll: {
     flexGrow: 0,
@@ -360,9 +364,16 @@ const sheet = themedStyles((c) => ({
   },
   tabLabel: { ...type.action },
   tabsQuiet: { flexGrow: 0, flexShrink: 0 },
-  tabsQuietRow: { gap: space.md },
-  tabQuiet: { borderBottomWidth: 0 },
-  underlineQuiet: { bottom: 10, height: 1.5 },
+  // Padded rather than spaced apart, so the short labels take a 44 pt tap.
+  tabsQuietRow: { marginHorizontal: -QUIET_PADDING },
+  tabQuiet: { borderBottomWidth: 0, paddingHorizontal: QUIET_PADDING },
+  underlineQuiet: {
+    bottom: 10,
+    height: 1.5,
+    paddingHorizontal: QUIET_PADDING,
+    backgroundColor: "transparent",
+  },
+  underlineLabel: { flex: 1, backgroundColor: c.fg },
   tabLabelQuiet: { ...type.label },
   pills: { flexDirection: "row", gap: space.xs },
   pill: {

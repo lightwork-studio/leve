@@ -394,6 +394,7 @@ it("keeps the name on the month a button slides to, and shows where it stopped i
 });
 
 it("switches to the year's twelve months, and opens the month tapped", async () => {
+  const title = {};
   historyMonths = [
     monthOf(2026, 9, [
       session("Legs", [2026, 9, 14, 18], { sets: 20, volumeKg: 4000, durationMinutes: 60 }),
@@ -404,7 +405,12 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
   ];
   fixtureRecords = new Map([["Legs", [record("s1"), record(null)]]]);
   const { screen, root, layout } = await mountHistory({
-    createNodeMock: (node) => (node.type === FlatList ? { scrollToOffset: () => {} } : null),
+    createNodeMock: (node) =>
+      node.type === FlatList
+        ? { scrollToOffset: () => {} }
+        : (node.props as { accessibilityRole?: string }).accessibilityRole === "header"
+          ? title
+          : null,
   });
   let page: ReactTestRenderer | undefined;
   try {
@@ -459,7 +465,10 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
     ]);
     expect(squares.flatMap(({ marks }, at) => (marks ? [at + 1] : []))).toEqual([14]);
 
+    // A screen reader goes on from the card's name, which already says the month opened.
+    const focused: unknown[] = [];
     focusMoves.mockClear();
+    focusMoves.mockImplementation((target) => focused.push(target, name()));
     await act(() =>
       year
         .findByProps({ accessibilityLabel: `${monthLabel(2026, 9)}, 2 sessions, 2 records` })
@@ -468,7 +477,7 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
     expect(tabs().value).toBe("month");
     expect(name()).toBe(monthLabel(2026, 9));
     expect(pager().props.initialScrollIndex).toBe(2);
-    expect(focusMoves).toHaveBeenCalledOnce();
+    expect(focused).toEqual([title, monthLabel(2026, 9)]);
 
     // Gone to another year and back by the tabs, the month shown is that year's latest.
     await act(() => tabs().onChange("year"));
@@ -495,6 +504,7 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
       page?.unmount();
       screen.unmount();
     });
+    focusMoves.mockReset();
     historyMonths = [];
     fixtureRecords = new Map();
     vi.unstubAllGlobals();
@@ -523,19 +533,20 @@ it("jumps between months under reduced motion", async () => {
   }
 });
 
-it("gives Month and Year their own line in large text, so the month's name fits", async () => {
+it("gives Month and Year their own line in large text or on a narrow screen, so the month's name fits", async () => {
   historyMonths = [];
   const beside = (root: ReactTestInstance) =>
     root.findByType("ChartTabs" as never).parent ===
     root.findByProps({ accessibilityRole: "header" }).parent;
-  for (const [scale, together] of [
-    [1, true],
-    [1.6, false],
+  for (const [scale, width, together] of [
+    [1, 358, true],
+    [1.6, 358, false],
+    [1, 288, false],
   ] as const) {
     fontScale = scale;
     const { screen, root, layout } = await mountHistory();
     try {
-      await layout(362);
+      await layout(width);
       expect(beside(root)).toBe(together);
     } finally {
       await act(() => screen.unmount());
