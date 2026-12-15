@@ -1,4 +1,4 @@
-import { LIMITS } from "@leve/core";
+import { agentLabel, LIMITS } from "@leve/core";
 import { router, useLocalSearchParams } from "expo-router";
 import { useMemo, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
@@ -216,7 +216,7 @@ export default function WorkoutNotesScreen() {
                   <View style={styles.noteText}>
                     <Text style={styles.tag}>
                       {note.pinned ? "Pinned note" : "Note"}
-                      {note.agent ? ` · ${note.agent}` : ""}
+                      {note.agent ? ` · ${agentLabel(note.agent)}` : ""}
                     </Text>
                     <Text style={styles.text}>{note.text}</Text>
                     <Comments comments={data.comments.get(note.id)} />
@@ -335,7 +335,7 @@ function Comments({ comments }: { comments: readonly NoteComment[] | undefined }
   if (!comments?.length) return null;
   return comments.map((comment) => (
     <View key={comment.id}>
-      <Text style={styles.tag}>{comment.agent ?? "You"}</Text>
+      <Text style={styles.tag}>{comment.agent === null ? "You" : agentLabel(comment.agent)}</Text>
       <Text style={styles.reply}>{comment.text}</Text>
     </View>
   ));

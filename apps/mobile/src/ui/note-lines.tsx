@@ -1,4 +1,4 @@
-import { LIMITS } from "@leve/core";
+import { agentLabel, LIMITS } from "@leve/core";
 import { type ComponentRef, Fragment, type Ref, useEffect, useRef, useState } from "react";
 import { Platform, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
@@ -356,7 +356,7 @@ function NoteItem({
   const count = `${note.comments.length} ${note.comments.length === 1 ? "reply" : "replies"}`;
   const spoken = [
     note.pinned ? "Pinned" : note.label,
-    note.agent ? `by ${note.agent}` : null,
+    note.agent ? `by ${agentLabel(note.agent)}` : null,
     note.text,
     note.comments.length ? count : null,
     unread ? "new reply" : null,
@@ -406,7 +406,9 @@ function NoteItem({
               {note.label && !note.pinned && !folded && (
                 <Text style={styles.prefix}>{`${note.label.toUpperCase()}  `}</Text>
               )}
-              {note.agent && <Text style={styles.prefix}>{`${note.agent.toUpperCase()}  `}</Text>}
+              {note.agent && (
+                <Text style={styles.prefix}>{`${agentLabel(note.agent).toUpperCase()}  `}</Text>
+              )}
               {note.text}
             </Text>
           </Tap>
@@ -596,7 +598,9 @@ function Replies({
         <View key={comment.id} style={styles.reply}>
           <View style={styles.byline}>
             {unread(comment) && <View style={styles.dot} accessible accessibilityLabel="New" />}
-            <Text style={styles.prefix}>{(comment.agent ?? "You").toUpperCase()}</Text>
+            <Text style={styles.prefix}>
+              {(comment.agent === null ? "You" : agentLabel(comment.agent)).toUpperCase()}
+            </Text>
             <Text style={styles.when}>{dayLabel(comment.createdAt)}</Text>
             {comment.agent === null && (
               <Tap

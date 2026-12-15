@@ -55,14 +55,60 @@ interface Factory {
 }
 /**
  * Which workout this phone last showed a Live Activity for, kept across launches so that only the
- * user's dismissal keeps a workout's activity away. Only the workout's local ID is kept, on this
- * phone, and it is forgotten when Leve ends the activity itself.
+ * user's dismissal keeps a workout's activity away. Only the workout's local ID and Leve's build
+ * number are kept, on this phone, and they are forgotten when Leve ends the activity itself.
  */
 export interface ActivityMemory {
   shown(): string | undefined;
   remember(workoutId: string): void;
   forget(): void;
 }
+
+/**
+ * An ActivityMemory kept in one stored string, tied to the native build that showed the activity.
+ * Installing a new build of Leve ends its Live Activities, so a workout whose activity is gone
+ * after an update was not dismissed: a record from another build doesn't count as shown, and the
+ * workout gets its activity back. Within one build, a dismissal still keeps it away.
+ */
+export function buildActivityMemory(
+  stored: { read(): unknown; write(value: string): void },
+  build: string,
+): ActivityMemory {
+  function record(): { workout: string; build: string } | undefined {
+    const value = stored.read();
+    if (typeof value !== "string" || !value) return;
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        "workout" in parsed &&
+        "build" in parsed &&
+        typeof parsed.workout === "string" &&
+        typeof parsed.build === "string"
+      )
+        return { workout: parsed.workout, build: parsed.build };
+    } catch {
+      // A bare workout ID, from a build that didn't record itself: its build is unknown.
+    }
+    return { workout: value, build: "" };
+  }
+  return {
+    shown() {
+      const kept = record();
+      return kept?.build === build && kept.workout ? kept.workout : undefined;
+    },
+    remember(workoutId) {
+      const kept = record();
+      if (kept?.workout !== workoutId || kept.build !== build)
+        stored.write(JSON.stringify({ workout: workoutId, build }));
+    },
+    forget() {
+      if (record()) stored.write("");
+    },
+  };
+}
+
 export interface ActivityFrame {
   workoutId: string;
   // Even visually identical sets need distinct actions.
