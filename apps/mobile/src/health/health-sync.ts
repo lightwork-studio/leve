@@ -1,6 +1,12 @@
 import { HEALTH_ID_PREFIX, type JsonObject, leveContract } from "@leve/contract";
 import type { DeviceStore } from "@leve/storage";
-import { type HealthState, keepAnchor, passedOn, readHealthState } from "./health-state.ts";
+import {
+  type HealthState,
+  keepAnchor,
+  passedOn,
+  placeCopies,
+  readHealthState,
+} from "./health-state.ts";
 import { type HealthWeight, type HealthWeights, SAVED_PREFIX } from "./health-weights.ts";
 
 /*
@@ -134,6 +140,7 @@ async function readChanges(
   if (anchor !== null && oldest !== null && (before === null || oldest < before)) {
     const all = await readAll(health, null);
     read.weights = all.weights;
+    read.deleted.push(...all.deleted);
     read.anchor = all.anchor;
   }
   if (!current()) return 0;
@@ -155,6 +162,7 @@ async function saveReadings(
   const prefix = `${SAVED_PREFIX}${phone}:`;
   const saved = (await health.saved()).filter(({ key }) => key.startsWith(prefix));
   const known = new Set(saved.map(({ key }) => key));
+  placeCopies(phone, (id) => known.has(`${prefix}${id}`));
   const reading = (id: string) => {
     const row = data().store.get(KIND, id);
     // Which version stays in a conflict is the person's to settle first.

@@ -1,4 +1,4 @@
-import { HEALTH_ID_PREFIX, type JsonObject, jsonEqual } from "@leve/contract";
+import { type JsonObject, jsonEqual } from "@leve/contract";
 
 type JsonValue = unknown;
 
@@ -491,9 +491,7 @@ export function settleConflict(store: DeviceStore, shown: Conflict, side: Side):
     }
     const copy = newId();
     store.resolve(row.kind, row.id, { choice, newId: copy });
-    // Apple Health loses the weight saved for the old id, so it gets the copy.
-    if (row.kind === "body_measurement" && !row.id.startsWith(HEALTH_ID_PREFIX))
-      bodyweightEdited({ recorded: copy });
+    if (row.kind === "body_measurement") bodyweightEdited({ copied: { from: row.id, to: copy } });
   }
 }
 

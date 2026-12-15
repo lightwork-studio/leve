@@ -25,6 +25,13 @@ export interface HealthState {
   reading: string;
   /** Readings recorded or deleted in Leve that the health store is still to hear about. */
   pending: string[];
+  /** Readings saved as new in a conflict: a copy goes to the health store if its original did. */
+  copies: Copy[];
+}
+
+interface Copy {
+  from: string;
+  to: string;
 }
 
 const KEY = "health";
@@ -42,6 +49,11 @@ function parse(value: unknown): HealthState | null {
       reading: state.reading,
       pending: Array.isArray(state.pending)
         ? state.pending.filter((id): id is string => typeof id === "string")
+        : [],
+      copies: Array.isArray(state.copies)
+        ? state.copies.filter(
+            (copy) => typeof copy?.from === "string" && typeof copy?.to === "string",
+          )
         : [],
     };
   } catch {
@@ -69,6 +81,20 @@ export function passedOn(phone: string, id: string): void {
     save({ ...state, pending: state.pending.filter((waiting) => waiting !== id) });
 }
 
+/**
+ * Puts the copies of readings the health store has, or is still to get, in their place: the
+ * original is to be removed there and the copy saved. One step, so neither happens alone.
+ */
+export function placeCopies(phone: string, inStore: (id: string) => boolean): void {
+  const state = readHealthState();
+  if (state?.phone !== phone || !state.copies.length) return;
+  const pending = [...state.pending];
+  // In order: a copy can itself have been copied.
+  for (const { from, to } of state.copies)
+    if (inStore(from) || pending.includes(from)) pending.push(from, to);
+  save({ ...state, pending: [...new Set(pending)], copies: [] });
+}
+
 /** Notes how far `reading` got, unless another began meanwhile. */
 export function keepAnchor(reading: string, anchor: string, oldest: number): void {
   const state = readHealthState();
@@ -90,6 +116,7 @@ export function turnOnHealth(): void {
     oldest: null,
     reading: newId(),
     pending: state?.pending ?? [],
+    copies: state?.copies ?? [],
   });
 }
 
@@ -131,20 +158,23 @@ export function onBodyweightEdit(listener: () => void): () => void {
 
 /**
  * Tells the health store's sync about an edit in Leve, with the id of a reading that was recorded
- * or deleted. A deletion is noted while this is off too: the record may leave no trace of it, and
- * what Leve saved for it goes once this is on again.
+ * or deleted, or both ids of one saved as new. Deletions and copies are noted while this is off
+ * too: the records may leave no trace of them, and what Leve saved changes once this is on again.
  */
 export function bodyweightEdited({
   recorded,
   deleted,
+  copied,
 }: {
   recorded?: string;
   deleted?: string;
+  copied?: Copy;
 } = {}) {
   const state = readHealthState();
   if (!state) return;
   const id = state.on ? (recorded ?? deleted) : deleted;
   if (id !== undefined) save({ ...state, pending: [...state.pending, id] });
+  if (copied) save({ ...state, copies: [...state.copies, copied] });
   if (!state.on) return;
   for (const listener of listeners) listener();
 }

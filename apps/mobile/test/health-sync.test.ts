@@ -1,7 +1,7 @@
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../packages/sync/test/support/harness.ts";
 import { correctBodyweight, deleteBodyweight, recordBodyweight } from "../src/data/bodyweight.ts";
 import { conflicts, settleConflict } from "../src/data/conflicts.ts";
@@ -498,24 +498,36 @@ it("leaves Apple Health alone while a deletion conflicts with another phone's ch
   }
 });
 
-it("saves a weight kept as a new one, after another phone deleted it, to Apple Health", async () => {
-  const world = new World();
-  try {
+describe("a weight saved as new after another phone deleted it", () => {
+  let world: World;
+  beforeEach(() => {
+    world = new World();
+  });
+  afterEach(() => world.dispose());
+
+  /** Records 79 kg, and settles another phone's deletion by keeping this one's 79.5 as new. */
+  async function keepAsNew({ settleWhileOff = false, recordedBefore = false } = {}) {
     const server = world.server();
     const account = { account: "alice", server: "s", transport: server.transport("alice") };
     const phone = await world.phone("one", account);
     const other = await world.phone("two", account);
     const pass = () =>
       syncHealth(apple, () => ({ store: phone.store, change: (write) => write(phone.store) }));
+    const typed = () => {
+      const { id } = recordBodyweight(phone.store, "79", "kg", new Date("2026-11-01T07:00:00Z"));
+      bodyweightEdited({ recorded: id });
+      return id;
+    };
+    const before = recordedBefore ? typed() : null;
     turnOnHealth();
-    const { id } = recordBodyweight(phone.store, "79", "kg", new Date("2026-11-01T07:00:00Z"));
-    bodyweightEdited({ recorded: id });
+    const id = before ?? typed();
     await pass();
     await phone.sync();
     await other.sync();
     const { content } = phone.store.get("body_measurement", id) ?? {};
     other.store.delete("body_measurement", id);
     await other.sync();
+    if (settleWhileOff) turnOffHealth();
     phone.store.put("body_measurement", id, { ...content, bodyweightKg: 79.5 });
     bodyweightEdited();
     await phone.sync();
@@ -523,10 +535,43 @@ it("saves a weight kept as a new one, after another phone deleted it, to Apple H
     if (!conflict) throw new Error("No conflict");
     settleConflict(phone.store, conflict, "phone");
     expect(progressData(phone.store).measurements.map(({ kg }) => kg)).toEqual([79.5]);
+    if (settleWhileOff) turnOnHealth();
+    return pass;
+  }
+
+  it.each([false, true])("replaces it in Apple Health (off meanwhile: %s)", async (off) => {
+    const pass = await keepAsNew({ settleWhileOff: off });
+    // Saving fails at first, after the old one is gone.
+    healthKit.refused = [79.5];
+    await expect(pass()).rejects.toThrow("Not authorized");
+    healthKit.refused = [];
     await pass();
     await pass();
     expect(saved()).toEqual([79.5]);
-  } finally {
-    await world.dispose();
-  }
+    expect(readHealthState()).toMatchObject({ pending: [], copies: [] });
+  });
+
+  it("doesn't export one Apple Health never had", async () => {
+    const pass = await keepAsNew({ recordedBefore: true });
+    await pass();
+    expect(saved()).toEqual([]);
+    expect(readHealthState()).toMatchObject({ pending: [], copies: [] });
+  });
+});
+
+it("hears about a weight deleted while everything is read again", async () => {
+  healthKit.add(79, "2024-03-01T07:00:00Z");
+  const recent = healthKit.add(81, "2026-11-01T07:00:00Z");
+  healthKit.readFrom = Date.parse("2026-10-20T00:00:00Z");
+  turnOnHealth();
+  await sync();
+  healthKit.readFrom = Number.NEGATIVE_INFINITY;
+  const { changes } = apple;
+  const read = vi.spyOn(apple, "changes").mockImplementation((anchor) => {
+    if (anchor === null) healthKit.delete(recent);
+    return changes(anchor);
+  });
+  await sync();
+  read.mockRestore();
+  expect(readings()).toEqual([79]);
 });
