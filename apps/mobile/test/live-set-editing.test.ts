@@ -15,7 +15,7 @@ import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import { workoutFrame } from "../src/activity/frame.ts";
 import { takeActivityLoggedSet } from "../src/data/activity-logged-set.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
-import { addExerciseNote } from "../src/data/exercise-notes.ts";
+import { addExerciseNote, MAX_PINNED_PER_EXERCISE } from "../src/data/exercise-notes.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
 import {
   applyAppChange,
@@ -32,6 +32,7 @@ import {
   addExercise,
   addSet,
   beginWorkout,
+  discardWorkout,
   finishWorkout,
   logSet,
   updateSet,
@@ -114,6 +115,7 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("expo-router", () => ({
   router: { push: () => {}, back: () => {}, canGoBack: () => true },
   useNavigation: () => navigation,
+  usePathname: () => "/workout/active",
 }));
 vi.mock("../src/ui/enter.tsx", () => ({
   Enter: "View",
@@ -1168,6 +1170,76 @@ describe("correcting a logged set", () => {
     expect(store.list("exercise_note")).toHaveLength(1);
   });
 
+  describe("with a note open", () => {
+    const notes = () =>
+      store.list("exercise_note").map((row) => (row.content as { text: string }).text);
+    const openNote = async () => {
+      const { workout } = benchWorkout();
+      const exerciseId = EXERCISES.bench.id;
+      const write = (text: string, pinned = false) =>
+        addExerciseNote(store, { exerciseId, workoutId: workout, text, pinned });
+      const note = write("Slow");
+      const leave = vi.spyOn(router, "back");
+      leave.mockClear();
+      const finish = vi.spyOn(router, "push");
+      finish.mockClear();
+      const ui = await mount();
+      return { ui, note, write, leave, finish };
+    };
+    const type = (ui: Awaited<ReturnType<typeof mount>>, label: string, text: string) =>
+      act(() => ui.control(label).props.onChangeText(text));
+
+    it("saves an edit still being typed when the workout is minimised", async () => {
+      const { ui, leave } = await openNote();
+      await ui.press("Slow");
+      await type(ui, "Edit note", "Pause");
+      await ui.press("Minimise workout");
+      expect(notes()).toEqual(["Pause"]);
+      expect(leave).toHaveBeenCalledTimes(1);
+    });
+
+    it("saves a new note still being typed when the workout is finished", async () => {
+      const { ui, finish } = await openNote();
+      await type(ui, "Note for Bench Press", "Elbows in");
+      await ui.pressText("Finish");
+      expect(notes().sort()).toEqual(["Elbows in", "Slow"]);
+      expect(finish).toHaveBeenCalledWith("/workout/finish");
+    });
+
+    it("stays and says why when a note can't be saved, wherever its field is", async () => {
+      const { ui, write, leave } = await openNote();
+      await type(ui, "Note for Bench Press", "One too many");
+      await ui.press("Pin to Bench Press");
+      await act(() => {
+        for (let i = 0; i < MAX_PINNED_PER_EXERCISE; i++) write(`Pinned ${i}`, true);
+      });
+      await ui.press("Minimise workout");
+      expect(toasts).toEqual([
+        `This exercise already has ${MAX_PINNED_PER_EXERCISE} pinned notes.`,
+      ]);
+      expect(leave).not.toHaveBeenCalled();
+      expect(ui.control("Note for Bench Press").props.value).toBe("One too many");
+    });
+
+    it("keeps an unsent reply for when the workout is opened again, without sending it", async () => {
+      const { ui, note, leave } = await openNote();
+      await ui.press("Slow");
+      await ui.press("Reply to this note");
+      await type(ui, "Reply to Slow", "It helped");
+      await ui.press("Minimise workout");
+      expect(leave).toHaveBeenCalledTimes(1);
+      await act(() => screen?.unmount());
+      expect(store.list("exercise_note_comment")).toEqual([]);
+      const again = await mount();
+      expect(again.control("Reply to Slow").props.value).toBe("It helped");
+      await again.press("Send reply");
+      expect(store.list("exercise_note_comment", { parentId: note })).toHaveLength(1);
+      await act(() => screen?.unmount());
+      // Sent, it is no longer kept, so nothing opens the replies.
+      expect((await mount()).has("Reply to Slow")).toBe(false);
+    });
+  });
+
   describe("with Android's back button", () => {
     beforeEach(() => {
       Platform.OS = "android";
@@ -1212,6 +1284,54 @@ describe("correcting a logged set", () => {
       expect(ui.has("Done typing")).toBe(true);
       expect(dockAlerts(ui)).toEqual(["That weight is out of range."]);
       expect(back).not.toHaveBeenCalled();
+    });
+
+    it("closes what the dock shows over a set before it minimises", async () => {
+      const { sets } = benchWorkout();
+      saveTrackRir(store, true);
+      logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8, repsInReserve: 2 });
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      await ui.press("Edit set 1");
+      await ui.press("Edit RIR");
+      expect(ui.has("4 reps in reserve")).toBe(true);
+      await pressBack();
+      expect(ui.has("4 reps in reserve")).toBe(false);
+      await ui.press("Edit set 1");
+      expect(ui.has("Edit RIR")).toBe(true);
+      await pressBack();
+      expect(ui.has("Edit RIR")).toBe(false);
+      expect(back).not.toHaveBeenCalled();
+      await pressBack();
+      expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes the effort pad as Cancel does, recording nothing", async () => {
+      const { sets } = benchWorkout();
+      saveTrackRir(store, true);
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      await ui.press("Log set 1 of Bench Press");
+      await ui.press("5 or more: opens the number pad");
+      await ui.press("7");
+      expect(await pressBack()).toBe(true);
+      expect(ui.has("Done")).toBe(false);
+      expect(sets()[0]?.repsInReserve ?? null).toBeNull();
+      expect(back).not.toHaveBeenCalled();
+    });
+
+    it("leaves a screen whose workout is gone", async () => {
+      const { workout } = benchWorkout();
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      discardWorkout(store, workout);
+      await ui.rerender();
+      expect(ui.byText("Back to Train")).toBeTruthy();
+      expect(await pressBack()).toBe(true);
+      expect(back).toHaveBeenCalledTimes(1);
     });
 
     it("leaves the button to a screen opened above the workout", async () => {

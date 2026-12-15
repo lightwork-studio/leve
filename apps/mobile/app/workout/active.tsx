@@ -198,7 +198,7 @@ import { UndoToast } from "../../src/ui/live/undo-toast.tsx";
 import { layout } from "../../src/ui/motion.ts";
 import { WorkoutMuscleSummary } from "../../src/ui/muscle-map.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
-import { saveNewNotes } from "../../src/ui/note-lines.tsx";
+import { NoteFieldsProvider, useNoteFields } from "../../src/ui/note-lines.tsx";
 import { showToast } from "../../src/ui/notice.tsx";
 import { type Anchor, PopoverMenu, useAnchor } from "../../src/ui/popover-menu.tsx";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
@@ -770,14 +770,26 @@ export default function ActiveWorkoutScreen() {
       }),
     [navigation],
   );
+  const leave = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/");
+  };
+  const noteFields = useNoteFields();
+  /** Saves the notes still being typed. False when one can't be: it says why, wherever the field is. */
+  const saveNotes = (): boolean => {
+    const problem = noteFields.save();
+    if (problem === null) return true;
+    haptic.warning();
+    showToast(problem);
+    return false;
+  };
   /** Minimises the workout, unless a correction or note being typed can't be saved: then it stays, saying why. */
   const minimise = (): boolean => {
     writeUndo();
-    if (!commitTyping() || !saveNewNotes()) return false;
+    if (!commitTyping() || !saveNotes()) return false;
     setRestFor(null);
     settleRemoval(true);
-    if (router.canGoBack()) router.back();
-    else router.replace("/");
+    leave();
     return true;
   };
   const drag = useSheetDrag(minimise);
@@ -816,10 +828,11 @@ export default function ActiveWorkoutScreen() {
     return () => document.removeEventListener("keydown", listener);
   }, [editing, rirTyping]);
 
-  // Android's back button closes what is open first: the number pad, then the workout, each the way
-  // its own button does, so a correction being typed is saved. Pages and sheets take it before this.
+  // Android's back button closes what is open first: a panel in the dock, then the workout, each the
+  // way its own button does, so a correction being typed is saved. Pages and sheets take it before
+  // this. With no workout there is nothing to save or close, only the screen to leave.
   const back = useRef<() => void>(() => {});
-  back.current = () => void minimise();
+  back.current = leave;
   useEffect(() => {
     if (Platform.OS !== "android") return;
     const listener = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -1275,6 +1288,8 @@ export default function ActiveWorkoutScreen() {
   back.current = () => {
     if (rirTypingNow.current) cancelRir();
     else if (editingNow.current) close();
+    else if (rirPickerNow.current) setRirPicker(null);
+    else if (setEditor) setSetEditor(null);
     else minimise();
   };
 
@@ -1941,7 +1956,7 @@ export default function ActiveWorkoutScreen() {
                 accessibilityRole="button"
                 onPress={() => {
                   if (gateLeaving()) return;
-                  if (!commitTyping()) return;
+                  if (!commitTyping() || !saveNotes()) return;
                   closeEditors();
                   setRestFor(null);
                   router.push("/workout/finish");
@@ -2592,7 +2607,11 @@ export default function ActiveWorkoutScreen() {
     </StillOnOpen>
   );
   return (
-    <SheetKeyboardAccessory.Provider value={editingRest}>{screen}</SheetKeyboardAccessory.Provider>
+    <NoteFieldsProvider value={noteFields.fields}>
+      <SheetKeyboardAccessory.Provider value={editingRest}>
+        {screen}
+      </SheetKeyboardAccessory.Provider>
+    </NoteFieldsProvider>
   );
 }
 
