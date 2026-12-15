@@ -556,7 +556,8 @@ to them are released.
     Apple Health looks empty when Leve may not read it. A reading deleted in Leve stays deleted.
   - In the other direction, the phone saves weights recorded on it while this is on, and passes on
     their later edits and deletions, never deleting one there only because the phone lacks its
-    record, nor while its record is in conflict. A weight Leve saved is never read back, and one deleted in Apple Health stays in Leve.
+    record, nor while its record is in conflict. A weight Leve saved is never read back, and one
+    deleted in Apple Health stays in Leve.
   - Whether it is on, how far it has read and which weights it has still to pass on stay on the
     phone. They are forgotten whenever its data is deleted or replaced, and it is then off. They
     count only on the phone they were made on, which a keychain item that backups leave out shows:
