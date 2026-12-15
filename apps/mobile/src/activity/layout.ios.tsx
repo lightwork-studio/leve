@@ -31,6 +31,7 @@ import {
   minimumScaleFactor,
   monospacedDigit,
   multilineTextAlignment,
+  opacity,
   padding,
   privacySensitive,
   progressViewStyle,
@@ -178,20 +179,6 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     ...(slot ? [frame({ width: slot })] : []),
     ...(spoken ? [accessibilityLabel(spoken)] : []),
   ];
-  // On the Lock Screen, Log is a toggle (Leve's expo-widgets patch draws a node marked
-  // leveLogToggle as one). iOS draws a toggle's other state the moment it is tapped, while a
-  // button shows nothing new until Leve's update has been drawn, so the tap checks Log at once.
-  // The toggle holds Log alone, so no other tap on the card can log the set. The island's Log
-  // stays a button.
-  const logToggle = (target: string) => (
-    <ZStack
-      {...{ leveLogToggle: true, label: "Log", target }}
-      modifiers={controlStyle(orange, commitInk)}
-    >
-      {/* The patch draws the toggle's label itself. */}
-      {null}
-    </ZStack>
-  );
   // In the vermilion for the ground the link sits on.
   const open = (onPaper: boolean) => (
     <Link
@@ -212,6 +199,33 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // +1 can't record a count the activity no longer shows.
   const logAction = repsDelta ? `log${repsDelta > 0 ? "+" : ""}${repsDelta}` : "log";
   const skipTarget = `${restTicket}:skip`;
+  // On the Lock Screen each button is a toggle (Leve's expo-widgets patch draws a node marked
+  // leveTapToggle as one). iOS draws a toggle's other state the moment it is tapped, while a
+  // button shows nothing new until the activity's update has been drawn. Pressed, −15, +15, −1
+  // and +1 fill with `pressedFill`; Skip, Ready and Log, which finish something, turn into a
+  // check. Each toggle holds its pill alone, so no other tap on the card can reach it. The mark
+  // changes with every update, so the next one is drawn unpressed. The island keeps buttons.
+  const mark = `${logTarget}.${repsDelta}.${p.leveRedrawn ?? 0}`;
+  const tapToggle = (
+    label: string,
+    target: string,
+    style: ReturnType<typeof controlStyle>,
+    more: {
+      spoken?: string;
+      spokenPressed?: string;
+      pressedFill?: string;
+      pressedText?: string;
+      nextLabel?: string;
+      nextFill?: string;
+      nextText?: string;
+      switchAt?: number;
+    },
+  ) => (
+    <ZStack {...{ leveTapToggle: true, label, target, mark, ...more }} modifiers={style}>
+      {/* The patch draws the toggle's label itself. */}
+      {null}
+    </ZStack>
+  );
   const name = (
     <Text
       modifiers={[
@@ -236,6 +250,15 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // While resting, the banner's row with the buttons, at one height in both states: the rest's
   // countdown, or the exercise over its values beside Ready.
   const row = frame({ height: 58 });
+  const cardPadding = padding({ all: 14 });
+  const cardSpacing = 5;
+  // The wordmark's full stop is vermilion, as in the logo. It sets the height of the card's header.
+  const wordmark = (
+    <Text modifiers={[font({ weight: "bold", size: 14 })]}>
+      Leve
+      <Text modifiers={[foregroundStyle(orange)]}>.</Text>
+    </Text>
+  );
 
   /**
    * Everything that differs between the states: a rest, the set after a rest that has run out
@@ -313,27 +336,45 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       const bg = onPaper ? paperGround : darkGround;
       const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
       const log = (target: string) =>
-        lockScreen ? logToggle(target) : control("Log", target, orange, commitInk);
+        lockScreen
+          ? tapToggle("Log", target, controlStyle(orange, commitInk), { spokenPressed: "Logged" })
+          : control("Log", target, orange, commitInk);
+      const adjust = (label: string, target: string, spoken?: string) =>
+        lockScreen
+          ? tapToggle(label, target, controlStyle(nudge, fg), {
+              spoken,
+              pressedFill: fg,
+              pressedText: bg,
+            })
+          : control(label, target, nudge, fg, undefined, spoken);
+      // Skip and Ready are one toggle over both cards (`skipOverCards`), so each card leaves its
+      // place free.
+      const skip = (label: string) =>
+        lockScreen ? (
+          <Spacer modifiers={[frame({ width: skipSlot })]} />
+        ) : (
+          control(label, skipTarget, fg, bg, skipSlot)
+        );
       return !p.interactive ? (
         open(onPaper)
       ) : rest ? (
         <HStack spacing={5}>
-          {control("−15", `${restTicket}:less`, nudge, fg)}
-          {control("+15", `${restTicket}:more`, nudge, fg)}
-          {control("Skip", skipTarget, fg, bg, skipSlot)}
+          {adjust("−15", `${restTicket}:less`)}
+          {adjust("+15", `${restTicket}:more`)}
+          {skip("Skip")}
         </HStack>
       ) : kind === "ready" ? (
         // The rest is over but Leve, suspended, hasn't ended it. Ready is Skip, styled as the
         // rest's: it ends the rest, and the set's own buttons follow, Log in a place of its own.
-        control("Ready", skipTarget, fg, bg, skipSlot)
+        skip("Ready")
       ) : !p.canLog || p.logReviewTarget ? (
         open(onPaper)
       ) : hasReps ? (
         // A set with reps takes −1 and +1 beside Log, styled as the rest's −15 and +15. The
         // widget extension applies them to the activity without opening Leve.
         <HStack spacing={5}>
-          {control("−1", `${logTarget}:fewer`, nudge, fg, undefined, "One rep fewer")}
-          {control("+1", `${logTarget}:extra`, nudge, fg, undefined, "One rep more")}
+          {adjust("−1", `${logTarget}:fewer`, "One rep fewer")}
+          {adjust("+1", `${logTarget}:extra`, "One rep more")}
           {log(`${logTarget}:${logAction}`)}
         </HStack>
       ) : (
@@ -367,11 +408,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       );
     const header = (
       <HStack spacing={6}>
-        {/* The wordmark's full stop is vermilion, as in the logo. */}
-        <Text modifiers={[font({ weight: "bold", size: 14 })]}>
-          Leve
-          <Text modifiers={[foregroundStyle(orange)]}>.</Text>
-        </Text>
+        {wordmark}
         <Text modifiers={quiet(muted)}>{p.title}</Text>
         <Spacer />
         {elapsed}
@@ -384,13 +421,14 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     // khaki), so paint the ground too. The tint stays for the system's own controls. While
     // resting, the banner paints both grounds under the cards, each until or from the rest's end.
     const card = [
-      padding({ all: 14 }),
+      cardPadding,
       ...(resting ? [] : [background(ground), activityBackgroundTint(ground)]),
       foregroundStyle(ink),
       privacySensitive(),
     ];
     return {
       ground,
+      ink,
       disc,
       metric: islandMetric,
       expandedBottom: (
@@ -415,7 +453,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       // While resting, the row with the buttons comes second in both states, at one height, so
       // Ready lies under Skip.
       card: rest ? (
-        <VStack alignment="leading" spacing={5} modifiers={card}>
+        <VStack alignment="leading" spacing={cardSpacing} modifiers={card}>
           {header}
           <HStack modifiers={[row]}>
             {countdown}
@@ -426,7 +464,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
           {captionLine(muted)}
         </VStack>
       ) : (
-        <VStack alignment="leading" spacing={5} modifiers={card}>
+        <VStack alignment="leading" spacing={cardSpacing} modifiers={card}>
           {header}
           {kind === "ready" ? null : name}
           <HStack modifiers={kind === "ready" ? [row] : []}>
@@ -483,6 +521,26 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   }
   const rest = look("rest");
   const ready = look("ready");
+  const cards = atRestEnd(rest.card, ready.card, "top");
+  // Skip until the rest's end, Ready after it. The rest's card lies on top and takes the taps even
+  // once hidden, so a Skip drawn in it would be pressed unseen under Ready. One toggle over both
+  // cards, in the place each leaves free, shows its check on whichever of the two is drawn. The
+  // unseen wordmark is as tall as the cards' headers, and the empty space takes no taps.
+  const skipOverCards = (
+    <VStack alignment="leading" spacing={cardSpacing} modifiers={[cardPadding]}>
+      <HStack modifiers={[opacity(0), accessibilityHidden(true)]}>{wordmark}</HStack>
+      <HStack modifiers={[row]}>
+        <Spacer />
+        {tapToggle("Skip", skipTarget, controlStyle(rest.ink, rest.ground, skipSlot), {
+          spokenPressed: "Skipped",
+          nextLabel: "Ready",
+          nextFill: ready.ink,
+          nextText: ready.ground,
+          switchAt: p.restEnd,
+        })}
+      </HStack>
+    </VStack>
+  );
   return {
     compactLeading: atRestEnd(rest.disc, ready.disc),
     minimal: atRestEnd(rest.disc, ready.disc),
@@ -493,7 +551,14 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     // The tint under a rest is the set's: it is what remains once the rest has ended.
     banner: (
       <Background modifiers={[activityBackgroundTint(ready.ground), privacySensitive()]}>
-        {atRestEnd(rest.card, ready.card, "top")}
+        {p.interactive ? (
+          <ZStack alignment="top">
+            {cards}
+            {skipOverCards}
+          </ZStack>
+        ) : (
+          cards
+        )}
         <Background.Content>
           {atRestEnd(
             <Rectangle modifiers={[foregroundStyle(rest.ground)]} />,

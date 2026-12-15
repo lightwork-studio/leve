@@ -59,7 +59,7 @@ index 0000000000000000000000000000000000000000..f8eda7727eaa34b6a74e295459b644cf
 +</dict>
 +</plist>
 diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
-index 1730fffee8dd7992c09457e88542cd743be741e1..38ee54df47dd0fcc7e74ec71e101b668b875c801 100644
+index 1730fffee8dd7992c09457e88542cd743be741e1..99ae46bf7ff82930eefee915eee16ae433feba13 100644
 --- a/ios/Widgets/AppIntent.swift
 +++ b/ios/Widgets/AppIntent.swift
 @@ -105,6 +105,9 @@ struct LiveActivityUserInteraction: LiveActivityIntent {
@@ -95,7 +95,7 @@ index 1730fffee8dd7992c09457e88542cd743be741e1..38ee54df47dd0fcc7e74ec71e101b668
 +    if let source, let target, target.hasPrefix("leve1.") {
 +      // A second tap on Ready that lands on the Log drawn after it.
 +      if LeveReadyTap.shared.blocksLog(target: target, now: Date().timeIntervalSince1970 * 1000) {
-+        // Log is a toggle (LeveLogToggle.swift), which iOS drew checked at the tap: draw it again.
++        // Log is a toggle (LeveTapToggle.swift), which iOS drew checked at the tap: draw it again.
 +        await LeveLiveActivityRest.shared.redraw(source: source)
 +        return .result()
 +      }
@@ -775,10 +775,10 @@ index 0000000000000000000000000000000000000000..8dbcf8911152391773b7e01afaab0e6f
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0f0d7ed0f46c7d0cf79ed7c5b3bfb0c581f15a3
+index 0000000000000000000000000000000000000000..9439af5a96bdbd345515b98595f62e4c3a621f68
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,213 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -825,8 +825,14 @@ index 0000000000000000000000000000000000000000..d0f0d7ed0f46c7d0cf79ed7c5b3bfb0c
 +        LeveRestOverride.shared.change(for: key)?.apply(to: &props)
 +      }
 +      let now = Date().timeIntervalSince1970 * 1000
-+      guard let change = action.change(target: target, props: props, now: now) else { return }
++      guard let change = action.change(target: target, props: props, now: now) else {
++        // Nothing to change, but iOS drew the button pressed at the tap. Once the rest is over its
++        // buttons are unseen, and drawing again would bring in Log without a tap on Ready.
++        if let end = props["restEnd"] as? Double, end > now { await Self.redraw(activity) }
++        return
++      }
 +      change.apply(to: &props)
++      props["leveRedrawn"] = now
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRestOverride.shared.store(change)
 +      // Ending the rest brings in the set's view, with Log near where Ready or Skip was; marked
@@ -863,8 +869,13 @@ index 0000000000000000000000000000000000000000..d0f0d7ed0f46c7d0cf79ed7c5b3bfb0c
 +        LeveRestOverride.shared.change(for: key)?.apply(to: &props)
 +      }
 +      guard let change = action.change(target: target, props: props, now: Date().timeIntervalSince1970 * 1000)
-+        else { return }
++      else {
++        // At the limit, or no longer for the shown set: iOS drew the button pressed at the tap.
++        await Self.redraw(activity)
++        return
++      }
 +      change.apply(to: &props)
++      props["leveRedrawn"] = Date().timeIntervalSince1970 * 1000
 +      props.removeValue(forKey: "logReviewTarget")
 +      guard let encoded = Self.encode(props) else { return }
 +      LeveRepsOverride.shared.store(change)
@@ -901,9 +912,10 @@ index 0000000000000000000000000000000000000000..d0f0d7ed0f46c7d0cf79ed7c5b3bfb0c
 +    }
 +  }
 +
-+  // iOS draws Log's toggle checked at the tap and keeps it so until the activity's content
-+  // changes. When a Log is dropped, or isn't applied and offers no Review, nothing else would
-+  // update the activity, so the same content goes out again with a new mark.
++  // iOS draws a toggle (LeveTapToggle.swift) pressed at the tap and keeps it so until the
++  // activity's content changes. When a tap changes nothing (a Log dropped, or not applied with no
++  // Review to offer; a −1 or +1 at its limit), the same content goes out again with a new mark.
++  // Taps that change something set the mark too, since −1 then +1 ends on the content it began with.
 +  func redraw(source: String) async {
 +    await run("redraw") {
 +      guard let activity = Activity<LiveActivityAttributes>.activities.first(where: { $0.id == source })
@@ -980,62 +992,161 @@ index 0000000000000000000000000000000000000000..d0f0d7ed0f46c7d0cf79ed7c5b3bfb0c
 +    try? await center.add(UNNotificationRequest(identifier: id, content: alert.content, trigger: trigger))
 +  }
 +}
-diff --git a/ios/Widgets/LeveLogToggle.swift b/ios/Widgets/LeveLogToggle.swift
+diff --git a/ios/Widgets/LeveTapToggle.swift b/ios/Widgets/LeveTapToggle.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..9d323345b6427ea5f01d92fff8fbe2008d4462b6
+index 0000000000000000000000000000000000000000..02f8ca6b7a5e376d93a9271f9f95c3de2e393285
 --- /dev/null
-+++ b/ios/Widgets/LeveLogToggle.swift
-@@ -0,0 +1,52 @@
++++ b/ios/Widgets/LeveTapToggle.swift
+@@ -0,0 +1,151 @@
 +import AppIntents
 +import ExpoModulesCore
 +import ExpoUI
 +import SwiftUI
 +
-+// Leve: Log as a toggle. iOS draws a toggle's other state the moment it is tapped, before the
-+// intent runs, while a button shows nothing new until the app's update has been drawn. So Log on
-+// the Lock Screen is a toggle that is never on: a tap draws it checked at once, and Leve's update
-+// then draws the rest, or Log again if the set wasn't logged. The toggle holds the Log pill alone,
-+// as one button, so no other tap on the card can reach it. The layout's modifiers style the pill
-+// as the other buttons are styled.
-+final class LeveLogToggleProps: UIBaseViewProps {
-+  @Field var leveLogToggle: Bool?
++// Leve: the Lock Screen's buttons as toggles. iOS draws a toggle's other state the moment it is
++// tapped, before the intent runs, while a button shows nothing new until the activity's update has
++// been drawn. So each is a toggle that is never on: a tap draws it pressed at once, and the update
++// that follows draws it as it was, or draws what comes next. Each toggle holds its own pill alone,
++// so no other tap on the card can reach it. The layout's modifiers style the pill as a button.
++final class LeveTapToggleProps: UIBaseViewProps {
++  @Field var leveTapToggle: Bool?
 +  @Field var label: String?
 +  @Field var target: String?
++  // What VoiceOver says instead of the label, before and after the tap.
++  @Field var spoken: String?
++  @Field var spokenPressed: String?
++  // Pressed, the pill takes these colours and keeps its label. Without them a check replaces it.
++  @Field var pressedFill: Color?
++  @Field var pressedText: Color?
++  // The pill shown from `switchAt` (milliseconds) on, in place of the first: Ready after Skip.
++  @Field var nextLabel: String?
++  @Field var nextFill: Color?
++  @Field var nextText: Color?
++  @Field var switchAt: Double?
++  // Changes with the activity's content, so a pressed toggle never outlives the update.
++  @Field var mark: String?
 +  var source: String?
 +}
 +
 +@available(iOS 17.0, *)
-+struct LeveLogToggleView: ExpoSwiftUI.View {
-+  @ObservedObject var props: LeveLogToggleProps
++struct LeveTapToggleView: ExpoSwiftUI.View {
++  @ObservedObject var props: LeveTapToggleProps
 +
 +  var body: some View {
-+    SwiftUI.Toggle(
-+      isOn: false,
-+      intent: LiveActivityUserInteraction(source: props.source, target: props.target)
-+    ) {
++    // As for buttons: rest and reps change the activity in the background, without Leve.
++    if let target = props.target, LeveRestAction(target: target) != nil || LeveRepsAction(target: target) != nil {
++      toggle(LeveRestTimerIntent(source: props.source, target: target))
++    } else {
++      toggle(LiveActivityUserInteraction(source: props.source, target: props.target))
++    }
++  }
++
++  private func toggle<Intent: AppIntent>(_ intent: Intent) -> some View {
++    SwiftUI.Toggle(isOn: false, intent: intent) {
 +      Text(props.label ?? "")
 +    }
-+    .toggleStyle(LeveLogToggleStyle(label: props.label ?? ""))
++    .toggleStyle(
++      LeveTapToggleStyle(
++        label: props.label ?? "",
++        spoken: props.spoken ?? props.label ?? "",
++        spokenPressed: props.spokenPressed ?? props.spoken ?? props.label ?? "",
++        pressedFill: props.pressedFill,
++        pressedText: props.pressedText,
++        nextLabel: props.nextLabel,
++        nextFill: props.nextFill,
++        nextText: props.nextText,
++        switchAt: props.switchAt.map { Date(timeIntervalSince1970: $0 / 1000) }
++      )
++    )
++    .transition(.identity)
++    .id(props.mark ?? "")
 +  }
 +}
 +
 +@available(iOS 17.0, *)
-+private struct LeveLogToggleStyle: ToggleStyle {
++private struct LeveTapToggleStyle: ToggleStyle {
 +  let label: String
++  let spoken: String
++  let spokenPressed: String
++  let pressedFill: Color?
++  let pressedText: Color?
++  let nextLabel: String?
++  let nextFill: Color?
++  let nextText: Color?
++  let switchAt: Date?
 +
 +  func makeBody(configuration: Configuration) -> some View {
-+    Button {
++    if let nextLabel, let switchAt {
++      // One toggle for both pills: whichever shows, the tap draws the check on it. VoiceOver
++      // keeps the first, as it keeps the rest's view.
++      ZStack {
++        pill(nextLabel, configuration)
++          .leveColours(fill: nextFill, text: nextText)
++          .mask { LeveSwitchMask(end: switchAt, after: true) }
++          .accessibilityHidden(true)
++        pill(label, configuration)
++          .mask { LeveSwitchMask(end: switchAt, after: false) }
++      }
++    } else if configuration.isOn {
++      pill(label, configuration).leveColours(fill: pressedFill, text: pressedText)
++    } else {
++      pill(label, configuration)
++    }
++  }
++
++  private func pill(_ label: String, _ configuration: Configuration) -> some View {
++    let checked = configuration.isOn && pressedFill == nil
++    return Button {
 +      configuration.isOn.toggle()
 +    } label: {
-+      // The check takes Log's place at Log's width, so the pill keeps its size.
++      // The check takes the label's place at its width, so the pill keeps its size.
 +      ZStack {
-+        Text(label).opacity(configuration.isOn ? 0 : 1)
-+        if configuration.isOn {
++        Text(label).opacity(checked ? 0 : 1)
++        if checked {
 +          Image(systemName: "checkmark").fontWeight(.bold)
 +        }
 +      }
 +    }
-+    .accessibilityLabel(configuration.isOn ? "Logged" : label)
++    .accessibilityLabel(configuration.isOn ? spokenPressed : spoken)
++  }
++}
++
++private extension SwiftUI.View {
++  /// Colours of its own for a pill, over those the layout's modifiers set around the toggle.
++  @ViewBuilder
++  func leveColours(fill: Color?, text: Color?) -> some View {
++    if let fill, let text {
++      self.tint(fill).foregroundStyle(text)
++    } else {
++      self
++    }
++  }
++}
++
++/// The layout's mask for the switch at a rest's end (`step` in layout.ios.tsx), which explains it:
++/// a bar iOS's timer fills or empties over the last 50 ms, stretched and turned into alpha.
++@available(iOS 17.0, *)
++private struct LeveSwitchMask: SwiftUI.View {
++  let end: Date
++  let after: Bool
++
++  var body: some View {
++    ZStack {
++      Rectangle().foregroundStyle(.black)
++      SwiftUI.ProgressView(
++        timerInterval: end.addingTimeInterval(-0.05)...end,
++        countsDown: !after,
++        label: { EmptyView() },
++        currentValueLabel: { EmptyView() }
++      )
++      .progressViewStyle(.linear)
++      .tint(.white)
++      .scaleEffect(x: 1, y: 1000)
++      .contentTransition(.identity)
++    }
++    .brightness(-0.45)
++    .contrast(100)
++    .luminanceToAlpha()
 +  }
 +}
 diff --git a/ios/Widgets/LeveTimerRing.swift b/ios/Widgets/LeveTimerRing.swift
@@ -1121,17 +1232,17 @@ index 76b2199c2d3f879463fed5d2bd49038b0428a2e7..0bcf15a6c5ffaa9cd154dd9bdc9a618f
  
  public func getWidgetEnvironment(environment: EnvironmentValues) -> [String: Any] {
 diff --git a/ios/Widgets/ViewRenderer.swift b/ios/Widgets/ViewRenderer.swift
-index 68e376fdd5a4a1b088f6e2e28b0babb285feec12..fc514c8fabbf535632603daf1fb8a33d4c41703c 100644
+index 68e376fdd5a4a1b088f6e2e28b0babb285feec12..df49dcd18e5a0f42bc5b6a697b96fda2e255c43d 100644
 --- a/ios/Widgets/ViewRenderer.swift
 +++ b/ios/Widgets/ViewRenderer.swift
 @@ -23,6 +23,13 @@ struct WidgetsViewRenderer {
      case "VStackView":
        return renderWithModifiers(VStackView.self, VStackViewProps.self, updateProps: updateChildren)
      case "ZStackView":
-+      // Leve: Log as a toggle (LeveLogToggle.swift), on a node the layout marks leveLogToggle.
++      // Leve: a Lock Screen button as a toggle (LeveTapToggle.swift), on a node the layout marks.
 +      if #available(iOS 17.0, *), kind == .liveActivity,
-+        (node["props"] as? [String: Any])?["leveLogToggle"] as? Bool == true {
-+        return renderWithModifiers(LeveLogToggleView.self, LeveLogToggleProps.self) { toggleProps in
++        (node["props"] as? [String: Any])?["leveTapToggle"] as? Bool == true {
++        return renderWithModifiers(LeveTapToggleView.self, LeveTapToggleProps.self) { toggleProps in
 +          toggleProps.source = name
 +        }
 +      }
