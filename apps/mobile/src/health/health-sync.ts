@@ -124,17 +124,24 @@ type Current = () => { pending: string[] } | null;
 async function readChanges(
   health: HealthWeights,
   data: () => HealthData,
-  { reading, anchor }: HealthState,
+  { reading, anchor, oldest: before }: HealthState,
   current: Current,
 ): Promise<number> {
+  const oldest = await health.oldest();
   const read = await readAll(health, anchor);
+  // The person can let Leve read only the last 30 days (iOS 27) and all of it later. The anchor is
+  // past those older weights by then, so seeing further back than before means reading everything.
+  if (anchor !== null && oldest !== null && (before === null || oldest < before)) {
+    const all = await readAll(health, null);
+    read.weights = all.weights;
+    read.anchor = all.anchor;
+  }
   if (!current()) return 0;
   const { add, remove } = planHealthChanges(data().store, read.weights, read.deleted);
   if (add.length || remove.length) data().change((store) => store.putAndDelete(add, remove));
   // Only a weight from elsewhere proves that Leve may read. Without that proof, keep the place:
   // moving past weights Leve can't see yet would skip them for good once the person allows it.
-  if (read.anchor !== null && read.weights.some((weight) => !weight.ours))
-    keepAnchor(reading, read.anchor);
+  if (read.anchor !== null && oldest !== null) keepAnchor(reading, read.anchor, oldest);
   return add.length;
 }
 

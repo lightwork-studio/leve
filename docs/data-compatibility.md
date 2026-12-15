@@ -552,7 +552,9 @@ to them are released.
     edit would drift from its source. An app version from before this rule can still edit them; its
     edit stands, and reading Apple Health again doesn't undo it.
   - Only a deletion Apple Health reports deletes a reading. A missing sample never does, since
-    Apple Health looks empty when Leve may not read it. A reading deleted in Leve stays deleted.
+    Apple Health looks empty when Leve may not read it, and iOS 27 can hide all but recent weights.
+    When older weights than before can be read, Leve reads everything again. A reading deleted in
+    Leve stays deleted.
   - In the other direction, the phone saves weights recorded on it while this is on, and passes on
     their later edits and deletions, never deleting one there only because the phone lacks its
     record, nor while its record is in conflict. A weight Leve saved is never read back, and one

@@ -4,6 +4,7 @@ import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { World } from "../../../packages/sync/test/support/harness.ts";
 import { correctBodyweight, deleteBodyweight, recordBodyweight } from "../src/data/bodyweight.ts";
+import { conflicts, settleConflict } from "../src/data/conflicts.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { progressData } from "../src/data/read.ts";
 import { health } from "../src/health/apple-health.ts";
@@ -16,7 +17,12 @@ import {
   turnOnHealth,
   wasOnElsewhere,
 } from "../src/health/health-state.ts";
-import { healthReadingId, previewHealth, syncHealth } from "../src/health/health-sync.ts";
+import {
+  healthReadingId,
+  planHealthChanges,
+  previewHealth,
+  syncHealth,
+} from "../src/health/health-sync.ts";
 import { hasLocalData } from "../src/sync/sync-session.ts";
 import { File, files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
@@ -110,6 +116,44 @@ it("finds older weights once the person allows reading, after having refused", a
   healthKit.mayRead = true;
   expect(await sync()).toBe(1);
   expect(readings()).toEqual([80, 79]);
+});
+
+it("finds older weights once the person allows all of them, after only the last 30 days", async () => {
+  healthKit.add(80, "2024-03-01T07:00:00Z");
+  const recent = healthKit.add(81, "2026-11-01T07:00:00Z");
+  healthKit.readFrom = Date.parse("2026-10-20T00:00:00Z");
+  turnOnHealth();
+  // Leve's own older weight stays readable and says nothing about the others.
+  record("78", "2023-01-01T07:00:00Z");
+  expect(await sync()).toBe(1);
+  expect(await sync()).toBe(0);
+  expect(readings()).toEqual([78, 81]);
+
+  // The same pass still hears about a weight deleted meanwhile.
+  healthKit.delete(recent);
+  healthKit.add(82, "2026-11-03T07:00:00Z");
+  healthKit.readFrom = Number.NEGATIVE_INFINITY;
+  expect(await sync()).toBe(2);
+  expect(readings()).toEqual([78, 80, 82]);
+
+  // Limited again, and an older weight added meanwhile: it comes once everything is allowed.
+  healthKit.readFrom = Date.parse("2026-10-20T00:00:00Z");
+  healthKit.add(79.5, "2024-06-01T07:00:00Z");
+  expect(await sync()).toBe(0);
+  healthKit.readFrom = Number.NEGATIVE_INFINITY;
+  expect(await sync()).toBe(1);
+  expect(readings()).toEqual([78, 80, 79.5, 82]);
+  const read = vi.spyOn(apple, "changes");
+  await sync();
+  expect(read.mock.calls.some(([anchor]) => anchor === null)).toBe(false);
+  read.mockRestore();
+});
+
+it("takes declining on iOS's second page as an answer, and passes on any other failure", async () => {
+  healthKit.askFails = 'Error Domain=com.apple.healthkit Code=4 "Authorization denied"';
+  await expect(apple.requestAccess()).resolves.toBeUndefined();
+  healthKit.askFails = 'Error Domain=com.apple.healthkit Code=3 "Invalid argument"';
+  await expect(apple.requestAccess()).rejects.toThrow("Code=3");
 });
 
 it("deletes a reading for its deleted sample, and never for one it can't see any more", async () => {
@@ -215,13 +259,10 @@ it("leaves out what another Leve app saved", async () => {
   expect(await sync()).toBe(0);
 });
 
-it("doesn't add a weight that was saved and deleted between two reads", async () => {
-  healthKit.add(80, "2026-11-01T07:00:00Z");
-  turnOnHealth();
-  await sync();
-  healthKit.delete(healthKit.add(81, "2026-11-02T07:00:00Z"));
-  expect(await sync()).toBe(0);
-  expect(readings()).toEqual([80]);
+it("doesn't add a weight reported as both saved and deleted", () => {
+  const weight = { uuid: "A1", at: Date.parse("2026-11-02T07:00:00Z"), kg: 81, ours: false };
+  expect(planHealthChanges(store, [weight], []).add).toHaveLength(1);
+  expect(planHealthChanges(store, [weight], ["A1"])).toEqual({ add: [], remove: [] });
 });
 
 it("never deletes from Apple Health what Leve merely lacks", async () => {
@@ -452,6 +493,39 @@ it("leaves Apple Health alone while a deletion conflicts with another phone's ch
     phone.store.resolve("body_measurement", id, { choice: "keep_theirs" });
     await pass();
     expect(saved()).toEqual([79.2]);
+  } finally {
+    await world.dispose();
+  }
+});
+
+it("saves a weight kept as a new one, after another phone deleted it, to Apple Health", async () => {
+  const world = new World();
+  try {
+    const server = world.server();
+    const account = { account: "alice", server: "s", transport: server.transport("alice") };
+    const phone = await world.phone("one", account);
+    const other = await world.phone("two", account);
+    const pass = () =>
+      syncHealth(apple, () => ({ store: phone.store, change: (write) => write(phone.store) }));
+    turnOnHealth();
+    const { id } = recordBodyweight(phone.store, "79", "kg", new Date("2026-11-01T07:00:00Z"));
+    bodyweightEdited({ recorded: id });
+    await pass();
+    await phone.sync();
+    await other.sync();
+    const { content } = phone.store.get("body_measurement", id) ?? {};
+    other.store.delete("body_measurement", id);
+    await other.sync();
+    phone.store.put("body_measurement", id, { ...content, bodyweightKg: 79.5 });
+    bodyweightEdited();
+    await phone.sync();
+    const [conflict] = conflicts(phone.store);
+    if (!conflict) throw new Error("No conflict");
+    settleConflict(phone.store, conflict, "phone");
+    expect(progressData(phone.store).measurements.map(({ kg }) => kg)).toEqual([79.5]);
+    await pass();
+    await pass();
+    expect(saved()).toEqual([79.5]);
   } finally {
     await world.dispose();
   }

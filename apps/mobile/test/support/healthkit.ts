@@ -29,7 +29,8 @@ const samples = () => {
   );
 };
 const own = (sample: Sample) => sample.sourceRevision.source.bundleIdentifier === APP;
-const readable = (sample: Sample) => healthKit.mayRead || own(sample);
+const readable = (sample: Sample) =>
+  own(sample) || (healthKit.mayRead && sample.startDate.getTime() >= healthKit.readFrom);
 const only = (type: string) => {
   if (type !== WEIGHT) throw new Error(`Unexpected type ${type}`);
 };
@@ -37,8 +38,12 @@ const only = (type: string) => {
 export const healthKit = {
   available: true,
   mayRead: true,
+  /** With access limited to recent data (iOS 27), older weights are hidden. */
+  readFrom: Number.NEGATIVE_INFINITY,
   maySave: true,
   asked: [] as unknown[],
+  /** Why the permission request fails, if it does. */
+  askFails: null as string | null,
   /** The next call fails, as while the phone is locked. */
   failNext: false,
   /** Weights that can't be saved. */
@@ -47,8 +52,10 @@ export const healthKit = {
     log = [];
     Object.assign(healthKit, {
       mayRead: true,
+      readFrom: Number.NEGATIVE_INFINITY,
       maySave: true,
       asked: [],
+      askFails: null,
       failNext: false,
       refused: [],
     });
@@ -104,6 +111,7 @@ export const authorizationStatusFor = (type: string) => {
 export const currentAppSource = () => ({ bundleIdentifier: APP, name: "Leve" });
 export const requestAuthorization = async (request: unknown) => {
   healthKit.asked.push(request);
+  if (healthKit.askFails) throw new Error(healthKit.askFails);
   return true;
 };
 
@@ -127,19 +135,38 @@ export async function queryQuantitySamplesWithAnchor(
   };
 }
 
+interface FromSources {
+  sources: { bundleIdentifier: string }[];
+}
+
 export async function queryQuantitySamples(
   type: string,
-  { filter }: { limit: number; unit: string; filter: { sources: { bundleIdentifier: string }[] } },
+  {
+    filter,
+    limit,
+    ascending = false,
+  }: {
+    limit: number;
+    ascending?: boolean;
+    unit: string;
+    filter: Partial<FromSources> & { NOT?: FromSources[] };
+  },
 ) {
   only(type);
   await answer();
-  return samples().filter(
-    (sample) =>
-      readable(sample) &&
-      filter.sources.some(
-        (source) => source.bundleIdentifier === sample.sourceRevision.source.bundleIdentifier,
-      ),
-  );
+  const from = (sample: Sample, { sources }: FromSources) =>
+    sources.some(
+      (source) => source.bundleIdentifier === sample.sourceRevision.source.bundleIdentifier,
+    );
+  const found = samples()
+    .filter(
+      (sample) =>
+        readable(sample) &&
+        (!filter.sources || from(sample, { sources: filter.sources })) &&
+        !filter.NOT?.some((not) => from(sample, not)),
+    )
+    .sort((a, b) => (a.startDate.getTime() - b.startDate.getTime()) * (ascending ? 1 : -1));
+  return limit > 0 ? found.slice(0, limit) : found;
 }
 
 export async function saveQuantitySample(

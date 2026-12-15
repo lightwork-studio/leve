@@ -13,10 +13,16 @@ import { type HealthWeights, SAVED_PREFIX } from "./health-weights.ts";
 
 const WEIGHT = "HKQuantityTypeIdentifierBodyMass";
 const PAGE = 500;
+/** iOS 27 fails the request when the person declines on its second page, about past data. */
+const DECLINED = /com\.apple\.healthkit Code=4\b/;
 
 const appleHealth: HealthWeights = {
   async requestAccess() {
-    await requestAuthorization({ toRead: [WEIGHT], toShare: [WEIGHT] });
+    try {
+      await requestAuthorization({ toRead: [WEIGHT], toShare: [WEIGHT] });
+    } catch (problem) {
+      if (!DECLINED.test(String(problem))) throw problem;
+    }
   },
 
   canSave: () => authorizationStatusFor(WEIGHT) === AuthorizationStatus.sharingAuthorized,
@@ -42,6 +48,16 @@ const appleHealth: HealthWeights = {
       anchor: page.newAnchor,
       more: page.samples.length + page.deletedSamples.length > 0 && page.newAnchor !== anchor,
     };
+  },
+
+  async oldest() {
+    const [sample] = await queryQuantitySamples(WEIGHT, {
+      limit: 1,
+      ascending: true,
+      unit: "kg",
+      filter: { NOT: [{ sources: [currentAppSource()] }] },
+    });
+    return sample ? sample.startDate.getTime() : null;
   },
 
   async saved() {

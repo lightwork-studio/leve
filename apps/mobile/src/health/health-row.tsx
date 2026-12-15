@@ -138,7 +138,7 @@ export function HealthRow({
         >
           <Text style={styles.body}>
             {found.count && found.first !== null
-              ? `Leve found ${weights(found.count)} to add to your bodyweight history, the first from ${shortDay(found.first)}. Past workouts with bodyweight exercises then count what you weighed at the time.`
+              ? `Leve found ${weights(found.count)} to add to your bodyweight history, the first from ${shortDay(found.first)}. Past workouts with bodyweight exercises then count what you weighed at the time. If you have older ones, allow Leve to read all your Weight data in the Health app, under Sharing › Apps, and they are added too.`
               : "Leve found no weights to add. If there should be some, allow Leve to read Weight in the Health app, under Sharing › Apps."}
           </Text>
           <Text style={styles.body}>

@@ -16,6 +16,11 @@ export interface HealthWeights {
    * another page may follow, from the returned anchor.
    */
   changes(anchor: string | null): Promise<HealthChanges>;
+  /**
+   * When the oldest weight Leve may read was taken, leaving out this app's own, which it may always
+   * read. Null when it sees none.
+   */
+  oldest(): Promise<number | null>;
   /** Every weight this app saved, on any phone that shares this health store. */
   saved(): Promise<SavedWeight[]>;
   /** Saves a weight under `key`, replacing an older version saved under it. */

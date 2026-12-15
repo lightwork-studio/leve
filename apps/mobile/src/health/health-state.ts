@@ -19,6 +19,8 @@ export interface HealthState {
   phone: string;
   /** Where reading the health store left off, or null to read all of it. */
   anchor: string | null;
+  /** When the oldest weight Leve could see at that point was taken (see `readChanges`). */
+  oldest: number | null;
   /** New each time this is turned on, so a pass from before can't move the anchor. */
   reading: string;
   /** Readings recorded or deleted in Leve that the health store is still to hear about. */
@@ -36,6 +38,7 @@ function parse(value: unknown): HealthState | null {
       on: state.on === true,
       phone: state.phone,
       anchor: typeof state.anchor === "string" ? state.anchor : null,
+      oldest: typeof state.oldest === "number" ? state.oldest : null,
       reading: state.reading,
       pending: Array.isArray(state.pending)
         ? state.pending.filter((id): id is string => typeof id === "string")
@@ -67,9 +70,9 @@ export function passedOn(phone: string, id: string): void {
 }
 
 /** Notes how far `reading` got, unless another began meanwhile. */
-export function keepAnchor(reading: string, anchor: string): void {
+export function keepAnchor(reading: string, anchor: string, oldest: number): void {
   const state = readHealthState();
-  if (state?.reading === reading) save({ ...state, anchor });
+  if (state?.reading === reading) save({ ...state, anchor, oldest });
 }
 
 /**
@@ -80,7 +83,14 @@ export function turnOnHealth(): void {
   const state = readHealthState();
   const phone = state?.phone ?? newId();
   if (!state) keepPhoneMark(phone);
-  save({ on: true, phone, anchor: null, reading: newId(), pending: state?.pending ?? [] });
+  save({
+    on: true,
+    phone,
+    anchor: null,
+    oldest: null,
+    reading: newId(),
+    pending: state?.pending ?? [],
+  });
 }
 
 /** Whether that will survive a restart. */
