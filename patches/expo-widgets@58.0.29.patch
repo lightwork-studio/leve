@@ -213,10 +213,10 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e4d27ce832249ed08fd9cdb2bc4f8dee
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..8dbcf8911152391773b7e01afaab0e6f93c8dcfb
+index 0000000000000000000000000000000000000000..e452a847f7a59b43af26ee65781171c2d2fef9bc
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,564 @@
 +import Foundation
 +import os
 +
@@ -391,6 +391,14 @@ index 0000000000000000000000000000000000000000..8dbcf8911152391773b7e01afaab0e6f
 +      return LeveRestChange(key: key, start: 0, end: 0)
 +    }
 +  }
++}
++
++// Whether a rest button that changed nothing is drawn again, since iOS drew it pressed at the tap.
++// Only while the rest clearly runs: past its end the rest's buttons are unseen, and drawing the
++// activity again would bring in Log without a tap on Ready.
++func leveRedrawsUnchangedRest(props: [String: Any], now: Double) -> Bool {
++  guard let end = props["restEnd"] as? Double else { return false }
++  return end > now + 1_000
 +}
 +
 +struct LeveRestChange: Sendable, Equatable {
@@ -775,10 +783,10 @@ index 0000000000000000000000000000000000000000..8dbcf8911152391773b7e01afaab0e6f
 +}
 diff --git a/ios/Widgets/LeveLiveActivityRest.swift b/ios/Widgets/LeveLiveActivityRest.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..9439af5a96bdbd345515b98595f62e4c3a621f68
+index 0000000000000000000000000000000000000000..5d1fded5afc6f93688072d7ad86f2fe719c20ee4
 --- /dev/null
 +++ b/ios/Widgets/LeveLiveActivityRest.swift
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,211 @@
 +import ActivityKit
 +import Foundation
 +import UserNotifications
@@ -826,9 +834,7 @@ index 0000000000000000000000000000000000000000..9439af5a96bdbd345515b98595f62e4c
 +      }
 +      let now = Date().timeIntervalSince1970 * 1000
 +      guard let change = action.change(target: target, props: props, now: now) else {
-+        // Nothing to change, but iOS drew the button pressed at the tap. Once the rest is over its
-+        // buttons are unseen, and drawing again would bring in Log without a tap on Ready.
-+        if let end = props["restEnd"] as? Double, end > now { await Self.redraw(activity) }
++        if leveRedrawsUnchangedRest(props: props, now: now) { await Self.redraw(activity) }
 +        return
 +      }
 +      change.apply(to: &props)
@@ -994,7 +1000,7 @@ index 0000000000000000000000000000000000000000..9439af5a96bdbd345515b98595f62e4c
 +}
 diff --git a/ios/Widgets/LeveTapToggle.swift b/ios/Widgets/LeveTapToggle.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..02f8ca6b7a5e376d93a9271f9f95c3de2e393285
+index 0000000000000000000000000000000000000000..42daa43de98d4c82e39fec162836bf4577c15933
 --- /dev/null
 +++ b/ios/Widgets/LeveTapToggle.swift
 @@ -0,0 +1,151 @@
@@ -1015,6 +1021,8 @@ index 0000000000000000000000000000000000000000..02f8ca6b7a5e376d93a9271f9f95c3de
 +  // What VoiceOver says instead of the label, before and after the tap.
 +  @Field var spoken: String?
 +  @Field var spokenPressed: String?
++  @Field var fill: Color?
++  @Field var text: Color?
 +  // Pressed, the pill takes these colours and keeps its label. Without them a check replaces it.
 +  @Field var pressedFill: Color?
 +  @Field var pressedText: Color?
@@ -1050,6 +1058,8 @@ index 0000000000000000000000000000000000000000..02f8ca6b7a5e376d93a9271f9f95c3de
 +        label: props.label ?? "",
 +        spoken: props.spoken ?? props.label ?? "",
 +        spokenPressed: props.spokenPressed ?? props.spoken ?? props.label ?? "",
++        fill: props.fill ?? .primary,
++        text: props.text ?? .primary,
 +        pressedFill: props.pressedFill,
 +        pressedText: props.pressedText,
 +        nextLabel: props.nextLabel,
@@ -1068,6 +1078,8 @@ index 0000000000000000000000000000000000000000..02f8ca6b7a5e376d93a9271f9f95c3de
 +  let label: String
 +  let spoken: String
 +  let spokenPressed: String
++  let fill: Color
++  let text: Color
 +  let pressedFill: Color?
 +  let pressedText: Color?
 +  let nextLabel: String?
@@ -1080,21 +1092,25 @@ index 0000000000000000000000000000000000000000..02f8ca6b7a5e376d93a9271f9f95c3de
 +      // One toggle for both pills: whichever shows, the tap draws the check on it. VoiceOver
 +      // keeps the first, as it keeps the rest's view.
 +      ZStack {
-+        pill(nextLabel, configuration)
-+          .leveColours(fill: nextFill, text: nextText)
++        pill(nextLabel, configuration, fill: nextFill ?? fill, text: nextText ?? text)
 +          .mask { LeveSwitchMask(end: switchAt, after: true) }
 +          .accessibilityHidden(true)
-+        pill(label, configuration)
++        pill(label, configuration, fill: fill, text: text)
 +          .mask { LeveSwitchMask(end: switchAt, after: false) }
 +      }
-+    } else if configuration.isOn {
-+      pill(label, configuration).leveColours(fill: pressedFill, text: pressedText)
 +    } else {
-+      pill(label, configuration)
++      pill(
++        label, configuration,
++        fill: configuration.isOn ? pressedFill ?? fill : fill,
++        text: configuration.isOn ? pressedText ?? text : text
++      )
 +    }
 +  }
 +
-+  private func pill(_ label: String, _ configuration: Configuration) -> some View {
++  // One button in both states, whose look alone changes.
++  private func pill(
++    _ label: String, _ configuration: Configuration, fill: Color, text: Color
++  ) -> some View {
 +    let checked = configuration.isOn && pressedFill == nil
 +    return Button {
 +      configuration.isOn.toggle()
@@ -1107,19 +1123,9 @@ index 0000000000000000000000000000000000000000..02f8ca6b7a5e376d93a9271f9f95c3de
 +        }
 +      }
 +    }
++    .tint(fill)
++    .foregroundStyle(text)
 +    .accessibilityLabel(configuration.isOn ? spokenPressed : spoken)
-+  }
-+}
-+
-+private extension SwiftUI.View {
-+  /// Colours of its own for a pill, over those the layout's modifiers set around the toggle.
-+  @ViewBuilder
-+  func leveColours(fill: Color?, text: Color?) -> some View {
-+    if let fill, let text {
-+      self.tint(fill).foregroundStyle(text)
-+    } else {
-+      self
-+    }
 +  }
 +}
 +

@@ -49,7 +49,6 @@ vi.mock("@expo/ui/swift-ui/modifiers", () =>
       "minimumScaleFactor",
       "monospacedDigit",
       "multilineTextAlignment",
-      "opacity",
       "padding",
       "privacySensitive",
       "progressViewStyle",
@@ -1193,21 +1192,18 @@ describe("the Lock Screen's buttons as toggles", () => {
       return { alignment, spacing, padding: modifier(node, "padding") };
     };
     const header = (node: unknown) => ((node as Node).props.children as Node[])[0];
-    const headerFont = (node: unknown) =>
-      modifier(collect(header(node), (n) => n.type === "Text")[0], "font");
     const rowHeight = (node: unknown) =>
       modifier(((node as Node).props.children as unknown[]).filter(Boolean)[1], "frame");
     for (const which of [0, 1] as const) {
       const card = layer(view.banner, which);
       expect(layout(skip)).toEqual(layout(card));
-      expect(headerFont(skip)).toEqual(headerFont(card));
+      expect(modifier(header(skip), "frame")).toEqual(modifier(header(card), "frame"));
+      expect(modifier(header(card), "frame")).toEqual({ height: expect.any(Number) });
       expect(rowHeight(skip)).toEqual(rowHeight(card));
       expect(collect(card, isFreePlace).map((n) => modifier(n, "frame"))).toEqual([
         modifier(toggle, "frame"),
       ]);
     }
-    expect(modifier(header(skip), "opacity")).toBe(0);
-    expect(modifier(header(skip), "accessibilityHidden")).toBe(true);
   });
 
   it("change their mark with each update, so a pressed one is drawn unpressed again", () => {
@@ -1230,7 +1226,27 @@ describe("the Lock Screen's buttons as toggles", () => {
     expect(read("ViewRenderer.swift")).toMatch(
       /\["leveTapToggle"\] as\? Bool == true \{\s*return renderWithModifiers\(LeveTapToggleView\.self/,
     );
-    const fields = [...read("LeveTapToggle.swift").matchAll(/@Field var (\w+):/g)].map((m) => m[1]);
+    const toggle = read("LeveTapToggle.swift");
+    // A new mark is a new toggle, drawn unpressed.
+    expect(toggle).toContain(".id(props.mark");
+    // Skip gives way to Ready through the cards' own mask, which the patch repeats.
+    const [skip] = toggles(drawn({ restEnd: 120_000 }).banner).slice(-1);
+    const mask = collect(drawn({ restEnd: 120_000 }).banner, () => true).find(
+      (n) => modifier(n, "brightness") !== undefined,
+    ) as Node;
+    const [, bar] = mask.props.children as [
+      Node,
+      Node & { props: { timerInterval: { lower: Date } } },
+    ];
+    const window = ((skip?.props.switchAt ?? 0) - bar.props.timerInterval.lower.getTime()) / 1000;
+    for (const part of [
+      `addingTimeInterval(-${window})`,
+      `.brightness(${modifier(mask, "brightness")})`,
+      `.contrast(${modifier(mask, "contrast")})`,
+      `y: ${(modifier(bar, "scaleEffect") as { y: number }).y})`,
+    ])
+      expect(toggle).toContain(part);
+    const fields = [...toggle.matchAll(/@Field var (\w+):/g)].map((m) => m[1]);
     const sent = [drawn(), drawn({ restEnd: 120_000 })].flatMap((view) =>
       toggles(view.banner).flatMap((t) => Object.keys(t.props)),
     );

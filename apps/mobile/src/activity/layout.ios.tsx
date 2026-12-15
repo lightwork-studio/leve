@@ -31,7 +31,6 @@ import {
   minimumScaleFactor,
   monospacedDigit,
   multilineTextAlignment,
-  opacity,
   padding,
   privacySensitive,
   progressViewStyle,
@@ -209,8 +208,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const tapToggle = (
     label: string,
     target: string,
-    style: ReturnType<typeof controlStyle>,
+    fill: string,
+    text: string,
     more: {
+      slot?: number;
       spoken?: string;
       spokenPressed?: string;
       pressedFill?: string;
@@ -220,12 +221,18 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       nextText?: string;
       switchAt?: number;
     },
-  ) => (
-    <ZStack {...{ leveTapToggle: true, label, target, mark, ...more }} modifiers={style}>
-      {/* The patch draws the toggle's label itself. */}
-      {null}
-    </ZStack>
-  );
+  ) => {
+    const { slot, ...props } = more;
+    return (
+      <ZStack
+        {...{ leveTapToggle: true, label, target, mark, fill, text, ...props }}
+        modifiers={controlStyle(fill, text, slot)}
+      >
+        {/* The patch draws the toggle's label itself. */}
+        {null}
+      </ZStack>
+    );
+  };
   const name = (
     <Text
       modifiers={[
@@ -252,13 +259,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   const row = frame({ height: 58 });
   const cardPadding = padding({ all: 14 });
   const cardSpacing = 5;
-  // The wordmark's full stop is vermilion, as in the logo. It sets the height of the card's header.
-  const wordmark = (
-    <Text modifiers={[font({ weight: "bold", size: 14 })]}>
-      Leve
-      <Text modifiers={[foregroundStyle(orange)]}>.</Text>
-    </Text>
-  );
+  // One height for the card's header, so what lies over the cards can be placed under it.
+  const headerHeight = frame({ height: 17 });
 
   /**
    * Everything that differs between the states: a rest, the set after a rest that has run out
@@ -337,11 +339,11 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       const nudge = onPaper ? "#D2D0CB" : "#2E2F33";
       const log = (target: string) =>
         lockScreen
-          ? tapToggle("Log", target, controlStyle(orange, commitInk), { spokenPressed: "Logged" })
+          ? tapToggle("Log", target, orange, commitInk, { spokenPressed: "Logged" })
           : control("Log", target, orange, commitInk);
       const adjust = (label: string, target: string, spoken?: string) =>
         lockScreen
-          ? tapToggle(label, target, controlStyle(nudge, fg), {
+          ? tapToggle(label, target, nudge, fg, {
               spoken,
               pressedFill: fg,
               pressedText: bg,
@@ -407,8 +409,12 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         name
       );
     const header = (
-      <HStack spacing={6}>
-        {wordmark}
+      <HStack spacing={6} modifiers={[headerHeight]}>
+        {/* The wordmark's full stop is vermilion, as in the logo. */}
+        <Text modifiers={[font({ weight: "bold", size: 14 })]}>
+          Leve
+          <Text modifiers={[foregroundStyle(orange)]}>.</Text>
+        </Text>
         <Text modifiers={quiet(muted)}>{p.title}</Text>
         <Spacer />
         {elapsed}
@@ -525,13 +531,14 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // Skip until the rest's end, Ready after it. The rest's card lies on top and takes the taps even
   // once hidden, so a Skip drawn in it would be pressed unseen under Ready. One toggle over both
   // cards, in the place each leaves free, shows its check on whichever of the two is drawn. The
-  // unseen wordmark is as tall as the cards' headers, and the empty space takes no taps.
+  // empty space around it takes no taps.
   const skipOverCards = (
     <VStack alignment="leading" spacing={cardSpacing} modifiers={[cardPadding]}>
-      <HStack modifiers={[opacity(0), accessibilityHidden(true)]}>{wordmark}</HStack>
+      <Spacer modifiers={[headerHeight]} />
       <HStack modifiers={[row]}>
         <Spacer />
-        {tapToggle("Skip", skipTarget, controlStyle(rest.ink, rest.ground, skipSlot), {
+        {tapToggle("Skip", skipTarget, rest.ink, rest.ground, {
+          slot: skipSlot,
           spokenPressed: "Skipped",
           nextLabel: "Ready",
           nextFill: ready.ink,
