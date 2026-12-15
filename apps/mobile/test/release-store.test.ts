@@ -96,7 +96,14 @@ if (args[2] === "env:exec" && args[3] === "production" && args[4].includes("runt
       version: "1.2.3",
       buildVersion: "1.2.3",
       submitApp: "123",
-      args: expect.arrayContaining(["build", "--profile", "production", "--auto-submit"]),
+      args: expect.arrayContaining([
+        "build",
+        "--profile",
+        "production",
+        "--freeze-credentials",
+        "--auto-submit",
+        "v1.2.3",
+      ]),
     });
     expect(readFileSync(join(cwd, "eas.json"), "utf8")).toBe(config);
 

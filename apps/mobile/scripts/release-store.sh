@@ -99,4 +99,8 @@ config.submit.production = { ios: {
 } };
 fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 NODE
-eas build --platform ios --profile production --auto-submit --non-interactive --no-wait --message "$tag"
+# The signing credentials on EAS are managed outside eas-cli. Frozen, a build whose stored profile
+# is missing or invalid stops here instead of replacing it. Fix the profile where it is managed and
+# re-run; don't remove the flag.
+eas build --platform ios --profile production --freeze-credentials --auto-submit --non-interactive \
+  --no-wait --message "$tag"
