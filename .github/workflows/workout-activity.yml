@@ -1,6 +1,11 @@
 name: iOS workout activity
 on:
   workflow_call:
+    inputs:
+      warm-cache:
+        description: Build one variant from scratch and save its compilation cache for pull requests
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -10,23 +15,50 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - variant: development
-            app: LeveDev
-          - variant: preview
-            app: LevePreview
+        # Both variants compile the same sources, so one build warms the cache for both.
+        variant: ${{ fromJSON(inputs.warm-cache && '["development"]' || '["development", "preview"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Name the compilation cache
+        id: cas
+        env:
+          # Inputs that change build settings across many targets. Other app sources only miss
+          # the cache for their own files.
+          INPUTS_HASH: >-
+            ${{ hashFiles('pnpm-lock.yaml', 'patches/**', 'apps/mobile/app.json', 'apps/mobile/app.config.*',
+            'apps/mobile/plugins/**', '.github/workflows/workout-activity.yml') }}
+        run: |
+          xcode="$(xcodebuild -version | awk '/Build version/ { print $3 }')"
+          printf 'prefix=ios-xcode-cas-v1-%s-\nkey=ios-xcode-cas-v1-%s-%s\n' "$xcode" "$xcode" "$INPUTS_HASH" >> "$GITHUB_OUTPUT"
+      - name: Check for a saved cache
+        id: saved
+        if: inputs.warm-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcode-cas
+          key: ${{ steps.cas.outputs.key }}
+          lookup-only: true
+      # Pull requests restore the cache saved from main and never save one (see ci.yml).
+      - name: Restore the compilation cache
+        if: ${{ !inputs.warm-cache }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcode-cas
+          key: ${{ steps.cas.outputs.key }}
+          restore-keys: ${{ steps.cas.outputs.prefix }}
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        if: steps.saved.outputs.cache-hit != 'true'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.saved.outputs.cache-hit != 'true'
         with:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+        if: steps.saved.outputs.cache-hit != 'true'
       - name: Recover native taps across process launches
-        if: matrix.variant == 'development'
+        if: matrix.variant == 'development' && steps.saved.outputs.cache-hit != 'true'
         working-directory: apps/mobile
         run: |
           swiftc node_modules/expo-widgets/ios/Widgets/LeveActivityTap.swift test/ios/ActivityTapRecovery.swift -o "$RUNNER_TEMP/activity-inbox"
@@ -34,13 +66,25 @@ jobs:
             "$RUNNER_TEMP/activity-inbox" "$phase" "$RUNNER_TEMP/activity-recovery"
           done
       - name: Compile the app and its Live Activity extension
+        if: steps.saved.outputs.cache-hit != 'true'
         working-directory: apps/mobile
         env:
           LEVE_APP_VARIANT: ${{ matrix.variant }}
-          IOS_APP_NAME: ${{ matrix.app }}
+          IOS_APP_NAME: ${{ matrix.variant == 'preview' && 'LevePreview' || 'LeveDev' }}
         run: |
           pnpm exec expo prebuild --platform ios --no-install
           cd ios
           pod install
+          # Xcode's compilation cache keys each compile by its exact inputs and replays its
+          # diagnostics on a hit, so a cached build checks the same code as a clean one. A fixed
+          # DerivedData path keeps those inputs identical across variants and runs.
           xcodebuild -workspace "$IOS_APP_NAME.xcworkspace" -scheme "$IOS_APP_NAME" -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -showBuildTimingSummary ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$RUNNER_TEMP/xcode-cas" build
+      - name: Save the compilation cache
+        if: inputs.warm-cache && steps.saved.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/xcode-cas
+          key: ${{ steps.cas.outputs.key }}
