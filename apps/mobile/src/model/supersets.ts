@@ -143,3 +143,47 @@ export function leaveKeepingSupersets<T extends { id: string; supersetId?: numbe
   others.splice(last, 0, left[from] as T);
   return others;
 }
+
+/** An exercise's place in the one card its superset shows as. */
+export interface SupersetPlace {
+  /** A, B, C… in the order the exercises are done. */
+  letter: string;
+  first: boolean;
+  last: boolean;
+  /** How many exercises share the card. */
+  size: number;
+}
+
+/**
+ * The entries shown together in one card per superset. A superset only shares a card when its
+ * members all follow one another: with another exercise in between, each stays on its own.
+ */
+export function supersetCards(groupIds: readonly (number | null | undefined)[]) {
+  return groupIds.map((_, index): SupersetPlace | undefined => {
+    const members = supersetMembers(groupIds, index);
+    const first = members[0];
+    const last = members.at(-1);
+    if (first === undefined || last === undefined) return undefined;
+    if (last - first + 1 !== members.length) return undefined;
+    return {
+      letter: String.fromCharCode(65 + ((index - first) % 26)),
+      first: index === first,
+      last: index === last,
+      size: members.length,
+    };
+  });
+}
+
+/**
+ * The round a superset is in: the one its exercise furthest behind does next, leaving out those
+ * that are finished, of as many as its longest exercise has sets. Nothing without any sets.
+ */
+export function supersetRound(
+  members: readonly { done: number; total: number }[],
+): { round: number; of: number } | "done" | null {
+  const of = Math.max(0, ...members.map(({ total }) => total));
+  if (of === 0) return null;
+  const open = members.filter(({ done, total }) => done < total);
+  if (open.length === 0) return "done";
+  return { round: Math.min(...open.map(({ done }) => done)) + 1, of };
+}
