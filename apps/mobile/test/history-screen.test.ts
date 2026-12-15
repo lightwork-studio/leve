@@ -27,6 +27,8 @@ let historyMonths: ReturnType<typeof useHistory>["months"] = [];
 let fixtureRecords = new Map<string, WorkoutRecord[]>();
 let fixtureToday = new Date(2026, 10, 10).getTime();
 let screenHeight = 2000;
+let fontScale = 1;
+let reducedMotion = false;
 
 // The History tab's navigation (its route params, and the stack it sits in), and its list.
 const { navigation, stackEvents, screenEvents, sessionList, listProps, keyboard } = vi.hoisted(
@@ -80,7 +82,7 @@ vi.mock("expo-router", () => ({
   useNavigation: () => navigation,
   router: { canGoBack: () => false, replace: vi.fn() },
 }));
-vi.mock("react-native-reanimated", () => ({ useReducedMotion: () => false }));
+vi.mock("react-native-reanimated", () => ({ useReducedMotion: () => reducedMotion }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0 }) }));
 vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
@@ -95,7 +97,7 @@ vi.mock("react-native", () => ({
   FlatList: "Pages",
   ScrollView: "Scroll",
   Keyboard: keyboard,
-  useWindowDimensions: () => ({ width: 390, height: screenHeight }),
+  useWindowDimensions: () => ({ width: 390, height: screenHeight, fontScale }),
   Platform: { OS: "web" },
   View: "View",
   Text: "Text",
@@ -261,9 +263,9 @@ it("pages a month's dates inside a still card, oldest to newest, with the shown 
       expect.arrayContaining([monthLabel(2026, 10), "0 sessions on 0 training days", "Records 0"]),
     );
     // November 2026 takes six weeks from Monday, October five.
-    expect(calendarHeight(root)).toBe(6 * 44 + 5 * 5);
+    expect(calendarHeight(root)).toBe(6 * 44 + 5 * 5 + 6);
     await act(() => pager.props.onScroll({ nativeEvent: { contentOffset: { x: 0 } } }));
-    expect(calendarHeight(root)).toBe(5 * 44 + 4 * 5);
+    expect(calendarHeight(root)).toBe(5 * 44 + 4 * 5 + 6);
     expect(spoken(root)).toEqual(
       expect.arrayContaining([
         monthLabel(2026, 9),
@@ -424,6 +426,8 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
     await act(() => tabs().onChange("year"));
     expect(name()).toBe("2026");
     expect(pager().props.data.map((year: { key: string }) => year.key)).toEqual(["2025", "2026"]);
+    // However many years there are, only the ones beside this one are drawn.
+    expect(pager().props.windowSize).toBe(3);
     for (const label of ["2 sessions on 2 training days", "Volume 7,000 kg", "Records 2"])
       expect(root.findAllByProps({ accessibilityLabel: label }).length).toBeGreaterThan(0);
     expect(root.findByProps({ accessibilityLabel: "Show newer year" }).props.disabled).toBe(true);
@@ -439,6 +443,22 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
     expect(boxes[10]).toEqual([`${monthLabel(2026, 10)}, 0 sessions`, "button"]);
     expect(boxes[11]).toEqual([monthLabel(2026, 11), undefined]);
 
+    // Each trained date has its step's shade, and a diamond where it holds a record.
+    const october = year.findByProps({
+      accessibilityLabel: `${monthLabel(2026, 9)}, 2 sessions, 2 records`,
+    });
+    const squares = october
+      .findAllByType(View)
+      .map((n) => ({ style: StyleSheet.flatten(n.props.style), marks: n.children.length }))
+      .filter(({ style }) => style.position === "absolute");
+    expect(squares).toHaveLength(31);
+    expect([13, 11, 12].map((at) => squares[at]?.style.backgroundColor)).toEqual([
+      dark.muscle.ramp[4],
+      dark.muscle.ramp[2],
+      dark.s2,
+    ]);
+    expect(squares.flatMap(({ marks }, at) => (marks ? [at + 1] : []))).toEqual([14]);
+
     focusMoves.mockClear();
     await act(() =>
       year
@@ -452,6 +472,12 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
 
     // Gone to another year and back by the tabs, the month shown is that year's latest.
     await act(() => tabs().onChange("year"));
+    expect(name()).toBe("2026");
+    const swipeTo = (index: number) =>
+      act(() => pager().props.onScroll({ nativeEvent: { contentOffset: { x: index * 360 } } }));
+    await swipeTo(0);
+    expect(name()).toBe("2025");
+    await swipeTo(1);
     expect(name()).toBe("2026");
     await press("Show older year");
     expect(name()).toBe("2025");
@@ -472,6 +498,50 @@ it("switches to the year's twelve months, and opens the month tapped", async () 
     historyMonths = [];
     fixtureRecords = new Map();
     vi.unstubAllGlobals();
+  }
+});
+
+it("jumps between months under reduced motion", async () => {
+  historyMonths = [monthOf(2026, 9, [session("Legs", [2026, 9, 14, 18])])];
+  reducedMotion = true;
+  const scrollToOffset = vi.fn();
+  const { screen, root, layout } = await mountHistory({
+    createNodeMock: (node) => (node.type === FlatList ? { scrollToOffset } : null),
+  });
+  try {
+    await layout(362);
+    await act(() => root.findByProps({ accessibilityLabel: "Show older month" }).props.onPress());
+    expect(scrollToOffset).toHaveBeenCalledExactlyOnceWith({ offset: 0, animated: false });
+    expect(root.findByProps({ accessibilityRole: "header" }).props.accessibilityLabel).toBe(
+      monthLabel(2026, 9),
+    );
+  } finally {
+    await act(() => screen.unmount());
+    reducedMotion = false;
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("gives Month and Year their own line in large text, so the month's name fits", async () => {
+  historyMonths = [];
+  const beside = (root: ReactTestInstance) =>
+    root.findByType("ChartTabs" as never).parent ===
+    root.findByProps({ accessibilityRole: "header" }).parent;
+  for (const [scale, together] of [
+    [1, true],
+    [1.6, false],
+  ] as const) {
+    fontScale = scale;
+    const { screen, root, layout } = await mountHistory();
+    try {
+      await layout(362);
+      expect(beside(root)).toBe(together);
+    } finally {
+      await act(() => screen.unmount());
+      fontScale = 1;
+      vi.unstubAllGlobals();
+    }
   }
 });
 
@@ -859,7 +929,22 @@ it("closes the day's popover on a touch outside it, on scrolling or paging, and 
     await open();
     await act(() => root.findByProps({ accessibilityLabel: "Show older month" }).props.onPress());
     expect(menus(root)).toHaveLength(0);
+    // Opened while the months are still sliding, where its date was measured is already stale.
     await act(() => root.findByProps({ accessibilityLabel: "Show newer month" }).props.onPress());
+    await open();
+    await act(() => pager().props.onScroll({ nativeEvent: { contentOffset: { x: 200 } } }));
+    expect(menus(root)).toHaveLength(0);
+    await act(() =>
+      pager().props.onScroll({ nativeEvent: { contentOffset: { x: CARD.width - 2 } } }),
+    );
+
+    // Switching to the year.
+    await open();
+    const tabs = () => root.findByType("ChartTabs" as never).props;
+    await act(() => tabs().onChange("year"));
+    expect(menus(root)).toHaveLength(0);
+    await act(() => tabs().onChange("month"));
+    expect(menus(root)).toHaveLength(0);
 
     // Opening one of its workouts, or leaving History for another tab.
     await open();

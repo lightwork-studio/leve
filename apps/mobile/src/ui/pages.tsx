@@ -20,7 +20,8 @@ export function Pages<T extends { key: string }>({
   width,
   current,
   onShow,
-  onDrag,
+  onMove,
+  windowSize,
   renderPage,
   extraData,
 }: {
@@ -29,7 +30,10 @@ export function Pages<T extends { key: string }>({
   width: number;
   current: number;
   onShow: (index: number) => void;
-  onDrag?: () => void;
+  /** The pages were dragged, or are sliding to the one asked for: where things are on them changes. */
+  onMove?: () => void;
+  /** How many pages to keep drawn (see FlatList), for pages with a lot on them. */
+  windowSize?: number;
   renderPage: (index: number) => ReactNode;
   extraData?: unknown;
 }) {
@@ -65,12 +69,13 @@ export function Pages<T extends { key: string }>({
       initialScrollIndex={current}
       onScrollBeginDrag={() => {
         heading.current = null;
-        onDrag?.();
+        onMove?.();
       }}
       onScroll={({ nativeEvent }) => {
         const { x } = nativeEvent.contentOffset;
         clearTimeout(settle.current);
         if (heading.current === null) return onShow(at(x));
+        onMove?.();
         if (Math.abs(x - heading.current * width) <= 1) {
           heading.current = null;
           return;
@@ -88,6 +93,7 @@ export function Pages<T extends { key: string }>({
       data={pages}
       extraData={extraData}
       initialNumToRender={2}
+      {...(windowSize ? { windowSize, maxToRenderPerBatch: 1 } : {})}
       keyExtractor={(page) => page.key}
       getItemLayout={(_, index) => ({ length: width, offset: width * index, index })}
       renderItem={({ index }) => (

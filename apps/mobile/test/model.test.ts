@@ -614,12 +614,24 @@ describe("month odometer", () => {
         [4, 8],
       ]),
     ).toEqual({ 1: 1, 2: 4, 3: 2, 4: 3 });
-    // Days alike all read as trained, not as the year's least.
+    // A steady program's usual days share a middling step, and the bigger and smaller ones differ.
+    expect(
+      heat([
+        [1, 15],
+        [2, 15],
+        [3, 15],
+        [4, 15],
+        [5, 15],
+        [6, 15],
+        [7, 22],
+        [8, 4],
+      ]),
+    ).toEqual({ 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3, 7: 4, 8: 1 });
     expect(
       heat([
         [1, 12],
         [2, 12],
       ]),
-    ).toEqual({ 1: 4, 2: 4 });
+    ).toEqual({ 1: 3, 2: 3 });
   });
 });

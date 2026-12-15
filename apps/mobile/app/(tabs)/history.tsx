@@ -484,6 +484,11 @@ function NoResults({
   );
 }
 
+/** Room above and below the calendar's dates for a browser's focus ring, which the pages cut off. */
+const FOCUS_RING = 3;
+/** The text size from which the card's name and its Month and Year no longer share a line. */
+const LARGE_TEXT = 1.3;
+
 type CalendarView = "month" | "year";
 const VIEWS = [
   { value: "month", label: "Month" },
@@ -580,12 +585,19 @@ function CalendarCard({
       showMonth(pages.findLastIndex((page) => page.year === year));
     switchTo(next);
   };
+  // The month tapped is gone with its year: a screen reader goes on from the new one's name, once
+  // that is what the card says.
+  const opening = useRef(false);
+  useEffect(() => {
+    if (view !== "month" || !opening.current) return;
+    opening.current = false;
+    return moveFocus(titleNode.current);
+  }, [view]);
   const openMonth = useCallback(
     (key: string) => {
       setShown(pages.at(-1)?.key === key ? null : key);
       setView("month");
-      // The month tapped is gone with its year: a screen reader goes on from the new one's name.
-      moveFocus(titleNode.current);
+      opening.current = true;
     },
     [pages],
   );
@@ -656,6 +668,8 @@ function CalendarCard({
     onDay(null);
     list.current?.goTo(to, !reduced);
   };
+  const largeText = fontScale > LARGE_TEXT;
+  const tabs = <ChartTabs quiet options={VIEWS} value={view} onChange={changeView} />;
   const unitName = inYear ? "year" : "month";
   const shownYearPage = years[current];
   const figures = inYear ? shownYearPage : odometers[month];
@@ -698,18 +712,19 @@ function CalendarCard({
               style={styles.calendarTitle}
             >
               <CrossFade id={title}>
-                <Text numberOfLines={1} style={styles.calendarName}>
+                <Text numberOfLines={largeText ? 2 : 1} style={styles.calendarName}>
                   {title}
                 </Text>
               </CrossFade>
             </View>
-            <ChartTabs quiet options={VIEWS} value={view} onChange={changeView} />
+            {!largeText && tabs}
             <View style={styles.pagerControls}>
               <Tap
                 accessibilityRole="button"
                 accessibilityLabel={`Show older ${unitName}`}
                 accessibilityState={{ disabled: current === 0 }}
                 disabled={current === 0}
+                hitSlop={{ left: 6 }}
                 style={[styles.pagerButton, current === 0 && styles.disabled]}
                 onPress={() => goTo(current - 1)}
               >
@@ -720,6 +735,7 @@ function CalendarCard({
                 accessibilityLabel={`Show newer ${unitName}`}
                 accessibilityState={{ disabled: current === last }}
                 disabled={current === last}
+                hitSlop={{ right: 6 }}
                 style={[styles.pagerButton, current === last && styles.disabled]}
                 onPress={() => goTo(current + 1)}
               >
@@ -727,6 +743,7 @@ function CalendarCard({
               </Tap>
             </View>
           </View>
+          {largeText && <View style={styles.calendarInset}>{tabs}</View>}
           {figures && (
             <CrossFade id={title} style={styles.calendarFigures}>
               <CalendarFigures figures={figures} unit={unit} />
@@ -739,61 +756,65 @@ function CalendarCard({
                 <WeekdayLetters firstWeekday={firstWeekday} />
               </View>
             )}
-            <EasedHeight height={height}>
-              <Enter key={view} distance={0} duration={switched ? undefined : 0}>
-                {inYear ? (
-                  <Pages
-                    ref={list}
-                    pages={years}
-                    width={pageWidth}
-                    current={current}
-                    onShow={showYear}
-                    extraData={[current, years]}
-                    renderPage={(at) => {
-                      const year = years[at];
-                      return (
-                        year && (
-                          <View style={styles.calendarInset}>
-                            <YearHeatmap
-                              year={year}
-                              width={inner}
-                              fontScale={fontScale}
-                              onOpen={openMonth}
+            <View style={styles.calendarWindow}>
+              <EasedHeight height={height + FOCUS_RING * 2}>
+                <Enter key={view} distance={0} duration={switched ? undefined : 0}>
+                  {inYear ? (
+                    <Pages
+                      ref={list}
+                      pages={years}
+                      width={pageWidth}
+                      current={current}
+                      onShow={showYear}
+                      // A year is hundreds of squares: only the years beside this one are drawn.
+                      windowSize={3}
+                      extraData={[current, years]}
+                      renderPage={(at) => {
+                        const year = years[at];
+                        return (
+                          year && (
+                            <View style={styles.calendarPage}>
+                              <YearHeatmap
+                                year={year}
+                                width={inner}
+                                fontScale={fontScale}
+                                onOpen={openMonth}
+                              />
+                            </View>
+                          )
+                        );
+                      }}
+                    />
+                  ) : (
+                    <Pages
+                      ref={list}
+                      pages={pages}
+                      width={pageWidth}
+                      current={current}
+                      onShow={showMonth}
+                      onMove={() => onDay(null)}
+                      extraData={[current, day, odometers]}
+                      renderPage={(at) => {
+                        const odometer = odometers[at];
+                        if (!odometer) return null;
+                        const picked = odometer.cells.find((cell) => cell?.start === day);
+                        return (
+                          <View style={styles.calendarPage}>
+                            <MonthDates
+                              odometer={odometer}
+                              selected={picked?.date ?? null}
+                              onSelect={(date, cell) =>
+                                pick(new Date(odometer.year, odometer.month, date).getTime(), cell)
+                              }
                             />
                           </View>
-                        )
-                      );
-                    }}
-                  />
-                ) : (
-                  <Pages
-                    ref={list}
-                    pages={pages}
-                    width={pageWidth}
-                    current={current}
-                    onShow={showMonth}
-                    onDrag={() => onDay(null)}
-                    extraData={[current, day, odometers]}
-                    renderPage={(at) => {
-                      const odometer = odometers[at];
-                      if (!odometer) return null;
-                      const picked = odometer.cells.find((cell) => cell?.start === day);
-                      return (
-                        <View style={styles.calendarInset}>
-                          <MonthDates
-                            odometer={odometer}
-                            selected={picked?.date ?? null}
-                            onSelect={(date, cell) =>
-                              pick(new Date(odometer.year, odometer.month, date).getTime(), cell)
-                            }
-                          />
-                        </View>
-                      );
-                    }}
-                  />
-                )}
-              </Enter>
-            </EasedHeight>
+                        );
+                      }}
+                    />
+                  )}
+                </Enter>
+              </EasedHeight>
+            </View>
             {inYear && (
               <View style={styles.calendarInset}>
                 <YearLegend />
@@ -1155,6 +1176,8 @@ const sheet = themedStyles((c) => ({
     backgroundColor: c.line,
   },
   calendarInset: { paddingHorizontal: space.lg },
+  calendarWindow: { marginVertical: -FOCUS_RING },
+  calendarPage: { paddingHorizontal: space.lg, paddingVertical: FOCUS_RING },
   pagerControls: { flexDirection: "row", marginLeft: 6 },
   // Bare, with less room between the two than around them.
   pagerButton: { width: 38, height: touch, alignItems: "center", justifyContent: "center" },

@@ -359,8 +359,8 @@ export interface YearMonth extends MonthOdometer {
 }
 
 /**
- * The years that `pages` (see monthPages) reach, oldest first. Trained dates are stepped by their
- * sets against the quarters of the same year's trained dates, so one huge day doesn't fade the rest.
+ * The years that `pages` (see monthPages) reach, oldest first. Trained dates are stepped by
+ * where their sets rank among the same year's trained dates, so one huge day doesn't fade the rest.
  */
 export function yearOdometers(
   pages: { key: string; year: number; month: number; workouts: WorkoutSummary[] }[],
@@ -390,11 +390,14 @@ export function yearOdometers(
             ),
           ),
       );
-      const sorted = sets.flatMap((month) => [...month.values()]).sort((a, b) => a - b);
-      const quarter = (n: number) => sorted[Math.floor((n * sorted.length) / 4)] ?? 0;
-      const bounds = [quarter(1), quarter(2), quarter(3)];
-      const step = (value: number) =>
-        (1 + bounds.filter((bound) => value >= bound).length) as HeatStep;
+      const all = sets.flatMap((month) => [...month.values()]);
+      // Where a date stands among the year's, in the middle of those like it: usual days share a
+      // middling step, and bigger ones still stand out from them.
+      const step = (value: number) => {
+        const below = all.filter((other) => other < value).length;
+        const alike = all.filter((other) => other === value).length;
+        return (1 + Math.floor(((below + alike / 2) / all.length) * 4)) as HeatStep;
+      };
       const total = (of: (month: MonthOdometer) => number) =>
         months.reduce((sum, month) => sum + of(month), 0);
       return {

@@ -161,6 +161,7 @@ export function ChartTabs<T extends string>({
               haptic.select();
               onChange(option.value);
             }}
+            hitSlop={quiet ? { left: space.md / 2, right: space.md / 2 } : undefined}
             scaleTo={0.97}
             style={[
               styles.tab,
