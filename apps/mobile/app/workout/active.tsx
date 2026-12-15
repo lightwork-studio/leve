@@ -108,7 +108,13 @@ import {
   typeRir,
   typeRpe,
 } from "../../src/model/rir.ts";
-import { roundRestIndex, supersetMemberships } from "../../src/model/supersets.ts";
+import {
+  roundRestIndex,
+  type SupersetPlace,
+  supersetCards,
+  supersetMemberships,
+  supersetRound,
+} from "../../src/model/supersets.ts";
 import type { NoteComment, WorkoutPlan } from "../../src/model/types.ts";
 import { countsTowardTotals } from "../../src/model/volume.ts";
 import type { ExerciseCardNotes as CardNotes } from "../../src/model/workout-notes.ts";
@@ -360,6 +366,8 @@ export default function ActiveWorkoutScreen() {
   );
   const cardPositions = useRef(new Map<string, number>());
   const cardHeights = useRef(new Map<string, number>());
+  /** Each exercise's place in the list, with its superset's header over the first one. */
+  const cardViews = useRef(new Map<string, ComponentRef<typeof View>>());
   /** Cards that have just folded, waiting for their new height to scroll the list by. */
   const folding = useRef(new Set<string>());
   /** Whether each card was finished when the list last showed. */
@@ -394,10 +402,10 @@ export default function ActiveWorkoutScreen() {
    * the list is scrolling to.
    */
   const revealExercise = (id: string, unlessShown?: { offset?: number }) => {
-    const heading = headings.current.get(id);
-    if (Platform.OS === "web" && heading) {
-      // An earlier card may have grown without resizing this heading.
-      const element = heading as unknown as HTMLElement;
+    const card = cardViews.current.get(id);
+    if (Platform.OS === "web" && card) {
+      // An earlier card may have grown without a new layout for this one.
+      const element = card as unknown as HTMLElement;
       if (unlessShown)
         revealUnlessShown(element, cardHeights.current.get(id) ?? 0, unlessShown.offset);
       else revealInList(element, "start");
@@ -830,6 +838,7 @@ export default function ActiveWorkoutScreen() {
   const effort = workoutEffort(summary, unit, plannedTimedSession);
   const groupIds = tree.entries.map(({ entry }) => entry.content.supersetId);
   const groups = supersetMemberships(groupIds);
+  const cards = supersetCards(groupIds);
   /** The rest after an exercise's sets: in a superset, after each round (its last member's). */
   const restOf = (entryId: string) => {
     const index = tree.entries.findIndex(({ entry }) => entry.id === entryId);
@@ -2004,12 +2013,19 @@ export default function ActiveWorkoutScreen() {
                     )}
                   {tree.entries.map((entry, index) => {
                     const group = groups[index];
-                    const partner = group && tree.entries[group.next];
+                    const place = cards[index];
                     return (
                       <Animated.View
                         key={entry.entry.id}
+                        ref={(node: ComponentRef<typeof View> | null) => {
+                          if (node) cardViews.current.set(entry.entry.id, node);
+                          else cardViews.current.delete(entry.entry.id);
+                        }}
                         // Moves with a card above as it folds or opens, rather than jumping.
                         layout={still ? undefined : layout}
+                        // A superset's exercises stay siblings of the others and only close up, so
+                        // joining or leaving one keeps what is open or being typed on a card.
+                        style={place && !place.first && styles.joined}
                         onLayout={({ nativeEvent }) => {
                           const id = entry.entry.id;
                           const top = cardPositions.current.get(id);
@@ -2038,6 +2054,26 @@ export default function ActiveWorkoutScreen() {
                           if (!picking && revealCard.current === id) revealPendingCard();
                         }}
                       >
+                        {group && place?.first && (
+                          <SupersetHeader
+                            label={group.label}
+                            round={supersetRound(
+                              tree.entries.slice(index, index + place.size).map(({ sets }) => ({
+                                done: sets.filter((set) => set.content.completedAt !== null).length,
+                                total: sets.length,
+                              })),
+                            )}
+                            rest={restOf(entry.entry.id)}
+                            onRest={() => {
+                              if (gate()) return;
+                              setRestFor({
+                                entryId: entry.entry.id,
+                                running: false,
+                                originalSeconds: restOf(entry.entry.id),
+                              });
+                            }}
+                          />
+                        )}
                         <EntryCard
                           recordSets={recordSets}
                           volumeKg={volumes.get(entry.entry.id) ?? 0}
@@ -2075,6 +2111,7 @@ export default function ActiveWorkoutScreen() {
                           index={index}
                           count={tree.entries.length}
                           group={group?.label}
+                          place={place}
                           rest={restOf(entry.entry.id)}
                           previousName={
                             group ? undefined : tree.entries[index - 1]?.entry.content.exerciseName
@@ -2263,19 +2300,6 @@ export default function ActiveWorkoutScreen() {
                             });
                           }}
                         />
-                        {group && partner && (
-                          <Tap
-                            accessibilityRole="button"
-                            accessibilityLabel={`Next in ${group.label}: ${partner.entry.content.exerciseName}, exercise ${group.next + 1}`}
-                            style={styles.partner}
-                            onPress={() => jumpTo(partner.entry.id)}
-                          >
-                            <Text style={styles.partnerLabel}>
-                              Next in superset · {partner.entry.content.exerciseName}
-                            </Text>
-                            <ChevronIcon direction="right" color={c.fg} size={18} />
-                          </Tap>
-                        )}
                       </Animated.View>
                     );
                   })}
@@ -2585,6 +2609,7 @@ function EntryCard({
   index,
   count,
   group,
+  place,
   rest,
   previousName,
   entry,
@@ -2654,6 +2679,8 @@ function EntryCard({
   index: number;
   count: number;
   group: string | undefined;
+  /** Its place in its superset's card; none on its own, or with its partners elsewhere in the list. */
+  place: SupersetPlace | undefined;
   /** The rest after this exercise's sets: in a superset, after each round. */
   rest: number;
   /** The exercise just before, which this one can make a superset with (none while in one). */
@@ -2758,7 +2785,6 @@ function EntryCard({
   const done = entry.sets.filter((s) => s.content.completedAt !== null).length;
   const numbers = setNumbers(entry.sets);
   const name = entry.entry.content.exerciseName;
-  const restSeconds = rest;
   const [showDistanceError, setShowDistanceError] = useState(false);
   const invalidDistance = entry.sets.some(({ id, content, needsSyncReview }) => {
     if (content.completedAt !== null || needsSyncReview) return false;
@@ -2833,10 +2859,20 @@ function EntryCard({
     ? foldedFigure(type, contents, volumeKg, { unit, prefs: distancePrefs, countWarmups })
     : null;
   const figureText = figure && [figure.amount, figure.unit].filter(Boolean).join(" ");
+  // In a superset's card, its header says the superset and its rest once for all its exercises.
+  const letter = place && (
+    <Text style={styles.letter} accessibilityElementsHidden aria-hidden>
+      {place.letter}
+    </Text>
+  );
+  const groupOnLine = place ? undefined : group;
   return (
     // A different exercise slides in; its rows start in place and move only as sets change. Its
     // height changes in step with the cards after it as it folds and opens.
-    <Enter style={styles.card} layout={animate ? layout : undefined}>
+    <Enter
+      style={[styles.card, place && styles.cardUnder, place && !place.last && styles.cardOver]}
+      layout={animate ? layout : undefined}
+    >
       {folded && (
         <Enter>
           <Tap
@@ -2863,11 +2899,14 @@ function EntryCard({
               <CheckIcon color={c.bg} size={18} strokeWidth={3} />
             </View>
             <View style={styles.foldTitle}>
-              <Text style={styles.exercise} numberOfLines={1}>
-                {name}
-              </Text>
+              <View style={styles.foldName}>
+                {letter}
+                <Text style={styles.exercise} numberOfLines={1}>
+                  {name}
+                </Text>
+              </View>
               <Text style={styles.foldSets} numberOfLines={1}>
-                {[foldedLine, group].filter(Boolean).join(" · ")}
+                {[foldedLine, groupOnLine].filter(Boolean).join(" · ")}
               </Text>
             </View>
             {figure && (
@@ -2919,29 +2958,40 @@ function EntryCard({
                 importantForAccessibility="no-hide-descendants"
                 aria-hidden
               >
+                {letter}
                 <Text style={styles.exercise} numberOfLines={1}>
                   {name}
                 </Text>
                 <ChevronIcon direction="right" color={c.fg3} size={15} strokeWidth={2.2} />
               </View>
               {/* The rest time sits under the name, so the name keeps the width of the card. */}
-              <View style={styles.cardMeta} pointerEvents="box-none">
-                <Text style={styles.exerciseLine} numberOfLines={1} pointerEvents="none">
-                  {[`${done} of ${setCount(entry.sets.length)}`, group].filter(Boolean).join(" · ")}
-                </Text>
-                <Tap
-                  accessibilityRole="button"
-                  accessibilityLabel={`Rest ${restSeconds > 0 ? clock(restSeconds) : "off"} ${group ? `after each round of ${group}` : `for ${name}`}. Change it`}
-                  onPress={() => interact(onRest)}
-                  style={styles.restHit}
+              <View
+                style={[styles.cardMeta, place && styles.cardMetaAlone]}
+                pointerEvents="box-none"
+              >
+                <Text
+                  style={styles.exerciseLine}
+                  numberOfLines={1}
+                  pointerEvents="none"
+                  // The superset's header shows it for all its exercises; heard alone, each says it.
+                  // Browsers only take a name on something with a role.
+                  role={place && "group"}
+                  accessibilityLabel={
+                    place &&
+                    `${done} of ${setCount(entry.sets.length)}, ${place.letter} in ${group}`
+                  }
                 >
-                  <View style={styles.chip}>
-                    <TimerIcon color={c.fg2} size={13} />
-                    <Text style={styles.chipText}>
-                      {restSeconds > 0 ? clock(restSeconds) : "Off"}
-                    </Text>
-                  </View>
-                </Tap>
+                  {[`${done} of ${setCount(entry.sets.length)}`, groupOnLine]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+                {!place && (
+                  <RestChip
+                    seconds={rest}
+                    after={group ? `after each round of ${group}` : `for ${name}`}
+                    onPress={() => interact(onRest)}
+                  />
+                )}
               </View>
             </View>
             <Tap
@@ -3169,7 +3219,7 @@ function EntryCard({
               <Tap
                 accessibilityRole="button"
                 onPress={() => interact(onAddSet)}
-                style={styles.addSet}
+                style={[styles.addSet, place && styles.addSetJoined]}
               >
                 <PlusIcon color={c.fg2} size={15} />
                 <Text style={styles.addSetLabel}>Add set</Text>
@@ -3185,7 +3235,10 @@ function EntryCard({
                     refocus.current = true;
                     setOpened(false);
                   }}
-                  style={[styles.addSet, styles.foldButton]}
+                  style={[
+                    styles.addSet,
+                    place ? [styles.addSetJoined, styles.foldJoined] : styles.foldButton,
+                  ]}
                 >
                   <ChevronIcon direction="up" color={c.fg2} size={15} strokeWidth={2.2} />
                   <Text style={styles.addSetLabel}>Fold</Text>
@@ -3612,12 +3665,76 @@ function SetStopwatch({ startedAt, onPress }: { startedAt?: number; onPress: () 
   );
 }
 
+/** The rest after an exercise's sets, or a superset's rounds, which opens to change it. */
+function RestChip({
+  seconds,
+  after,
+  onPress,
+}: {
+  seconds: number;
+  after: string;
+  onPress: () => void;
+}) {
+  const styles = useStyles(sheet);
+  const c = useColors();
+  return (
+    <Tap
+      accessibilityRole="button"
+      accessibilityLabel={`Rest ${seconds > 0 ? clock(seconds) : "off"} ${after}. Change it`}
+      onPress={onPress}
+      style={styles.restHit}
+    >
+      <View style={styles.chip}>
+        <TimerIcon color={c.fg2} size={13} />
+        <Text style={styles.chipText}>{seconds > 0 ? clock(seconds) : "Off"}</Text>
+      </View>
+    </Tap>
+  );
+}
+
+/** The top of a superset's card: the round it is in, and the rest its exercises share. */
+function SupersetHeader({
+  label,
+  round,
+  rest,
+  onRest,
+}: {
+  label: string;
+  round: ReturnType<typeof supersetRound>;
+  rest: number;
+  onRest: () => void;
+}) {
+  const styles = useStyles(sheet);
+  const at = round === "done" ? "done" : round && `round ${round.round} of ${round.of}`;
+  return (
+    <View style={styles.supersetHead}>
+      <Text
+        style={styles.supersetLine}
+        numberOfLines={1}
+        role="group"
+        accessibilityLabel={[label, at].filter(Boolean).join(", ")}
+      >
+        Superset
+        {at && (
+          <>
+            {" · "}
+            <Text style={styles.supersetRound}>{at}</Text>
+          </>
+        )}
+      </Text>
+      <RestChip seconds={rest} after={`after each round of ${label}`} onPress={onRest} />
+    </View>
+  );
+}
+
 /** Where a problem shows: on an exercise's card, by its head or by its foot (Add set). */
 type ProblemPlace = { entryId: string; foot?: boolean };
 
 /** Where the sheet's grabber sits, and how tall it is. */
 const GRAB_TOP = 8;
 const GRAB_HEIGHT = 5;
+/** The space between the list's cards. */
+const CARD_GAP = 12;
 
 const sheet = themedStyles((c) => ({
   // Behind the sheet: the screen it rose over, dimmed.
@@ -3687,7 +3804,7 @@ const sheet = themedStyles((c) => ({
   segmentCurrent: { height: 11, borderRadius: 4, borderWidth: 1.5, borderColor: c.fg2 },
   segmentFill: { height: "100%", backgroundColor: c.fg },
   scrollContent: { paddingBottom: space.xl },
-  body: { paddingHorizontal: 12, paddingTop: 4, gap: 12 },
+  body: { paddingHorizontal: 12, paddingTop: 4, gap: CARD_GAP },
   topRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingTop: 8 },
   emptyGround: { flex: 1, backgroundColor: c.bg },
   empty: { flex: 1, padding: space.xl, gap: space.lg },
@@ -3711,15 +3828,6 @@ const sheet = themedStyles((c) => ({
     padding: space.md,
   },
   cardProblem: { marginHorizontal: 8, marginTop: space.sm },
-  partner: {
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    alignSelf: "flex-start",
-    gap: space.xs,
-    paddingHorizontal: 4,
-  },
-  partnerLabel: { flexShrink: 1, ...font.bodySemi, fontSize: 15, color: c.fg },
   card: {
     backgroundColor: c.s1,
     borderRadius: radius.card,
@@ -3727,6 +3835,27 @@ const sheet = themedStyles((c) => ({
     borderColor: c.line,
     overflow: "hidden",
   },
+  // A superset's exercises share one card: its header, then each with a hairline over it.
+  joined: { marginTop: -CARD_GAP },
+  supersetHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.sm,
+    paddingLeft: 14,
+    paddingRight: 10,
+    backgroundColor: c.s1,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: c.line,
+  },
+  supersetLine: { ...type.label, color: c.fg3, flexShrink: 1 },
+  supersetRound: { color: c.fg },
+  cardUnder: { borderTopLeftRadius: 0, borderTopRightRadius: 0 },
+  cardOver: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderBottomWidth: 0 },
+  letter: { ...font.monoSemi, fontSize: 12, color: c.fg2, marginRight: 5 },
   hidden: { display: "none" },
   // A finished exercise, folded: a bone check, its name over its sets, and its volume.
   fold: {
@@ -3747,6 +3876,7 @@ const sheet = themedStyles((c) => ({
     justifyContent: "center",
   },
   foldTitle: { flex: 1, minWidth: 0, gap: 3 },
+  foldName: { flexDirection: "row", alignItems: "baseline", gap: 3 },
   foldSets: { ...type.meta, color: c.fg2 },
   foldFigure: { alignItems: "flex-end" },
   foldAmount: { ...numeral(20), color: c.fg },
@@ -3773,6 +3903,8 @@ const sheet = themedStyles((c) => ({
   cardMore: { marginTop: 2 },
   // A row as tall as the rest button's target, pulled up so the line sits close to the name.
   cardMeta: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: -4 },
+  // Without the rest button, the line keeps the same room around it.
+  cardMetaAlone: { minHeight: touch },
   exerciseLine: { ...type.label, color: c.fg3, flexShrink: 1 },
   restHit: { minHeight: touch, justifyContent: "center" },
   chip: {
@@ -3903,6 +4035,9 @@ const sheet = themedStyles((c) => ({
   },
   addSetLabel: { ...type.action, color: c.fg2 },
   foldButton: { borderLeftWidth: 1, borderLeftColor: c.line },
+  // Quieter in a superset's card, where the hairlines part its exercises.
+  addSetJoined: { borderTopWidth: 0, justifyContent: "flex-start", paddingHorizontal: 14 },
+  foldJoined: { justifyContent: "flex-end" },
   secondary: {
     minHeight: 52,
     borderRadius: radius.button,

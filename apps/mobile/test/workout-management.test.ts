@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { LIMITS } from "@leve/core";
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
-import { act, Fragment, createElement as h, type ReactNode, useLayoutEffect } from "react";
+import {
+  act,
+  Fragment,
+  createElement as h,
+  type ReactNode,
+  type Ref,
+  useLayoutEffect,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { Platform } from "react-native";
 import initSqlJs from "sql.js";
@@ -212,7 +219,9 @@ vi.mock("../src/ui/enter.tsx", () => ({
 vi.mock("react-native-reanimated", () => ({
   useReducedMotion: () => true,
   default: {
-    View: ({ children }: { children: ReactNode }) => children,
+    // One with a ref is an exercise's place in the workout's list.
+    View: ({ children, ref }: { children: ReactNode; ref?: Ref<HTMLDivElement> }) =>
+      ref ? h("div", { ref, "data-place": true }, children) : children,
     Text: ({ children }: { children: ReactNode }) => children,
   },
   useSharedValue: (value: number) => ({ value }),
@@ -5232,27 +5241,68 @@ it("makes and leaves a superset from the ⋯ menu, resting once per round", asyn
   const [first, second] = supersets();
   expect(first).not.toBeNull();
   expect(second).toBe(first);
-  // Both cards show the rest after the round, Row's.
-  expect(chips()).toEqual([
-    "Rest 1:00 after each round of Superset 1. Change it",
-    "Rest 1:00 after each round of Superset 1. Change it",
-  ]);
+  // The superset's card says its round and the rest after it, Row's, once for both.
+  const round = () => host.textContent?.match(/Superset · (round \d of \d|done)/)?.[1] ?? null;
+  expect(chips()).toEqual(["Rest 1:00 after each round of Superset 1. Change it"]);
+  expect(round()).toBe("round 1 of 1");
+  // Going to its first exercise shows the header too.
+  reveal.mockClear();
+  await press("Jump to Bench Press, 0 of 1 set done");
+  expect(reveal).toHaveBeenCalledOnce();
+  expect(reveal.mock.lastCall?.[0].textContent).toMatch(/^Superset · round 1 of 1/);
   // Bench leads on to Row with no rest; Row ends the round and the rest starts.
   await press("Log set 1", 0);
   expect(readWorkoutRest(store, workout)).toBeNull();
+  expect(round()).toBe("round 1 of 1");
   await press("Log set 1", 0);
   expect(readWorkoutRest(store, workout)?.totalSeconds).toBe(60);
+  expect(round()).toBe("done");
   await press("Manage Bench Press");
   await press("Leave superset");
   await render();
   expect(supersets()).toEqual([null, null]);
+  expect(round()).toBeNull();
   expect(chips()).toEqual([
     "Rest 1:30 for Bench Press. Change it",
     "Rest 1:00 for Barbell Row. Change it",
   ]);
 });
 
-it("jumps between the entries of a superset in workout order without checking off sets", async () => {
+it("keeps what is open on a card when it joins and leaves a superset, and changes the shared rest", async () => {
+  const workout = beginWorkout(store);
+  const bench = addExercise(store, workout, EXERCISES.bench, 90);
+  const row = addExercise(store, workout, EXERCISES.row, 60);
+  const set = store.list("workout_set", { parentId: row })[0];
+  if (!set) throw Error("Missing row set");
+  logSet(store, set.id, { weightKg: 50, reps: 8 });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const fold = () => host.querySelector('button[aria-label="Fold Barbell Row"]');
+  await render();
+  // Row is finished and folded; opened again it stays open until it is folded.
+  await press("Barbell Row, done");
+  expect(fold()).not.toBeNull();
+  await press("Manage Barbell Row");
+  await press("Superset with Bench Press");
+  await render();
+  expect(host.textContent).toContain("Superset · round 1 of 1");
+  expect(fold()).not.toBeNull();
+
+  await press("Rest 1:00 after each round of Superset 1. Change it");
+  await press("Type");
+  for (const key of "200") await pressKey(key);
+  await press("Set rest to 2:00");
+  expect([bench, row].map((id) => store.get("workout_exercise", id)?.content?.restSeconds)).toEqual(
+    [120, 120],
+  );
+
+  await press("Manage Barbell Row");
+  await press("Leave superset");
+  await render();
+  expect(host.textContent).not.toContain("Superset · ");
+  expect(fold()).not.toBeNull();
+});
+
+it("jumps between exercises from the progress bar without checking off sets", async () => {
   const workout = beginWorkout(store);
   const first = addExercise(store, workout, EXERCISES.bench, 60);
   addExercise(store, workout, EXERCISES.squat, 60);
@@ -5269,17 +5319,20 @@ it("jumps between the entries of a superset in workout order without checking of
   const heading = (name: string, occurrence: number) =>
     host.querySelectorAll<HTMLButtonElement>(`button[aria-label="${name}"]`)[occurrence];
   const links = () =>
-    Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Next in Superset"]'));
+    Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Jump to "]'));
   const jump = async (index: number) => {
     const link = links()[index];
-    if (!link) throw Error("Missing superset navigation");
+    if (!link) throw Error("Missing progress bar segment");
     await act(() => link.click());
   };
-  expect(links().map((link) => link.getAttribute("aria-label"))).toEqual([
-    "Next in Superset 1: Bench Press, exercise 3",
-    "Next in Superset 1: Squat, exercise 4",
-    "Next in Superset 1: Bench Press, exercise 1",
-  ]);
+  // Apart in the list, a superset's exercises keep their own cards, each saying its superset.
+  expect(host.textContent).not.toContain("Superset · ");
+  expect(host.textContent?.match(/Superset 1/g)).toHaveLength(3);
+  expect(
+    host.querySelectorAll(
+      'button[aria-label="Rest 1:00 after each round of Superset 1. Change it"]',
+    ),
+  ).toHaveLength(3);
   // Earlier cards can grow without a fresh layout event on this destination.
   addSet(store, first);
   const before = readWorkoutTree(store, workout);
@@ -5287,12 +5340,12 @@ it("jumps between the entries of a superset in workout order without checking of
   const destination = heading("Bench Press", 1);
   if (!destination) throw Error("Missing second bench press heading");
   reveal.mockClear();
-  await jump(0);
-  expect(reveal).toHaveBeenCalledExactlyOnceWith(destination, "start");
-  expect(document.activeElement).toBe(heading("Bench Press", 1));
-  await jump(1);
-  expect(document.activeElement).toBe(heading("Squat", 1));
   await jump(2);
+  expect(reveal).toHaveBeenCalledExactlyOnceWith(destination.closest("[data-place]"), "start");
+  expect(document.activeElement).toBe(heading("Bench Press", 1));
+  await jump(3);
+  expect(document.activeElement).toBe(heading("Squat", 1));
+  await jump(0);
   expect(document.activeElement).toBe(heading("Bench Press", 0));
   const platform = Platform.OS;
   Object.assign(Platform, { OS: "ios" });
@@ -5756,7 +5809,7 @@ describe("the logging dock and the number pad", () => {
     reveal.mockClear();
     expect(host.querySelector('[aria-label="Log set 1 of Bench Press"]')).not.toBeNull();
     await press("Jump to Squat, 0 of 1 set done");
-    expect(reveal).toHaveBeenCalledExactlyOnceWith(squat, "start");
+    expect(reveal).toHaveBeenCalledExactlyOnceWith(squat.closest("[data-place]"), "start");
     expect(document.activeElement).toBe(squat);
     expect(host.querySelector('[aria-label="Log set 1 of Squat"]')).not.toBeNull();
   });
