@@ -41,6 +41,7 @@ import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import type { WorkoutRecord } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
+import { moveFocus } from "../src/ui/focus.ts";
 import { haptic } from "../src/ui/haptics.ts";
 import {
   RestSlab,
@@ -1522,18 +1523,15 @@ describe("focus around Undo", () => {
   });
 
   it("stays where it was sent since when Undo goes by itself", async () => {
-    const { workout, entry } = benchWorkout();
-    const ohp = addExercise(store, workout, EXERCISES.ohp, 0);
-    for (const id of [entry, ohp]) {
-      const row = store.get("workout_exercise", id);
-      if (!row?.content) throw Error("Missing exercise");
-      store.put("workout_exercise", id, { ...row.content, supersetId: 0 });
-    }
+    const { workout } = benchWorkout();
+    addExercise(store, workout, EXERCISES.ohp, 0);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const ui = await mount();
     await removeSet2(ui);
-    // Jumping to the next exercise in the superset sends focus there and keeps Undo.
-    await ui.press("Next in Superset 1: Overhead Press, exercise 2");
+    // Something else on the screen sends focus to another exercise meanwhile.
+    await act(() => {
+      moveFocus({ label: "Overhead Press" } as never);
+    });
     expect(focused.at(-1)).toBe("Overhead Press");
     expect(ui.has("Undo: Set 2 removed")).toBe(true);
     await act(() => vi.advanceTimersByTime(8100));
@@ -2415,6 +2413,19 @@ describe("bringing a superset's next exercise into view after a log", () => {
     scrollTo.mockClear();
     return { ui, at, scrolled: scrollTo$, scrollTo };
   }
+
+  it("tells a screen reader the round, and each exercise's place in the superset", async () => {
+    superset(2, 1);
+    const ui = await mount();
+    expect(ui.has("Superset 1, round 1 of 2")).toBe(true);
+    expect(ui.has("0 of 2 sets, A in Superset 1")).toBe(true);
+    expect(ui.has("0 of 1 set, B in Superset 1")).toBe(true);
+    await ui.press("Log set 1 of Bench Press");
+    expect(ui.has("Superset 1, round 1 of 2")).toBe(true);
+    await ui.press("Log set 1 of Squat");
+    // Squat is finished, so bench goes on to the last round alone.
+    expect(ui.has("Superset 1, round 2 of 2")).toBe(true);
+  });
 
   it("scrolls to the next exercise when it is off screen, below or above", async () => {
     superset(2, 2);
