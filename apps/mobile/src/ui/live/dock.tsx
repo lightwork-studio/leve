@@ -644,9 +644,9 @@ export function RestSlab({
     letterSpacing: -0.04 * size.value,
   }));
   const fill = useSharedValue(1);
-  // Started again from the wall clock on every tick, not once per rest: the clock animations run on
-  // stops while the phone sleeps, so a single drain over the whole rest falls behind the countdown
-  // after the phone has been locked.
+  // Started again from the wall clock on every tick, not once per rest: animations run on a clock
+  // that stops while the phone sleeps, so a single drain over the whole rest falls behind the
+  // countdown after the phone has been locked.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `now` changes on every tick, to resync.
   useEffect(() => {
     const { left } = restProgress(rest, Date.now());
