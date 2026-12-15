@@ -76,6 +76,18 @@ const keepFieldFocused =
     ? { onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() }
     : {};
 
+/** The fields for new notes on screen, each saving what is written in it when asked. */
+const newNotes = new Set<() => boolean>();
+
+/**
+ * Saves every new note still being written, for a screen about to close: a phone tells a field that
+ * goes away while it has the keyboard nothing, so it can't save the note itself. False when one
+ * couldn't be saved; its field says why.
+ */
+export function saveNewNotes(): boolean {
+  return [...newNotes].map((save) => save()).every(Boolean);
+}
+
 /**
  * Whether a blur hands the focus to one of these elements. Only the web says where the focus
  * went; on a phone it is left for good.
@@ -717,19 +729,30 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
     setError("");
     onWriting(next.trim() !== "");
   };
-  const save = (left: boolean) => {
+  const save = (left: boolean): boolean => {
     const written = draft.current;
-    if (written.trim() === "") return;
+    if (written.trim() === "") return true;
     try {
       add.onSave(written, pin, left);
       change("");
       setPinned(false);
       current.current += 1;
       setField(current.current);
+      return true;
     } catch (cause) {
       setError(problemText(cause, "Couldn't save the note."));
+      return false;
     }
   };
+  const latestSave = useRef(save);
+  latestSave.current = save;
+  useEffect(() => {
+    const leave = () => latestSave.current(true);
+    newNotes.add(leave);
+    return () => {
+      newNotes.delete(leave);
+    };
+  }, []);
   // Leaving the field saves what was written, so a note needs no press on Save. Tabbing between
   // the field and its Pin and Save on the web isn't leaving it.
   const blurField = (event: unknown) => {

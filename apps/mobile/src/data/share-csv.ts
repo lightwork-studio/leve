@@ -1,7 +1,7 @@
 import { File, Paths } from "expo-file-system";
 import { Share } from "react-native";
 
-/** What became of an exported file: shared from the sheet, the sheet closed, or downloaded. */
+/** What became of an exported file: shared, the sheet closed (all Android tells), or downloaded. */
 export type ShareOutcome = "shared" | "dismissed" | "downloaded";
 
 /** Every exported file's name starts with this (see workout-export.ts). */

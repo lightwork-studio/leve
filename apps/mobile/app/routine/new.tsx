@@ -13,6 +13,7 @@ import { CommitButton } from "../../src/ui/commit-button.tsx";
 import { ErrorRow, FieldError } from "../../src/ui/field.tsx";
 import { haptic } from "../../src/ui/haptics.ts";
 import { CheckIcon } from "../../src/ui/icons.tsx";
+import { KeyboardRoom } from "../../src/ui/keyboard-room.tsx";
 import {
   planSummary,
   ReorderTile,
@@ -134,102 +135,104 @@ function RoutineForm({
   };
   const unavailable = source && "error" in source ? source.error : null;
   return (
-    <ScrollView
-      style={styles.page}
-      scrollEnabled={!reorderGripHeld}
-      keyboardShouldPersistTaps="handled"
-      // The keyboard pushes the page up, so the last sets stay visible while they are typed in.
-      automaticallyAdjustKeyboardInsets
-      contentContainerStyle={[
-        styles.content,
-        { paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.xxl },
-      ]}
-    >
-      <ScreenHeader
-        title={reordering ? "Reorder" : "New routine"}
-        backLabel={fromWorkout ? "Workout" : "Train"}
-        backAccessibilityLabel={fromWorkout ? "Back to workout" : "Back to Train"}
-        back={back}
-        {...(unavailable
-          ? {}
-          : {
-              action: (
-                <ReorderTile
-                  reordering={reordering}
-                  disabled={!reordering && plan.length < 2}
-                  onToggle={() => setReordering(!reordering)}
-                />
-              ),
-            })}
-      />
-      {unavailable ? (
-        <FieldError message={unavailable} />
-      ) : (
-        <>
-          {draft && !reordering && (
-            <Text style={styles.hint}>Logged sets become targets for the new routine.</Text>
-          )}
-          {!reordering && (
-            <RoutineDetailsFields
-              title={name}
-              setTitle={setName}
-              folders={folders}
-              folderId={folder}
-              setFolderId={setFolder}
-              autoFocus={focusName}
-            />
-          )}
-          <RoutinePlanEditor
-            plan={plan}
-            setPlan={setPlan}
-            effortScale={effortScale}
-            setEffortScale={setEffortScale}
-            settings={settings}
-            reordering={reordering}
-            onReorder={() => setReordering(true)}
-            onReorderDragChange={setReorderGripHeld}
-          />
-          {!reordering && (
-            <View style={styles.foot}>
-              {problem ? (
-                <View style={styles.errorCard}>
-                  <ErrorRow message={problem} style={styles.errorBand} />
-                </View>
-              ) : null}
-              <CommitButton
-                label="Save routine"
-                detail={planSummary(plan)}
-                icon={<CheckIcon color={c.commitInk} size={26} strokeWidth={2.4} />}
-                onPress={() => save()}
-              />
-            </View>
-          )}
-        </>
-      )}
-      {leaving && (
-        <ActionSheet
-          message="This routine isn’t saved yet."
-          choices={[
-            {
-              label: "Save routine",
-              onPress: () => {
-                setLeaving(null);
-                save(leaving);
-              },
-            },
-          ]}
-          action="Discard routine"
-          keep="Keep editing"
-          onConfirm={() => {
-            setLeaving(null);
-            setLeft(true);
-            allowLeaving();
-            leaving();
-          }}
-          onClose={() => setLeaving(null)}
+    <KeyboardRoom>
+      <ScrollView
+        style={styles.page}
+        scrollEnabled={!reorderGripHeld}
+        keyboardShouldPersistTaps="handled"
+        // The keyboard pushes the page up, so the last sets stay visible while they are typed in.
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.xxl },
+        ]}
+      >
+        <ScreenHeader
+          title={reordering ? "Reorder" : "New routine"}
+          backLabel={fromWorkout ? "Workout" : "Train"}
+          backAccessibilityLabel={fromWorkout ? "Back to workout" : "Back to Train"}
+          back={back}
+          {...(unavailable
+            ? {}
+            : {
+                action: (
+                  <ReorderTile
+                    reordering={reordering}
+                    disabled={!reordering && plan.length < 2}
+                    onToggle={() => setReordering(!reordering)}
+                  />
+                ),
+              })}
         />
-      )}
-    </ScrollView>
+        {unavailable ? (
+          <FieldError message={unavailable} />
+        ) : (
+          <>
+            {draft && !reordering && (
+              <Text style={styles.hint}>Logged sets become targets for the new routine.</Text>
+            )}
+            {!reordering && (
+              <RoutineDetailsFields
+                title={name}
+                setTitle={setName}
+                folders={folders}
+                folderId={folder}
+                setFolderId={setFolder}
+                autoFocus={focusName}
+              />
+            )}
+            <RoutinePlanEditor
+              plan={plan}
+              setPlan={setPlan}
+              effortScale={effortScale}
+              setEffortScale={setEffortScale}
+              settings={settings}
+              reordering={reordering}
+              onReorder={() => setReordering(true)}
+              onReorderDragChange={setReorderGripHeld}
+            />
+            {!reordering && (
+              <View style={styles.foot}>
+                {problem ? (
+                  <View style={styles.errorCard}>
+                    <ErrorRow message={problem} style={styles.errorBand} />
+                  </View>
+                ) : null}
+                <CommitButton
+                  label="Save routine"
+                  detail={planSummary(plan)}
+                  icon={<CheckIcon color={c.commitInk} size={26} strokeWidth={2.4} />}
+                  onPress={() => save()}
+                />
+              </View>
+            )}
+          </>
+        )}
+        {leaving && (
+          <ActionSheet
+            message="This routine isn’t saved yet."
+            choices={[
+              {
+                label: "Save routine",
+                onPress: () => {
+                  setLeaving(null);
+                  save(leaving);
+                },
+              },
+            ]}
+            action="Discard routine"
+            keep="Keep editing"
+            onConfirm={() => {
+              setLeaving(null);
+              setLeft(true);
+              allowLeaving();
+              leaving();
+            }}
+            onClose={() => setLeaving(null)}
+          />
+        )}
+      </ScrollView>
+    </KeyboardRoom>
   );
 }
 const sheet = themedStyles((c) => ({

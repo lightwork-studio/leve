@@ -47,6 +47,7 @@ import {
 import { Group } from "../../src/ui/group.tsx";
 import { haptic } from "../../src/ui/haptics.ts";
 import { CheckIcon, ChevronIcon } from "../../src/ui/icons.tsx";
+import { KeyboardRoom } from "../../src/ui/keyboard-room.tsx";
 import { MuscleStrip } from "../../src/ui/muscle-strip.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
 import { showToast } from "../../src/ui/notice.tsx";
@@ -293,151 +294,153 @@ export default function FinishScreen() {
           </Text>
           <View style={styles.side} />
         </View>
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.content}
-          pointerEvents={saving ? "none" : "auto"}
-          {...outOfReach(saving)}
-        >
-          <View style={styles.hero}>
-            <Text style={styles.label}>
-              Workout complete · {dayLabel(startedAt)} · {timeLabel(startedAt)}
-            </Text>
-            <TitleField
-              accessibilityLabel="Workout name"
-              maxLength={LIMITS.titleLength}
-              value={title}
-              editable={!saving}
-              onChangeText={(value) => edit("title", value)}
-              placeholder={autoTitle(startedAt)}
-            />
-          </View>
-
-          {preview && (
-            <WorkoutResults
-              records={preview.records}
-              versus={preview.versus}
-              last={preview.last}
-              settings={settings}
-            />
-          )}
-
-          <View style={styles.group}>
-            <View style={styles.card}>
-              <FinishReadouts
-                startedAt={startedAt}
-                durationSeconds={edits?.duration?.seconds}
-                onTime={() => setEditingTime(true)}
-                effort={effort}
-                volumeKg={summary.volumeKg}
-                unit={settings.weightUnit}
-                sets={summary.sets}
-                setsLabel={summary.sets === progress.done ? "Sets" : "Counted sets"}
-                reps={summary.reps}
-              />
-              <MuscleStrip
-                amounts={data.muscleSets}
-                label="Muscles worked · sets"
-                height={64}
-                expandable
+        <KeyboardRoom>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.content}
+            pointerEvents={saving ? "none" : "auto"}
+            {...outOfReach(saving)}
+          >
+            <View style={styles.hero}>
+              <Text style={styles.label}>
+                Workout complete · {dayLabel(startedAt)} · {timeLabel(startedAt)}
+              </Text>
+              <TitleField
+                accessibilityLabel="Workout name"
+                maxLength={LIMITS.titleLength}
+                value={title}
+                editable={!saving}
+                onChangeText={(value) => edit("title", value)}
+                placeholder={autoTitle(startedAt)}
               />
             </View>
-          </View>
 
-          {preview && preview.exercises.length > 0 && (
-            <ExercisesCompared
-              exercises={preview.exercises}
-              bars={preview.bars}
-              best={preview.best}
-              records={preview.records}
-              places={preview.places}
-              settings={settings}
-            />
-          )}
-
-          {routineChange && (
-            <RoutineChanges
-              update={routineChange}
-              on={updateRoutine}
-              settings={settings}
-              left={left}
-              choosing={choosing}
-              onChoosing={setChoosing}
-              onToggle={(key) => {
-                haptic.select();
-                // Superset partners go together, so each superset saves whole.
-                const keys = partnerKeys(routineChange, key);
-                const out = new Set(left);
-                if (left.has(key)) for (const other of keys) out.delete(other);
-                else for (const other of keys) out.add(other);
-                // Nothing left to save: that's Keep.
-                if (routineChange.exercises.every((change) => out.has(change.key))) choose(false);
-                else setLeft(out);
-              }}
-            />
-          )}
-
-          {editingTime && (
-            <DurationSheet
-              startedAt={startedAt}
-              seconds={
-                edits?.duration?.seconds ??
-                Math.max(0, Math.floor((Date.now() - Date.parse(startedAt)) / 1000))
-              }
-              onClose={() => setEditingTime(false)}
-              onSet={(seconds) => {
-                setDraft((current) => ({
-                  ...(current?.id === tree.workout.id ? current : { id: tree.workout.id }),
-                  duration: { seconds, from: startedAt },
-                }));
-                setEditingTime(false);
-              }}
-            />
-          )}
-
-          {tree.workout.content.routineId && (
-            <Group>
-              <ToggleRow
-                label={`Count as ${initialPlan?.title ?? "routine session"}`}
-                hint="Show this session in the routine's history"
-                on={countForRoutine}
-                onChange={setCountForRoutine}
-              />
-            </Group>
-          )}
-
-          <Group
-            label="Notes"
-            footnote={
-              counting && pinNote
-                ? `Saved as a workout note. Shows in every ${routineTitle} until you delete it.`
-                : counting
-                  ? `Saved as a workout note. Shows in the next ${routineTitle}, then stays with this one.`
-                  : "Saved as a workout note. Shows in your next workout, then stays with this one."
-            }
-          >
-            <TextInput
-              accessibilityLabel="Workout note"
-              maxLength={LIMITS.noteLength}
-              value={notes}
-              editable={!saving}
-              onChangeText={(value) => edit("note", value)}
-              multiline
-              placeholder="How did it go?"
-              placeholderTextColor={c.fg3}
-              style={styles.notes}
-            />
-            {counting && (
-              <ToggleRow
-                divider
-                label={`Pin to ${routineTitle}`}
-                disabled={saving}
-                on={pinNote}
-                onChange={setPinNote}
+            {preview && (
+              <WorkoutResults
+                records={preview.records}
+                versus={preview.versus}
+                last={preview.last}
+                settings={settings}
               />
             )}
-          </Group>
-        </ScrollView>
+
+            <View style={styles.group}>
+              <View style={styles.card}>
+                <FinishReadouts
+                  startedAt={startedAt}
+                  durationSeconds={edits?.duration?.seconds}
+                  onTime={() => setEditingTime(true)}
+                  effort={effort}
+                  volumeKg={summary.volumeKg}
+                  unit={settings.weightUnit}
+                  sets={summary.sets}
+                  setsLabel={summary.sets === progress.done ? "Sets" : "Counted sets"}
+                  reps={summary.reps}
+                />
+                <MuscleStrip
+                  amounts={data.muscleSets}
+                  label="Muscles worked · sets"
+                  height={64}
+                  expandable
+                />
+              </View>
+            </View>
+
+            {preview && preview.exercises.length > 0 && (
+              <ExercisesCompared
+                exercises={preview.exercises}
+                bars={preview.bars}
+                best={preview.best}
+                records={preview.records}
+                places={preview.places}
+                settings={settings}
+              />
+            )}
+
+            {routineChange && (
+              <RoutineChanges
+                update={routineChange}
+                on={updateRoutine}
+                settings={settings}
+                left={left}
+                choosing={choosing}
+                onChoosing={setChoosing}
+                onToggle={(key) => {
+                  haptic.select();
+                  // Superset partners go together, so each superset saves whole.
+                  const keys = partnerKeys(routineChange, key);
+                  const out = new Set(left);
+                  if (left.has(key)) for (const other of keys) out.delete(other);
+                  else for (const other of keys) out.add(other);
+                  // Nothing left to save: that's Keep.
+                  if (routineChange.exercises.every((change) => out.has(change.key))) choose(false);
+                  else setLeft(out);
+                }}
+              />
+            )}
+
+            {editingTime && (
+              <DurationSheet
+                startedAt={startedAt}
+                seconds={
+                  edits?.duration?.seconds ??
+                  Math.max(0, Math.floor((Date.now() - Date.parse(startedAt)) / 1000))
+                }
+                onClose={() => setEditingTime(false)}
+                onSet={(seconds) => {
+                  setDraft((current) => ({
+                    ...(current?.id === tree.workout.id ? current : { id: tree.workout.id }),
+                    duration: { seconds, from: startedAt },
+                  }));
+                  setEditingTime(false);
+                }}
+              />
+            )}
+
+            {tree.workout.content.routineId && (
+              <Group>
+                <ToggleRow
+                  label={`Count as ${initialPlan?.title ?? "routine session"}`}
+                  hint="Show this session in the routine's history"
+                  on={countForRoutine}
+                  onChange={setCountForRoutine}
+                />
+              </Group>
+            )}
+
+            <Group
+              label="Notes"
+              footnote={
+                counting && pinNote
+                  ? `Saved as a workout note. Shows in every ${routineTitle} until you delete it.`
+                  : counting
+                    ? `Saved as a workout note. Shows in the next ${routineTitle}, then stays with this one.`
+                    : "Saved as a workout note. Shows in your next workout, then stays with this one."
+              }
+            >
+              <TextInput
+                accessibilityLabel="Workout note"
+                maxLength={LIMITS.noteLength}
+                value={notes}
+                editable={!saving}
+                onChangeText={(value) => edit("note", value)}
+                multiline
+                placeholder="How did it go?"
+                placeholderTextColor={c.fg3}
+                style={styles.notes}
+              />
+              {counting && (
+                <ToggleRow
+                  divider
+                  label={`Pin to ${routineTitle}`}
+                  disabled={saving}
+                  on={pinNote}
+                  onChange={setPinNote}
+                />
+              )}
+            </Group>
+          </ScrollView>
+        </KeyboardRoom>
 
         <View style={[styles.footer, { paddingBottom: insets.bottom + space.md }]}>
           {remaining > 0 && (

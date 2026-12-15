@@ -1,3 +1,4 @@
+import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Platform, ScrollView, Text, View } from "react-native";
@@ -46,6 +47,8 @@ export default function RootLayout() {
     <SafeAreaProvider>
       {/* Dark status bar text on paper, light text on graphite. */}
       <StatusBar style={appearance === "paper" ? "dark" : "light"} />
+      {/* The same for Android's navigation buttons, which otherwise follow the phone's theme. */}
+      <NavigationBar style={appearance === "paper" ? "dark" : "light"} />
       <DiagnosticsHost />
       {buildInfo.webDemo && typeof window !== "undefined" && window.parent === window ? (
         <Text style={styles.demoNotice}>

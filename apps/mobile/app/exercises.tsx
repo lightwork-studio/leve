@@ -21,6 +21,7 @@ import { EmptyState } from "../src/ui/empty-state.tsx";
 import { ExerciseResults } from "../src/ui/exercise-results.tsx";
 import { ExerciseSearch, keepExerciseSearchFocused } from "../src/ui/exercise-search.tsx";
 import { ChevronIcon, PlusIcon } from "../src/ui/icons.tsx";
+import { KeyboardRoom } from "../src/ui/keyboard-room.tsx";
 import { MusclePreview } from "../src/ui/muscle-filter.tsx";
 import { HeaderButton } from "../src/ui/screen.tsx";
 import { Chip, ChipRow } from "../src/ui/search-field.tsx";
@@ -91,89 +92,91 @@ export default function ExercisesScreen() {
   const region = filter !== "all" && filter !== "yours" ? choiceLabel(filter).toLowerCase() : "";
   return (
     <>
-      <ExerciseResults
-        {...keepExerciseSearchFocused(focused, setFocused)}
-        style={styles.scroll}
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + space.md }]}
-        keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
-        sections={sections}
-        exerciseKey={exerciseKey}
-        sectionGap={22}
-        ListEmptyComponent={
-          catalog.length ? (
-            <EmptyState
-              inset={false}
-              label="Exercises"
-              title="No matching exercises"
-              textTyped={!!query.trim()}
-              text={
-                query.trim()
-                  ? `Nothing matches “${query.trim()}”. Try another name or muscle, or show all.`
-                  : filter === "yours"
-                    ? "Exercises you create show up here. Tap + to make one."
-                    : `None of your exercises work the ${region} yet.`
-              }
-            />
-          ) : undefined
-        }
-        ListHeaderComponent={
-          <View style={styles.header}>
-            <View style={styles.nav}>
-              <BackLink label="Progress" fallback="/progress" />
-              <HeaderButton label="New exercise" onPress={() => setCreating(true)}>
-                <PlusIcon color={c.fg2} size={19} strokeWidth={2} />
-              </HeaderButton>
-            </View>
-            {!focused && (
-              <View style={styles.titles}>
-                <Text style={styles.eyebrow}>Your exercises</Text>
-                <Text accessibilityRole="header" style={styles.title}>
-                  Exercises
-                </Text>
-                <Text style={styles.subtitle}>
-                  {catalog.length === 0
-                    ? "Exercises you log or create show up here, with their records."
-                    : `${done} done${own ? ` · ${own} of your own` : ""}`}
-                </Text>
+      <KeyboardRoom>
+        <ExerciseResults
+          {...keepExerciseSearchFocused(focused, setFocused)}
+          style={styles.scroll}
+          contentContainerStyle={[styles.content, { paddingTop: insets.top + space.md }]}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+          sections={sections}
+          exerciseKey={exerciseKey}
+          sectionGap={22}
+          ListEmptyComponent={
+            catalog.length ? (
+              <EmptyState
+                inset={false}
+                label="Exercises"
+                title="No matching exercises"
+                textTyped={!!query.trim()}
+                text={
+                  query.trim()
+                    ? `Nothing matches “${query.trim()}”. Try another name or muscle, or show all.`
+                    : filter === "yours"
+                      ? "Exercises you create show up here. Tap + to make one."
+                      : `None of your exercises work the ${region} yet.`
+                }
+              />
+            ) : undefined
+          }
+          ListHeaderComponent={
+            <View style={styles.header}>
+              <View style={styles.nav}>
+                <BackLink label="Progress" fallback="/progress" />
+                <HeaderButton label="New exercise" onPress={() => setCreating(true)}>
+                  <PlusIcon color={c.fg2} size={19} strokeWidth={2} />
+                </HeaderButton>
               </View>
-            )}
-            {catalog.length > 0 && (
-              <>
-                <ExerciseSearch
-                  value={query}
-                  placeholder={`Search ${catalog.length} ${catalog.length === 1 ? "exercise" : "exercises"}`}
-                  onChange={setQuery}
-                  onFocusChange={setFocused}
-                />
-                <View style={styles.filters}>
-                  <ChipRow label="Exercise filters">
-                    {FILTERS.map((option) => (
-                      <Chip
-                        key={option.value}
-                        label={option.label}
-                        accessibilityLabel={`Show ${option.value === "all" ? "all exercises" : option.value === "yours" ? "your own exercises" : option.label.toLowerCase()}`}
-                        on={filter === option.value}
-                        onPress={() => setFilter(option.value)}
-                      />
-                    ))}
-                  </ChipRow>
+              {!focused && (
+                <View style={styles.titles}>
+                  <Text style={styles.eyebrow}>Your exercises</Text>
+                  <Text accessibilityRole="header" style={styles.title}>
+                    Exercises
+                  </Text>
+                  <Text style={styles.subtitle}>
+                    {catalog.length === 0
+                      ? "Exercises you log or create show up here, with their records."
+                      : `${done} done${own ? ` · ${own} of your own` : ""}`}
+                  </Text>
                 </View>
-              </>
-            )}
-          </View>
-        }
-        renderExercise={({ exercise, first, last }) => (
-          <ExerciseRow exercise={exercise} first={first} last={last} now={now} />
-        )}
-        ListFooterComponent={
-          catalog.length > 0 ? (
-            <Text style={styles.credit}>
-              Most equipment and muscle data from free-exercise-db, under the Unlicense.
-            </Text>
-          ) : undefined
-        }
-      />
+              )}
+              {catalog.length > 0 && (
+                <>
+                  <ExerciseSearch
+                    value={query}
+                    placeholder={`Search ${catalog.length} ${catalog.length === 1 ? "exercise" : "exercises"}`}
+                    onChange={setQuery}
+                    onFocusChange={setFocused}
+                  />
+                  <View style={styles.filters}>
+                    <ChipRow label="Exercise filters">
+                      {FILTERS.map((option) => (
+                        <Chip
+                          key={option.value}
+                          label={option.label}
+                          accessibilityLabel={`Show ${option.value === "all" ? "all exercises" : option.value === "yours" ? "your own exercises" : option.label.toLowerCase()}`}
+                          on={filter === option.value}
+                          onPress={() => setFilter(option.value)}
+                        />
+                      ))}
+                    </ChipRow>
+                  </View>
+                </>
+              )}
+            </View>
+          }
+          renderExercise={({ exercise, first, last }) => (
+            <ExerciseRow exercise={exercise} first={first} last={last} now={now} />
+          )}
+          ListFooterComponent={
+            catalog.length > 0 ? (
+              <Text style={styles.credit}>
+                Most equipment and muscle data from free-exercise-db, under the Unlicense.
+              </Text>
+            ) : undefined
+          }
+        />
+      </KeyboardRoom>
       {creating && (
         <BottomSheet
           title="New exercise"
