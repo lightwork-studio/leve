@@ -12,6 +12,7 @@ import {
   supersetWithPrevious,
   WorkoutActionError,
 } from "../src/data/workout-actions.ts";
+import { supersetCards, supersetRound } from "../src/model/supersets.ts";
 
 // Supersets set up and changed during a running workout, on real storage.
 
@@ -180,5 +181,39 @@ describe("the rest of a superset in a running workout", () => {
     store.put("workout_exercise", ids.row, { ...row, restSeconds: 75 });
     expect(() => setExerciseRest(store, workout, ids.bench, "120", 60)).toThrow(/changed/);
     expect([rest("bench"), rest("row")]).toEqual([90, 75]);
+  });
+});
+
+describe("a superset's card", () => {
+  /** Each entry's letter, with `[` on a card's first exercise and `]` on its last. */
+  const cards = (groupIds: (number | null | undefined)[]) =>
+    supersetCards(groupIds)
+      .map((p) => (p ? `${p.first ? "[" : ""}${p.letter}${p.last ? "]" : ""}` : "-"))
+      .join(" ");
+
+  it("holds exercises that follow one another, lettered in order", () => {
+    expect(cards([null, 4, 4, 4, undefined])).toBe("- [A B C] -");
+    // Two supersets next to each other keep to their own cards.
+    expect(cards([7, 7, 2, 2])).toBe("[A B] [A B]");
+  });
+
+  it("is left out for a superset with another exercise in between, and for one on its own", () => {
+    expect(cards([1, null, 1])).toBe("- - -");
+    // Two together don't share a card without the third.
+    expect(cards([1, 1, null, 1, 5])).toBe("- - - - -");
+    expect(cards([1, 2, 1, 2])).toBe("- - - -");
+  });
+
+  it("counts a round once every exercise has done its set", () => {
+    const round = (...members: [number, number][]) =>
+      supersetRound(members.map(([done, total]) => ({ done, total })));
+    expect(round([0, 3], [0, 3])).toEqual({ round: 1, of: 3 });
+    expect(round([1, 3], [0, 3])).toEqual({ round: 1, of: 3 });
+    expect(round([1, 3], [1, 3])).toEqual({ round: 2, of: 3 });
+    // With fewer sets, an exercise that is finished no longer holds the round back.
+    expect(round([3, 4], [2, 2])).toEqual({ round: 4, of: 4 });
+    expect(round([3, 3], [2, 2])).toBe("done");
+    expect(round([0, 0], [1, 2])).toEqual({ round: 2, of: 2 });
+    expect(round([0, 0], [0, 0])).toBeNull();
   });
 });
