@@ -14,6 +14,7 @@ import { exportStoredRecovery, openEngine } from "../src/data/engine";
 import * as seed from "../src/data/seed.ts";
 import { readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("../src/data/engine", () => ({ openEngine: vi.fn(), exportStoredRecovery: vi.fn() }));
 vi.mock("../src/data/ids.ts", () => ({ newId: () => "test-id" }));
 // Mutable, so a test can stand in for a build that starts empty.

@@ -11,6 +11,7 @@ import { bodyweightEdited, turnOffHealth, turnOnHealth } from "../src/health/hea
 import { healthKit } from "./support/healthkit.ts";
 
 const appStates = vi.hoisted(() => new Set<(state: string) => void>());
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("react-native", () => ({
   AppState: {
     addEventListener: (_: string, listener: (state: string) => void) => {

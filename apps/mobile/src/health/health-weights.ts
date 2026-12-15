@@ -16,12 +16,6 @@ export interface HealthWeights {
    * another page may follow, from the returned anchor.
    */
   changes(anchor: string | null): Promise<HealthChanges>;
-  /**
-   * How far `reading` got, or null to start over. Kept out of the phone's backups: an anchor means
-   * nothing to another phone's health store. The system may delete it, which costs a full read.
-   */
-  place(reading: string): string | null;
-  keepPlace(reading: string, anchor: string): void;
   /** Every weight this app saved, on any phone that shares this health store. */
   saved(): Promise<SavedWeight[]>;
   /** Saves a weight under `key`, replacing an older version saved under it. */

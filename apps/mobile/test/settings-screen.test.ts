@@ -23,6 +23,7 @@ import { readTrackRir, saveTrackRir } from "../src/data/track-rir.ts";
 import { readHealthState } from "../src/health/health-state.ts";
 import { palettes } from "../src/theme.ts";
 import { File, files } from "./support/expo-file-system.ts";
+import { keychain } from "./support/expo-secure-store.ts";
 import { feedbackScheduler } from "./support/feedback.ts";
 import { healthKit } from "./support/healthkit.ts";
 
@@ -31,6 +32,7 @@ let version = 0;
 let holdAppVersion = false;
 const reset = vi.fn(async () => true);
 const feedback = feedbackScheduler();
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("../src/ui/after-feedback.ts", () => ({
   afterFeedback: (run: () => void) => feedback.afterFeedback(run),
 }));
@@ -872,7 +874,10 @@ it("says when there is nothing to export, and when an export fails or is closed"
 });
 
 describe("Apple Health", () => {
-  beforeEach(() => healthKit.reset());
+  beforeEach(() => {
+    healthKit.reset();
+    keychain.reset();
+  });
   const healthSwitch = () => byLabel("Apple Health");
   const dialog = () => document.querySelector('[role="dialog"]')?.textContent ?? "";
   const weights = () => progressData(store).measurements.map(({ kg }) => kg);
@@ -921,7 +926,7 @@ describe("Apple Health", () => {
     await render();
     await press("Apple Health");
     expect(dialog()).toBe("");
-    expect(host.textContent).toContain("couldn't read Apple Health");
+    expect(host.textContent).toContain("couldn't turn this on");
     expect(readHealthState()).toBeNull();
 
     // It fails once more, after the person turned it on: it is on, and says so.

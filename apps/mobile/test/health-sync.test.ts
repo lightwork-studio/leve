@@ -2,11 +2,9 @@ import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { World } from "../../../packages/sync/test/support/harness.ts";
 import { correctBodyweight, deleteBodyweight, recordBodyweight } from "../src/data/bodyweight.ts";
-import {
-  forgetDevicePreferences,
-  writeDevicePreference,
-} from "../src/data/device-preference-store.ts";
+import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { progressData } from "../src/data/read.ts";
 import { health } from "../src/health/apple-health.ts";
 import {
@@ -16,13 +14,16 @@ import {
   readHealthState,
   turnOffHealth,
   turnOnHealth,
+  wasOnElsewhere,
 } from "../src/health/health-state.ts";
 import { healthReadingId, previewHealth, syncHealth } from "../src/health/health-sync.ts";
 import { files } from "./support/expo-file-system.ts";
+import { keychain } from "./support/expo-secure-store.ts";
 import { healthKit } from "./support/healthkit.ts";
 
 // The whole path from HealthKit's answers to Leve's records and back, on a real store.
 
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 const SQL = await initSqlJs();
 let store: DeviceStore;
 const apple = health as NonNullable<typeof health>;
@@ -50,6 +51,7 @@ beforeEach(async () => {
   forgetDevicePreferences();
   forgetHealth();
   files.clear();
+  keychain.reset();
   healthKit.reset();
   store = await openDeviceStore({
     engine: createSqlJsEngine(SQL),
@@ -168,7 +170,7 @@ it("keeps the other copy when one of two is deleted later, and neither once remo
   turnOnHealth();
   expect(await sync()).toBe(0);
   expect(readings()).toEqual([]);
-  expect(store.get("body_measurement", healthReadingId(third))).toBeNull();
+  expect(store.get("body_measurement", healthReadingId(third))?.deleted).toBe(true);
 });
 
 it("doesn't add a weight typed in pounds again, from another Leve app or an app that copied it", async () => {
@@ -185,17 +187,58 @@ it("doesn't add a weight typed in pounds again, from another Leve app or an app 
   expect(progressData(store).measurements.map((row) => row.id)).toEqual([id]);
 });
 
-it("reads everything again on a phone whose backup came from another one", async () => {
+it("is off on a phone set up from another one's backup, and starts afresh there", async () => {
   healthKit.add(80, "2026-11-01T07:00:00Z");
-  healthKit.add(80.5, "2026-11-02T07:00:00Z");
+  turnOnHealth();
+  const id = record("79", "2026-11-02T07:00:00Z");
+  await sync();
+  // Preferences and data come along. The keychain item and the health store's anchors don't.
+  keychain.reset();
+  expect(readHealthState()).toBeNull();
+  expect(wasOnElsewhere()).toBe(true);
+  healthKit.add(81, "2026-11-03T07:00:00Z");
+  expect(await sync()).toBe(0);
+
+  turnOnHealth();
+  expect(wasOnElsewhere()).toBe(false);
+  expect(await sync()).toBe(1);
+  expect(readings()).toEqual([80, 79, 81]);
+  // What the old phone saved is the old phone's to keep up to date, or the two would take turns.
+  correctBodyweight(store, reading(id), "79.5", "kg");
+  bodyweightEdited();
+  await sync();
+  expect(saved()).toEqual([79]);
+});
+
+it("stays off after a restart when the phone was too full to save that the data is gone", async () => {
+  healthKit.add(80, "2026-11-01T07:00:00Z");
+  turnOnHealth();
+  const before = new Map(files);
+  forgetHealth();
+  await Promise.resolve();
+  for (const [path, text] of before) files.set(path, text);
+  forgetDevicePreferences();
+  expect(readHealthState()).toBeNull();
+  expect(await sync()).toBe(0);
+});
+
+it("removes a reading for good, with the copies of it that were skipped", async () => {
+  const first = healthKit.add(80, "2026-11-01T07:00:00Z");
+  const copy = healthKit.add(80, "2026-11-01T07:00:00Z", "com.example.copy");
   turnOnHealth();
   await sync();
-  // Backups leave out the caches folder, and the new phone's health store counts from the start.
-  for (const path of [...files.keys()]) if (path.startsWith("cache/")) files.delete(path);
-  healthKit.reset();
-  healthKit.add(81, "2026-11-03T07:00:00Z");
-  expect(await sync()).toBe(1);
-  expect(readings()).toEqual([80, 80.5, 81]);
+  const id = healthReadingId(first);
+  deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
+  bodyweightEdited({ deleted: id });
+  await sync();
+  expect(readHealthState()?.pending).toEqual([]);
+  // The first is deleted in Apple Health as well: the copy doesn't take its place.
+  healthKit.delete(first);
+  turnOnHealth();
+  expect((await previewHealth(apple, store)).count).toBe(0);
+  expect(await sync()).toBe(0);
+  expect(readings()).toEqual([]);
+  expect(store.get("body_measurement", healthReadingId(copy))?.deleted).toBe(true);
 });
 
 it("saves the other weights when Apple Health refuses one, and keeps trying it", async () => {
@@ -275,25 +318,6 @@ it("leaves alone what another phone with this health store saved", async () => {
   expect(readings()).toEqual([]);
 });
 
-it("never deletes from Apple Health what this phone merely lacks", async () => {
-  turnOnHealth();
-  await sync();
-  const backup = JSON.stringify(readHealthState());
-  record("79", "2026-11-01T07:00:00Z");
-  await sync();
-  // A phone set up from the backup made before that weight, sharing Apple Health through iCloud.
-  store.close();
-  store = await openDeviceStore({
-    engine: createSqlJsEngine(SQL),
-    path: "/restored-phone.db",
-    appVersion: "test",
-  });
-  writeDevicePreference("health", backup);
-  await sync();
-  await sync();
-  expect(saved()).toEqual([79]);
-});
-
 it("deletes what it saved for a reading deleted while it was off", async () => {
   turnOnHealth();
   const id = record("79", "2026-11-01T07:00:00Z");
@@ -369,4 +393,37 @@ it("asks for weight alone, to read and to save", async () => {
       toShare: ["HKQuantityTypeIdentifierBodyMass"],
     },
   ]);
+});
+
+it("leaves Apple Health alone while a deletion conflicts with another phone's change", async () => {
+  const world = new World();
+  try {
+    const server = world.server();
+    const account = { account: "alice", server: "s", transport: server.transport("alice") };
+    const phone = await world.phone("one", account);
+    const other = await world.phone("two", account);
+    const here = () => ({ ...data(), store: phone.store });
+    turnOnHealth();
+    const { id } = recordBodyweight(phone.store, "79", "kg", new Date("2026-11-01T07:00:00Z"));
+    bodyweightEdited({ recorded: id });
+    const pass = () =>
+      syncHealth(apple, () => ({ ...here(), change: (write) => write(phone.store) }));
+    await pass();
+    await phone.sync();
+    await other.sync();
+    const { content } = other.store.get("body_measurement", id) ?? {};
+    other.store.put("body_measurement", id, { ...content, bodyweightKg: 79.2 });
+    await other.sync();
+    deleteBodyweight(phone.store, id, content ?? {});
+    bodyweightEdited({ deleted: id });
+    await phone.sync();
+    expect(phone.store.get("body_measurement", id)?.status).toBe("conflict");
+    await pass();
+    expect(saved()).toEqual([79]);
+    phone.store.resolve("body_measurement", id, { choice: "keep_theirs" });
+    await pass();
+    expect(saved()).toEqual([79.2]);
+  } finally {
+    await world.dispose();
+  }
 });

@@ -23,6 +23,7 @@ import { Group, InfoAside } from "../src/ui/group.tsx";
 import { LineChart } from "../src/ui/line-chart.tsx";
 import { MuscleCard } from "../src/ui/muscle-map.tsx";
 
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
   FlatList: ({

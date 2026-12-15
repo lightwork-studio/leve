@@ -1,23 +1,25 @@
 import { useSyncExternalStore } from "react";
 import {
+  hasUnsavedDevicePreference,
   readDevicePreference,
   subscribeDevicePreferences,
   writeDevicePreference,
 } from "../data/device-preference-store.ts";
 import { newId } from "../data/ids.ts";
+// Without an extension, so iPhones get the version that uses the keychain.
+import { dropPhoneMark, keepPhoneMark, readPhoneMark } from "./phone-mark";
 
 /** What this phone remembers about syncing with its health store. Never synced. */
 export interface HealthState {
   on: boolean;
   /**
    * Marks the weights this phone saved to the health store, so it keeps only those up to date.
-   * Made with the data on this phone and forgotten with it.
+   * Made with the data on this phone and forgotten with it (see phone-mark.ios.ts).
    */
   phone: string;
-  /**
-   * Names the reading of the health store that began when this was turned on. The store keeps how
-   * far it got under this name; turning this on again starts a new one, from the beginning.
-   */
+  /** Where reading the health store left off, or null to read all of it. */
+  anchor: string | null;
+  /** New each time this is turned on, so a pass from before can't move the anchor. */
   reading: string;
   /** Readings recorded or deleted in Leve that the health store is still to hear about. */
   pending: string[];
@@ -33,6 +35,7 @@ function parse(value: unknown): HealthState | null {
     return {
       on: state.on === true,
       phone: state.phone,
+      anchor: typeof state.anchor === "string" ? state.anchor : null,
       reading: state.reading,
       pending: Array.isArray(state.pending)
         ? state.pending.filter((id): id is string => typeof id === "string")
@@ -43,8 +46,16 @@ function parse(value: unknown): HealthState | null {
   }
 }
 
-/** Null until it is first turned on. */
-export const readHealthState = (): HealthState | null => parse(readDevicePreference(KEY));
+const stored = () => parse(readDevicePreference(KEY));
+
+/** Null until it is first turned on, and when what is stored came from another phone's backup. */
+export function readHealthState(): HealthState | null {
+  const state = stored();
+  return state && state.phone === readPhoneMark() ? state : null;
+}
+
+/** Whether another phone's backup had it on, so it has to be turned on again here. */
+export const wasOnElsewhere = (): boolean => !!stored()?.on && readHealthState() === null;
 
 const save = (state: HealthState) => writeDevicePreference(KEY, JSON.stringify(state));
 
@@ -55,20 +66,28 @@ export function passedOn(phone: string, id: string): void {
     save({ ...state, pending: state.pending.filter((waiting) => waiting !== id) });
 }
 
-/** Turns it on, reading the whole health store again: access may have been given since. */
-export function turnOnHealth(): void {
+/** Notes how far `reading` got, unless another began meanwhile. */
+export function keepAnchor(reading: string, anchor: string): void {
   const state = readHealthState();
-  save({
-    on: true,
-    phone: state?.phone ?? newId(),
-    reading: newId(),
-    pending: state?.pending ?? [],
-  });
+  if (state?.reading === reading) save({ ...state, anchor });
 }
 
-export function turnOffHealth(): void {
+/**
+ * Turns it on, reading the whole health store again: access may have been given since. Throws when
+ * the phone can't keep that it is on.
+ */
+export function turnOnHealth(): void {
+  const state = readHealthState();
+  const phone = state?.phone ?? newId();
+  if (!state) keepPhoneMark(phone);
+  save({ on: true, phone, anchor: null, reading: newId(), pending: state?.pending ?? [] });
+}
+
+/** Whether that will survive a restart. */
+export function turnOffHealth(): boolean {
   const state = readHealthState();
   if (state) save({ ...state, on: false });
+  return !hasUnsavedDevicePreference(KEY);
 }
 
 /**
@@ -76,7 +95,10 @@ export function turnOffHealth(): void {
  * it on again, so their readings don't come straight back, or go to whoever signs in next.
  */
 export function forgetHealth(): void {
-  if (readHealthState()) writeDevicePreference(KEY, "");
+  if (!stored()) return;
+  writeDevicePreference(KEY, "");
+  // Either alone turns it off, so a phone too full to save one still starts again without it.
+  dropPhoneMark();
 }
 
 export function useHealthOn(): boolean {

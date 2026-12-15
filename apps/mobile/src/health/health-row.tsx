@@ -7,7 +7,13 @@ import { Dialog } from "../ui/dialog.tsx";
 import { shortDay } from "../ui/format.ts";
 import { haptic } from "../ui/haptics.ts";
 import { themedStyles, useStyles } from "../ui/themed.ts";
-import { readHealthState, turnOffHealth, turnOnHealth, useHealthOn } from "./health-state.ts";
+import {
+  readHealthState,
+  turnOffHealth,
+  turnOnHealth,
+  useHealthOn,
+  wasOnElsewhere,
+} from "./health-state.ts";
 import { previewHealth, syncHealth } from "./health-sync.ts";
 import type { HealthWeights } from "./health-weights.ts";
 
@@ -49,7 +55,7 @@ export function HealthRow({
   const running = useRef(false);
   const [found, setFound] = useState<{ count: number; first: number | null } | null>(null);
 
-  const attempt = async (failure: string, work: () => Promise<void>) => {
+  const attempt = async (work: () => Promise<void>) => {
     if (running.current) {
       haptic.tap();
       return;
@@ -61,7 +67,12 @@ export function HealthRow({
       await work();
     } catch {
       haptic.warning();
-      tell("Apple Health", failure);
+      tell(
+        "Apple Health",
+        readHealthState()?.on
+          ? "It is on, but Leve couldn't bring everything up to date yet. It tries again when you open Leve."
+          : "Leve couldn't turn this on. Try again.",
+      );
     } finally {
       running.current = false;
       setBusy(false);
@@ -69,7 +80,7 @@ export function HealthRow({
   };
 
   const ask = () =>
-    attempt("Leve couldn't read Apple Health. Try again.", async () => {
+    attempt(async () => {
       // A dialog iOS failed to show over its own sheet is mounted afresh, not just updated.
       setFound(null);
       await health.requestAccess();
@@ -79,9 +90,7 @@ export function HealthRow({
 
   const turnOn = () => {
     setFound(null);
-    const failure =
-      "It is on, but Leve couldn't bring everything up to date yet. It tries again when you open Leve.";
-    return attempt(failure, async () => {
+    return attempt(async () => {
       turnOnHealth();
       const added = await syncHealth(health, () => data.current);
       if (!readHealthState()?.on) return;
@@ -104,13 +113,19 @@ export function HealthRow({
             ? "Reading Apple Health…"
             : on && !canSave
               ? "Leve can't save weights there. Turn this off and on, or allow it in the Health app under Sharing › Apps"
-              : "Reads and saves your bodyweight"
+              : !on && wasOnElsewhere()
+                ? "Turn it on again after setting up this iPhone"
+                : "Reads and saves your bodyweight"
         }
         on={on}
         onChange={(next) => {
           if (next) return void ask();
           haptic.select();
-          turnOffHealth();
+          if (!turnOffHealth())
+            tell(
+              "Apple Health",
+              "It is off, but this iPhone couldn't save that. Free up some space, or it is on again when Leve restarts.",
+            );
         }}
         divider
       />
