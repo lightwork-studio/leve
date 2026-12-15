@@ -332,3 +332,83 @@ export function monthPages<T extends { key: string; year: number; month: number 
     : [{ year, month, key: `${year}-${String(month + 1).padStart(2, "0")}`, workouts: [] }];
   return [...current, ...months].sort((a, b) => a.year - b.year || a.month - b.month);
 }
+
+/** How much was trained on a date, from 1 (least) to 4, compared with the year's other dates. */
+export type HeatStep = 1 | 2 | 3 | 4;
+
+/** A year at a glance: its figures, and its twelve months. */
+export interface YearOdometer {
+  key: string;
+  year: number;
+  sessions: number;
+  trainingDays: number;
+  volumeKg: number;
+  minutes: number;
+  records: number;
+  /** January to December. */
+  months: YearMonth[];
+}
+
+export interface YearMonth extends MonthOdometer {
+  /** The month's page, or null when it has none to open (see monthPages). */
+  key: string | null;
+  /** The whole month is after today. */
+  ahead: boolean;
+  /** The step of each trained date, by its day of the month. */
+  heat: ReadonlyMap<number, HeatStep>;
+}
+
+/**
+ * The years that `pages` (see monthPages) reach, oldest first. Trained dates are stepped by their
+ * sets against the quarters of the same year's trained dates, so one huge day doesn't fade the rest.
+ */
+export function yearOdometers(
+  pages: { key: string; year: number; month: number; workouts: WorkoutSummary[] }[],
+  today: number,
+  firstWeekday: number,
+  recordsIn: (workoutId: string) => number,
+): YearOdometer[] {
+  const now = new Date(today);
+  return [...new Set(pages.map((page) => page.year))]
+    .sort((a, b) => a - b)
+    .map((year) => {
+      const months = Array.from({ length: 12 }, (_, month) => {
+        const page = pages.find((p) => p.year === year && p.month === month);
+        return {
+          ...monthOdometer(page ?? { year, month, workouts: [] }, today, firstWeekday, recordsIn),
+          key: page?.key ?? null,
+          ahead: new Date(year, month, 1) > now,
+        };
+      });
+      const sets = months.map(
+        (month) =>
+          new Map(
+            month.cells.flatMap((day) =>
+              day?.sessions.length
+                ? [[day.date, day.sessions.reduce((sum, w) => sum + w.sets, 0)] as const]
+                : [],
+            ),
+          ),
+      );
+      const sorted = sets.flatMap((month) => [...month.values()]).sort((a, b) => a - b);
+      const quarter = (n: number) => sorted[Math.floor((n * sorted.length) / 4)] ?? 0;
+      const bounds = [quarter(1), quarter(2), quarter(3)];
+      const step = (value: number) =>
+        (1 + bounds.filter((bound) => value >= bound).length) as HeatStep;
+      const total = (of: (month: MonthOdometer) => number) =>
+        months.reduce((sum, month) => sum + of(month), 0);
+      return {
+        key: String(year),
+        year,
+        sessions: total((m) => m.sessions),
+        trainingDays: total((m) => m.trainingDays),
+        volumeKg: Math.round(total((m) => m.volumeKg) * 10) / 10,
+        minutes: total((m) => m.minutes),
+        records: total((m) => m.records),
+        months: months.map((month, i) => ({
+          ...month,
+          heat: new Map([...(sets[i] ?? [])].map(([date, value]) => [date, step(value)])),
+        })),
+      };
+    });
+}

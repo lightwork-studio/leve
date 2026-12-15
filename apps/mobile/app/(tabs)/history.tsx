@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 import {
-  FlatList,
   type HostInstance,
   Keyboard,
   type LayoutRectangle,
@@ -37,10 +36,14 @@ import {
   monthOdometer,
   monthPages,
   type WorkoutSummary,
+  yearOdometers,
 } from "../../src/model/past-workouts.ts";
 import { recordsByWorkout, type WorkoutRecord } from "../../src/model/progress.ts";
 import { numeral, radius, space, touch, type } from "../../src/theme.ts";
 import { SetBarcode } from "../../src/ui/barcode.tsx";
+import { ChartTabs } from "../../src/ui/chart-controls.tsx";
+import { CrossFade } from "../../src/ui/cross-fade.tsx";
+import { EasedHeight } from "../../src/ui/eased-height.tsx";
 import { Enter } from "../../src/ui/enter.tsx";
 import { Flash, flashDuration } from "../../src/ui/flash.tsx";
 import { moveFocus, outOfReach } from "../../src/ui/focus.ts";
@@ -55,7 +58,13 @@ import {
 } from "../../src/ui/format.ts";
 import { ChevronIcon, CloseIcon, SearchIcon } from "../../src/ui/icons.tsx";
 import { BarAction } from "../../src/ui/main-action.tsx";
-import { MonthCard } from "../../src/ui/month-odometer.tsx";
+import {
+  CalendarFigures,
+  MonthDates,
+  monthDatesHeight,
+  WeekdayLetters,
+} from "../../src/ui/month-odometer.tsx";
+import { Pages, type PagesHandle } from "../../src/ui/pages.tsx";
 import { dayPopoverPlacement } from "../../src/ui/popover-placement.ts";
 import { popupCard } from "../../src/ui/popup.tsx";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
@@ -72,6 +81,7 @@ import { noCapture } from "../../src/ui/text-input.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useToday } from "../../src/ui/use-now.ts";
 import { WorkoutSyncReview } from "../../src/ui/workout-sync-review.tsx";
+import { YearHeatmap, YearLegend, yearHeight } from "../../src/ui/year-heatmap.tsx";
 
 type Month = ReturnType<typeof useHistory>["months"][number];
 type Records = ReadonlyMap<string, WorkoutRecord[]>;
@@ -321,7 +331,7 @@ export default function HistoryScreen() {
                 readOnlyReason={null}
               />
             ))}
-            <MonthPager
+            <CalendarCard
               months={months}
               today={today}
               unit={unit}
@@ -474,13 +484,20 @@ function NoResults({
   );
 }
 
+type CalendarView = "month" | "year";
+const VIEWS = [
+  { value: "month", label: "Month" },
+  { value: "year", label: "Year" },
+] as const satisfies readonly { value: CalendarView; label: string }[];
+
 /**
- * The month at a glance, a page per month laid out oldest to newest like a calendar, opening on the
- * current month at the right-hand end. Browsed by swiping (right goes back in time) or with the
- * buttons beside its name (disabled at either end, so both while there is one month). A trained
- * date opens its sessions in a popover under it; paging closes it.
+ * A month or a year at a glance. The card stays where it is, and only its dates page, oldest to
+ * newest like a calendar, opening on the current month at the right-hand end: its name and figures
+ * follow. Browsed by swiping (right goes back in time) or with the buttons beside its name
+ * (disabled at either end, so both while there is one page). In a month, a trained date opens its
+ * sessions in a popover under it, which paging closes. In a year, a month opens that month.
  */
-function MonthPager({
+function CalendarCard({
   months,
   today,
   unit,
@@ -505,12 +522,20 @@ function MonthPager({
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
+  const reduced = useReducedMotion();
+  const { fontScale = 1 } = useWindowDimensions();
   const [width, setWidth] = useState(0);
+  const [view, setView] = useState<CalendarView>("month");
+  // Whether Month and Year have been switched, so the first one shown is simply there.
+  const [switched, setSwitched] = useState(false);
   // The month on screen by its key, or null for the newest, so it stays put as months come and go.
   const [shown, setShown] = useState<string | null>(null);
-  const list = useRef<FlatList<Month>>(null);
+  // The year on screen, while a year is. The newest takes its place once it has gone.
+  const [shownYear, setShownYear] = useState<string | null>(null);
+  const list = useRef<PagesHandle>(null);
   const frame = useRef<HostInstance>(null);
   const frameY = useRef<number | undefined>(undefined);
+  const titleNode = useRef<HostInstance>(null);
   // The picked date's cell, for a screen reader to go back to when the popover closes.
   const cellNode = useRef<HostInstance | null>(null);
   // Where the picked date's cell is in the card once measured, and the popover's place once it
@@ -524,17 +549,49 @@ function MonthPager({
     () => pages.map((month) => monthOdometer(month, today, firstWeekday, recordsIn)),
     [pages, today, firstWeekday, recordsIn],
   );
-  const last = Math.max(0, pages.length - 1);
-  const at = shown === null ? -1 : pages.findIndex((month) => month.key === shown);
-  // A month that has gone, its last workout deleted, gives way to the newest.
-  const current = at < 0 ? last : at;
-  const show = (to: number) => {
-    if (to !== current) onDay(null);
-    setShown(to >= last ? null : (pages[to]?.key ?? null));
-  };
-  const selectedDay = odometers[current]?.cells.find(
-    (cell) => cell?.start === day && cell.sessions.length > 0,
+  const years = useMemo(
+    () => (view === "year" ? yearOdometers(pages, today, firstWeekday, recordsIn) : []),
+    [view, pages, today, firstWeekday, recordsIn],
   );
+  // A page that has gone, its last workout deleted, gives way to the newest.
+  const pageOf = (all: { key: string }[], key: string | null) => {
+    const at = key === null ? -1 : all.findIndex((page) => page.key === key);
+    return at < 0 ? Math.max(0, all.length - 1) : at;
+  };
+  const month = pageOf(pages, shown);
+  const inYear = view === "year";
+  const current = inYear ? pageOf(years, shownYear) : month;
+  const last = Math.max(0, (inYear ? years : pages).length - 1);
+  const showMonth = (to: number) => {
+    if (to !== month) onDay(null);
+    setShown(to >= pages.length - 1 ? null : (pages[to]?.key ?? null));
+  };
+  const showYear = (to: number) => setShownYear(years[to]?.key ?? null);
+  const switchTo = (next: CalendarView) => {
+    onDay(null);
+    setSwitched(true);
+    setView(next);
+  };
+  const changeView = (next: CalendarView) => {
+    const year = years[current]?.year;
+    if (next === "year") setShownYear(String(pages[month]?.year));
+    // Back from another year than the month left behind, its latest month shows.
+    else if (year !== undefined && pages[month]?.year !== year)
+      showMonth(pages.findLastIndex((page) => page.year === year));
+    switchTo(next);
+  };
+  const openMonth = useCallback(
+    (key: string) => {
+      setShown(pages.at(-1)?.key === key ? null : key);
+      setView("month");
+      // The month tapped is gone with its year: a screen reader goes on from the new one's name.
+      moveFocus(titleNode.current);
+    },
+    [pages],
+  );
+  const selectedDay = inYear
+    ? undefined
+    : odometers[month]?.cells.find((cell) => cell?.start === day && cell.sessions.length > 0);
   // The picked date closes once it isn't on the month shown with sessions to list: its last
   // session gone (so one added later doesn't open it), or a newer month arriving in front of it.
   const lost = day !== null && !selectedDay;
@@ -596,34 +653,24 @@ function MonthPager({
     });
   };
   const goTo = (to: number) => {
-    if (to < 0 || to > last || !list.current) return;
-    list.current.scrollToOffset({ offset: to * width, animated: false });
-    show(to);
+    onDay(null);
+    list.current?.goTo(to, !reduced);
   };
-  const controls = (
-    <View style={styles.pagerControls}>
-      <Tap
-        accessibilityRole="button"
-        accessibilityLabel="Show older month"
-        accessibilityState={{ disabled: current === 0 }}
-        disabled={current === 0}
-        style={[styles.pagerButton, current === 0 && styles.disabled]}
-        onPress={() => goTo(current - 1)}
-      >
-        <ChevronIcon direction="left" color={c.fg2} size={16} strokeWidth={2} />
-      </Tap>
-      <Tap
-        accessibilityRole="button"
-        accessibilityLabel="Show newer month"
-        accessibilityState={{ disabled: current === last }}
-        disabled={current === last}
-        style={[styles.pagerButton, current === last && styles.disabled]}
-        onPress={() => goTo(current + 1)}
-      >
-        <ChevronIcon color={c.fg2} size={16} strokeWidth={2} />
-      </Tap>
-    </View>
-  );
+  const unitName = inYear ? "year" : "month";
+  const shownYearPage = years[current];
+  const figures = inYear ? shownYearPage : odometers[month];
+  const title = inYear
+    ? (shownYearPage?.key ?? "")
+    : monthLabel(pages[month]?.year ?? 0, pages[month]?.month ?? 0);
+  // The pages reach the card's edges, inside its border.
+  const pageWidth = width - 2;
+  const inner = pageWidth - space.lg * 2;
+  const shownMonth = odometers[month];
+  const height = inYear
+    ? yearHeight(inner, fontScale)
+    : shownMonth
+      ? monthDatesHeight(shownMonth)
+      : 0;
   return (
     <View
       ref={frame}
@@ -639,48 +686,122 @@ function MonthPager({
       onResponderRelease={() => onDay(null)}
     >
       {width > 0 && (
-        <FlatList
-          // Laid out afresh when the width or the months change, opening on the same month: one
-          // arriving in front of it would otherwise shift the month on screen.
-          key={`${width}:${pages.map((month) => month.key).join()}`}
-          ref={list}
-          initialScrollIndex={current}
-          onScrollBeginDrag={() => onDay(null)}
-          onScroll={({ nativeEvent }) =>
-            show(Math.max(0, Math.round(nativeEvent.contentOffset.x / width)))
-          }
-          scrollEventThrottle={32}
-          horizontal
-          pagingEnabled
-          showsHorizontalScrollIndicator={false}
-          data={pages}
-          extraData={[current, day, odometers]}
-          initialNumToRender={2}
-          keyExtractor={(month) => month.key}
-          getItemLayout={(_, at) => ({ length: width, offset: width * at, index: at })}
-          renderItem={({ index: at }) => {
-            const odometer = odometers[at];
-            if (!odometer) return null;
-            const picked = odometer.cells.find((cell) => cell?.start === day);
-            return (
-              <View style={{ width }} {...outOfReach(at !== current)}>
-                <MonthCard
-                  odometer={odometer}
-                  unit={unit}
-                  firstWeekday={firstWeekday}
-                  selected={picked?.date ?? null}
-                  onSelect={(date, cell) =>
-                    pick(new Date(odometer.year, odometer.month, date).getTime(), cell)
-                  }
-                />
+        <View style={styles.calendar}>
+          <View style={styles.calendarHead}>
+            <View
+              ref={titleNode}
+              accessible
+              accessibilityRole="header"
+              accessibilityLabel={title}
+              // Browsers can only focus what says it takes focus; this keeps it out of Tab order.
+              {...(Platform.OS === "web" ? { tabIndex: -1 as const } : {})}
+              style={styles.calendarTitle}
+            >
+              <CrossFade id={title}>
+                <Text numberOfLines={1} style={styles.calendarName}>
+                  {title}
+                </Text>
+              </CrossFade>
+            </View>
+            <ChartTabs quiet options={VIEWS} value={view} onChange={changeView} />
+            <View style={styles.pagerControls}>
+              <Tap
+                accessibilityRole="button"
+                accessibilityLabel={`Show older ${unitName}`}
+                accessibilityState={{ disabled: current === 0 }}
+                disabled={current === 0}
+                style={[styles.pagerButton, current === 0 && styles.disabled]}
+                onPress={() => goTo(current - 1)}
+              >
+                <ChevronIcon direction="left" color={c.fg2} size={16} strokeWidth={2} />
+              </Tap>
+              <Tap
+                accessibilityRole="button"
+                accessibilityLabel={`Show newer ${unitName}`}
+                accessibilityState={{ disabled: current === last }}
+                disabled={current === last}
+                style={[styles.pagerButton, current === last && styles.disabled]}
+                onPress={() => goTo(current + 1)}
+              >
+                <ChevronIcon color={c.fg2} size={16} strokeWidth={2} />
+              </Tap>
+            </View>
+          </View>
+          {figures && (
+            <CrossFade id={title} style={styles.calendarFigures}>
+              <CalendarFigures figures={figures} unit={unit} />
+            </CrossFade>
+          )}
+          <View style={styles.calendarDates}>
+            <View style={styles.calendarLine} />
+            {!inYear && (
+              <View style={styles.calendarInset}>
+                <WeekdayLetters firstWeekday={firstWeekday} />
               </View>
-            );
-          }}
-        />
+            )}
+            <EasedHeight height={height}>
+              <Enter key={view} distance={0} duration={switched ? undefined : 0}>
+                {inYear ? (
+                  <Pages
+                    ref={list}
+                    pages={years}
+                    width={pageWidth}
+                    current={current}
+                    onShow={showYear}
+                    extraData={[current, years]}
+                    renderPage={(at) => {
+                      const year = years[at];
+                      return (
+                        year && (
+                          <View style={styles.calendarInset}>
+                            <YearHeatmap
+                              year={year}
+                              width={inner}
+                              fontScale={fontScale}
+                              onOpen={openMonth}
+                            />
+                          </View>
+                        )
+                      );
+                    }}
+                  />
+                ) : (
+                  <Pages
+                    ref={list}
+                    pages={pages}
+                    width={pageWidth}
+                    current={current}
+                    onShow={showMonth}
+                    onDrag={() => onDay(null)}
+                    extraData={[current, day, odometers]}
+                    renderPage={(at) => {
+                      const odometer = odometers[at];
+                      if (!odometer) return null;
+                      const picked = odometer.cells.find((cell) => cell?.start === day);
+                      return (
+                        <View style={styles.calendarInset}>
+                          <MonthDates
+                            odometer={odometer}
+                            selected={picked?.date ?? null}
+                            onSelect={(date, cell) =>
+                              pick(new Date(odometer.year, odometer.month, date).getTime(), cell)
+                            }
+                          />
+                        </View>
+                      );
+                    }}
+                  />
+                )}
+              </Enter>
+            </EasedHeight>
+            {inYear && (
+              <View style={styles.calendarInset}>
+                <YearLegend />
+              </View>
+            )}
+          </View>
+        </View>
       )}
-      {/* Over the card's top right, beside the month's name. Shown with a single month too, greyed
-          out, so the card reads as one that pages. */}
-      {width > 0 && controls}
       {open && selectedDay && (
         <DayPopover
           key={selectedDay.start}
@@ -1007,16 +1128,36 @@ const sheet = themedStyles((c) => ({
   scroll: { flex: 1, backgroundColor: c.bg },
   head: { gap: space.xl, paddingBottom: space.sm },
   label: { ...type.label, color: c.fg3 },
-  pagerControls: { position: "absolute", top: 6, right: 10, flexDirection: "row", gap: 6 },
-  pagerButton: {
-    width: touch,
-    height: touch,
-    borderRadius: 12,
+  calendar: {
+    backgroundColor: c.s1,
     borderWidth: 1,
-    borderColor: c.line2,
-    alignItems: "center",
-    justifyContent: "center",
+    borderColor: c.line,
+    borderRadius: radius.card,
+    overflow: "hidden",
+    paddingTop: space.md,
+    paddingBottom: 14,
   },
+  calendarHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: touch,
+    paddingLeft: space.lg,
+    paddingRight: 6,
+  },
+  calendarTitle: { flex: 1, minWidth: 0 },
+  calendarName: { ...type.label, color: c.fg },
+  calendarFigures: { paddingHorizontal: space.lg },
+  calendarDates: { marginTop: 14 },
+  calendarLine: {
+    height: 1,
+    marginHorizontal: space.lg,
+    marginBottom: 14,
+    backgroundColor: c.line,
+  },
+  calendarInset: { paddingHorizontal: space.lg },
+  pagerControls: { flexDirection: "row", marginLeft: 6 },
+  // Bare, with less room between the two than around them.
+  pagerButton: { width: 38, height: touch, alignItems: "center", justifyContent: "center" },
   disabled: { opacity: 0.3 },
   over: { zIndex: 1 },
   popover: popupCard(c),

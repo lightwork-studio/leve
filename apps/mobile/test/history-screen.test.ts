@@ -10,7 +10,13 @@ import type { WorkoutSummary } from "../src/model/past-workouts.ts";
 import type { WorkoutRecord } from "../src/model/progress.ts";
 import { palettes } from "../src/theme.ts";
 import { flashDuration } from "../src/ui/flash.tsx";
-import { dayLabel, readoutWeight, timeLabel, workoutMinutesLabel } from "../src/ui/format.ts";
+import {
+  dayLabel,
+  monthLabel,
+  readoutWeight,
+  timeLabel,
+  workoutMinutesLabel,
+} from "../src/ui/format.ts";
 import { RecordMark } from "../src/ui/record-mark.tsx";
 import { MainActionHeight } from "../src/ui/screen.tsx";
 
@@ -109,6 +115,10 @@ vi.mock("../src/ui/main-action.tsx", () => ({ BarAction: "BarAction" }));
 vi.mock("../src/ui/flash.tsx", () => ({ Flash: "Flash", flashDuration: 2400 }));
 // The day's popover drops into place; here it is simply there.
 vi.mock("../src/ui/enter.tsx", () => ({ Enter: "Enter" }));
+// The calendar card's name, figures and height ease as it pages; here they just change.
+vi.mock("../src/ui/cross-fade.tsx", () => ({ CrossFade: "CrossFade" }));
+vi.mock("../src/ui/eased-height.tsx", () => ({ EasedHeight: "EasedHeight" }));
+vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "ChartTabs" }));
 // The list starts under the week bar and folds it as it scrolls.
 const foldScroll = vi.fn();
 vi.mock("../src/ui/screen.tsx", async () => ({
@@ -180,6 +190,8 @@ const record = (setId: string | null): WorkoutRecord => ({
   before: 90,
   setId,
 });
+const calendarHeight = (root: ReactTestInstance) =>
+  root.findByType("EasedHeight" as never).props.height;
 const longDate = (y: number, m: number, d: number) =>
   new Date(y, m, d).toLocaleDateString(undefined, {
     month: "long",
@@ -209,7 +221,7 @@ async function mountHistory(options?: Parameters<typeof create>[1], bars = 0) {
   return { screen, root, layout };
 }
 
-it("pages through full-width months, oldest to newest, with each month's figures", async () => {
+it("pages a month's dates inside a still card, oldest to newest, with the shown month's figures", async () => {
   historyMonths = [
     monthOf(2026, 9, [
       session("Legs", [2026, 9, 14, 18], { volumeKg: 4200.4, durationMinutes: 62 }),
@@ -227,25 +239,41 @@ it("pages through full-width months, oldest to newest, with each month's figures
     expect(pager.props.data.map((m: { key: string }) => m.key)).toEqual(["2026-10", "2026-11"]);
     expect(pager.props.initialScrollIndex).toBe(1);
     const october = pager.props.renderItem({ item: pager.props.data[0], index: 0 });
-    expect(october.props.style.width).toBe(362);
+    // Edge to edge inside the card's border.
+    expect(october.props.style.width).toBe(360);
     await act(() => {
       page = create(october);
     });
     if (!page) throw Error("Missing October");
-    const spoken = page.root
-      .findAll((n) => typeof n.props.accessibilityLabel === "string")
-      .map((n) => n.props.accessibilityLabel);
-    expect(spoken).toEqual(
+    const spoken = (node: ReactTestInstance) =>
+      node
+        .findAll((n) => typeof n.props.accessibilityLabel === "string")
+        .map((n) => n.props.accessibilityLabel);
+    // The page is only its dates: the card around it has the name and the figures.
+    expect(spoken(page.root)).toEqual([
+      ...Array.from({ length: 11 }, (_, i) => longDate(2026, 9, i + 1)),
+      `${longDate(2026, 9, 12)}, 1 workout`,
+      longDate(2026, 9, 13),
+      `${longDate(2026, 9, 14)}, 1 workout, with a record`,
+      ...Array.from({ length: 17 }, (_, i) => longDate(2026, 9, i + 15)),
+    ]);
+    expect(spoken(root)).toEqual(
+      expect.arrayContaining([monthLabel(2026, 10), "0 sessions on 0 training days", "Records 0"]),
+    );
+    // November 2026 takes six weeks from Monday, October five.
+    expect(calendarHeight(root)).toBe(6 * 44 + 5 * 5);
+    await act(() => pager.props.onScroll({ nativeEvent: { contentOffset: { x: 0 } } }));
+    expect(calendarHeight(root)).toBe(5 * 44 + 4 * 5);
+    expect(spoken(root)).toEqual(
       expect.arrayContaining([
+        monthLabel(2026, 9),
         "2 sessions on 2 training days",
         "Volume 7,300 kg",
         "Time 1 h 50 min",
         "Records 2",
-        `${longDate(2026, 9, 14)}, 1 workout, with a record`,
-        `${longDate(2026, 9, 12)}, 1 workout`,
       ]),
     );
-    const records = page.root.find(
+    const records = root.find(
       (n) =>
         n.type === Text &&
         n.props.children === "2" &&
@@ -294,24 +322,155 @@ it("browses earlier months by button and keeps the controls aligned after a swip
     expect(newer().props.disabled).toBe(true);
     // The older month is to the left.
     await act(() => older().props.onPress());
-    expect(scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false });
+    expect(scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: true });
     expect(older().props.disabled).toBe(true);
     expect(newer().props.disabled).toBe(false);
     expectVisibleMonth(0, 1);
     await layout(430);
     expect(root.findByType(FlatList).props.initialScrollIndex).toBe(0);
     await act(() =>
-      root.findByType(FlatList).props.onScroll({ nativeEvent: { contentOffset: { x: 430 } } }),
+      root.findByType(FlatList).props.onScroll({ nativeEvent: { contentOffset: { x: 428 } } }),
     );
     expect(newer().props.disabled).toBe(true);
     expect(older().props.disabled).toBe(false);
     expectVisibleMonth(1, 0);
     await act(() => older().props.onPress());
     await act(() => newer().props.onPress());
-    expect(scrollToOffset).toHaveBeenLastCalledWith({ offset: 430, animated: false });
+    expect(scrollToOffset).toHaveBeenLastCalledWith({ offset: 428, animated: true });
   } finally {
     await act(() => screen.unmount());
     historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the name on the month a button slides to, and shows where it stopped if cut short", async () => {
+  historyMonths = [
+    monthOf(2026, 9, [session("Legs", [2026, 9, 14, 18])]),
+    monthOf(2026, 8, [session("Walk", [2026, 8, 3, 9])]),
+  ];
+  const { screen, root, layout } = await mountHistory({
+    createNodeMock: (node) => (node.type === FlatList ? { scrollToOffset: () => {} } : null),
+  });
+  vi.useFakeTimers();
+  try {
+    await layout(362);
+    const name = () => root.findByProps({ accessibilityRole: "header" }).props.accessibilityLabel;
+    const scrolled = (x: number) =>
+      act(() =>
+        root.findByType(FlatList).props.onScroll({ nativeEvent: { contentOffset: { x } } }),
+      );
+    const older = () =>
+      act(() => root.findByProps({ accessibilityLabel: "Show older month" }).props.onPress());
+    expect(name()).toBe(monthLabel(2026, 10));
+    // Two taps in a row go two months back, and the months passed on the way don't show.
+    await older();
+    await scrolled(700);
+    expect(name()).toBe(monthLabel(2026, 9));
+    await older();
+    for (const x of [600, 350, 20]) {
+      await scrolled(x);
+      expect(name()).toBe(monthLabel(2026, 8));
+    }
+    await scrolled(0);
+    // Arrived: a swipe is followed again.
+    await scrolled(300);
+    expect(name()).toBe(monthLabel(2026, 9));
+
+    // A slide that stops on the page it left shows that page again.
+    await older();
+    await scrolled(358);
+    expect(name()).toBe(monthLabel(2026, 8));
+    await act(() => vi.advanceTimersByTime(200));
+    expect(name()).toBe(monthLabel(2026, 9));
+  } finally {
+    await act(() => screen.unmount());
+    vi.useRealTimers();
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
+it("switches to the year's twelve months, and opens the month tapped", async () => {
+  historyMonths = [
+    monthOf(2026, 9, [
+      session("Legs", [2026, 9, 14, 18], { sets: 20, volumeKg: 4000, durationMinutes: 60 }),
+      session("Push", [2026, 9, 12, 18], { sets: 8, volumeKg: 3000, durationMinutes: 45 }),
+    ]),
+    monthOf(2025, 11, [session("Pull", [2025, 11, 3, 18])]),
+    monthOf(2025, 2, [session("First", [2025, 2, 3, 18])]),
+  ];
+  fixtureRecords = new Map([["Legs", [record("s1"), record(null)]]]);
+  const { screen, root, layout } = await mountHistory({
+    createNodeMock: (node) => (node.type === FlatList ? { scrollToOffset: () => {} } : null),
+  });
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(362);
+    const name = () => root.findByProps({ accessibilityRole: "header" }).props.accessibilityLabel;
+    const tabs = () => root.findByType("ChartTabs" as never).props;
+    const pager = () => root.findByType(FlatList);
+    const press = (label: string) =>
+      act(() => root.findByProps({ accessibilityLabel: label }).props.onPress());
+    const months = async (index: number) => {
+      await act(() => {
+        page?.unmount();
+        page = create(pager().props.renderItem({ item: pager().props.data[index], index }));
+      });
+      if (!page) throw Error("Missing year");
+      return page.root;
+    };
+    expect(tabs().value).toBe("month");
+    await act(() => tabs().onChange("year"));
+    expect(name()).toBe("2026");
+    expect(pager().props.data.map((year: { key: string }) => year.key)).toEqual(["2025", "2026"]);
+    for (const label of ["2 sessions on 2 training days", "Volume 7,000 kg", "Records 2"])
+      expect(root.findAllByProps({ accessibilityLabel: label }).length).toBeGreaterThan(0);
+    expect(root.findByProps({ accessibilityLabel: "Show newer year" }).props.disabled).toBe(true);
+
+    const year = await months(1);
+    const boxes = year
+      .findAll((n) => typeof n.props.accessibilityLabel === "string")
+      .map((n) => [n.props.accessibilityLabel, n.props.accessibilityRole]);
+    expect(boxes).toHaveLength(12);
+    expect(boxes[0]).toEqual([`${monthLabel(2026, 0)}, no sessions`, undefined]);
+    expect(boxes[9]).toEqual([`${monthLabel(2026, 9)}, 2 sessions, 2 records`, "button"]);
+    // The current month opens before it has a session; one still to come only has its name.
+    expect(boxes[10]).toEqual([`${monthLabel(2026, 10)}, 0 sessions`, "button"]);
+    expect(boxes[11]).toEqual([monthLabel(2026, 11), undefined]);
+
+    focusMoves.mockClear();
+    await act(() =>
+      year
+        .findByProps({ accessibilityLabel: `${monthLabel(2026, 9)}, 2 sessions, 2 records` })
+        .props.onPress(),
+    );
+    expect(tabs().value).toBe("month");
+    expect(name()).toBe(monthLabel(2026, 9));
+    expect(pager().props.initialScrollIndex).toBe(2);
+    expect(focusMoves).toHaveBeenCalledOnce();
+
+    // Gone to another year and back by the tabs, the month shown is that year's latest.
+    await act(() => tabs().onChange("year"));
+    expect(name()).toBe("2026");
+    await press("Show older year");
+    expect(name()).toBe("2025");
+    expect(root.findByProps({ accessibilityLabel: "Show older year" }).props.disabled).toBe(true);
+    await act(() => tabs().onChange("month"));
+    expect(name()).toBe(monthLabel(2025, 11));
+    // Back within the same year, the month left behind is still there.
+    await press("Show older month");
+    await act(() => tabs().onChange("year"));
+    expect(name()).toBe("2025");
+    await act(() => tabs().onChange("month"));
+    expect(name()).toBe(monthLabel(2025, 2));
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    historyMonths = [];
+    fixtureRecords = new Map();
     vi.unstubAllGlobals();
   }
 });
@@ -444,6 +603,12 @@ const menus = (root: ReactTestInstance) =>
 const menu = (root: ReactTestInstance) => {
   const [found] = menus(root);
   if (!found) throw Error("Missing popover");
+  return found;
+};
+/** What drops the popover into place: around it, unlike the one that shows the calendar's dates. */
+const popoverEnter = (root: ReactTestInstance) => {
+  const found = root.findAllByType("Enter" as never).find((n) => n.props.distance !== 0);
+  if (!found) throw Error("Missing popover entrance");
   return found;
 };
 /** The popover reports its height, as it does once drawn, and is placed. */
@@ -985,7 +1150,7 @@ it("opens the popover above its date when the list can't scroll, its rows scroll
     await open(450);
     expect(placedTop(root)).toBe(380 - 9 - 335);
     expect(root.findByType("Scroll" as never).findAllByType(Link)).toHaveLength(7);
-    expect(StyleSheet.flatten(root.findByType("Enter" as never).props.style).maxHeight).toBe(335);
+    expect(StyleSheet.flatten(popoverEnter(root).props.style).maxHeight).toBe(335);
   } finally {
     await act(() => {
       page?.unmount();
@@ -1266,8 +1431,8 @@ it("opens leap-day sessions from an earlier month in the chosen weekday order", 
     if (!card) throw Error("Missing month card");
     const days = card.root;
     const text = () => root.findAllByType(Text).map((n) => n.children.join(""));
-    expect(days.findByProps({ accessibilityLabel: "2 sessions on 1 training day" })).toBeDefined();
-    const weekdays = days.findAll((n) => n.type === Text && n.props["aria-hidden"]);
+    expect(root.findByProps({ accessibilityLabel: "2 sessions on 1 training day" })).toBeDefined();
+    const weekdays = root.findAll((n) => n.type === Text && n.props["aria-hidden"]);
     expect(weekdays.map((n) => n.children.join(""))).toEqual(["M", "T", "W", "T", "F", "S", "S"]);
     expect(days.findAllByProps({ children: 30 })).toHaveLength(0);
     const day = days.findByProps({ accessibilityRole: "button" });
