@@ -100,9 +100,16 @@ function sources(dir = app): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory())
-      return ["node_modules", "test", "ios", "android", "dist", "dist-ios", ".expo"].includes(
-        entry.name,
-      )
+      return [
+        "node_modules",
+        "test",
+        "ios",
+        "android",
+        "dist",
+        "dist-ios",
+        "dist-android",
+        ".expo",
+      ].includes(entry.name)
         ? []
         : sources(path);
     return /\.(ts|tsx|js|mjs|cjs)$/.test(entry.name)
