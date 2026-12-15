@@ -10,8 +10,7 @@
     "export:demo": "EXPO_NO_DOTENV=1 LEVE_APP_VARIANT=development EXPO_PUBLIC_WEB_DEMO=1 expo export --platform web --output-dir dist/demo",
     "serve:web": "node scripts/serve-web.mts",
     "typecheck": "tsc -p . && tsc -p tsconfig.node.json",
-    "check:ios-bundle": "expo export --platform ios --output-dir dist-ios",
-    "check:android-bundle": "expo export --platform android --output-dir dist-android"
+    "check:ios-bundle": "expo export --platform ios --output-dir dist-ios"
   },
   "dependencies": {
     "@clerk/expo": "4.17.5",

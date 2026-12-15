@@ -1,7 +1,6 @@
 .expo/
 dist/
 dist-ios/
-dist-android/
 web-build/
 expo-env.d.ts
 .metro-health-check*
