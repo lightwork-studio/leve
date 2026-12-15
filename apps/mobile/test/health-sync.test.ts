@@ -18,6 +18,7 @@ import {
   turnOnHealth,
 } from "../src/health/health-state.ts";
 import { healthReadingId, previewHealth, syncHealth } from "../src/health/health-sync.ts";
+import { files } from "./support/expo-file-system.ts";
 import { healthKit } from "./support/healthkit.ts";
 
 // The whole path from HealthKit's answers to Leve's records and back, on a real store.
@@ -48,6 +49,7 @@ let opened = 0;
 beforeEach(async () => {
   forgetDevicePreferences();
   forgetHealth();
+  files.clear();
   healthKit.reset();
   store = await openDeviceStore({
     engine: createSqlJsEngine(SQL),
@@ -146,6 +148,66 @@ it("takes the same weight at the same moment as one reading", async () => {
   turnOnHealth();
   expect(await sync()).toBe(2);
   expect(readings().sort()).toEqual([80, 80.4]);
+});
+
+it("keeps the other copy when one of two is deleted later, and neither once removed in Leve", async () => {
+  const first = healthKit.add(80, "2026-11-01T07:00:00Z");
+  turnOnHealth();
+  await sync();
+  healthKit.add(80, "2026-11-01T07:00:00.4Z", "com.example.copy");
+  expect(await sync()).toBe(0);
+  healthKit.delete(first);
+  await sync();
+  expect(readings()).toEqual([80]);
+
+  const third = healthKit.add(80, "2026-11-01T07:00:00Z", "com.example.other");
+  await sync();
+  const { id } = progressData(store).measurements[0] ?? {};
+  if (!id) throw new Error("Missing");
+  deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
+  turnOnHealth();
+  expect(await sync()).toBe(0);
+  expect(readings()).toEqual([]);
+  expect(store.get("body_measurement", healthReadingId(third))).toBeNull();
+});
+
+it("doesn't add a weight typed in pounds again, from another Leve app or an app that copied it", async () => {
+  const { id } = recordBodyweight(store, "180", "lbs", new Date("2026-11-01T07:00:00Z"));
+  const kg = 180 * 0.45359237;
+  healthKit.add(kg, "2026-11-01T07:00:00Z", "com.example.copy");
+  // Typed in Leve Preview, whose data this app doesn't hold.
+  healthKit.add(70, "2026-11-02T07:00:00Z", "app.leve.preview", {
+    HKSyncIdentifier: "leve:another:abc",
+    HKSyncVersion: 1,
+  });
+  turnOnHealth();
+  expect(await sync()).toBe(0);
+  expect(progressData(store).measurements.map((row) => row.id)).toEqual([id]);
+});
+
+it("reads everything again on a phone whose backup came from another one", async () => {
+  healthKit.add(80, "2026-11-01T07:00:00Z");
+  healthKit.add(80.5, "2026-11-02T07:00:00Z");
+  turnOnHealth();
+  await sync();
+  // Backups leave out the caches folder, and the new phone's health store counts from the start.
+  for (const path of [...files.keys()]) if (path.startsWith("cache/")) files.delete(path);
+  healthKit.reset();
+  healthKit.add(81, "2026-11-03T07:00:00Z");
+  expect(await sync()).toBe(1);
+  expect(readings()).toEqual([80, 80.5, 81]);
+});
+
+it("saves the other weights when Apple Health refuses one, and keeps trying it", async () => {
+  turnOnHealth();
+  healthKit.refused = [79];
+  record("79", "2026-11-01T07:00:00Z");
+  record("80", "2026-11-02T07:00:00Z");
+  await expect(sync()).rejects.toThrow("Not authorized");
+  expect(saved()).toEqual([80]);
+  healthKit.refused = [];
+  await sync();
+  expect(saved().sort()).toEqual([79, 80]);
 });
 
 it("skips weights no record can hold", async () => {

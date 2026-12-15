@@ -923,5 +923,12 @@ describe("Apple Health", () => {
     expect(dialog()).toBe("");
     expect(host.textContent).toContain("couldn't read Apple Health");
     expect(readHealthState()).toBeNull();
+
+    // It fails once more, after the person turned it on: it is on, and says so.
+    await press("Apple Health");
+    healthKit.failNext = true;
+    await press("Turn on");
+    expect(healthSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(host.textContent).toContain("It is on, but");
   });
 });

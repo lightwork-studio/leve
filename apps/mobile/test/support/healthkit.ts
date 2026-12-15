@@ -41,12 +41,25 @@ export const healthKit = {
   asked: [] as unknown[],
   /** The next call fails, as while the phone is locked. */
   failNext: false,
+  /** Weights that can't be saved. */
+  refused: [] as number[],
   reset() {
     log = [];
-    Object.assign(healthKit, { mayRead: true, maySave: true, asked: [], failNext: false });
+    Object.assign(healthKit, {
+      mayRead: true,
+      maySave: true,
+      asked: [],
+      failNext: false,
+      refused: [],
+    });
   },
   /** A weight saved by another app or a scale. */
-  add(kg: number, at: string, bundleIdentifier = "com.example.scale") {
+  add(
+    kg: number,
+    at: string,
+    bundleIdentifier = "com.example.scale",
+    metadata: Record<string, unknown> = {},
+  ) {
     // HealthKit's UUIDs are upper case.
     const uuid = `5C3D8B1E-0F4A-4E57-9A53-${String(++uuids).padStart(12, "0")}`;
     log.push({
@@ -54,7 +67,7 @@ export const healthKit = {
         uuid,
         startDate: new Date(at),
         quantity: kg,
-        metadata: {},
+        metadata,
         sourceRevision: { source: { bundleIdentifier, name: "Scale" } },
       },
     });
@@ -139,18 +152,15 @@ export async function saveQuantitySample(
 ) {
   only(type);
   await answer();
-  if (!healthKit.maySave) throw new Error("Not authorized");
+  if (!healthKit.maySave || healthKit.refused.includes(kg)) throw new Error("Not authorized");
   const same = samples().find(
     (sample) => own(sample) && sample.metadata.HKSyncIdentifier === metadata.HKSyncIdentifier,
   );
   // A version no newer than the one saved is ignored.
   if (same && Number(same.metadata.HKSyncVersion) >= Number(metadata.HKSyncVersion)) return same;
   if (same) log.push({ deleted: same.uuid });
-  healthKit.add(kg, start.toISOString(), APP);
-  const added = log.at(-1);
-  if (!added || !("added" in added)) throw new Error("Not added");
-  added.added.metadata = metadata;
-  return added.added;
+  healthKit.add(kg, start.toISOString(), APP, metadata);
+  return samples().at(-1);
 }
 
 export async function deleteObjects(type: string, { uuids: gone }: { uuids: string[] }) {

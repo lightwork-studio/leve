@@ -14,8 +14,11 @@ export interface HealthState {
    * Made with the data on this phone and forgotten with it.
    */
   phone: string;
-  /** Where reading the health store left off, or null to read all of it. */
-  anchor: string | null;
+  /**
+   * Names the reading of the health store that began when this was turned on. The store keeps how
+   * far it got under this name; turning this on again starts a new one, from the beginning.
+   */
+  reading: string;
   /** Readings recorded or deleted in Leve that the health store is still to hear about. */
   pending: string[];
 }
@@ -26,11 +29,11 @@ function parse(value: unknown): HealthState | null {
   if (typeof value !== "string" || value === "") return null;
   try {
     const state = JSON.parse(value) as Partial<HealthState> | null;
-    if (!state || typeof state.phone !== "string") return null;
+    if (!state || typeof state.phone !== "string" || typeof state.reading !== "string") return null;
     return {
       on: state.on === true,
       phone: state.phone,
-      anchor: typeof state.anchor === "string" ? state.anchor : null,
+      reading: state.reading,
       pending: Array.isArray(state.pending)
         ? state.pending.filter((id): id is string => typeof id === "string")
         : [],
@@ -45,16 +48,22 @@ export const readHealthState = (): HealthState | null => parse(readDevicePrefere
 
 const save = (state: HealthState) => writeDevicePreference(KEY, JSON.stringify(state));
 
-/** Changes part of the state, unless it was forgotten or belongs to other data meanwhile. */
-export function updateHealthState(phone: string, patch: Partial<Omit<HealthState, "phone">>): void {
+/** Forgets a reading the health store has heard about, unless the state was forgotten meanwhile. */
+export function passedOn(phone: string, id: string): void {
   const state = readHealthState();
-  if (state?.phone === phone) save({ ...state, ...patch });
+  if (state?.phone === phone)
+    save({ ...state, pending: state.pending.filter((waiting) => waiting !== id) });
 }
 
 /** Turns it on, reading the whole health store again: access may have been given since. */
 export function turnOnHealth(): void {
   const state = readHealthState();
-  save({ on: true, phone: state?.phone ?? newId(), anchor: null, pending: state?.pending ?? [] });
+  save({
+    on: true,
+    phone: state?.phone ?? newId(),
+    reading: newId(),
+    pending: state?.pending ?? [],
+  });
 }
 
 export function turnOffHealth(): void {

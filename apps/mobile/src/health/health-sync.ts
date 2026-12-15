@@ -1,7 +1,7 @@
 import { HEALTH_ID_PREFIX, type JsonObject, leveContract } from "@leve/contract";
 import type { DeviceStore } from "@leve/storage";
-import { readHealthState, updateHealthState } from "./health-state.ts";
-import type { HealthWeight, HealthWeights } from "./health-weights.ts";
+import { passedOn, readHealthState } from "./health-state.ts";
+import { type HealthWeight, type HealthWeights, SAVED_PREFIX } from "./health-weights.ts";
 
 /*
  * Keeps bodyweight in step with the phone's health store. Leve's records stay the source for its
@@ -36,43 +36,65 @@ interface Plan {
   remove: { kind: string; id: string }[];
 }
 
-/** What a page of changes means for the readings Leve holds. Reads only. */
+/**
+ * The same weight at the same moment is one reading: an app's copy of another's, or the sample
+ * another phone added if the two know it by different UUIDs. Copies can lose a little on the way.
+ */
+const moment = (at: number, kg: number) => `${Math.round(at / 1000)} ${toGram(kg)}`;
+
+/** What the health store's changes mean for the readings Leve holds. Reads only. */
 export function planHealthChanges(
   store: DeviceStore,
   weights: readonly HealthWeight[],
   deleted: readonly string[],
 ): Plan {
-  const plan: Plan = { add: [], remove: [] };
-  for (const uuid of deleted) {
-    const id = healthReadingId(uuid);
+  const gone = new Set(deleted.map(healthReadingId));
+  const remove = [...gone].flatMap((id) => {
     const row = store.get(KIND, id);
-    if (row && !row.deleted && !row.unavailable) plan.remove.push({ kind: KIND, id });
-  }
-  const foreign = weights.filter((weight) => !weight.ours);
-  if (foreign.length === 0) return plan;
-  const removed = new Set(plan.remove.map(({ id }) => id));
-  const moment = (content: JsonObject) => `${content.takenAt} ${content.bodyweightKg}`;
-  // The same weight at the same moment is one reading: an app's copy of another's, or the sample
-  // another phone added if the two know it by different UUIDs.
+    return row && !row.deleted && !row.unavailable ? [{ kind: KIND, id }] : [];
+  });
+  const add: Plan["add"] = [];
+  const foreign = weights.filter(({ ours, uuid }) => !ours && !gone.has(healthReadingId(uuid)));
+  if (foreign.length === 0) return { add, remove };
   const held = new Set(
-    store
-      .list(KIND)
-      .flatMap((row) => (row.content && !removed.has(row.id) ? [moment(row.content)] : [])),
+    store.list(KIND).flatMap(({ id, content }) => {
+      const kg = content?.bodyweightKg;
+      return typeof kg === "number" && !gone.has(id)
+        ? [moment(Date.parse(String(content?.takenAt)), kg)]
+        : [];
+    }),
   );
+  // One the person removed from Leve takes its copies with it.
+  for (const { uuid, at, kg } of foreign)
+    if (store.get(KIND, healthReadingId(uuid))?.deleted) held.add(moment(at, kg));
   for (const { uuid, at, kg } of foreign) {
     const id = healthReadingId(uuid);
-    if (!Number.isFinite(at) || !(kg > 0) || store.get(KIND, id)) continue;
+    if (!Number.isFinite(at) || !(kg > 0) || store.get(KIND, id) || held.has(moment(at, kg)))
+      continue;
     const content = {
       takenAt: new Date(at).toISOString(),
       bodyweightKg: toGram(kg),
       fatPercent: null,
     };
-    if (held.has(moment(content)) || leveContract.validateContent(KIND, content, id).length)
-      continue;
-    held.add(moment(content));
-    plan.add.push({ kind: KIND, id, content });
+    if (leveContract.validateContent(KIND, content, id).length) continue;
+    held.add(moment(at, kg));
+    add.push({ kind: KIND, id, content });
   }
-  return plan;
+  return { add, remove };
+}
+
+/** Everything added and deleted after `from`, or the whole health store for null. */
+async function readAll(health: HealthWeights, from: string | null) {
+  const weights: HealthWeight[] = [];
+  const deleted: string[] = [];
+  let anchor = from;
+  for (;;) {
+    const page = await health.changes(anchor);
+    weights.push(...page.weights);
+    deleted.push(...page.deleted);
+    anchor = page.anchor;
+    if (!page.more) return { weights, deleted, anchor };
+  }
 }
 
 /** How many readings turning this on would add, and when the first was taken. Changes nothing. */
@@ -80,15 +102,7 @@ export async function previewHealth(
   health: HealthWeights,
   store: DeviceStore,
 ): Promise<{ count: number; first: number | null }> {
-  const weights: HealthWeight[] = [];
-  let anchor: string | null = null;
-  for (;;) {
-    const page = await health.changes(anchor);
-    weights.push(...page.weights);
-    if (!page.more) break;
-    anchor = page.anchor;
-  }
-  const { add } = planHealthChanges(store, weights, []);
+  const { add } = planHealthChanges(store, (await readAll(health, null)).weights, []);
   const times = add.map(({ content }) => Date.parse(String(content.takenAt)));
   return {
     count: add.length,
@@ -111,13 +125,13 @@ export function syncHealth(health: HealthWeights, data: () => HealthData): Promi
 async function runPass(health: HealthWeights, data: () => HealthData): Promise<number> {
   const started = readHealthState();
   if (!started?.on) return 0;
-  const { phone } = started;
+  const { phone, reading } = started;
   // Turned off, or this phone's data replaced, while the health store answered.
   const current = () => {
     const state = readHealthState();
     return state?.on && state.phone === phone ? state : null;
   };
-  const added = await readChanges(health, data, started.anchor, phone, current);
+  const added = await readChanges(health, data, reading, current);
   await saveReadings(health, data, phone, current);
   return added;
 }
@@ -127,25 +141,27 @@ type Current = () => { pending: string[] } | null;
 async function readChanges(
   health: HealthWeights,
   data: () => HealthData,
-  from: string | null,
-  phone: string,
+  reading: string,
   current: Current,
 ): Promise<number> {
-  let anchor = from;
-  let added = 0;
-  for (;;) {
-    const page = await health.changes(anchor);
-    if (!current()) return added;
-    const plan = planHealthChanges(data().store, page.weights, page.deleted);
-    if (plan.add.length || plan.remove.length)
-      data().change((store) => store.putAndDelete(plan.add, plan.remove));
-    added += plan.add.length;
-    if (!page.more) return added;
-    anchor = page.anchor;
-    // Only a weight from elsewhere proves that Leve may read. Without that proof, keep the place:
-    // moving past weights Leve can't see yet would skip them for good once the person allows it.
-    if (page.weights.some((weight) => !weight.ours)) updateHealthState(phone, { anchor });
+  const from = health.place(reading);
+  let read = await readAll(health, from);
+  if (!current()) return 0;
+  let plan = planHealthChanges(data().store, read.weights, read.deleted);
+  if (plan.remove.length && from !== null) {
+    // A copy of the deleted weight may have been skipped for it earlier, and counts now.
+    const whole = await readAll(health, null);
+    if (!current()) return 0;
+    read = { ...whole, deleted: [...read.deleted, ...whole.deleted] };
+    plan = planHealthChanges(data().store, read.weights, read.deleted);
   }
+  if (plan.add.length || plan.remove.length)
+    data().change((store) => store.putAndDelete(plan.add, plan.remove));
+  // Only a weight from elsewhere proves that Leve may read. Without that proof, keep the place:
+  // moving past weights Leve can't see yet would skip them for good once the person allows it.
+  if (read.anchor !== null && read.weights.some((weight) => !weight.ours))
+    health.keepPlace(reading, read.anchor);
+  return plan.add.length;
 }
 
 async function saveReadings(
@@ -155,7 +171,7 @@ async function saveReadings(
   current: Current,
 ): Promise<void> {
   if (!current() || !health.canSave()) return;
-  const prefix = `leve:${phone}:`;
+  const prefix = `${SAVED_PREFIX}${phone}:`;
   const saved = (await health.saved()).filter(({ key }) => key.startsWith(prefix));
   const known = new Set(saved.map(({ key }) => key));
   const reading = (id: string) => {
@@ -168,22 +184,38 @@ async function saveReadings(
     // the same mark, but not what was recorded here since.
     return row || current()?.pending.includes(id) ? "deleted" : "unknown";
   };
+  // One weight the health store refuses doesn't hold up the others. It is tried again next time.
+  const problems: unknown[] = [];
+  const attempt = async (work: () => Promise<void>) => {
+    try {
+      await work();
+    } catch (problem) {
+      problems.push(problem);
+    }
+  };
   for (const { key, uuid, version, at, kg } of saved) {
     if (!current()) return;
-    const now = reading(key.slice(prefix.length));
+    const id = key.slice(prefix.length);
+    const now = reading(id);
     if (now === "unknown") continue;
-    if (now === "deleted") await health.remove([uuid]);
+    if (now === "deleted")
+      await attempt(async () => {
+        await health.remove([uuid]);
+        passedOn(phone, id);
+      });
     else if (toGram(now.kg) !== toGram(kg) || Math.abs(now.at - at) >= 1000)
-      await health.save({ key, version: version + 1, ...now });
+      await attempt(() => health.save({ key, version: version + 1, ...now }));
   }
   for (const id of current()?.pending ?? []) {
     if (!current()) return;
     const key = `${prefix}${id}`;
     const now = reading(id);
-    if (now === "unknown") continue;
-    if (now !== "deleted" && !known.has(key)) await health.save({ key, version: 1, ...now });
-    const state = current();
-    if (state)
-      updateHealthState(phone, { pending: state.pending.filter((waiting) => waiting !== id) });
+    // Still to be removed above, or hidden for now.
+    if (now === "unknown" || (now === "deleted" && known.has(key))) continue;
+    await attempt(async () => {
+      if (now !== "deleted" && !known.has(key)) await health.save({ key, version: 1, ...now });
+      passedOn(phone, id);
+    });
   }
+  if (problems.length) throw problems[0];
 }

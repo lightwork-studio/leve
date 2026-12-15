@@ -7,7 +7,7 @@ import { Dialog } from "../ui/dialog.tsx";
 import { shortDay } from "../ui/format.ts";
 import { haptic } from "../ui/haptics.ts";
 import { themedStyles, useStyles } from "../ui/themed.ts";
-import { turnOffHealth, turnOnHealth, useHealthOn } from "./health-state.ts";
+import { readHealthState, turnOffHealth, turnOnHealth, useHealthOn } from "./health-state.ts";
 import { previewHealth, syncHealth } from "./health-sync.ts";
 import type { HealthWeights } from "./health-weights.ts";
 
@@ -49,7 +49,7 @@ export function HealthRow({
   const running = useRef(false);
   const [found, setFound] = useState<{ count: number; first: number | null } | null>(null);
 
-  const attempt = async (work: () => Promise<void>) => {
+  const attempt = async (failure: string, work: () => Promise<void>) => {
     if (running.current) {
       haptic.tap();
       return;
@@ -61,7 +61,7 @@ export function HealthRow({
       await work();
     } catch {
       haptic.warning();
-      tell("Apple Health", "Leve couldn't read Apple Health. Try again.");
+      tell("Apple Health", failure);
     } finally {
       running.current = false;
       setBusy(false);
@@ -69,7 +69,9 @@ export function HealthRow({
   };
 
   const ask = () =>
-    attempt(async () => {
+    attempt("Leve couldn't read Apple Health. Try again.", async () => {
+      // A dialog iOS failed to show over its own sheet is mounted afresh, not just updated.
+      setFound(null);
       await health.requestAccess();
       checkCanSave();
       setFound(await previewHealth(health, data.current.store));
@@ -77,9 +79,12 @@ export function HealthRow({
 
   const turnOn = () => {
     setFound(null);
-    return attempt(async () => {
+    const failure =
+      "It is on, but Leve couldn't bring everything up to date yet. It tries again when you open Leve.";
+    return attempt(failure, async () => {
       turnOnHealth();
       const added = await syncHealth(health, () => data.current);
+      if (!readHealthState()?.on) return;
       haptic.success();
       tell(
         "Apple Health is on",
@@ -98,7 +103,7 @@ export function HealthRow({
           busy
             ? "Reading Apple Health…"
             : on && !canSave
-              ? "Leve can't save weights there. Allow it in the Health app, under Sharing › Apps"
+              ? "Leve can't save weights there. Turn this off and on, or allow it in the Health app under Sharing › Apps"
               : "Reads and saves your bodyweight"
         }
         on={on}

@@ -3,6 +3,7 @@ import {
   type Contract,
   clientContract,
   compareReleases,
+  HEALTH_ID_PREFIX,
   IMPORT_ID_PREFIXES,
   isImportedId,
   type JsonObject,
@@ -1377,7 +1378,8 @@ export class DeviceStore {
    * After the account was deleted: keeps everything this device shows as data that never synced,
    * and forgets the account, its server and all sync state, in one transaction. Records that only
    * the account still held go: deletions, what was hidden below them, and copies this build can't
-   * read. Each kept record is this device's latest version (its own edit, if it had one), so
+   * read. Only the deletions of readings from the phone's health store stay: it still has them, and
+   * reading it again would bring them back. Each kept record is this device's latest version (its own edit, if it had one), so
    * nothing the person sees changes. Connecting to an account later works as for any device that
    * never synced.
    */
@@ -1388,6 +1390,12 @@ export class DeviceStore {
       const ancestors = this.#ancestors(rows);
       const parents = new Map<string, true | number>();
       const kept = rows.filter((row) => this.#visible(row, parents, ancestors));
+      const removed = rows.filter(
+        (row) =>
+          row.id.startsWith(HEALTH_ID_PREFIX) &&
+          (row.localState ?? row.serverState) === "deleted" &&
+          !this.contract.kind(row.kind).parent,
+      );
       this.db.run("DELETE FROM submissions");
       this.db.run("DELETE FROM records");
       for (const row of kept) {
@@ -1400,6 +1408,16 @@ export class DeviceStore {
           localState: "live",
           localContent: content,
           localSeq: row.localSeq + 1,
+          status: "pending",
+        });
+      }
+      // As if each had been deleted before it ever synced.
+      for (const row of removed) {
+        this.#write({
+          ...this.#emptyRow(row.kind, row.id),
+          localState: "deleted",
+          localSeq: row.localSeq + 1,
+          seenOnServer: true,
           status: "pending",
         });
       }
