@@ -17,6 +17,7 @@ export async function openEngine(): Promise<OpenedEngine> {
     return {
       engine: createSqlJsEngine(await loadWebSql(), { files }),
       paths,
+      removeCopies: () => {},
       exportRecovery: () => downloadRecovery({ paths, get: files.get }),
       flush: async () => {},
       onSaveProblem: () => {},
@@ -29,6 +30,8 @@ export async function openEngine(): Promise<OpenedEngine> {
   return {
     engine,
     paths: () => files.paths(),
+    // A download is the browser's, not the app's to remove.
+    removeCopies: () => {},
     exportRecovery: () => downloadRecovery(files),
     flush: () => files.flush(),
     onSaveProblem: (listener) => files.onSaveProblem(listener),

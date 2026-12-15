@@ -16,7 +16,7 @@ export interface OpenedEngine {
   /** Every database file the engine holds, so a reset can remove them all. */
   paths(): string[];
   /** Removes the copies of workouts kept outside the database, such as an exported file. */
-  removeCopies?(): void;
+  removeCopies(): void;
   /** Copy database and recovery files to a user-selected local destination. */
   exportRecovery(): Promise<void>;
   /** Writes pending changes to durable storage now. */

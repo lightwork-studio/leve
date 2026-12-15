@@ -13,6 +13,7 @@ import { Platform, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
 import { hasUnread, isUnread, markSeen, useSeenComments } from "../data/note-seen.ts";
+import { setUnsentReply, useUnsentReply } from "../data/unsent-replies.ts";
 import type { NoteComment } from "../model/types.ts";
 import { font, radius, space, type } from "../theme.ts";
 import { ActionSheet, useConfirmation } from "./action-sheet.tsx";
@@ -71,6 +72,10 @@ export interface NoteAdd {
   onSave: (text: string, pinned: boolean, left: boolean) => void;
 }
 
+const CONFLICT =
+  "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version.";
+const UNSAVED = "Your change wasn't saved: this note changed elsewhere. Tap it to choose.";
+
 /** The message to show for something that couldn't be saved. */
 function problemText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
@@ -120,9 +125,6 @@ function useSavedOnLeave(save: SaveField) {
     };
   }, [fields]);
 }
-
-/** Replies typed but not sent, by note. Only Send sends one, so it waits here if its field goes. */
-const unsentReplies = new Map<string, string>();
 
 /**
  * Whether a blur hands the focus to one of these elements. Only the web says where the focus
@@ -278,7 +280,8 @@ function NoteItem({
   const seen = useSeenComments();
   const unread = hasUnread(note.comments, seen);
   // Replies open by themselves while one is new, so an answer shows without a tap.
-  const [repliesOpen, setRepliesOpen] = useState(unread || unsentReplies.has(note.id));
+  const unsent = useUnsentReply(note.id).trim() !== "";
+  const [repliesOpen, setRepliesOpen] = useState(unread || unsent);
   // A reply that arrives while the note is shown opens them as well.
   useEffect(() => {
     if (unread) setRepliesOpen(true);
@@ -290,7 +293,7 @@ function NoteItem({
   const row = store.get(kind, note.id);
   const problem = row?.problem ? row : null;
   // A reply being typed keeps its thread open, even one opened empty to write the first reply.
-  const [replying, setReplying] = useState(unsentReplies.has(note.id));
+  const [replying, setReplying] = useState(unsent);
   // Open with no replies yet only to write the first one.
   const showReplies = repliesOpen && (note.comments.length > 0 || editing || replying);
   // An empty thread opened to write a first reply closes again once editing ends.
@@ -318,17 +321,20 @@ function NoteItem({
   };
   // Text typed into an edit that ended without being saved, kept to offer again.
   const [unsaved, setUnsaved] = useState(false);
+  // Whether the typed text was refused because the note changed elsewhere. Only Done puts it in
+  // place of the other version then, so leaving another way never overwrites that unasked.
+  const conflicted = useRef(false);
   /** Whether the field holds text that differs from the note, beyond spaces at its ends. */
   const typed = () => own && text.trim() !== opened.text;
   const startEditing = () => {
     if (unsaved) {
       // The draft that couldn't be saved comes back, against the note's newest copy.
       setOpened(note);
-      setError(
-        "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version.",
-      );
+      setError(CONFLICT);
       setUnsaved(false);
+      conflicted.current = true;
     } else {
+      conflicted.current = false;
       setText(note.text);
       setOpened(note);
       setError("");
@@ -339,6 +345,7 @@ function NoteItem({
   const saveDraft = () => {
     if (!typed()) return opened;
     writes.edit(opened, text);
+    conflicted.current = false;
     // Stored trimmed, so the copy to check later writes against is trimmed too.
     const saved = { ...opened, text: text.trim() };
     setOpened(saved);
@@ -357,16 +364,17 @@ function NoteItem({
       const draft = typed();
       setOpened(note);
       if (!draft) setText(note.text);
-      message =
-        draft && text.trim() !== note.text
-          ? "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version."
-          : "This note was changed on another device. This is the new version.";
+      conflicted.current = draft && text.trim() !== note.text;
+      message = conflicted.current
+        ? CONFLICT
+        : "This note was changed on another device. This is the new version.";
     }
     setError(message);
     return message;
   };
   useSavedOnLeave(() => {
     if (!editing) return null;
+    if (conflicted.current && typed()) return CONFLICT;
     try {
       saveDraft();
       return null;
@@ -384,6 +392,7 @@ function NoteItem({
     }
   };
   const cancel = () => {
+    conflicted.current = false;
     setText(opened.text);
     setError("");
     setUnsaved(false);
@@ -392,7 +401,10 @@ function NoteItem({
   // Leaving edit mode another way, such as by tapping another note, keeps what was typed.
   const wasEditing = useRef(editing);
   useEffect(() => {
-    if (wasEditing.current && !editing && typed()) {
+    if (wasEditing.current && !editing && typed() && conflicted.current) {
+      setUnsaved(true);
+      setError(UNSAVED);
+    } else if (wasEditing.current && !editing && typed()) {
       try {
         saveDraft();
       } catch (cause) {
@@ -401,7 +413,7 @@ function NoteItem({
         // Any other refusal, such as an empty note, keeps the message it gave.
         if (note.text !== opened.text || note.pinned !== opened.pinned) {
           setUnsaved(true);
-          setError("Your change wasn't saved: this note changed elsewhere. Tap it to choose.");
+          setError(UNSAVED);
         }
       }
     }
@@ -637,20 +649,14 @@ function Replies({
 }) {
   const styles = useStyles(sheet);
   const writes = useNoteWrites(kind);
-  const [text, setText] = useState(unsentReplies.get(note.id) ?? "");
-  const type = (next: string) => {
-    setText(next);
-    if (next.trim() === "") unsentReplies.delete(note.id);
-    else unsentReplies.set(note.id, next);
-    onReplying(next.trim() !== "");
-  };
+  const text = useUnsentReply(note.id);
+  const type = (next: string) => setUnsentReply(note.id, next);
+  const writing = text.trim() !== "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: told only when that changes.
+  useEffect(() => onReplying(writing), [writing]);
   // Closed with a reply half typed, the thread no longer holds it open.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once as the replies open, and once as they close.
-  useEffect(() => {
-    // Opened on a reply left unsent, it holds the thread open as if just typed.
-    if (text.trim() !== "") onReplying(true);
-    return () => onReplying(false);
-  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the replies close.
+  useEffect(() => () => onReplying(false), []);
   const send = () => {
     try {
       writes.reply(note.id, text);

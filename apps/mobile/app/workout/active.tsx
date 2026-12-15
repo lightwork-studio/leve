@@ -762,19 +762,21 @@ export default function ActiveWorkoutScreen() {
   // Leaving the workout, in any way, closes the rest dialog first, so it never stays on top of
   // the screen that comes next.
   const navigation = useNavigation();
+  const noteFields = useNoteFields();
   useEffect(
     () =>
       navigation.addListener("blur", () => {
         setRestFor(null);
         settle.current(true);
+        // For a way out that doesn't ask first, such as the Live Activity's link to the summary.
+        noteFields.save();
       }),
-    [navigation],
+    [navigation, noteFields.save],
   );
   const leave = () => {
     if (router.canGoBack()) router.back();
     else router.replace("/");
   };
-  const noteFields = useNoteFields();
   /** Saves the notes still being typed. False when one can't be: it says why, wherever the field is. */
   const saveNotes = (): boolean => {
     const problem = noteFields.save();
@@ -1285,11 +1287,20 @@ export default function ActiveWorkoutScreen() {
     event.preventDefault();
   };
 
+  /** Goes on to the summary, unless something being typed can't be saved. */
+  const finish = () => {
+    if (!commitTyping() || !saveNotes()) return;
+    closeEditors();
+    setRestFor(null);
+    router.push("/workout/finish");
+  };
+
   back.current = () => {
     if (rirTypingNow.current) cancelRir();
     else if (editingNow.current) close();
-    else if (rirPickerNow.current) setRirPicker(null);
-    else if (setEditor) setSetEditor(null);
+    // Either is left behind when its exercise goes, with nothing to close.
+    else if (rirPicker && find(rirPicker.setId)) setRirPicker(null);
+    else if (setEditor && find(setEditor)) setSetEditor(null);
     else minimise();
   };
 
@@ -1765,9 +1776,7 @@ export default function ActiveWorkoutScreen() {
             detail="Review, then save"
             icon={<ForwardIcon color={c.commitInk} size={26} />}
             onPress={() => {
-              if (!settleRemoval()) return;
-              setRestFor(null);
-              router.push("/workout/finish");
+              if (settleRemoval()) finish();
             }}
           />
         </>
@@ -1955,11 +1964,7 @@ export default function ActiveWorkoutScreen() {
               <Tap
                 accessibilityRole="button"
                 onPress={() => {
-                  if (gateLeaving()) return;
-                  if (!commitTyping() || !saveNotes()) return;
-                  closeEditors();
-                  setRestFor(null);
-                  router.push("/workout/finish");
+                  if (!gateLeaving()) finish();
                 }}
                 style={styles.finish}
               >

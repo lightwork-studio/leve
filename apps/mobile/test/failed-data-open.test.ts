@@ -12,6 +12,7 @@ import {
 } from "../src/data/browser-files.ts";
 import { exportStoredRecovery, openEngine } from "../src/data/engine";
 import * as seed from "../src/data/seed.ts";
+import { setUnsentReply, useUnsentReply } from "../src/data/unsent-replies.ts";
 
 vi.mock("../src/data/engine", () => ({ openEngine: vi.fn(), exportStoredRecovery: vi.fn() }));
 vi.mock("../src/data/ids.ts", () => ({ newId: () => "test-id" }));
@@ -25,8 +26,10 @@ function result<T>(value: T) {
   return req;
 }
 
+let reply = "";
 function Ready({ capture }: { capture(data: AppData): void }) {
   capture(useAppData());
+  reply = useUnsentReply("note");
   return null;
 }
 
@@ -52,6 +55,7 @@ it.each(["newer", "unrecognized"])(
     vi.mocked(openEngine).mockResolvedValue({
       engine,
       paths: () => [...files.keys()],
+      removeCopies: () => {},
       flush: async () => {},
       onSaveProblem: () => {},
       exportRecovery,
@@ -159,6 +163,7 @@ it("opens and resets a fresh web preview without changing the previous IndexedDB
     return {
       engine,
       paths: files.paths,
+      removeCopies: () => {},
       flush: files.flush,
       onSaveProblem: files.onSaveProblem,
       exportRecovery: async () => {},
@@ -225,12 +230,15 @@ it("starts a build that starts empty again with the synthetic data only when ask
     });
     expect(sampleRoutine()).toBeNull();
     opened().store.put("body_measurement", "logged", logged);
+    await act(() => setUnsentReply("note", "It helped"));
+    expect(reply).toBe("It helped");
 
     await act(async () => {
       expect(await opened().reset()).toBe(true);
     });
-    // An exported file holds the same workouts, so it goes as well.
+    // An exported file holds the same workouts, so it goes as well, and so do typed replies.
     expect(removeCopies).toHaveBeenCalledTimes(1);
+    expect(reply).toBe("");
     expect(opened().store.get("body_measurement", "logged")).toBeNull();
     expect(sampleRoutine()).toBeNull();
 
@@ -256,6 +264,7 @@ it("loads no synthetic data when deleting what is on the device fails", async ()
   vi.mocked(openEngine).mockImplementation(async () => ({
     engine,
     paths: () => [...files.keys()],
+    removeCopies: () => {},
     flush: async () => {},
     onSaveProblem: () => {},
     exportRecovery: async () => {},
@@ -325,6 +334,7 @@ it.each([
   vi.mocked(openEngine).mockImplementation(async () => ({
     engine: createSqlJsEngine(await initSqlJs(), { files }),
     paths: () => [...files.keys()],
+    removeCopies: () => {},
     flush: () => {
       const held = holding;
       holding = null;
@@ -390,6 +400,7 @@ it("seeds no made-up data in a build that could pair the person's own server", a
   vi.mocked(openEngine).mockImplementation(async () => ({
     engine: createSqlJsEngine(await initSqlJs(), { files }),
     paths: () => [...files.keys()],
+    removeCopies: () => {},
     flush: async () => {},
     onSaveProblem: () => {},
     exportRecovery: async () => {},
