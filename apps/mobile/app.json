@@ -43,7 +43,15 @@
       "expo-font",
       "expo-apple-authentication",
       ["expo-secure-store", { "faceIDPermission": false }],
-      ["expo-widgets", { "widgets": [] }]
+      ["expo-widgets", { "widgets": [] }],
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "Leve adds the weights in Apple Health to your bodyweight history, and uses them for the volume of bodyweight exercises.",
+          "NSHealthUpdateUsageDescription": "Leve saves the bodyweight you record in Leve to Apple Health.",
+          "background": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false

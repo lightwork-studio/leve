@@ -12,6 +12,7 @@ import {
 } from "../src/data/browser-files.ts";
 import { exportStoredRecovery, openEngine } from "../src/data/engine";
 import * as seed from "../src/data/seed.ts";
+import { readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 
 vi.mock("../src/data/engine", () => ({ openEngine: vi.fn(), exportStoredRecovery: vi.fn() }));
 vi.mock("../src/data/ids.ts", () => ({ newId: () => "test-id" }));
@@ -223,10 +224,13 @@ it("starts a build that starts empty again with the synthetic data only when ask
     });
     expect(sampleRoutine()).toBeNull();
     opened().store.put("body_measurement", "logged", logged);
+    turnOnHealth();
 
     await act(async () => {
       expect(await opened().reset()).toBe(true);
     });
+    // Or Apple Health's weights would come straight back, or go to the next account.
+    expect(readHealthState()).toBeNull();
     expect(opened().store.get("body_measurement", "logged")).toBeNull();
     expect(sampleRoutine()).toBeNull();
 

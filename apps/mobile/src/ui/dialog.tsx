@@ -76,7 +76,7 @@ export function Dialog({
             : {})}
           icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
           onPress={confirm.onPress}
-          style={styles.confirm}
+          style={[styles.confirm, scroll && styles.confirmScrolled]}
         />
       ) : null}
       {footer ? <View style={styles.footer}>{footer}</View> : null}
@@ -220,6 +220,8 @@ const sheet = themedStyles((c) => ({
     justifyContent: "center",
   },
   confirm: { marginTop: 16, marginRight: -4 },
+  // A scroll view cuts off what reaches past its edge.
+  confirmScrolled: { marginRight: 0 },
   footer: { marginTop: 6, marginRight: 4, alignItems: "center" },
   hero: {
     ...font.bodyBold,

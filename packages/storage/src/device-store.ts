@@ -3,7 +3,8 @@ import {
   type Contract,
   clientContract,
   compareReleases,
-  HEVY_ID_PREFIX,
+  IMPORT_ID_PREFIXES,
+  isImportedId,
   type JsonObject,
   jsonBytes,
   jsonEqual,
@@ -771,9 +772,10 @@ export class DeviceStore {
     const row = this.#row(kind, id);
     if (!row) return;
     const inFlight = this.#submissionFor(kind, id);
-    // Another phone can import the same file and create this record under the same id. Keep its
-    // deletion even when the local copy never synced, so that import cannot bring it back.
-    const imported = id.startsWith(HEVY_ID_PREFIX);
+    // Another import of the same source, on another phone or here (the health store is read again
+    // and again), creates this record under the same id. Keep its deletion even when the local
+    // copy never synced, so that import cannot bring it back.
+    const imported = isImportedId(id);
     if (!this.#knownToServer(row) && !inFlight) {
       if (!imported) {
         this.#purge(kind, id);
@@ -2185,8 +2187,9 @@ export class DeviceStore {
     if (this.syncState().restoring) return;
     const conflicts = this.db
       .all(
-        "SELECT kind, id FROM records WHERE status = 'conflict' AND problem IN ('exists', 'deleted') AND substr(id, 1, ?) = ?",
-        [HEVY_ID_PREFIX.length, HEVY_ID_PREFIX],
+        `SELECT kind, id FROM records WHERE status = 'conflict' AND problem IN ('exists', 'deleted')
+           AND (${IMPORT_ID_PREFIXES.map(() => "substr(id, 1, ?) = ?").join(" OR ")})`,
+        IMPORT_ID_PREFIXES.flatMap((prefix) => [prefix.length, prefix]),
       )
       .map((row) => ({ kind: String(row.kind), id: String(row.id) }));
     for (const { kind, id } of conflicts) {
@@ -2205,7 +2208,7 @@ export class DeviceStore {
   /** As the import wrote it: never edited or deleted here, nor offered again after a restore. */
   #untouchedImport(row: RecordRow): boolean {
     return (
-      row.id.startsWith(HEVY_ID_PREFIX) &&
+      isImportedId(row.id) &&
       // A setting that shares its workout's id (rest) is the person's, never the import's.
       !this.contract.kind(row.kind).parent?.sharedId &&
       row.localState === "live" &&

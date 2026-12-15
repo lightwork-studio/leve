@@ -1,0 +1,82 @@
+import {
+  AuthorizationStatus,
+  authorizationStatusFor,
+  currentAppSource,
+  deleteObjects,
+  isHealthDataAvailable,
+  queryQuantitySamples,
+  queryQuantitySamplesWithAnchor,
+  requestAuthorization,
+  saveQuantitySample,
+} from "@kingstinct/react-native-healthkit";
+import type { HealthWeights } from "./health-weights.ts";
+
+const WEIGHT = "HKQuantityTypeIdentifierBodyMass";
+const PAGE = 500;
+
+const appleHealth: HealthWeights = {
+  async requestAccess() {
+    await requestAuthorization({ toRead: [WEIGHT], toShare: [WEIGHT] });
+  },
+
+  canSave: () => authorizationStatusFor(WEIGHT) === AuthorizationStatus.sharingAuthorized,
+
+  async changes(anchor) {
+    const app = currentAppSource().bundleIdentifier;
+    const page = await queryQuantitySamplesWithAnchor(WEIGHT, {
+      limit: PAGE,
+      unit: "kg",
+      ...(anchor === null ? {} : { anchor }),
+    });
+    return {
+      weights: page.samples.map((sample) => ({
+        uuid: sample.uuid,
+        at: sample.startDate.getTime(),
+        kg: sample.quantity,
+        ours: sample.sourceRevision.source.bundleIdentifier === app,
+      })),
+      deleted: page.deletedSamples.map((sample) => sample.uuid),
+      anchor: page.newAnchor,
+      more: page.samples.length + page.deletedSamples.length > 0 && page.newAnchor !== anchor,
+    };
+  },
+
+  async saved() {
+    const samples = await queryQuantitySamples(WEIGHT, {
+      limit: 0,
+      unit: "kg",
+      filter: { sources: [currentAppSource()] },
+    });
+    return samples.flatMap((sample) => {
+      const key = sample.metadata.HKSyncIdentifier;
+      const version = sample.metadata.HKSyncVersion;
+      return typeof key === "string" && typeof version === "number"
+        ? [
+            {
+              uuid: sample.uuid,
+              at: sample.startDate.getTime(),
+              kg: sample.quantity,
+              key,
+              version,
+            },
+          ]
+        : [];
+    });
+  },
+
+  async save({ key, version, at, kg }) {
+    const date = new Date(at);
+    const saved = await saveQuantitySample(WEIGHT, "kg", kg, date, date, {
+      HKSyncIdentifier: key,
+      HKSyncVersion: version,
+      HKWasUserEntered: true,
+    });
+    if (!saved) throw new Error("Apple Health didn't save the weight.");
+  },
+
+  async remove(uuids) {
+    await deleteObjects(WEIGHT, { uuids: [...uuids] });
+  },
+};
+
+export const health: HealthWeights | null = isHealthDataAvailable() ? appleHealth : null;

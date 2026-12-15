@@ -13,16 +13,18 @@ import {
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import initSqlJs from "sql.js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { previewContract } from "../../../packages/contract/test/support/preview-contract.ts";
 import SettingsScreen from "../app/settings.tsx";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
-import { readSettings } from "../src/data/read.ts";
+import { progressData, readSettings } from "../src/data/read.ts";
 import { SettingsError, saveSettings, settingsContent } from "../src/data/settings-actions.ts";
 import { readTrackRir, saveTrackRir } from "../src/data/track-rir.ts";
+import { readHealthState } from "../src/health/health-state.ts";
 import { palettes } from "../src/theme.ts";
 import { File, files } from "./support/expo-file-system.ts";
 import { feedbackScheduler } from "./support/feedback.ts";
+import { healthKit } from "./support/healthkit.ts";
 
 let store: DeviceStore;
 let version = 0;
@@ -124,6 +126,8 @@ vi.mock("../src/ui/enter.tsx", () => ({
     h("div", { role: props.role }, children),
   StillOnOpen: ({ children }: { children?: ReactNode }) => children,
 }));
+// The iPhone's version, on a stand-in for HealthKit.
+vi.mock("../src/health/native", () => import("../src/health/apple-health.ts"));
 const pickCsv = vi.hoisted(() => vi.fn<() => Promise<string | null>>());
 vi.mock("../src/data/pick-csv", () => ({ pickCsv }));
 const shareCsv = vi.hoisted(() =>
@@ -865,4 +869,59 @@ it("says when there is nothing to export, and when an export fails or is closed"
   shareCsv.mockResolvedValueOnce("downloaded");
   await press("Export workouts");
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Downloaded 1 workout as");
+});
+
+describe("Apple Health", () => {
+  beforeEach(() => healthKit.reset());
+  const healthSwitch = () => byLabel("Apple Health");
+  const dialog = () => document.querySelector('[role="dialog"]')?.textContent ?? "";
+  const weights = () => progressData(store).measurements.map(({ kg }) => kg);
+
+  it("says what it found and what happens to it before adding anything", async () => {
+    healthKit.add(80, "2024-03-01T12:00:00Z");
+    healthKit.add(81, "2026-11-01T12:00:00Z");
+    await render();
+    await press("Apple Health");
+    expect(healthKit.asked).toHaveLength(1);
+    expect(dialog()).toContain("2 weights");
+    expect(dialog()).toContain("2024");
+    expect(dialog()).toContain("sync server");
+    expect(dialog()).toContain("assistant");
+    expect(weights()).toEqual([]);
+
+    await press("Cancel");
+    expect(healthSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect(readHealthState()).toBeNull();
+
+    await press("Apple Health");
+    await press("Turn on");
+    expect(weights()).toEqual([80, 81]);
+    expect(healthSwitch()?.getAttribute("aria-checked")).toBe("true");
+    expect(host.textContent).toContain("Added 2 weights");
+
+    // Turning it off keeps them.
+    await press("Apple Health");
+    expect(healthSwitch()?.getAttribute("aria-checked")).toBe("false");
+    expect(weights()).toEqual([80, 81]);
+  });
+
+  it("says where to allow access when there is nothing to read or Leve can't save", async () => {
+    healthKit.add(80, "2024-03-01T12:00:00Z");
+    healthKit.mayRead = false;
+    healthKit.maySave = false;
+    await render();
+    await press("Apple Health");
+    expect(dialog()).toContain("Sharing › Apps");
+    await press("Turn on");
+    expect(host.textContent).toContain("can't save weights there");
+  });
+
+  it("stays off and says so when Apple Health can't be read", async () => {
+    healthKit.failNext = true;
+    await render();
+    await press("Apple Health");
+    expect(dialog()).toBe("");
+    expect(host.textContent).toContain("couldn't read Apple Health");
+    expect(readHealthState()).toBeNull();
+  });
 });
