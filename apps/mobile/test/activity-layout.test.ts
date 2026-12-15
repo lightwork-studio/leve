@@ -138,6 +138,8 @@ type Toggle = Node & {
     target: string;
     mark: string;
     spoken?: string;
+    fill: string;
+    text: string;
     spokenPressed?: string;
     pressedFill?: string;
     pressedText?: string;
@@ -1259,6 +1261,11 @@ describe("the Lock Screen's buttons as toggles", () => {
       const view = atRest(drawn(change, "restEnd" in change ? "light" : "dark"));
       const island = buttons(view.expandedBottom);
       buttons(view.banner).forEach((toggle, i) => {
+        // The patch draws the pill in these, over the modifiers around it.
+        expect((toggle as Toggle).props).toMatchObject({
+          fill: modifier(island[i], "tint"),
+          text: modifier(island[i], "foregroundStyle"),
+        });
         for (const name of [
           "buttonStyle",
           "tint",
