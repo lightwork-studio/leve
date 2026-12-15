@@ -366,6 +366,8 @@ export default function ActiveWorkoutScreen() {
   );
   const cardPositions = useRef(new Map<string, number>());
   const cardHeights = useRef(new Map<string, number>());
+  /** Each exercise's place in the list, with its superset's header over the first one. */
+  const cardViews = useRef(new Map<string, ComponentRef<typeof View>>());
   /** Cards that have just folded, waiting for their new height to scroll the list by. */
   const folding = useRef(new Set<string>());
   /** Whether each card was finished when the list last showed. */
@@ -400,10 +402,10 @@ export default function ActiveWorkoutScreen() {
    * the list is scrolling to.
    */
   const revealExercise = (id: string, unlessShown?: { offset?: number }) => {
-    const heading = headings.current.get(id);
-    if (Platform.OS === "web" && heading) {
-      // An earlier card may have grown without resizing this heading.
-      const element = heading as unknown as HTMLElement;
+    const card = cardViews.current.get(id);
+    if (Platform.OS === "web" && card) {
+      // An earlier card may have grown without a new layout for this one.
+      const element = card as unknown as HTMLElement;
       if (unlessShown)
         revealUnlessShown(element, cardHeights.current.get(id) ?? 0, unlessShown.offset);
       else revealInList(element, "start");
@@ -2015,6 +2017,10 @@ export default function ActiveWorkoutScreen() {
                     return (
                       <Animated.View
                         key={entry.entry.id}
+                        ref={(node: ComponentRef<typeof View> | null) => {
+                          if (node) cardViews.current.set(entry.entry.id, node);
+                          else cardViews.current.delete(entry.entry.id);
+                        }}
                         // Moves with a card above as it folds or opens, rather than jumping.
                         layout={still ? undefined : layout}
                         // A superset's exercises stay siblings of the others and only close up, so
@@ -2968,6 +2974,8 @@ function EntryCard({
                   numberOfLines={1}
                   pointerEvents="none"
                   // The superset's header shows it for all its exercises; heard alone, each says it.
+                  // Browsers only take a name on something with a role.
+                  role={place && "group"}
                   accessibilityLabel={
                     place &&
                     `${done} of ${setCount(entry.sets.length)}, ${place.letter} in ${group}`
@@ -3703,6 +3711,7 @@ function SupersetHeader({
       <Text
         style={styles.supersetLine}
         numberOfLines={1}
+        role="group"
         accessibilityLabel={[label, at].filter(Boolean).join(", ")}
       >
         Superset
