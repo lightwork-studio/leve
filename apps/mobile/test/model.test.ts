@@ -7,6 +7,7 @@ import {
   monthPages,
   summarize,
   type WorkoutTree,
+  yearOdometers,
 } from "../src/model/past-workouts.ts";
 import { workoutMinutes } from "../src/model/time.ts";
 import { lastDoneLabel, routineGroups, startOfWeek, upNextRoutine } from "../src/model/train.ts";
@@ -552,5 +553,85 @@ describe("month odometer", () => {
       "2026-03",
     ]);
     expect(monthPages([month], today)).toEqual([month]);
+  });
+
+  it("adds a year's months up, with a page only for those that have one", () => {
+    const december = {
+      key: "2025-12",
+      year: 2025,
+      month: 11,
+      workouts: [
+        { ...summary("old", 1, 500, 40), startedAt: new Date(2025, 11, 1, 9).toISOString() },
+      ],
+    };
+    const years = yearOdometers(monthPages([month, december], today), today, 1, recordsIn);
+    expect(years.map((year) => year.key)).toEqual(["2025", "2026"]);
+    expect(years[0]).toMatchObject({ sessions: 1, trainingDays: 1, volumeKg: 500, records: 0 });
+    const [, current] = years;
+    expect(current).toMatchObject({
+      sessions: 3,
+      trainingDays: 2,
+      volumeKg: 2400.3,
+      minutes: 105,
+      records: 3,
+    });
+    expect(current?.months.map((m) => m.month)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(current?.months.slice(0, 3).map((m) => [m.key, m.ahead])).toEqual([
+      [null, false],
+      ["2026-02", false],
+      [null, true],
+    ]);
+  });
+
+  it("steps trained dates by their sets within the year, whatever one huge day had", () => {
+    const heat = (sets: [date: number, sets: number][]) => {
+      const workouts = sets.map(([date, count], i) => ({
+        ...summary(`w${i}`, date, 0, 30),
+        sets: count,
+      }));
+      const [year] = yearOdometers([{ ...month, workouts }], today, 1, () => 0);
+      return Object.fromEntries(year?.months[1]?.heat ?? []);
+    };
+    expect(
+      heat([
+        [1, 4],
+        [2, 10],
+        [3, 12],
+        [4, 14],
+        [5, 15],
+        [6, 16],
+        [7, 18],
+        [8, 90],
+      ]),
+    ).toEqual({ 1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3, 7: 4, 8: 4 });
+    // Two workouts on a date count together.
+    expect(
+      heat([
+        [1, 6],
+        [2, 5],
+        [2, 5],
+        [3, 7],
+        [4, 8],
+      ]),
+    ).toEqual({ 1: 1, 2: 4, 3: 2, 4: 3 });
+    // A steady program's usual days share a middling step, and the bigger and smaller ones differ.
+    expect(
+      heat([
+        [1, 15],
+        [2, 15],
+        [3, 15],
+        [4, 15],
+        [5, 15],
+        [6, 15],
+        [7, 22],
+        [8, 4],
+      ]),
+    ).toEqual({ 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3, 7: 4, 8: 1 });
+    expect(
+      heat([
+        [1, 12],
+        [2, 12],
+      ]),
+    ).toEqual({ 1: 3, 2: 3 });
   });
 });

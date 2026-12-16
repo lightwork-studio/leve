@@ -188,6 +188,7 @@ vi.mock("../src/ui/notice.tsx", async (load) => {
 });
 vi.mock("../src/ui/use-now.ts", () => ({ useToday: () => Date.now() }));
 vi.mock("../src/ui/chart-controls.tsx", () => ({
+  ChartTabs: "ChartTabs",
   Segmented: ({
     options,
     onChange,

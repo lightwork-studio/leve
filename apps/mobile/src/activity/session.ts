@@ -43,6 +43,8 @@ export type WorkoutContent = WorkoutDisplay & {
   openUrl?: string;
   /** Set by the native intent when it could not confirm a Log tap. */
   logReviewTarget?: string;
+  /** When a native intent last sent the activity, so the pressed button is drawn unpressed again. */
+  leveRedrawn?: number;
 };
 export interface WorkoutActivity {
   getId(): string;
