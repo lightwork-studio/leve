@@ -3,20 +3,22 @@ on:
   workflow_call:
     inputs:
       warm-cache:
-        description: Build one variant from scratch and save its compilation cache for pull requests
+        description: Build from scratch and save the compilation cache for pull requests
         type: boolean
         default: false
+      native-inputs:
+        description: Names the native inputs in the job's name, where find-ios-check.ts looks for them
+        type: string
+        default: ""
 permissions:
   contents: read
 jobs:
   simulator:
+    name: simulator${{ inputs.native-inputs && format(' (native inputs {0})', inputs.native-inputs) }}
+    # One variant only, because macOS runners are scarce. The preview variant compiles the same
+    # sources, and the Release workflow builds it on main.
     runs-on: macos-26
     timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        # Both variants compile the same sources, so one build warms the cache for both.
-        variant: ${{ fromJSON(inputs.warm-cache && '["development"]' || '["development", "preview"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -58,7 +60,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: steps.saved.outputs.cache-hit != 'true'
       - name: Recover native taps across process launches
-        if: matrix.variant == 'development' && steps.saved.outputs.cache-hit != 'true'
+        if: steps.saved.outputs.cache-hit != 'true'
         working-directory: apps/mobile
         run: |
           swiftc node_modules/expo-widgets/ios/Widgets/LeveActivityTap.swift test/ios/ActivityTapRecovery.swift -o "$RUNNER_TEMP/activity-inbox"
@@ -69,15 +71,15 @@ jobs:
         if: steps.saved.outputs.cache-hit != 'true'
         working-directory: apps/mobile
         env:
-          LEVE_APP_VARIANT: ${{ matrix.variant }}
-          IOS_APP_NAME: ${{ matrix.variant == 'preview' && 'LevePreview' || 'LeveDev' }}
+          LEVE_APP_VARIANT: development
+          IOS_APP_NAME: LeveDev
         run: |
           pnpm exec expo prebuild --platform ios --no-install
           cd ios
           pod install
           # Xcode's compilation cache keys each compile by its exact inputs and replays its
           # diagnostics on a hit, so a cached build checks the same code as a clean one. A fixed
-          # DerivedData path keeps those inputs identical across variants and runs.
+          # DerivedData path keeps those inputs identical across runs.
           xcodebuild -workspace "$IOS_APP_NAME.xcworkspace" -scheme "$IOS_APP_NAME" -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -showBuildTimingSummary ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
