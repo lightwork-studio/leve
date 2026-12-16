@@ -12,7 +12,6 @@ import {
 } from "../src/data/browser-files.ts";
 import { exportStoredRecovery, openEngine } from "../src/data/engine";
 import * as seed from "../src/data/seed.ts";
-import { setUnsentReply, useUnsentReply } from "../src/data/unsent-replies.ts";
 
 vi.mock("../src/data/engine", () => ({ openEngine: vi.fn(), exportStoredRecovery: vi.fn() }));
 vi.mock("../src/data/ids.ts", () => ({ newId: () => "test-id" }));
@@ -26,10 +25,8 @@ function result<T>(value: T) {
   return req;
 }
 
-let reply = "";
 function Ready({ capture }: { capture(data: AppData): void }) {
   capture(useAppData());
-  reply = useUnsentReply("note");
   return null;
 }
 
@@ -230,15 +227,12 @@ it("starts a build that starts empty again with the synthetic data only when ask
     });
     expect(sampleRoutine()).toBeNull();
     opened().store.put("body_measurement", "logged", logged);
-    await act(() => setUnsentReply("note", "It helped"));
-    expect(reply).toBe("It helped");
 
     await act(async () => {
       expect(await opened().reset()).toBe(true);
     });
-    // An exported file holds the same workouts, so it goes as well, and so do typed replies.
+    // An exported file holds the same workouts, so it goes as well.
     expect(removeCopies).toHaveBeenCalledTimes(1);
-    expect(reply).toBe("");
     expect(opened().store.get("body_measurement", "logged")).toBeNull();
     expect(sampleRoutine()).toBeNull();
 

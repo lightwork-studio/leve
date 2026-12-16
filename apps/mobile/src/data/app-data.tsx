@@ -16,7 +16,6 @@ import { newId } from "./ids.ts";
 import { PREVIEW_STORAGE } from "./preview-storage.ts";
 import { applyAppChange } from "./read.ts";
 import { seedSyntheticData, wantsSampleData } from "./seed.ts";
-import { forgetUnsentReplies } from "./unsent-replies.ts";
 import { noteWorkoutHere } from "./workout-here.ts";
 
 const DATABASE_PATH = `/${PREVIEW_STORAGE}/device.db`;
@@ -167,7 +166,6 @@ export function AppDataProvider({
         current.current = null;
         for (const path of opened.paths()) opened.engine.remove(path);
         opened.removeCopies();
-        forgetUnsentReplies();
         await opened.flush();
       } catch (error) {
         // The old store is closed, so screens can't go on with it: say why instead.

@@ -13,7 +13,6 @@ import { Platform, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
 import { hasUnread, isUnread, markSeen, useSeenComments } from "../data/note-seen.ts";
-import { setUnsentReply, useUnsentReply } from "../data/unsent-replies.ts";
 import type { NoteComment } from "../model/types.ts";
 import { font, radius, space, type } from "../theme.ts";
 import { ActionSheet, useConfirmation } from "./action-sheet.tsx";
@@ -72,10 +71,6 @@ export interface NoteAdd {
   onSave: (text: string, pinned: boolean, left: boolean) => void;
 }
 
-const CONFLICT =
-  "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version.";
-const UNSAVED = "Your change wasn't saved: this note changed elsewhere. Tap it to choose.";
-
 /** The message to show for something that couldn't be saved. */
 function problemText(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback;
@@ -93,13 +88,13 @@ const keepFieldFocused =
 /** Saves what a field holds. Null once saved or with nothing to save, otherwise why it couldn't be. */
 type SaveField = () => string | null;
 
-/** The note fields of one screen, for `useNoteFields`. */
+/** The new-note fields of one screen, for `useNoteFields`. */
 const NoteFields = createContext<Set<SaveField> | null>(null);
 
 /**
- * Lets a screen save the notes still being written or edited on it before it closes: a phone tells
- * a field that goes away while it has the keyboard nothing, so it can't save the note itself.
- * `save` returns null, or why a note couldn't be saved, which its field says as well.
+ * Lets a screen save the new notes still being written on it before it closes: a phone tells a
+ * field that goes away while it has the keyboard nothing, so it can't save the note itself. `save`
+ * returns null, or why a note couldn't be saved, which its field says as well.
  */
 export function useNoteFields() {
   const [fields] = useState(() => new Set<SaveField>());
@@ -280,8 +275,7 @@ function NoteItem({
   const seen = useSeenComments();
   const unread = hasUnread(note.comments, seen);
   // Replies open by themselves while one is new, so an answer shows without a tap.
-  const unsent = useUnsentReply(note.id).trim() !== "";
-  const [repliesOpen, setRepliesOpen] = useState(unread || unsent);
+  const [repliesOpen, setRepliesOpen] = useState(unread);
   // A reply that arrives while the note is shown opens them as well.
   useEffect(() => {
     if (unread) setRepliesOpen(true);
@@ -293,7 +287,7 @@ function NoteItem({
   const row = store.get(kind, note.id);
   const problem = row?.problem ? row : null;
   // A reply being typed keeps its thread open, even one opened empty to write the first reply.
-  const [replying, setReplying] = useState(unsent);
+  const [replying, setReplying] = useState(false);
   // Open with no replies yet only to write the first one.
   const showReplies = repliesOpen && (note.comments.length > 0 || editing || replying);
   // An empty thread opened to write a first reply closes again once editing ends.
@@ -321,20 +315,17 @@ function NoteItem({
   };
   // Text typed into an edit that ended without being saved, kept to offer again.
   const [unsaved, setUnsaved] = useState(false);
-  // Whether the typed text was refused because the note changed elsewhere. Only Done puts it in
-  // place of the other version then, so leaving another way never overwrites that unasked.
-  const conflicted = useRef(false);
   /** Whether the field holds text that differs from the note, beyond spaces at its ends. */
   const typed = () => own && text.trim() !== opened.text;
   const startEditing = () => {
     if (unsaved) {
       // The draft that couldn't be saved comes back, against the note's newest copy.
       setOpened(note);
-      setError(CONFLICT);
+      setError(
+        "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version.",
+      );
       setUnsaved(false);
-      conflicted.current = true;
     } else {
-      conflicted.current = false;
       setText(note.text);
       setOpened(note);
       setError("");
@@ -345,43 +336,27 @@ function NoteItem({
   const saveDraft = () => {
     if (!typed()) return opened;
     writes.edit(opened, text);
-    conflicted.current = false;
     // Stored trimmed, so the copy to check later writes against is trimmed too.
     const saved = { ...opened, text: text.trim() };
     setOpened(saved);
     setText(saved.text);
     return saved;
   };
-  /**
-   * A write refused because the note changed elsewhere: show its latest copy to decide on. Returns
-   * the message it shows.
-   */
-  const refused = (cause: unknown): string => {
-    let message = problemText(cause, "Couldn't save the note.");
+  /** A write refused because the note changed elsewhere: show its latest copy to decide on. */
+  const refused = (cause: unknown) => {
     const changed = note.text !== opened.text || note.pinned !== opened.pinned;
     if (changed) {
       // Nothing typed: take the new text, so a later Done can't write the old one back.
       const draft = typed();
       setOpened(note);
       if (!draft) setText(note.text);
-      conflicted.current = draft && text.trim() !== note.text;
-      message = conflicted.current
-        ? CONFLICT
-        : "This note was changed on another device. This is the new version.";
-    }
-    setError(message);
-    return message;
+      setError(
+        draft && text.trim() !== note.text
+          ? "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version."
+          : "This note was changed on another device. This is the new version.",
+      );
+    } else setError(problemText(cause, "Couldn't save the note."));
   };
-  useSavedOnLeave(() => {
-    if (!editing) return null;
-    if (conflicted.current && typed()) return CONFLICT;
-    try {
-      saveDraft();
-      return null;
-    } catch (cause) {
-      return refused(cause);
-    }
-  });
   const done = () => {
     try {
       saveDraft();
@@ -392,7 +367,6 @@ function NoteItem({
     }
   };
   const cancel = () => {
-    conflicted.current = false;
     setText(opened.text);
     setError("");
     setUnsaved(false);
@@ -401,10 +375,7 @@ function NoteItem({
   // Leaving edit mode another way, such as by tapping another note, keeps what was typed.
   const wasEditing = useRef(editing);
   useEffect(() => {
-    if (wasEditing.current && !editing && typed() && conflicted.current) {
-      setUnsaved(true);
-      setError(UNSAVED);
-    } else if (wasEditing.current && !editing && typed()) {
+    if (wasEditing.current && !editing && typed()) {
       try {
         saveDraft();
       } catch (cause) {
@@ -413,7 +384,7 @@ function NoteItem({
         // Any other refusal, such as an empty note, keeps the message it gave.
         if (note.text !== opened.text || note.pinned !== opened.pinned) {
           setUnsaved(true);
-          setError(UNSAVED);
+          setError("Your change wasn't saved: this note changed elsewhere. Tap it to choose.");
         }
       }
     }
@@ -649,11 +620,11 @@ function Replies({
 }) {
   const styles = useStyles(sheet);
   const writes = useNoteWrites(kind);
-  const text = useUnsentReply(note.id);
-  const type = (next: string) => setUnsentReply(note.id, next);
-  const writing = text.trim() !== "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: told only when that changes.
-  useEffect(() => onReplying(writing), [writing]);
+  const [text, setText] = useState("");
+  const type = (next: string) => {
+    setText(next);
+    onReplying(next.trim() !== "");
+  };
   // Closed with a reply half typed, the thread no longer holds it open.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the replies close.
   useEffect(() => () => onReplying(false), []);
