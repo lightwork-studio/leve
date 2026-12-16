@@ -125,7 +125,7 @@ async function runPass(health: HealthWeights, data: () => HealthData): Promise<n
   return added;
 }
 
-type Current = () => { pending: string[] } | null;
+type Current = () => Pick<HealthState, "pending" | "copies"> | null;
 
 async function readChanges(
   health: HealthWeights,
@@ -134,15 +134,13 @@ async function readChanges(
   current: Current,
 ): Promise<number> {
   const oldest = await health.oldest();
-  const read = await readAll(health, anchor);
   // The person can let Leve read only the last 30 days (iOS 27) and all of it later. The anchor is
   // past those older weights by then, so seeing further back than before means reading everything.
-  if (anchor !== null && oldest !== null && (before === null || oldest < before)) {
-    const all = await readAll(health, null);
-    read.weights = all.weights;
-    read.deleted.push(...all.deleted);
-    read.anchor = all.anchor;
-  }
+  const widened = anchor !== null && oldest !== null && (before === null || oldest < before);
+  const all = widened ? await readAll(health, null) : null;
+  // Also then, and after it: what was deleted since the anchor, or while everything was read.
+  const read = await readAll(health, anchor);
+  if (all) Object.assign(read, { weights: all.weights, anchor: all.anchor });
   if (!current()) return 0;
   const { add, remove } = planHealthChanges(data().store, read.weights, read.deleted);
   if (add.length || remove.length) data().change((store) => store.putAndDelete(add, remove));
@@ -164,6 +162,8 @@ async function saveReadings(
   const known = new Set(saved.map(({ key }) => key));
   placeCopies(phone, (id) => known.has(`${prefix}${id}`));
   const reading = (id: string) => {
+    // Saved as new during this pass: the next one replaces it with its copy.
+    if (current()?.copies.some(({ from }) => from === id)) return "unknown";
     const row = data().store.get(KIND, id);
     // Which version stays in a conflict is the person's to settle first.
     if (row?.unavailable || row?.status === "conflict") return "unknown";

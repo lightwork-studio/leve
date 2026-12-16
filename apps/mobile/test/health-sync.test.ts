@@ -166,6 +166,7 @@ it("deletes a reading for its deleted sample, and never for one it can't see any
   await sync();
   expect(readings()).toEqual([80, 81]);
   healthKit.mayRead = true;
+  await sync();
   healthKit.delete(first);
   await sync();
   expect(readings()).toEqual([81]);
@@ -506,20 +507,27 @@ describe("a weight saved as new after another phone deleted it", () => {
   afterEach(() => world.dispose());
 
   /** Records 79 kg, and settles another phone's deletion by keeping this one's 79.5 as new. */
-  async function keepAsNew({ settleWhileOff = false, recordedBefore = false } = {}) {
+  async function keepAsNew({
+    settleWhileOff = false,
+    recordedBefore = false,
+    neverSaved = false,
+    duringPass = false,
+  } = {}) {
     const server = world.server();
     const account = { account: "alice", server: "s", transport: server.transport("alice") };
     const phone = await world.phone("one", account);
     const other = await world.phone("two", account);
     const pass = () =>
       syncHealth(apple, () => ({ store: phone.store, change: (write) => write(phone.store) }));
-    const typed = () => {
-      const { id } = recordBodyweight(phone.store, "79", "kg", new Date("2026-11-01T07:00:00Z"));
+    const typed = (kg = "79", at = "2026-11-01T07:00:00Z") => {
+      const { id } = recordBodyweight(phone.store, kg, "kg", new Date(at));
       bodyweightEdited({ recorded: id });
       return id;
     };
     const before = recordedBefore ? typed() : null;
     turnOnHealth();
+    if (neverSaved) healthKit.maySave = false;
+    const another = duringPass ? typed("70", "2026-11-02T07:00:00Z") : "";
     const id = before ?? typed();
     await pass();
     await phone.sync();
@@ -533,8 +541,21 @@ describe("a weight saved as new after another phone deleted it", () => {
     await phone.sync();
     const [conflict] = conflicts(phone.store);
     if (!conflict) throw new Error("No conflict");
-    settleConflict(phone.store, conflict, "phone");
-    expect(progressData(phone.store).measurements.map(({ kg }) => kg)).toEqual([79.5]);
+    healthKit.maySave = true;
+    if (duringPass) {
+      // While the pass waits for another weight to be saved.
+      const { content: first } = phone.store.get("body_measurement", another) ?? {};
+      phone.store.put("body_measurement", another, { ...first, bodyweightKg: 71 });
+      const { save } = apple;
+      const saving = vi.spyOn(apple, "save").mockImplementationOnce(async (weight) => {
+        settleConflict(phone.store, conflict, "phone");
+        await save(weight);
+      });
+      await pass();
+      expect(saving).toHaveBeenCalled();
+      saving.mockRestore();
+    } else settleConflict(phone.store, conflict, "phone");
+    expect(progressData(phone.store).measurements.map(({ kg }) => kg)).toContain(79.5);
     if (settleWhileOff) turnOnHealth();
     return pass;
   }
@@ -549,6 +570,39 @@ describe("a weight saved as new after another phone deleted it", () => {
     await pass();
     expect(saved()).toEqual([79.5]);
     expect(readHealthState()).toMatchObject({ pending: [], copies: [] });
+  });
+
+  it.each([false, true])(
+    "replaces it when settled during a pass (not saved yet: %s)",
+    async (neverSaved) => {
+      const pass = await keepAsNew({ duringPass: true, neverSaved });
+      await pass();
+      await pass();
+      expect(saved()).toEqual([71, 79.5]);
+      expect(readHealthState()).toMatchObject({ pending: [], copies: [] });
+    },
+  );
+
+  it("saves it when the original was still waiting to be saved", async () => {
+    const pass = await keepAsNew({ neverSaved: true });
+    await pass();
+    expect(saved()).toEqual([79.5]);
+  });
+
+  it("removes the original there also when Leve has no trace of it", async () => {
+    turnOnHealth();
+    const from = record("79", "2026-11-01T07:00:00Z");
+    await sync();
+    store.close();
+    store = await openDeviceStore({
+      engine: createSqlJsEngine(SQL),
+      path: "/no-trace.db",
+      appVersion: "test",
+    });
+    const { id: to } = recordBodyweight(store, "79.5", "kg", new Date("2026-11-01T07:00:00Z"));
+    bodyweightEdited({ copied: { from, to } });
+    await sync();
+    expect(saved()).toEqual([79.5]);
   });
 
   it("doesn't export one Apple Health never had", async () => {

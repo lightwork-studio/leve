@@ -130,7 +130,10 @@ export async function queryQuantitySamplesWithAnchor(
     samples: page.flatMap((entry) =>
       "added" in entry && live.has(entry.added) && readable(entry.added) ? [entry.added] : [],
     ),
-    deletedSamples: page.flatMap((entry) => ("deleted" in entry ? [{ uuid: entry.deleted }] : [])),
+    // Apple doesn't say whether reading from the start reports earlier deletions, so this doesn't.
+    deletedSamples: page.flatMap((entry) =>
+      "deleted" in entry && from > 0 ? [{ uuid: entry.deleted }] : [],
+    ),
     newAnchor: String(from + page.length),
   };
 }
