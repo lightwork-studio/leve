@@ -46,6 +46,18 @@ it("requires the native check for committed iOS inputs and fails when the PR bas
     commit("apps/mobile/react-native.config.js", "a change to native autolinking");
     expect(requiresIos(expo)).toBe("true");
     expect(() => requiresIos("missing-base")).toThrow();
+
+    // The name of the inputs changes with them, and only with them.
+    const inputs = () => requiresIos("--inputs");
+    const named = inputs();
+    expect(named).toMatch(/^[0-9a-f]{40}$/);
+    commit("apps/mobile/src/activity/frame.ts", "another activity change in JS");
+    expect(inputs()).toBe(named);
+    commit("apps/mobile/modules/activity-background/ios/Module.swift", "other native code");
+    const changed = inputs();
+    expect(changed).not.toBe(named);
+    commit("apps/mobile/modules/activity-background/ios/Module.swift", "native");
+    expect(inputs()).toBe(named);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
