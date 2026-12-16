@@ -2,8 +2,6 @@ import { type ComponentRef, type ReactNode, type Ref, type RefObject, useEffect 
 import {
   type HostInstance,
   KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,6 +15,7 @@ import { Enter } from "./enter.tsx";
 import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { KeyboardAccessory } from "./keyboard-accessory.tsx";
 import { useSheetDrag } from "./live/sheet-drag.ts";
+import { keyboardBehavior, SheetModal } from "./sheet-modal.tsx";
 import { SheetOutline, sheetBorderWidth, sheetRadius } from "./sheet-outline.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -75,7 +74,7 @@ export function BottomSheet({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the title is what signals the page.
   useEffect(() => reset(), [title, reset]);
   return (
-    <Modal
+    <SheetModal
       visible={visible}
       onDismiss={onDismiss}
       transparent
@@ -85,10 +84,7 @@ export function BottomSheet({
       }}
       aria-label={title}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        style={styles.overlay}
-      >
+      <KeyboardAvoidingView behavior={keyboardBehavior} style={styles.overlay}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close"
@@ -138,7 +134,7 @@ export function BottomSheet({
           <SheetOutline />
         </Enter>
       </KeyboardAvoidingView>
-    </Modal>
+    </SheetModal>
   );
 }
 

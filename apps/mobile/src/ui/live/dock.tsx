@@ -529,7 +529,12 @@ function StripSegment({
         >
           {field.text}
         </Text>
-        <Text style={styles.valueUnit} numberOfLines={1}>
+        <Text
+          style={[styles.valueUnit, Platform.OS === "android" && styles.valueUnitAndroid]}
+          numberOfLines={1}
+          adjustsFontSizeToFit={Platform.OS === "android"}
+          minimumFontScale={0.8}
+        >
           {field.target
             ? layout.compact
               ? field.target
@@ -939,6 +944,8 @@ const sheet = themedStyles((c) => ({
   valueText: { ...numeral(31, "200"), lineHeight: 31, color: c.fg },
   valueHint: { color: c.fg2 },
   valueUnit: { ...type.label, fontSize: 9.5, color: c.fg2 },
+  // Android's monospace is wider than the iPhone's, which cut "REPS · 6–8" short.
+  valueUnitAndroid: { letterSpacing: 0.4 },
   valueStep: { color: c.fg2, letterSpacing: 0.4 },
   ruler: { width: "80%", height: 8 },
   check: { alignItems: "center", justifyContent: "center", backgroundColor: c.commit },

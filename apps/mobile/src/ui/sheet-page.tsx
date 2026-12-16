@@ -29,6 +29,7 @@ import { SheetBar } from "./bottom-sheet.tsx";
 import { moveFocus } from "./focus.ts";
 import { KeyboardAccessory } from "./keyboard-accessory.tsx";
 import { easeIn, easeOut, spring } from "./motion.ts";
+import { keyboardBehavior } from "./sheet-modal.tsx";
 import { themedStyles, useStyles } from "./themed.ts";
 
 /**
@@ -183,7 +184,7 @@ export function SheetPage({
       {/* Everything on the page, which a swipe back from its edge is taken from. */}
       <View ref={frame} {...edge.panHandlers} style={styles.fill}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior={keyboardBehavior}
           keyboardVerticalOffset={top}
           style={styles.fill}
         >

@@ -19,6 +19,11 @@
     },
     "android": {
       "package": "app.leve.preview",
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#101217",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -43,7 +48,8 @@
       "expo-font",
       "expo-apple-authentication",
       ["expo-secure-store", { "faceIDPermission": false }],
-      ["expo-widgets", { "widgets": [] }]
+      ["expo-widgets", { "widgets": [] }],
+      ["expo-navigation-bar", { "enforceContrast": false }]
     ],
     "experiments": {
       "typedRoutes": false

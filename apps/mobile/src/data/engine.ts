@@ -8,12 +8,15 @@ import {
   openDatabaseSync,
   type SQLiteDatabase,
 } from "expo-sqlite";
+import { removeExportedFiles } from "./exported-files.ts";
 import { PREVIEW_STORAGE } from "./preview-storage.ts";
 
 export interface OpenedEngine {
   engine: SqlEngine;
   /** Every database file the engine holds, so a reset can remove them all. */
   paths(): string[];
+  /** Removes the copies of workouts kept outside the database, such as an exported file. */
+  removeCopies(): void;
   /** Copy database and recovery files to a user-selected local destination. */
   exportRecovery(): Promise<void>;
   /** Writes pending changes to durable storage now. */
@@ -98,6 +101,7 @@ export async function openEngine(): Promise<OpenedEngine> {
       clearInspection();
       return databaseFiles(folder).map((entry) => expoPath(entry.name));
     },
+    removeCopies: removeExportedFiles,
     exportRecovery: exportStoredRecovery,
     flush: async () => {},
     onSaveProblem: () => {},

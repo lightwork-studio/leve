@@ -29,6 +29,7 @@ import {
   workoutMinutesLabel,
 } from "../../src/ui/format.ts";
 import { PlusIcon } from "../../src/ui/icons.tsx";
+import { KeyboardRoom } from "../../src/ui/keyboard-room.tsx";
 import { MuscleStrip } from "../../src/ui/muscle-strip.tsx";
 import { type MenuItem, MoreButton } from "../../src/ui/popover-menu.tsx";
 import { Readouts } from "../../src/ui/readout.tsx";
@@ -149,220 +150,226 @@ export default function WorkoutDetailScreen() {
   ];
 
   return (
-    <ScrollView
-      style={styles.scroll}
-      contentContainerStyle={styles.content}
-      // So a button in a set or details editor opened here answers the first tap while its
-      // keyboard is up.
-      keyboardShouldPersistTaps="handled"
-    >
-      {/* A small bar: the way back, the workout's title and date, and its details. */}
-      <View style={[styles.bar, { paddingTop: insets.top + space.sm }]}>
-        <View style={styles.side}>
-          <BackButton
-            label={backLabel}
-            accessibilityLabel={`Back to ${backLabel}`}
-            onPress={back}
-          />
-        </View>
-        <View style={styles.barTitle}>
-          {data && (
-            <>
-              <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
-                {data.summary.title || "Workout"}
-              </Text>
-              <Text style={styles.titleDate} numberOfLines={1}>
-                {dayLabel(data.summary.startedAt)}
-              </Text>
-            </>
-          )}
-        </View>
-        <View style={[styles.side, styles.sideEnd]}>
-          {ended && data ? (
-            <>
-              {data.needsDetailReview && (
-                // A sync problem with the details comes first: it is fixed in the editor. The
-                // menu stays beside it for everything else.
-                <Tap
-                  accessibilityRole="button"
-                  accessibilityLabel="Review sync issue"
-                  onPress={() => setEditing(true)}
-                  scaleTo={0.96}
-                  style={[styles.tile, styles.tileAlert]}
-                >
-                  <Text style={[styles.tileLabel, styles.alert]}>Review</Text>
-                </Tap>
-              )}
-              <MoreButton
-                label="Workout options"
-                title={data.summary.title || "Workout"}
-                meta={`${dayLabel(data.summary.startedAt)} · ${setCount} ${setCount === 1 ? "set" : "sets"}`}
-                items={menu}
-              />
-            </>
-          ) : null}
-        </View>
-      </View>
-      {editing && data && (
-        <WorkoutDetailsEditor
-          workout={data.tree.workout}
-          onClose={() => setEditing(false)}
-          onDeleted={() => {
-            setEditing(false);
-            back();
-          }}
-        />
-      )}
-
-      {!data || !time || !started ? (
-        <Text style={[styles.muted, styles.missingText]}>This workout no longer exists.</Text>
-      ) : (
-        <>
-          <View style={styles.group}>
-            <View style={styles.groupHead}>
-              <Text style={[styles.label, styles.strong, styles.shrink]}>
-                {started.toLocaleDateString(undefined, { weekday: "long" })} ·{" "}
-                {timeLabel(data.summary.startedAt)}
-                {ended ? `–${timeLabel(ended)}` : ""}
-                {/* The routine only when it isn't already the title. */}
-                {data.routineTitle && data.routineTitle !== data.summary.title
-                  ? ` · ${data.routineTitle}`
-                  : ""}
-              </Text>
-              <Text style={styles.label}>
-                {recordCount > 0 && (
-                  <Text style={styles.recordLabel}>
-                    {recordCount} {recordCount === 1 ? "record" : "records"} ·{" "}
-                  </Text>
-                )}
-                {visibleEntries.length} {visibleEntries.length === 1 ? "exercise" : "exercises"}
-              </Text>
-            </View>
-            <View style={styles.card}>
-              <Readouts
-                cells={[
-                  {
-                    label: "Time",
-                    value: time.value,
-                    unit: time.unit,
-                    accessibilityLabel: `Time ${workoutMinutesLabel(data.summary.durationMinutes)}`,
-                  },
-                  ...(effort
-                    ? [
-                        {
-                          label: effort.label,
-                          value:
-                            effort.label === "Volume"
-                              ? readoutWeight(data.summary.volumeKg, unit)
-                              : effort.amount,
-                          unit: effort.unit,
-                          width: 1.35,
-                          accessibilityLabel: `${effort.label} ${[effort.amount, effort.unit].filter(Boolean).join(" ")}`,
-                        },
-                      ]
-                    : []),
-                  { label: "Sets", value: String(data.summary.sets), width: 0.8 },
-                  { label: "Reps", value: String(data.summary.reps), width: 0.85 },
-                ]}
-              />
-              <MuscleStrip amounts={data.muscleSets} exercises={data.muscleExercises} height={56} />
-            </View>
-            {(data.excludedWarmups > 0 || unknownTargets) && (
-              <Text style={styles.footnote}>
-                {[
-                  data.excludedWarmups > 0 &&
-                    `${data.excludedWarmups} logged ${data.excludedWarmups === 1 ? "warm-up" : "warm-ups"} excluded from set and volume totals.`,
-                  unknownTargets && "Original routine targets unknown.",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-              </Text>
+    <KeyboardRoom>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.content}
+        // So a button in a set or details editor opened here answers the first tap while its
+        // keyboard is up.
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* A small bar: the way back, the workout's title and date, and its details. */}
+        <View style={[styles.bar, { paddingTop: insets.top + space.sm }]}>
+          <View style={styles.side}>
+            <BackButton
+              label={backLabel}
+              accessibilityLabel={`Back to ${backLabel}`}
+              onPress={back}
+            />
+          </View>
+          <View style={styles.barTitle}>
+            {data && (
+              <>
+                <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
+                  {data.summary.title || "Workout"}
+                </Text>
+                <Text style={styles.titleDate} numberOfLines={1}>
+                  {dayLabel(data.summary.startedAt)}
+                </Text>
+              </>
             )}
           </View>
-          <FieldError message={problem} />
+          <View style={[styles.side, styles.sideEnd]}>
+            {ended && data ? (
+              <>
+                {data.needsDetailReview && (
+                  // A sync problem with the details comes first: it is fixed in the editor. The
+                  // menu stays beside it for everything else.
+                  <Tap
+                    accessibilityRole="button"
+                    accessibilityLabel="Review sync issue"
+                    onPress={() => setEditing(true)}
+                    scaleTo={0.96}
+                    style={[styles.tile, styles.tileAlert]}
+                  >
+                    <Text style={[styles.tileLabel, styles.alert]}>Review</Text>
+                  </Tap>
+                )}
+                <MoreButton
+                  label="Workout options"
+                  title={data.summary.title || "Workout"}
+                  meta={`${dayLabel(data.summary.startedAt)} · ${setCount} ${setCount === 1 ? "set" : "sets"}`}
+                  items={menu}
+                />
+              </>
+            ) : null}
+          </View>
+        </View>
+        {editing && data && (
+          <WorkoutDetailsEditor
+            workout={data.tree.workout}
+            onClose={() => setEditing(false)}
+            onDeleted={() => {
+              setEditing(false);
+              back();
+            }}
+          />
+        )}
 
-          {journal && (
-            <View style={styles.notes}>
-              <Text style={styles.notesLabel}>Workout notes</Text>
-              <WorkoutNotesPanel journal={journal} onlyOwn />
+        {!data || !time || !started ? (
+          <Text style={[styles.muted, styles.missingText]}>This workout no longer exists.</Text>
+        ) : (
+          <>
+            <View style={styles.group}>
+              <View style={styles.groupHead}>
+                <Text style={[styles.label, styles.strong, styles.shrink]}>
+                  {started.toLocaleDateString(undefined, { weekday: "long" })} ·{" "}
+                  {timeLabel(data.summary.startedAt)}
+                  {ended ? `–${timeLabel(ended)}` : ""}
+                  {/* The routine only when it isn't already the title. */}
+                  {data.routineTitle && data.routineTitle !== data.summary.title
+                    ? ` · ${data.routineTitle}`
+                    : ""}
+                </Text>
+                <Text style={styles.label}>
+                  {recordCount > 0 && (
+                    <Text style={styles.recordLabel}>
+                      {recordCount} {recordCount === 1 ? "record" : "records"} ·{" "}
+                    </Text>
+                  )}
+                  {visibleEntries.length} {visibleEntries.length === 1 ? "exercise" : "exercises"}
+                </Text>
+              </View>
+              <View style={styles.card}>
+                <Readouts
+                  cells={[
+                    {
+                      label: "Time",
+                      value: time.value,
+                      unit: time.unit,
+                      accessibilityLabel: `Time ${workoutMinutesLabel(data.summary.durationMinutes)}`,
+                    },
+                    ...(effort
+                      ? [
+                          {
+                            label: effort.label,
+                            value:
+                              effort.label === "Volume"
+                                ? readoutWeight(data.summary.volumeKg, unit)
+                                : effort.amount,
+                            unit: effort.unit,
+                            width: 1.35,
+                            accessibilityLabel: `${effort.label} ${[effort.amount, effort.unit].filter(Boolean).join(" ")}`,
+                          },
+                        ]
+                      : []),
+                    { label: "Sets", value: String(data.summary.sets), width: 0.8 },
+                    { label: "Reps", value: String(data.summary.reps), width: 0.85 },
+                  ]}
+                />
+                <MuscleStrip
+                  amounts={data.muscleSets}
+                  exercises={data.muscleExercises}
+                  height={56}
+                />
+              </View>
+              {(data.excludedWarmups > 0 || unknownTargets) && (
+                <Text style={styles.footnote}>
+                  {[
+                    data.excludedWarmups > 0 &&
+                      `${data.excludedWarmups} logged ${data.excludedWarmups === 1 ? "warm-up" : "warm-ups"} excluded from set and volume totals.`,
+                    unknownTargets && "Original routine targets unknown.",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                </Text>
+              )}
             </View>
-          )}
+            <FieldError message={problem} />
 
-          {visibleEntries.map(({ entry, sets }, index) => (
-            <ExerciseCard
-              key={entry.id}
-              notes={writtenNotes.get(entry.content.exerciseId) ?? []}
-              workoutId={id}
-              effortScale={data.tree.workout.content.initialPlan?.effortScale}
-              group={groups[index]}
-              finished={!!ended}
-              entry={entry}
-              sets={sets}
-              unit={unit}
-              prefs={data.settings}
-              records={
-                ended && recordsShownOn.get(entry.content.exerciseId) === entry.id
-                  ? (held.byExercise.get(entry.content.exerciseId) ?? NO_RECORDS)
-                  : NO_RECORDS
-              }
-              recordSets={ended ? held.bySet : undefined}
-              first={firsts.has(entry.content.exerciseId)}
-              {...(ended ? { onAddSets: () => setAddingSets({ entry, sets }) } : {})}
-            />
-          ))}
-          {ended && (
-            <Tap
-              accessibilityRole="button"
-              accessibilityLabel="Add exercises to this workout"
-              onPress={() => setAdding(true)}
-              scaleTo={0.98}
-              style={styles.addExercise}
-            >
-              <PlusIcon color={c.fg2} size={15} strokeWidth={2} />
-              <Text style={styles.addExerciseLabel}>Add exercise</Text>
-            </Tap>
-          )}
-          {ended && addingSets && (
-            <AddPastSets
-              key={addingSets.entry.id}
-              workoutId={id}
-              startedAt={data.tree.workout.content.startedAt}
-              eyebrow={`${data.summary.title || "Workout"} · ${dayLabel(data.summary.startedAt)}`}
-              entry={addingSets.entry}
-              logged={addingSets.sets}
-              effortScale={data.tree.workout.content.initialPlan?.effortScale ?? "rir"}
-              unit={unit}
-              prefs={data.settings}
-              onClose={() => setAddingSets(null)}
-            />
-          )}
-          {ended && adding && (
-            <AddPastExercises
-              key={id}
-              workoutId={id}
-              startedAt={data.tree.workout.content.startedAt}
-              eyebrow={`${data.summary.title || "Workout"} · ${dayLabel(data.summary.startedAt)}`}
-              included={data.tree.entries.map(({ entry }) => entry.content.exerciseId)}
-              effortScale={data.tree.workout.content.initialPlan?.effortScale ?? "rir"}
-              unit={unit}
-              prefs={data.settings}
-              onClose={() => setAdding(false)}
-            />
-          )}
-          {removal.asking && (
-            <ActionSheet
-              message={`${data.summary.title || "This workout"} on ${dayLabel(data.summary.startedAt)} and its ${setCount} ${setCount === 1 ? "set" : "sets"} will be deleted. This can’t be undone.`}
-              action="Delete workout"
-              keep="Keep it"
-              busy={removal.busy}
-              busyLabel="Deleting…"
-              onConfirm={removal.confirm}
-              onClose={removal.cancel}
-            />
-          )}
-        </>
-      )}
-    </ScrollView>
+            {journal && (
+              <View style={styles.notes}>
+                <Text style={styles.notesLabel}>Workout notes</Text>
+                <WorkoutNotesPanel journal={journal} onlyOwn />
+              </View>
+            )}
+
+            {visibleEntries.map(({ entry, sets }, index) => (
+              <ExerciseCard
+                key={entry.id}
+                notes={writtenNotes.get(entry.content.exerciseId) ?? []}
+                workoutId={id}
+                effortScale={data.tree.workout.content.initialPlan?.effortScale}
+                group={groups[index]}
+                finished={!!ended}
+                entry={entry}
+                sets={sets}
+                unit={unit}
+                prefs={data.settings}
+                records={
+                  ended && recordsShownOn.get(entry.content.exerciseId) === entry.id
+                    ? (held.byExercise.get(entry.content.exerciseId) ?? NO_RECORDS)
+                    : NO_RECORDS
+                }
+                recordSets={ended ? held.bySet : undefined}
+                first={firsts.has(entry.content.exerciseId)}
+                {...(ended ? { onAddSets: () => setAddingSets({ entry, sets }) } : {})}
+              />
+            ))}
+            {ended && (
+              <Tap
+                accessibilityRole="button"
+                accessibilityLabel="Add exercises to this workout"
+                onPress={() => setAdding(true)}
+                scaleTo={0.98}
+                style={styles.addExercise}
+              >
+                <PlusIcon color={c.fg2} size={15} strokeWidth={2} />
+                <Text style={styles.addExerciseLabel}>Add exercise</Text>
+              </Tap>
+            )}
+            {ended && addingSets && (
+              <AddPastSets
+                key={addingSets.entry.id}
+                workoutId={id}
+                startedAt={data.tree.workout.content.startedAt}
+                eyebrow={`${data.summary.title || "Workout"} · ${dayLabel(data.summary.startedAt)}`}
+                entry={addingSets.entry}
+                logged={addingSets.sets}
+                effortScale={data.tree.workout.content.initialPlan?.effortScale ?? "rir"}
+                unit={unit}
+                prefs={data.settings}
+                onClose={() => setAddingSets(null)}
+              />
+            )}
+            {ended && adding && (
+              <AddPastExercises
+                key={id}
+                workoutId={id}
+                startedAt={data.tree.workout.content.startedAt}
+                eyebrow={`${data.summary.title || "Workout"} · ${dayLabel(data.summary.startedAt)}`}
+                included={data.tree.entries.map(({ entry }) => entry.content.exerciseId)}
+                effortScale={data.tree.workout.content.initialPlan?.effortScale ?? "rir"}
+                unit={unit}
+                prefs={data.settings}
+                onClose={() => setAdding(false)}
+              />
+            )}
+            {removal.asking && (
+              <ActionSheet
+                message={`${data.summary.title || "This workout"} on ${dayLabel(data.summary.startedAt)} and its ${setCount} ${setCount === 1 ? "set" : "sets"} will be deleted. This can’t be undone.`}
+                action="Delete workout"
+                keep="Keep it"
+                busy={removal.busy}
+                busyLabel="Deleting…"
+                onConfirm={removal.confirm}
+                onClose={removal.cancel}
+              />
+            )}
+          </>
+        )}
+      </ScrollView>
+    </KeyboardRoom>
   );
 }
 
