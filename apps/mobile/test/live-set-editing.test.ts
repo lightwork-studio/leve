@@ -1269,7 +1269,7 @@ describe("correcting a logged set", () => {
       const ui = await mount();
       const fields = () =>
         ui.root.findAll(
-          (n) => n.props.accessibilityLabel === "Reply to Slow" && n.type === "Input",
+          (n) => n.props.accessibilityLabel === "Reply to Slow" && (n.type as unknown) === "Input",
         );
       expect(fields().map((field) => field.props.value)).toEqual(["It helped", "It helped"]);
       await act(() => ui.all("Send reply")[0]?.props.onPress());
