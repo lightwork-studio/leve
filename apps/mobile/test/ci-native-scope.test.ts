@@ -45,7 +45,8 @@ it("requires the native check for committed iOS inputs and fails when the PR bas
     expect(requiresIos(patch)).toBe("true");
     const linking = commit("apps/mobile/react-native.config.js", "a change to native autolinking");
     expect(requiresIos(expo)).toBe("true");
-    // The Xcode build loads this to compute the update runtime version, so an error in it fails there.
+    // The Xcode build computes the update runtime version with these options and fails on invalid
+    // ones. It ignores a file that can't load, which ios-fingerprint.test.ts catches.
     commit("apps/mobile/fingerprint.config.cjs", "a change to the runtime fingerprint");
     expect(requiresIos(linking)).toBe("true");
     expect(() => requiresIos("missing-base")).toThrow();
