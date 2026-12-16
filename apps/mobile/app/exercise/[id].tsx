@@ -51,6 +51,7 @@ import {
 } from "../../src/ui/format.ts";
 import { Group, SectionLabel } from "../../src/ui/group.tsx";
 import { ChevronIcon } from "../../src/ui/icons.tsx";
+import { KeyboardRoom } from "../../src/ui/keyboard-room.tsx";
 import { LineChart } from "../../src/ui/line-chart.tsx";
 import { ExerciseMuscles } from "../../src/ui/muscle-map.tsx";
 import { pairGridCell } from "../../src/ui/pair-grid.ts";
@@ -281,7 +282,7 @@ export default function ExerciseScreen() {
     ) : null;
 
   return (
-    <>
+    <KeyboardRoom>
       <FlatList
         style={styles.scroll}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + space.md }]}
@@ -313,7 +314,7 @@ export default function ExerciseScreen() {
         }
       />
       {editing && custom && <CustomExerciseEditor id={id} onClose={() => setEditing(false)} />}
-    </>
+    </KeyboardRoom>
   );
 }
 

@@ -5,6 +5,7 @@ const state = vi.hoisted(() => ({
   inputs: new Map<string, Uint8Array>(),
   outputs: new Map<string, Uint8Array>(),
   pick: vi.fn(),
+  cache: new Set<string>(),
 }));
 vi.mock("expo-sqlite", () => ({
   defaultDatabaseDirectory: "file:///sqlite",
@@ -21,6 +22,9 @@ vi.mock("expo-file-system", () => {
     bytes() {
       return Promise.resolve(state.inputs.get(this.name));
     }
+    delete() {
+      state.cache.delete(this.name);
+    }
   }
   class Directory {
     readonly exists: boolean;
@@ -32,7 +36,11 @@ vi.mock("expo-file-system", () => {
       return [...state.inputs.keys()].map((name) => new File(this, name));
     }
   }
-  return { Directory, File, Paths: { cache: "file:///cache" } };
+  return {
+    Directory,
+    File,
+    Paths: { cache: { list: () => [...state.cache].map((name) => new File(null, name)) } },
+  };
 });
 
 it("copies only Leve's database files and snapshots to the selected recovery folder", async () => {
@@ -57,4 +65,10 @@ it("copies only Leve's database files and snapshots to the selected recovery fol
   expect(createDirectory).toHaveBeenCalledWith(expect.stringMatching(/^leve-recovery-/));
   expect([...state.outputs.entries()]).toEqual(initial.slice(0, 3));
   expect([...state.inputs.entries()]).toEqual(initial);
+});
+
+it("removes exported workouts from the cache for a reset, and nothing else there", async () => {
+  for (const name of ["leve-workouts-2026-12-15.csv", "image-cache"]) state.cache.add(name);
+  (await openEngine()).removeCopies();
+  expect([...state.cache]).toEqual(["image-cache"]);
 });

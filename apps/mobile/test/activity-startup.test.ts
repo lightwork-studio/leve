@@ -37,6 +37,7 @@ it("hands the cold intent's store to a scene that opens during the write", async
   vi.mocked(openEngine).mockResolvedValue({
     engine: createSqlJsEngine(await initSqlJs()),
     paths: () => [],
+    removeCopies: () => {},
     flush: async () => {},
     onSaveProblem: () => {},
     exportRecovery: async () => {},

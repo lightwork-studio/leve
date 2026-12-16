@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 // What each rendered React Native field was given, on the platform the test picks.
 const native = vi.hoisted(() => ({ os: "ios", fields: [] as Record<string, unknown>[] }));
 vi.mock("react-native", () => ({
+  useColorScheme: () => "dark",
   Platform: {
     get OS() {
       return native.os;

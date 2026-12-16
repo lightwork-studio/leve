@@ -1,3 +1,4 @@
+import { NavigationBar } from "expo-navigation-bar";
 import { StatusBar } from "expo-status-bar";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Platform, ScrollView, Text, View } from "react-native";
@@ -46,6 +47,8 @@ export default function RootLayout() {
     <SafeAreaProvider>
       {/* Dark status bar text on paper, light text on graphite. */}
       <StatusBar style={appearance === "paper" ? "dark" : "light"} />
+      {/* The same for Android's navigation buttons, which otherwise follow the phone's theme. */}
+      <NavigationBar style={appearance === "paper" ? "dark" : "light"} />
       <DiagnosticsHost />
       {buildInfo.webDemo && typeof window !== "undefined" && window.parent === window ? (
         <Text style={styles.demoNotice}>
@@ -84,6 +87,7 @@ export default function RootLayout() {
               { name: "connect", transition: "push" },
             ]}
           />
+          <NavigationButtonsGround />
           <ToastHost />
         </AppDataProvider>
       </AccountProvider>
@@ -148,6 +152,17 @@ function Recovery({
   );
 }
 
+/** Android's three-button navigation, unlike the thin gesture bar, needs a ground of its own. */
+const BUTTONS_HEIGHT = 40;
+
+/** Keeps what scrolls behind Android's navigation buttons from showing through them. */
+function NavigationButtonsGround() {
+  const styles = useStyles(sheet);
+  const { bottom } = useSafeAreaInsets();
+  if (Platform.OS !== "android" || bottom < BUTTONS_HEIGHT) return null;
+  return <View pointerEvents="none" style={[styles.buttonsGround, { height: bottom }]} />;
+}
+
 /** Says so when changes can't be saved, instead of losing them quietly. */
 function SaveProblemBanner() {
   const styles = useStyles(sheet);
@@ -176,6 +191,14 @@ const sheet = themedStyles((c) => ({
     paddingHorizontal: gutter.group - 2,
     paddingBottom: space.sm,
     backgroundColor: c.bg,
+  },
+  buttonsGround: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: c.bg,
+    opacity: 0.92,
   },
   fill: { flex: 1, backgroundColor: c.bg },
   failed: { flexGrow: 1, justifyContent: "center", paddingVertical: space.xxl },

@@ -56,6 +56,7 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock("expo-status-bar", () => ({ StatusBar: "StatusBar" }));
+vi.mock("expo-navigation-bar", () => ({ NavigationBar: "NavigationBar" }));
 vi.mock("../src/data/app-data.tsx", async () => {
   const { createElement } = await import("react");
   return {
@@ -242,7 +243,8 @@ it("updates the whole app for an explicit appearance, until System is selected a
     const light = scheme === "light";
     const bg = light ? palettes.paper.bg : palettes.dark.bg;
     expect(flat(screen.root.findByType("View" as never)).backgroundColor).toBe(bg);
-    expect(screen.root.findByType("StatusBar" as never).props.style).toBe(light ? "dark" : "light");
+    for (const bar of ["StatusBar", "NavigationBar"])
+      expect(screen.root.findByType(bar as never).props.style).toBe(light ? "dark" : "light");
     expect(document.documentElement.style.colorScheme).toBe(scheme);
   };
 
