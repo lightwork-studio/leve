@@ -22,8 +22,8 @@ pnpm check
 Use `pnpm preview:web` to open the app locally with sample data. Use `pnpm dev:app` for
 development with Metro. The [mobile app guide](apps/mobile/README.md) covers device setup.
 
-Run `pnpm check:builds` to check the landing page and both app bundles, as CI does. You can
-run a focused test file with `pnpm exec vitest run <path-to-test>` while developing.
+Run `pnpm check:builds` to check the landing page and the web, iOS and Android app bundles, as CI
+does. You can run a focused test file with `pnpm exec vitest run <path-to-test>` while developing.
 
 ## Continuous integration
 

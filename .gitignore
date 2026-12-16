@@ -2,6 +2,7 @@ private/
 node_modules/
 dist/
 /apps/mobile/dist-ios/
+/apps/mobile/dist-android/
 /apps/mobile/ios/
 /apps/mobile/android/
 coverage/
