@@ -58,6 +58,14 @@ it("requires the native check for committed iOS inputs and fails when the PR bas
     expect(changed).not.toBe(named);
     commit("apps/mobile/modules/activity-background/ios/Module.swift", "native");
     expect(inputs()).toBe(named);
+    // Installing runs any workspace package's scripts, which could fake a build's result.
+    const site = commit(
+      "apps/site/package.json",
+      '{"scripts":{"postinstall":"./fake-xcodebuild"}}',
+    );
+    expect(inputs()).not.toBe(named);
+    commit("apps/site/package.json", "{}");
+    expect(requiresIos(site)).toBe("false");
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

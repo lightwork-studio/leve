@@ -17,8 +17,10 @@ inputs=(
 )
 
 if [ "$1" = --inputs ]; then
-  # This script is part of the name, so a name made from another list of inputs never matches.
-  { cat "$0"; git ls-files --stage -- "${inputs[@]}"; } | git hash-object --stdin
+  # `pnpm install` can run scripts from any workspace package or from .pnpmfile.cjs, and those could
+  # change how the build ends. The list itself counts too, so names from another list never match.
+  { cat "$0"; git ls-files --stage -- "${inputs[@]}" ':(glob)apps/**/package.json' .pnpmfile.cjs; } |
+    git hash-object --stdin
   exit 0
 fi
 

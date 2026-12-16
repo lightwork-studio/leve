@@ -20,7 +20,6 @@ jobs:
       actions: read
       contents: read
     outputs:
-      tree: ${{ steps.scope.outputs.tree }}
       checked: ${{ steps.checked.outputs.checked }}
       base: ${{ steps.scope.outputs.base }}
       ios_required: ${{ steps.scope.outputs.ios_required }}
@@ -50,8 +49,10 @@ jobs:
 
             git show "$base:.github/scripts/requires-ios-check.sh" > "$RUNNER_TEMP/requires-ios-check.sh"
             ios_required="$(bash "$RUNNER_TEMP/requires-ios-check.sh" "$base")"
-            # A base from before `--inputs` can't name the inputs. Then they are always built.
-            ios_inputs="$(bash "$RUNNER_TEMP/requires-ios-check.sh" --inputs)" || ios_inputs=
+            if [ "$ios_required" = true ]; then
+              # A base from before `--inputs` can't name the inputs. Then they are always built.
+              ios_inputs="$(bash "$RUNNER_TEMP/requires-ios-check.sh" --inputs)" || ios_inputs=
+            fi
           elif [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$PUSH_BEFORE" ] &&
             [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then
             git cat-file -e "$PUSH_BEFORE^{commit}"
@@ -62,8 +63,8 @@ jobs:
           git show "$base:packages/contract/scripts/check-frozen.ts" > "$RUNNER_TEMP/check-frozen.ts"
           FROZEN_BASE_REF="$base" node "$RUNNER_TEMP/check-frozen.ts"
 
-          printf 'base=%s\nios_required=%s\nios_inputs=%s\ntree=%s\n' \
-            "$base" "$ios_required" "$ios_inputs" "$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          printf 'base=%s\nios_required=%s\nios_inputs=%s\n' \
+            "$base" "$ios_required" "$ios_inputs" >> "$GITHUB_OUTPUT"
       # A merge usually leaves main with the files its pull request's CI tested. Then they aren't
       # tested again before the deploys.
       - id: checked
@@ -72,8 +73,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          TREE: ${{ steps.scope.outputs.tree }}
-        run: node .github/scripts/find-checked-tree.ts >> "$GITHUB_OUTPUT"
+        run: TREE="$(git rev-parse 'HEAD^{tree}')" node .github/scripts/find-checked-tree.ts >> "$GITHUB_OUTPUT"
 
   # `pnpm check` and `pnpm check:builds` in parallel. ci-verify.test.ts fails if a part is missing.
   verify:
@@ -85,11 +85,13 @@ jobs:
       matrix:
         include:
           - { part: static, run: "pnpm lint && pnpm typecheck && pnpm check:frozen" }
-          - { part: tests 1, run: "pnpm test --shard=1/2" }
-          - { part: tests 2, run: "pnpm test --shard=2/2" }
+          - { part: tests 1, run: "pnpm test --shard=1/3" }
+          - { part: tests 2, run: "pnpm test --shard=2/3" }
+          - { part: tests 3, run: "pnpm test --shard=3/3" }
           - { part: site, run: "pnpm build:site" }
           - { part: web bundle, run: "pnpm check:web-bundle" }
           - { part: iOS bundle, run: "pnpm check:ios-bundle" }
+          - { part: Android bundle, run: "pnpm check:android-bundle" }
     concurrency:
       group: ci-verify-${{ matrix.part }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -110,10 +112,10 @@ jobs:
           FROZEN_BASE_REF: ${{ needs.preflight.outputs.base }}
 
   # Looks for an iOS check of the same native inputs in the pull request's earlier runs, and waits
-  # for one that is still running.
+  # for one that is still running. Without native changes it only ends an earlier run's lookup.
   ios-reuse:
     needs: preflight
-    if: needs.preflight.outputs.ios_required == 'true' && needs.preflight.outputs.ios_inputs != ''
+    if: github.event_name == 'pull_request'
     concurrency:
       group: ci-ios-reuse-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
@@ -127,27 +129,30 @@ jobs:
     steps:
       # Like the planner, this runs from the base rather than from the pull request.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: needs.preflight.outputs.ios_inputs != ''
         with:
           ref: ${{ needs.preflight.outputs.base }}
           persist-credentials: false
           sparse-checkout: .github/scripts
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: needs.preflight.outputs.ios_inputs != ''
         with:
           node-version: 24
       - id: find
+        if: needs.preflight.outputs.ios_inputs != ''
         # A failed lookup means a new build, not a failed check.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.head_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PULL: ${{ github.event.pull_request.number }}
           IOS_INPUTS: ${{ needs.preflight.outputs.ios_inputs }}
         run: node .github/scripts/find-ios-check.ts >> "$GITHUB_OUTPUT"
 
   ios-native:
     needs: [preflight, ios-reuse]
     if: >-
-      !cancelled() && needs.preflight.outputs.ios_required == 'true' &&
+      !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.ios_required == 'true' &&
       needs.ios-reuse.result != 'cancelled' && needs.ios-reuse.outputs.reused != 'true'
     # A build starts only when the pull request's running one, if any, has other native inputs.
     concurrency:
@@ -159,12 +164,46 @@ jobs:
     with:
       native-inputs: ${{ needs.preflight.outputs.ios_inputs }}
 
+  # A push that takes the native changes back needs no build, so it ends the earlier run's.
+  ios-cancel:
+    needs: [preflight, ios-reuse]
+    if: github.event_name == 'pull_request' && needs.preflight.outputs.ios_required == 'false'
+    concurrency:
+      group: ci-ios-native-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "No native changes."
+
   check:
     needs: [preflight, verify, ios-reuse, ios-native]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
+      # An earlier run can outlast a newer one for the same commit, for example after the pull
+      # request was reopened on another base. It must not replace the newer result.
+      - name: Require the newest run of this commit
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/ci.yml/runs?event=pull_request&per_page=100&head_sha=${{ github.event.pull_request.head.sha }}
+        run: |
+          for wait in 5 15 0; do
+            if newer="$(gh api "$RUNS" --jq "[.workflow_runs[] | select(.run_number > $GITHUB_RUN_NUMBER)] | length")"; then
+              break
+            fi
+            newer=unknown
+            sleep "$wait"
+          done
+          if [ "$newer" != 0 ]; then
+            echo "Newer CI runs for this commit: $newer." >&2
+            exit 1
+          fi
       - name: Require all applicable checks
         env:
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
@@ -185,17 +224,3 @@ jobs:
           fi
           echo "Preflight: $PREFLIGHT_RESULT. Verify: $VERIFY_RESULT. Checked before: $CHECKED. iOS required: $IOS_REQUIRED. iOS reused: $IOS_REUSED. iOS result: $IOS_RESULT."
           exit 1
-      - name: Name the files that passed
-        if: github.event_name == 'pull_request'
-        env:
-          TREE: ${{ needs.preflight.outputs.tree }}
-        run: echo "$TREE" > "$RUNNER_TEMP/checked-tree"
-      # find-checked-tree.ts looks for it after the merge. Without it, main is checked again.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        with:
-          name: checked-tree-${{ needs.preflight.outputs.tree }}
-          path: ${{ runner.temp }}/checked-tree
-          overwrite: true
-          retention-days: 30

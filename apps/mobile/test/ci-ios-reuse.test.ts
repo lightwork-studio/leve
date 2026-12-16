@@ -7,7 +7,7 @@ const OTHER_INPUTS = "b".repeat(40);
 const THIS_RUN = 100;
 
 type Build = { inputs?: string; status?: string; conclusion?: string | null };
-type Earlier = { id: number; head?: string; builds: Build[] };
+type Earlier = { id: number; pull?: number; merge?: string; builds: (Build | Error)[] };
 
 /** Runs the lookup against earlier runs. A run's builds are what each look at it finds. */
 async function find(earlier: Earlier[], workflows: Record<string, string> = {}, inputs = INPUTS) {
@@ -18,7 +18,19 @@ async function find(earlier: Earlier[], workflows: Record<string, string> = {}, 
     asked.push(path);
     if (path.startsWith("/actions/workflows/ci.yml/runs?"))
       return {
-        workflow_runs: earlier.map(({ id, head = "head" }) => ({ id, head_sha: head })),
+        workflow_runs: earlier.map(({ id, pull = 5, merge = "earlier" }) => ({
+          id,
+          event: "pull_request",
+          path: ".github/workflows/ci.yml",
+          repository: { full_name: "owner/leve" },
+          referenced_workflows: [
+            {
+              path: `owner/leve/.github/workflows/workout-activity.yml@refs/pull/${pull}/merge`,
+              ref: `refs/pull/${pull}/merge`,
+              sha: merge,
+            },
+          ],
+        })),
       };
     const tree = /^\/git\/trees\/(.+)$/.exec(path)?.[1];
     if (tree) return { tree: [{ path: ".github", sha: workflows[tree] ?? "reviewed" }] };
@@ -28,6 +40,7 @@ async function find(earlier: Earlier[], workflows: Record<string, string> = {}, 
     const look = looks.get(id) ?? 0;
     looks.set(id, look + 1);
     const build = run.builds[Math.min(look, run.builds.length - 1)];
+    if (build instanceof Error) throw build;
     const jobs = [{ name: "verify", status: "completed", conclusion: "success" }];
     if (build)
       jobs.push({
@@ -40,7 +53,8 @@ async function find(earlier: Earlier[], workflows: Record<string, string> = {}, 
   const reused = await findIosCheck((async (path) => answer(path)) as Api, {
     inputs,
     branch: "feature",
-    head: "head",
+    pull: 5,
+    commit: "merge",
     runId: THIS_RUN,
     now: () => clock,
     sleep: async (ms) => {
@@ -55,7 +69,7 @@ const queued: Build = { status: "queued", conclusion: null };
 const running: Build = { status: "in_progress", conclusion: null };
 
 it("reuses an iOS check that passed for the same native inputs", async () => {
-  expect((await find([{ id: 1, head: "earlier", builds: [{}] }])).reused).toBe(true);
+  expect((await find([{ id: 1, builds: [{}] }])).reused).toBe(true);
 });
 
 it("builds when no earlier run checked these inputs, or it did not pass", async () => {
@@ -73,11 +87,15 @@ it("does not count its own run, or a lookup without named inputs", async () => {
 });
 
 it("ignores a run whose workflow differs from the one under review", async () => {
-  const forged = [{ id: 1, head: "forged", builds: [{}] }];
+  const forged = [{ id: 1, merge: "forged", builds: [{}] }];
   expect((await find(forged, { forged: "edited" })).reused).toBe(false);
   // A run still going is not waited for either.
-  const pending = await find([{ id: 1, head: "forged", builds: [running] }], { forged: "edited" });
+  const pending = await find([{ id: 1, merge: "forged", builds: [running] }], { forged: "edited" });
   expect(pending).toMatchObject({ reused: false, waited: 0 });
+});
+
+it("ignores another pull request's run, even from a branch of the same name", async () => {
+  expect((await find([{ id: 1, pull: 6, builds: [{}] }])).reused).toBe(false);
 });
 
 it("waits for a running check of the same inputs and takes its result", async () => {
@@ -87,6 +105,10 @@ it("waits for a running check of the same inputs and takes its result", async ()
 
   const lost = await find([{ id: 1, builds: [queued, queued, { conclusion: "cancelled" }] }]);
   expect(lost.reused).toBe(false);
+
+  // One failed request in between doesn't end the wait, which would cancel the running check.
+  const hiccup = await find([{ id: 1, builds: [queued, new Error("HTTP 502"), running, {}] }]);
+  expect(hiccup.reused).toBe(true);
 });
 
 it("prefers a finished check over waiting for a running one", async () => {
@@ -108,6 +130,12 @@ it("fails on an API error, which the workflow answers with a new build", async (
     throw new Error("HTTP 502");
   }) as Api;
   await expect(
-    findIosCheck(api, { inputs: INPUTS, branch: "feature", head: "head", runId: THIS_RUN }),
+    findIosCheck(api, {
+      inputs: INPUTS,
+      branch: "feature",
+      pull: 5,
+      commit: "merge",
+      runId: THIS_RUN,
+    }),
   ).rejects.toThrow("HTTP 502");
 });

@@ -8,9 +8,10 @@
   },
   "scripts": {
     "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:frozen",
-    "check:builds": "pnpm build:site && pnpm check:web-bundle && pnpm check:ios-bundle",
+    "check:builds": "pnpm build:site && pnpm check:web-bundle && pnpm check:ios-bundle && pnpm check:android-bundle",
     "check:web-bundle": "pnpm --filter @leve/mobile export:web",
     "check:ios-bundle": "pnpm --filter @leve/mobile check:ios-bundle",
+    "check:android-bundle": "pnpm --filter @leve/mobile exec expo export --platform android --output-dir dist-android",
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "pnpm -r --if-present typecheck",

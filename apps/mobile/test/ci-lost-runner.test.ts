@@ -14,12 +14,15 @@ async function rerun({
   event = "pull_request",
   attempt = 1,
   current = "sha",
+  newerRun = false,
 }: {
   jobs: Job[];
   event?: string;
   attempt?: number;
   /** The head of the open pull request or branch, or null when the pull request is closed. */
   current?: string | null;
+  /** Whether the same commit has a newer run. */
+  newerRun?: boolean;
 }) {
   const posted: string[] = [];
   const answer = (path: string, method: string): unknown => {
@@ -28,6 +31,7 @@ async function rerun({
       return {
         event,
         run_attempt: attempt,
+        run_number: 10,
         head_branch: "feature/a",
         head_sha: "sha",
         head_repository: { owner: { login: "someone" } },
@@ -38,6 +42,8 @@ async function rerun({
     if (job) return (job.messages ?? []).map((message) => ({ message }));
     if (path === "/pulls?state=open&head=someone%3Afeature%2Fa")
       return current === null ? [] : [{ head: { sha: current } }];
+    if (path.startsWith("/actions/workflows/ci.yml/runs?event=pull_request&head_sha=sha&"))
+      return { workflow_runs: [{ run_number: newerRun ? 11 : 9 }, { run_number: 10 }] };
     if (path === "/branches/feature%2Fa") return { commit: { sha: current } };
     throw new Error(`Unexpected request: ${path}`);
   };
@@ -66,5 +72,6 @@ it("stops after the fourth attempt", async () => {
 it("does not rerun a commit that is no longer current", async () => {
   expect(await rerun({ jobs: [lostJob], current: "newer" })).toEqual([]);
   expect(await rerun({ jobs: [lostJob], current: null })).toEqual([]);
+  expect(await rerun({ jobs: [lostJob], newerRun: true })).toEqual([]);
   expect(await rerun({ jobs: [lostJob], event: "push", current: "newer" })).toEqual([]);
 });

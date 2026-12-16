@@ -13,54 +13,60 @@ it("runs every part of `pnpm check` and `pnpm check:builds` in CI", () => {
   const parts = `${scripts.check} && ${scripts["check:builds"]}`
     .split(" && ")
     .flatMap((part) =>
-      part === "pnpm test" ? ["pnpm test --shard=1/2", "pnpm test --shard=2/2"] : [part],
+      part === "pnpm test" ? [1, 2, 3].map((shard) => `pnpm test --shard=${shard}/3`) : [part],
     );
   expect(runs).toEqual(parts.sort());
 });
 
 const TREE = "c".repeat(40);
-type Checked = { event?: string; path?: string; conclusion?: string | null; workflows?: string };
+const OTHER_TREE = "d".repeat(40);
+type Checked = Partial<{ event: string; path: string; conclusion: string | null; tree: string }> & {
+  workflow?: string;
+  ref?: string;
+};
 
-/** Looks for the tree when these runs left an artifact for it. */
+/** Looks for the tree among pull request runs, each of which tested `TREE` unless it says otherwise. */
 function find(runs: Checked[], tree = TREE) {
   const answer = (path: string): unknown => {
-    if (path.startsWith("/actions/artifacts?"))
-      return path.includes(`name=checked-tree-${TREE}&`)
-        ? { artifacts: runs.map((_, id) => ({ workflow_run: { id } })) }
-        : { artifacts: [] };
-    const [, kind, name] = /^\/(git\/trees|actions\/runs)\/(.+)$/.exec(path) ?? [];
-    if (kind === "git/trees") {
-      const sha = name === "merged" ? "reviewed" : (runs[Number(name)]?.workflows ?? "reviewed");
-      return { tree: [{ path: ".github", sha }] };
-    }
-    const run = runs[Number(name)];
+    if (path.startsWith("/actions/workflows/ci.yml/runs?"))
+      return {
+        workflow_runs: runs.map((run, id) => ({
+          id,
+          event: run.event ?? "pull_request",
+          path: run.path ?? ".github/workflows/ci.yml",
+          conclusion: run.conclusion === undefined ? "success" : run.conclusion,
+          repository: { full_name: "owner/leve" },
+          referenced_workflows: [
+            {
+              path: `${run.workflow ?? "owner/leve/.github/workflows/workout-activity.yml"}@ref`,
+              ref: run.ref ?? "refs/pull/5/merge",
+              sha: String(id),
+            },
+          ],
+        })),
+      };
+    const run = runs[Number(/^\/git\/commits\/(\d+)$/.exec(path)?.[1])];
     if (!run) throw new Error(`Unexpected request: ${path}`);
-    return {
-      id: Number(name),
-      head_sha: name,
-      event: "pull_request",
-      path: ".github/workflows/ci.yml",
-      conclusion: "success",
-      ...run,
-    };
+    return { tree: { sha: run.tree ?? TREE } };
   };
-  return findCheckedTree((async (path) => answer(path)) as Api, tree, "merged");
+  return findCheckedTree((async (path) => answer(path)) as Api, tree);
 }
 
 it("takes a pull request's result for the same files", async () => {
   expect(await find([{}])).toBe(true);
-  expect(await find([{ conclusion: "failure" }, {}])).toBe(true);
+  expect(await find([{ tree: OTHER_TREE }, {}])).toBe(true);
 });
 
 it("checks files again that no pull request's CI passed on", async () => {
   expect(await find([])).toBe(false);
-  expect(await find([{}], "d".repeat(40))).toBe(false);
-  expect(await find([{}], "")).toBe(false);
+  expect(await find([{ tree: OTHER_TREE }])).toBe(false);
   expect(await find([{ conclusion: "failure" }, { conclusion: null }])).toBe(false);
+  expect(await find([{}], "")).toBe(false);
 });
 
-it("ignores a result that another workflow, event or workflow version left", async () => {
+it("ignores runs of other workflows and events, and merge commits from elsewhere", async () => {
   expect(await find([{ path: ".github/workflows/other.yml" }])).toBe(false);
   expect(await find([{ event: "push" }])).toBe(false);
-  expect(await find([{ workflows: "edited" }])).toBe(false);
+  expect(await find([{ ref: "refs/heads/main" }])).toBe(false);
+  expect(await find([{ workflow: "someone/else/.github/workflows/a.yml" }])).toBe(false);
 });

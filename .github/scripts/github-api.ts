@@ -7,9 +7,12 @@ export type Run = {
   path: string;
   conclusion: string | null;
   run_attempt: number;
+  run_number: number;
   head_branch: string;
   head_sha: string;
   head_repository: { owner: { login: string } } | null;
+  repository: { full_name: string };
+  referenced_workflows?: { path: string; ref?: string; sha: string }[] | null;
 };
 
 export type Job = {
@@ -36,16 +39,15 @@ export function githubApi(): Api {
 }
 
 /**
- * Whether two commits have the same `.github` directory. A run's job names are only as honest as
- * the workflow that made them, so a pull request's earlier run counts only if it ran the workflow
- * that is under review now.
+ * The merge commit that a pull request's CI run tested, whose workflow it also ran. GitHub records
+ * it with the workflows that ci.yml calls, so nothing the run executes can change it.
  */
-export async function sameWorkflows(api: Api, a: string, b: string): Promise<boolean> {
-  if (a === b) return true;
-  const directory = async (commit: string) => {
-    const { tree } = await api<{ tree: { path: string; sha: string }[] }>(`/git/trees/${commit}`);
-    return tree.find((entry) => entry.path === ".github")?.sha;
-  };
-  const [first, second] = await Promise.all([directory(a), directory(b)]);
-  return first !== undefined && first === second;
+export function testedMerge(run: Run): { pull: number; commit: string } | undefined {
+  if (run.event !== "pull_request" || run.path !== ".github/workflows/ci.yml") return undefined;
+  for (const { path, ref, sha } of run.referenced_workflows ?? []) {
+    const pull = /^refs\/pull\/(\d+)\/merge$/.exec(ref ?? "")?.[1];
+    if (pull && path.startsWith(`${run.repository.full_name}/.github/workflows/`))
+      return { pull: Number(pull), commit: sha };
+  }
+  return undefined;
 }
