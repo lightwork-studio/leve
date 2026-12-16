@@ -1,8 +1,6 @@
 import { type ComponentRef, forwardRef, type ReactNode } from "react";
 import {
   KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -18,6 +16,7 @@ import { HelperLine } from "./field.tsx";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 import { popupCard } from "./popup.tsx";
 import { Shake } from "./shake.tsx";
+import { keyboardBehavior, SheetModal } from "./sheet-modal.tsx";
 import { Tap } from "./tap.tsx";
 import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -83,14 +82,14 @@ export function Dialog({
     </>
   );
   return (
-    <Modal
+    <SheetModal
       transparent
       animationType="fade"
       onRequestClose={onClose ?? (() => {})}
       aria-label={name}
     >
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        behavior={keyboardBehavior}
         style={[
           styles.overlay,
           bottom
@@ -144,7 +143,7 @@ export function Dialog({
           )}
         </Enter>
       </KeyboardAvoidingView>
-    </Modal>
+    </SheetModal>
   );
 }
 

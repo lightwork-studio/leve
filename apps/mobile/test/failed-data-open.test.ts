@@ -54,6 +54,7 @@ it.each(["newer", "unrecognized"])(
     vi.mocked(openEngine).mockResolvedValue({
       engine,
       paths: () => [...files.keys()],
+      removeCopies: () => {},
       flush: async () => {},
       onSaveProblem: () => {},
       exportRecovery,
@@ -161,6 +162,7 @@ it("opens and resets a fresh web preview without changing the previous IndexedDB
     return {
       engine,
       paths: files.paths,
+      removeCopies: () => {},
       flush: files.flush,
       onSaveProblem: files.onSaveProblem,
       exportRecovery: async () => {},
@@ -202,10 +204,12 @@ it("starts a build that starts empty again with the synthetic data only when ask
   vi.mocked(openEngine).mockImplementation(async () => ({
     engine: createSqlJsEngine(await initSqlJs(), { files }),
     paths: () => [...files.keys()],
+    removeCopies: () => removeCopies(),
     flush: async () => {},
     onSaveProblem: () => {},
     exportRecovery: async () => {},
   }));
+  const removeCopies = vi.fn();
   const failed = vi.fn(() => null);
   const capture = vi.fn<(data: AppData) => void>();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -232,6 +236,8 @@ it("starts a build that starts empty again with the synthetic data only when ask
     });
     // Or Apple Health's weights would come straight back, or go to the next account.
     expect(readHealthState()).toBeNull();
+    // An exported file holds the same workouts, so it goes as well.
+    expect(removeCopies).toHaveBeenCalledTimes(1);
     expect(opened().store.get("body_measurement", "logged")).toBeNull();
     expect(sampleRoutine()).toBeNull();
 
@@ -257,6 +263,7 @@ it("loads no synthetic data when deleting what is on the device fails", async ()
   vi.mocked(openEngine).mockImplementation(async () => ({
     engine,
     paths: () => [...files.keys()],
+    removeCopies: () => {},
     flush: async () => {},
     onSaveProblem: () => {},
     exportRecovery: async () => {},
@@ -326,6 +333,7 @@ it.each([
   vi.mocked(openEngine).mockImplementation(async () => ({
     engine: createSqlJsEngine(await initSqlJs(), { files }),
     paths: () => [...files.keys()],
+    removeCopies: () => {},
     flush: () => {
       const held = holding;
       holding = null;
@@ -391,6 +399,7 @@ it("seeds no made-up data in a build that could pair the person's own server", a
   vi.mocked(openEngine).mockImplementation(async () => ({
     engine: createSqlJsEngine(await initSqlJs(), { files }),
     paths: () => [...files.keys()],
+    removeCopies: () => {},
     flush: async () => {},
     onSaveProblem: () => {},
     exportRecovery: async () => {},

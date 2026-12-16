@@ -1,6 +1,6 @@
 import type { SetDistanceUnit, SetMetric, WeightUnit } from "@leve/core";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../data/app-data.tsx";
 import { canRecordSetReserve, removeWorkoutSet, updateSet } from "../data/workout-actions.ts";
@@ -16,9 +16,11 @@ import type { WithId, WorkoutSet } from "../model/types.ts";
 import { font, radius, space, type } from "../theme.ts";
 import { DestructiveButton } from "./action-sheet.tsx";
 import { distanceSuffix } from "./format.ts";
+import { KeyboardRoom } from "./keyboard-room.tsx";
 import { SetMetricInput } from "./set-metric-input.tsx";
 import { SetTypeChoices } from "./set-type-choices.tsx";
 import { inputValue, setColumns } from "./set-values.ts";
+import { SheetModal } from "./sheet-modal.tsx";
 import { SheetOutline, sheetBorderWidth, sheetRadius } from "./sheet-outline.tsx";
 import { Tap } from "./tap.tsx";
 import { TextInput } from "./text-input.tsx";
@@ -198,9 +200,9 @@ export function SetEditor({
     </View>
   );
   return (
-    <Modal transparent animationType="fade" onRequestClose={onClose}>
-      {editor}
-    </Modal>
+    <SheetModal transparent animationType="fade" onRequestClose={onClose}>
+      <KeyboardRoom>{editor}</KeyboardRoom>
+    </SheetModal>
   );
 }
 

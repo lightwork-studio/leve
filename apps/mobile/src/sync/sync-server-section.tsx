@@ -2,7 +2,7 @@ import { useAuth, useClerk, useUser } from "@clerk/expo";
 import { fetch as expoFetch } from "expo/fetch";
 import Constants from "expo-constants";
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import Svg, { Line, Path, Rect } from "react-native-svg";
 import { DeletionProblem, useAccountDeletionState } from "../account/account-deletion.ts";
 import { AccountSection } from "../account/account-section";
@@ -49,6 +49,9 @@ import { useSyncNote } from "./sync-note.tsx";
 import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "./sync-preferences.ts";
 import { unsyncedChanges } from "./sync-session.ts";
 import { useServerChoice } from "./use-server-choice.ts";
+
+/** What Leve calls the device it runs on. */
+const PHONE = Platform.OS === "android" ? "phone" : "iPhone";
 
 const SAVE_FAILED = "This phone couldn't save the change. Try again.";
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
@@ -276,7 +279,7 @@ function Section({
     let paired = false;
     await run(
       async () => {
-        const server = await pair(pairing, Constants.deviceName ?? "iPhone", expoFetch);
+        const server = await pair(pairing, Constants.deviceName ?? PHONE, expoFetch);
         paired = true;
         chooseOwnServer(server, store.syncState());
         setSyncPaused(false);
@@ -314,7 +317,8 @@ function Section({
 
   const chooseLeve = () => (destination === "leve" && !signInNeeded ? close() : open("leve"));
   const deviceOnly = () => (destination === "local" ? close() : open("local"));
-  const title = destination === "local" ? "On this iPhone" : destination === "leve" ? "Leve" : host;
+  const title =
+    destination === "local" ? `On this ${PHONE}` : destination === "leve" ? "Leve" : host;
   const detail = own
     ? own.accountName
       ? `Account ${own.accountName}`
@@ -383,7 +387,7 @@ function Section({
             />
           ) : null}
           <Row
-            title="On this iPhone"
+            title={`On this ${PHONE}`}
             detail="Keep workouts on this phone"
             chevron
             divider
@@ -464,7 +468,7 @@ function Section({
             This phone will sync its workouts with {name}. Connect only to a server you trust.
           </Text>
           {choice === undefined ? (
-            <Text style={styles.problem}>Unlock this iPhone before connecting.</Text>
+            <Text style={styles.problem}>Unlock this {PHONE} before connecting.</Text>
           ) : null}
           <View style={styles.actions}>
             <CommitButton
@@ -483,7 +487,7 @@ function Section({
   } else if (step === "local") {
     dialog = {
       label: "Turn sync off",
-      title: "Keep workouts on this iPhone?",
+      title: `Keep workouts on this ${PHONE}?`,
       content: (
         <>
           <Text style={styles.body}>

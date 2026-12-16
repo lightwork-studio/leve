@@ -1,5 +1,14 @@
 import { agentLabel, LIMITS } from "@leve/core";
-import { type ComponentRef, Fragment, type Ref, useEffect, useRef, useState } from "react";
+import {
+  type ComponentRef,
+  createContext,
+  Fragment,
+  type Ref,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Platform, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
@@ -75,6 +84,42 @@ const keepFieldFocused =
   Platform.OS === "web"
     ? { onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() }
     : {};
+
+/** Saves what a field holds. Null once saved or with nothing to save, otherwise why it couldn't be. */
+type SaveField = () => string | null;
+
+/** The new-note fields of one screen, for `useNoteFields`. */
+const NoteFields = createContext<Set<SaveField> | null>(null);
+
+/**
+ * Lets a screen save the new notes still being written on it before it closes: a phone tells a
+ * field that goes away while it has the keyboard nothing, so it can't save the note itself. `save`
+ * returns null, or why a note couldn't be saved, which its field says as well.
+ */
+export function useNoteFields() {
+  const [fields] = useState(() => new Set<SaveField>());
+  const [save] = useState(() => (): string | null => {
+    const problems = [...fields].map((field) => field());
+    return problems.find((problem) => problem !== null) ?? null;
+  });
+  return { fields, save };
+}
+export const NoteFieldsProvider = NoteFields.Provider;
+
+/** Has the screen save this field's note before it closes. */
+function useSavedOnLeave(save: SaveField) {
+  const fields = useContext(NoteFields);
+  const latest = useRef(save);
+  latest.current = save;
+  useEffect(() => {
+    if (!fields) return;
+    const field = () => latest.current();
+    fields.add(field);
+    return () => {
+      fields.delete(field);
+    };
+  }, [fields]);
+}
 
 /**
  * Whether a blur hands the focus to one of these elements. Only the web says where the focus
@@ -717,19 +762,24 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
     setError("");
     onWriting(next.trim() !== "");
   };
-  const save = (left: boolean) => {
+  /** Null once saved or with nothing to save, otherwise why it couldn't be. */
+  const save = (left: boolean): string | null => {
     const written = draft.current;
-    if (written.trim() === "") return;
+    if (written.trim() === "") return null;
     try {
       add.onSave(written, pin, left);
       change("");
       setPinned(false);
       current.current += 1;
       setField(current.current);
+      return null;
     } catch (cause) {
-      setError(problemText(cause, "Couldn't save the note."));
+      const problem = problemText(cause, "Couldn't save the note.");
+      setError(problem);
+      return problem;
     }
   };
+  useSavedOnLeave(() => save(true));
   // Leaving the field saves what was written, so a note needs no press on Save. Tabbing between
   // the field and its Pin and Save on the web isn't leaving it.
   const blurField = (event: unknown) => {

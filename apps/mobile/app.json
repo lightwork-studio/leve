@@ -19,6 +19,11 @@
     },
     "android": {
       "package": "app.leve.preview",
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#101217",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -51,7 +56,8 @@
           "NSHealthUpdateUsageDescription": "Leve saves the bodyweight you record in Leve to Apple Health.",
           "background": false
         }
-      ]
+      ],
+      ["expo-navigation-bar", { "enforceContrast": false }]
     ],
     "experiments": {
       "typedRoutes": false

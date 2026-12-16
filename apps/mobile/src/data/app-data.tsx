@@ -167,6 +167,7 @@ export function AppDataProvider({
         current.current?.close();
         current.current = null;
         for (const path of opened.paths()) opened.engine.remove(path);
+        opened.removeCopies();
         await opened.flush();
       } catch (error) {
         // The old store is closed, so screens can't go on with it: say why instead.

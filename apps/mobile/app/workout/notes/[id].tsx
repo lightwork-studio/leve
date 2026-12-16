@@ -24,6 +24,7 @@ import { FieldError, TextArea } from "../../../src/ui/field.tsx";
 import { dayLabel, timeLabel } from "../../../src/ui/format.ts";
 import { Group } from "../../../src/ui/group.tsx";
 import { CheckIcon, PlusIcon } from "../../../src/ui/icons.tsx";
+import { KeyboardRoom } from "../../../src/ui/keyboard-room.tsx";
 import { EditingRest } from "../../../src/ui/live/editing-rest.tsx";
 import { type MenuItem, MoreButton } from "../../../src/ui/popover-menu.tsx";
 import { TabTitle } from "../../../src/ui/screen.tsx";
@@ -112,220 +113,226 @@ export default function WorkoutNotesScreen() {
   ) : null;
 
   return (
-    <ScrollView
-      style={styles.screen}
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={{
-        paddingTop: insets.top + space.sm,
-        paddingBottom: insets.bottom + space.xl,
-      }}
-    >
-      <View style={styles.nav}>
-        <BackLink
-          label="Workout"
-          fallback={data?.workout.content.endedAt ? `/workout/${id}` : "/workout/active"}
-        />
-      </View>
-      <View style={styles.titles}>
-        <TabTitle title="Workout notes" />
-        {data && (
-          <Text style={styles.session}>
-            {sessionLabel(
-              data.workout.content.title,
-              data.workout.content.startedAt,
-              data.sessionNumbers?.get(id),
+    <KeyboardRoom>
+      <ScrollView
+        style={styles.screen}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{
+          paddingTop: insets.top + space.sm,
+          paddingBottom: insets.bottom + space.xl,
+        }}
+      >
+        <View style={styles.nav}>
+          <BackLink
+            label="Workout"
+            fallback={data?.workout.content.endedAt ? `/workout/${id}` : "/workout/active"}
+          />
+        </View>
+        <View style={styles.titles}>
+          <TabTitle title="Workout notes" />
+          {data && (
+            <Text style={styles.session}>
+              {sessionLabel(
+                data.workout.content.title,
+                data.workout.content.startedAt,
+                data.sessionNumbers?.get(id),
+              )}
+            </Text>
+          )}
+        </View>
+        {!data ? (
+          <EmptyState label="Notes" title="Workout unavailable." />
+        ) : (
+          <>
+            {listError?.workoutId === id && (
+              <View style={styles.problem}>
+                <FieldError message={listError.message} />
+              </View>
             )}
-          </Text>
-        )}
-      </View>
-      {!data ? (
-        <EmptyState label="Notes" title="Workout unavailable." />
-      ) : (
-        <>
-          {listError?.workoutId === id && (
-            <View style={styles.problem}>
-              <FieldError message={listError.message} />
-            </View>
-          )}
-          {empty && (
-            <EmptyState
-              label="Notes"
-              title="No notes on this workout"
-              text={readOnlyReason ?? "Pinned notes come back the next time you train."}
-              action={addNote}
-            />
-          )}
-          {data.carried.length > 0 && (
-            <Group label="From earlier sessions">
-              {data.carried.map(({ workoutId, workoutTitle, workoutStartedAt, note }, i) => {
-                const rejected = data.rejectedIds.has(note.id);
-                const items: MenuItem[] = [
-                  ...(writable && note.pinned && !rejected
-                    ? [{ label: "Unpin note", onPress: () => unpin(workoutId, note.id) }]
-                    : []),
-                  {
-                    label: "Open source workout’s notes",
-                    onPress: () =>
-                      router.push({ pathname: "/workout/notes/[id]", params: { id: workoutId } }),
-                  },
-                ];
-                return (
-                  <View
-                    key={`${workoutId}/${note.id}`}
-                    style={[styles.note, i > 0 && styles.divider]}
-                  >
+            {empty && (
+              <EmptyState
+                label="Notes"
+                title="No notes on this workout"
+                text={readOnlyReason ?? "Pinned notes come back the next time you train."}
+                action={addNote}
+              />
+            )}
+            {data.carried.length > 0 && (
+              <Group label="From earlier sessions">
+                {data.carried.map(({ workoutId, workoutTitle, workoutStartedAt, note }, i) => {
+                  const rejected = data.rejectedIds.has(note.id);
+                  const items: MenuItem[] = [
+                    ...(writable && note.pinned && !rejected
+                      ? [{ label: "Unpin note", onPress: () => unpin(workoutId, note.id) }]
+                      : []),
+                    {
+                      label: "Open source workout’s notes",
+                      onPress: () =>
+                        router.push({ pathname: "/workout/notes/[id]", params: { id: workoutId } }),
+                    },
+                  ];
+                  return (
+                    <View
+                      key={`${workoutId}/${note.id}`}
+                      style={[styles.note, i > 0 && styles.divider]}
+                    >
+                      <View style={styles.noteText}>
+                        <Text style={styles.tag}>
+                          {note.pinned ? "Pinned note" : "Last time"} ·{" "}
+                          {sessionLabel(
+                            workoutTitle,
+                            workoutStartedAt,
+                            data.sessionNumbers?.get(workoutId),
+                          )}
+                        </Text>
+                        <Text style={styles.text}>{note.text}</Text>
+                        <Comments comments={data.comments.get(note.id)} />
+                        {rejected && (
+                          <Text accessibilityRole="alert" style={styles.warning}>
+                            Sync issue · review this note in its source workout.
+                          </Text>
+                        )}
+                      </View>
+                      <MoreButton small label="Note options" items={items} />
+                    </View>
+                  );
+                })}
+              </Group>
+            )}
+            {data.problems.map((record) => {
+              const editable =
+                writable && record.status === "invalid"
+                  ? data.notes.find((note) => note.id === record.id)
+                  : null;
+              return (
+                <View key={record.id} style={styles.review}>
+                  <WorkoutSyncReview
+                    workoutId={id}
+                    record={record}
+                    readOnlyReason={readOnlyReason}
+                  />
+                  {editable && <Button label="Edit rejected note" onPress={() => edit(editable)} />}
+                </View>
+              );
+            })}
+            {visibleNotes.length > 0 && (
+              <Group label="This workout" aside={String(visibleNotes.length)}>
+                {visibleNotes.map((note, i) => (
+                  <View key={note.id} style={[styles.note, i > 0 && styles.divider]}>
                     <View style={styles.noteText}>
                       <Text style={styles.tag}>
-                        {note.pinned ? "Pinned note" : "Last time"} ·{" "}
-                        {sessionLabel(
-                          workoutTitle,
-                          workoutStartedAt,
-                          data.sessionNumbers?.get(workoutId),
-                        )}
+                        {note.pinned ? "Pinned note" : "Note"}
+                        {note.agent ? ` · ${agentLabel(note.agent)}` : ""}
                       </Text>
                       <Text style={styles.text}>{note.text}</Text>
                       <Comments comments={data.comments.get(note.id)} />
-                      {rejected && (
-                        <Text accessibilityRole="alert" style={styles.warning}>
-                          Sync issue · review this note in its source workout.
-                        </Text>
-                      )}
                     </View>
-                    <MoreButton small label="Note options" items={items} />
-                  </View>
-                );
-              })}
-            </Group>
-          )}
-          {data.problems.map((record) => {
-            const editable =
-              writable && record.status === "invalid"
-                ? data.notes.find((note) => note.id === record.id)
-                : null;
-            return (
-              <View key={record.id} style={styles.review}>
-                <WorkoutSyncReview workoutId={id} record={record} readOnlyReason={readOnlyReason} />
-                {editable && <Button label="Edit rejected note" onPress={() => edit(editable)} />}
-              </View>
-            );
-          })}
-          {visibleNotes.length > 0 && (
-            <Group label="This workout" aside={String(visibleNotes.length)}>
-              {visibleNotes.map((note, i) => (
-                <View key={note.id} style={[styles.note, i > 0 && styles.divider]}>
-                  <View style={styles.noteText}>
-                    <Text style={styles.tag}>
-                      {note.pinned ? "Pinned note" : "Note"}
-                      {note.agent ? ` · ${agentLabel(note.agent)}` : ""}
-                    </Text>
-                    <Text style={styles.text}>{note.text}</Text>
-                    <Comments comments={data.comments.get(note.id)} />
-                  </View>
-                  {writable && (
-                    <MoreButton
-                      small
-                      label="Note options"
-                      items={[
-                        { label: "Edit note", onPress: () => edit(note) },
-                        {
-                          label: "Delete note",
-                          destructive: true,
-                          onPress: () => {
-                            setDeleting(note);
-                            removal.ask();
+                    {writable && (
+                      <MoreButton
+                        small
+                        label="Note options"
+                        items={[
+                          { label: "Edit note", onPress: () => edit(note) },
+                          {
+                            label: "Delete note",
+                            destructive: true,
+                            onPress: () => {
+                              setDeleting(note);
+                              removal.ask();
+                            },
                           },
-                        },
-                      ]}
-                    />
-                  )}
-                </View>
-              ))}
-            </Group>
-          )}
-          {!empty && (
-            <View style={styles.actions}>
-              {addNote ?? <Text style={styles.session}>{readOnlyReason}</Text>}
-            </View>
-          )}
-        </>
-      )}
-
-      {data && editing?.workoutId === id && (
-        <BottomSheet
-          keyboardAccessory={
-            data.workout.content.endedAt === null ? <EditingRest key={id} workoutId={id} /> : null
-          }
-          title={editing.original ? "Edit note" : "New note"}
-          eyebrow={data.workout.content.title || "Workout"}
-          onClose={() => showEditor(null)}
-          footer={
-            <>
-              {writable && (
-                <Button
-                  rank="primary"
-                  label="Save note"
-                  icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
-                  onPress={() => save(draft)}
-                />
-              )}
-              {writable && editing.original && (
-                <DestructiveButton
-                  label="Delete note"
-                  message="This note and its comments will be deleted."
-                  keep="Keep it"
-                  busyLabel="Deleting…"
-                  onConfirm={() => save(null)}
-                />
-              )}
-            </>
-          }
-        >
-          <View style={styles.form}>
-            <TextArea
-              label="Note"
-              editable={writable}
-              maxLength={LIMITS.noteLength}
-              value={draft.text}
-              onChangeText={(text) => setDraft({ ...draft, text })}
-            />
-          </View>
-          {(draft.pinned || canPinWorkoutNotes(data.workout.content)) && (
-            <Group style={styles.formGroup}>
-              <ToggleRow
-                label="Pin for future workouts"
-                hint="Shown again each time you train this routine"
-                disabled={!writable}
-                on={draft.pinned}
-                onChange={(on) => setDraft({ ...draft, pinned: on })}
-              />
-            </Group>
-          )}
-          <View style={styles.form}>
-            {readOnlyReason && (
-              <Text accessibilityRole="alert" style={styles.session}>
-                {readOnlyReason}
-              </Text>
+                        ]}
+                      />
+                    )}
+                  </View>
+                ))}
+              </Group>
             )}
-            <FieldError message={error} />
-          </View>
-        </BottomSheet>
-      )}
+            {!empty && (
+              <View style={styles.actions}>
+                {addNote ?? <Text style={styles.session}>{readOnlyReason}</Text>}
+              </View>
+            )}
+          </>
+        )}
 
-      {removal.asking && deleting && (
-        <ActionSheet
-          message="This note and its comments will be deleted."
-          action="Delete note"
-          keep="Keep it"
-          busy={removal.busy}
-          busyLabel="Deleting…"
-          onConfirm={removal.confirm}
-          onClose={() => {
-            removal.cancel();
-            setDeleting(null);
-          }}
-        />
-      )}
-    </ScrollView>
+        {data && editing?.workoutId === id && (
+          <BottomSheet
+            keyboardAccessory={
+              data.workout.content.endedAt === null ? <EditingRest key={id} workoutId={id} /> : null
+            }
+            title={editing.original ? "Edit note" : "New note"}
+            eyebrow={data.workout.content.title || "Workout"}
+            onClose={() => showEditor(null)}
+            footer={
+              <>
+                {writable && (
+                  <Button
+                    rank="primary"
+                    label="Save note"
+                    icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
+                    onPress={() => save(draft)}
+                  />
+                )}
+                {writable && editing.original && (
+                  <DestructiveButton
+                    label="Delete note"
+                    message="This note and its comments will be deleted."
+                    keep="Keep it"
+                    busyLabel="Deleting…"
+                    onConfirm={() => save(null)}
+                  />
+                )}
+              </>
+            }
+          >
+            <View style={styles.form}>
+              <TextArea
+                label="Note"
+                editable={writable}
+                maxLength={LIMITS.noteLength}
+                value={draft.text}
+                onChangeText={(text) => setDraft({ ...draft, text })}
+              />
+            </View>
+            {(draft.pinned || canPinWorkoutNotes(data.workout.content)) && (
+              <Group style={styles.formGroup}>
+                <ToggleRow
+                  label="Pin for future workouts"
+                  hint="Shown again each time you train this routine"
+                  disabled={!writable}
+                  on={draft.pinned}
+                  onChange={(on) => setDraft({ ...draft, pinned: on })}
+                />
+              </Group>
+            )}
+            <View style={styles.form}>
+              {readOnlyReason && (
+                <Text accessibilityRole="alert" style={styles.session}>
+                  {readOnlyReason}
+                </Text>
+              )}
+              <FieldError message={error} />
+            </View>
+          </BottomSheet>
+        )}
+
+        {removal.asking && deleting && (
+          <ActionSheet
+            message="This note and its comments will be deleted."
+            action="Delete note"
+            keep="Keep it"
+            busy={removal.busy}
+            busyLabel="Deleting…"
+            onConfirm={removal.confirm}
+            onClose={() => {
+              removal.cancel();
+              setDeleting(null);
+            }}
+          />
+        )}
+      </ScrollView>
+    </KeyboardRoom>
   );
 }
 

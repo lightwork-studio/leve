@@ -15,7 +15,7 @@ import ActiveWorkoutScreen from "../app/workout/active.tsx";
 import { workoutFrame } from "../src/activity/frame.ts";
 import { takeActivityLoggedSet } from "../src/data/activity-logged-set.ts";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
-import { addExerciseNote } from "../src/data/exercise-notes.ts";
+import { addExerciseNote, MAX_PINNED_PER_EXERCISE } from "../src/data/exercise-notes.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
 import {
   applyAppChange,
@@ -32,8 +32,10 @@ import {
   addExercise,
   addSet,
   beginWorkout,
+  discardWorkout,
   finishWorkout,
   logSet,
+  removeWorkoutExercise,
   updateSet,
 } from "../src/data/workout-actions.ts";
 import { currentEntryIndex } from "../src/model/live.ts";
@@ -43,6 +45,7 @@ import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
 import { moveFocus } from "../src/ui/focus.ts";
 import { haptic } from "../src/ui/haptics.ts";
+import { KeyboardRoom } from "../src/ui/keyboard-room.tsx";
 import {
   RestSlab,
   SetStrip,
@@ -69,6 +72,12 @@ vi.mock("react-native", () => ({
   Modal: "Modal",
   KeyboardAvoidingView: "KeyboardAvoidingView",
   Platform: { OS: "ios" },
+  BackHandler: {
+    addEventListener: (_event: string, callback: () => boolean) => {
+      backButton.push(callback);
+      return { remove: () => backButton.splice(backButton.indexOf(callback), 1) };
+    },
+  },
   AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Keyboard: {
     dismiss: () => dismissKeyboard(),
@@ -106,7 +115,8 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("expo-router", () => ({
   router: { push: () => {}, back: () => {}, canGoBack: () => true },
-  useNavigation: () => ({ addListener: () => () => {} }),
+  useNavigation: () => navigation,
+  usePathname: () => "/workout/active",
 }));
 vi.mock("../src/ui/enter.tsx", () => ({
   Enter: "View",
@@ -166,6 +176,13 @@ vi.mock("../src/ui/notice.tsx", async (original) => ({
   showToast: (text: string) => toasts.push(text),
 }));
 const keyboardEvents = new Map<string, () => void>();
+/** What listens for Android's back button, latest last, and the screen's place in the stack. */
+const backButton: (() => boolean)[] = [];
+const navigation = {
+  focused: true,
+  isFocused: () => navigation.focused,
+  addListener: () => () => {},
+};
 /** What closing the keyboard does: on a phone, the field holding it loses focus. */
 let dismissKeyboard = () => {};
 vi.mock("../src/data/queries.ts", () => ({
@@ -1136,6 +1153,208 @@ describe("correcting a logged set", () => {
     await ui.press("Minimise workout");
     expect(sets()[0]?.weightKg).toBe(300);
     expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves a note still being written when the workout is minimised", async () => {
+    benchWorkout();
+    const ui = await mount();
+    const field = () => ui.control("Note for Bench Press");
+    await act(() => field().props.onFocus?.({}));
+    await act(() => field().props.onChangeText("Elbows in"));
+    // The field goes away with the keyboard still up, so it never hears that it lost it.
+    await ui.press("Minimise workout");
+    expect(
+      store.list("exercise_note").map((row) => (row.content as { text: string }).text),
+    ).toEqual(["Elbows in"]);
+    // A blur that does arrive afterwards doesn't save it again.
+    await act(() => field().props.onBlur({ nativeEvent: {} }));
+    expect(store.list("exercise_note")).toHaveLength(1);
+  });
+
+  describe("with a new note still being typed", () => {
+    const notes = () =>
+      store.list("exercise_note").map((row) => (row.content as { text: string }).text);
+    const openNote = async (rest = 120) => {
+      const { workout } = benchWorkout(3, rest);
+      const exerciseId = EXERCISES.bench.id;
+      const write = (text: string, pinned = false) =>
+        addExerciseNote(store, { exerciseId, workoutId: workout, text, pinned });
+      write("Slow");
+      const leave = vi.spyOn(router, "back");
+      leave.mockClear();
+      const finish = vi.spyOn(router, "push");
+      finish.mockClear();
+      const ui = await mount();
+      return { ui, write, leave, finish };
+    };
+    const type = (ui: Awaited<ReturnType<typeof mount>>, label: string, text: string) =>
+      act(() => ui.control(label).props.onChangeText(text));
+
+    it("saves notes still being typed when the workout is finished from its header", async () => {
+      const { ui, finish } = await openNote();
+      await type(ui, "Note for Bench Press", "Elbows in");
+      await ui.pressText("Finish");
+      expect(notes().sort()).toEqual(["Elbows in", "Slow"]);
+      expect(finish).toHaveBeenCalledWith("/workout/finish");
+    });
+
+    it("saves them when it is finished from the dock, once every set is logged", async () => {
+      // With no rest after the last set, the dock offers to finish.
+      const { ui, finish } = await openNote(0);
+      for (const set of [1, 2, 3]) await ui.press(`Log set ${set}`);
+      await type(ui, "Note for Bench Press", "Elbows in");
+      await act(() => ui.root.findByProps({ label: "Finish workout" }).props.onPress());
+      expect(notes().sort()).toEqual(["Elbows in", "Slow"]);
+      expect(finish).toHaveBeenCalledWith("/workout/finish");
+    });
+
+    it("stays and says why when a note can't be saved, wherever its field is", async () => {
+      const { ui, write, leave } = await openNote();
+      await type(ui, "Note for Bench Press", "One too many");
+      await ui.press("Pin to Bench Press");
+      await act(() => {
+        for (let i = 0; i < MAX_PINNED_PER_EXERCISE; i++) write(`Pinned ${i}`, true);
+      });
+      await ui.press("Minimise workout");
+      expect(toasts).toEqual([
+        `This exercise already has ${MAX_PINNED_PER_EXERCISE} pinned notes.`,
+      ]);
+      expect(leave).not.toHaveBeenCalled();
+      expect(ui.control("Note for Bench Press").props.value).toBe("One too many");
+
+      // A correction open on the pad meanwhile can still be changed and saved.
+      const set = () =>
+        store.list("workout_set").map((row) => row.content as unknown as WorkoutSet)[0];
+      await ui.press("Log set 1");
+      await ui.press("kg for set 1");
+      for (const key of ["7", "0"]) await ui.press(key);
+      for (const leaving of ["Minimise workout", "Finish"])
+        await (leaving === "Finish" ? ui.pressText(leaving) : ui.press(leaving));
+      expect(leave).not.toHaveBeenCalled();
+      await ui.press("Delete");
+      await ui.press("5");
+      await ui.press("Done typing");
+      expect(ui.has("Done typing")).toBe(false);
+      expect(set()?.weightKg).toBe(75);
+    });
+  });
+
+  describe("with Android's back button", () => {
+    beforeEach(() => {
+      Platform.OS = "android";
+      return () => {
+        Platform.OS = "ios";
+        navigation.focused = true;
+      };
+    });
+    const pressBack = async () => {
+      let handled: boolean | undefined;
+      await act(() => {
+        handled = backButton.at(-1)?.();
+      });
+      return handled;
+    };
+
+    it("closes the number pad and saves the correction first, then minimises", async () => {
+      const { sets } = benchWorkout();
+      logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      await ui.press("kg for set 1");
+      for (const key of ["7", "0"]) await ui.press(key);
+      expect(await pressBack()).toBe(true);
+      expect(ui.has("Done typing")).toBe(false);
+      expect(sets()[0]?.weightKg).toBe(70);
+      expect(back).not.toHaveBeenCalled();
+      expect(await pressBack()).toBe(true);
+      expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays on a correction that can't be saved", async () => {
+      const { sets } = benchWorkout();
+      logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8 });
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      await ui.press("kg for set 1");
+      for (const key of ["3", "0", "0", "0"]) await ui.press(key);
+      expect(await pressBack()).toBe(true);
+      expect(ui.has("Done typing")).toBe(true);
+      expect(dockAlerts(ui)).toEqual(["That weight is out of range."]);
+      expect(back).not.toHaveBeenCalled();
+    });
+
+    it("closes what the dock shows over a set before it minimises", async () => {
+      const { sets } = benchWorkout();
+      saveTrackRir(store, true);
+      logSet(store, sets()[0]?.id ?? "", { weightKg: 60, reps: 8, repsInReserve: 2 });
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      await ui.press("Edit set 1");
+      await ui.press("Edit RIR");
+      expect(ui.has("4 reps in reserve")).toBe(true);
+      await pressBack();
+      expect(ui.has("4 reps in reserve")).toBe(false);
+      await ui.press("Edit set 1");
+      expect(ui.has("Edit RIR")).toBe(true);
+      await pressBack();
+      expect(ui.has("Edit RIR")).toBe(false);
+      expect(back).not.toHaveBeenCalled();
+      await pressBack();
+      expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes the effort pad as Cancel does, recording nothing", async () => {
+      const { sets } = benchWorkout();
+      saveTrackRir(store, true);
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      await ui.press("Log set 1 of Bench Press");
+      await ui.press("5 or more: opens the number pad");
+      await ui.press("7");
+      expect(await pressBack()).toBe(true);
+      expect(ui.has("Done")).toBe(false);
+      expect(sets()[0]?.repsInReserve ?? null).toBeNull();
+      expect(back).not.toHaveBeenCalled();
+    });
+
+    it("minimises at once when the exercise its pad or editor was for is gone", async () => {
+      for (const open of ["kg for set 1", "Edit set 1"]) {
+        const { workout, entry } = benchWorkout();
+        const back = vi.spyOn(router, "back");
+        back.mockClear();
+        const ui = await mount();
+        await ui.press(open);
+        removeWorkoutExercise(store, workout, entry);
+        await ui.rerender();
+        await pressBack();
+        expect(back, open).toHaveBeenCalledTimes(1);
+        await act(() => screen?.unmount());
+        discardWorkout(store, workout);
+      }
+    });
+
+    it("leaves a screen whose workout is gone", async () => {
+      const { workout } = benchWorkout();
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      const ui = await mount();
+      discardWorkout(store, workout);
+      await ui.rerender();
+      expect(ui.byText("Back to Train")).toBeTruthy();
+      expect(await pressBack()).toBe(true);
+      expect(back).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the button to a screen opened above the workout", async () => {
+      benchWorkout();
+      await mount();
+      navigation.focused = false;
+      expect(await pressBack()).toBe(false);
+    });
   });
 });
 
@@ -2332,7 +2551,8 @@ describe("records while training", () => {
     expect(ui.root.findAllByType(RecordPop)).toHaveLength(1);
     expect(dock().findAllByType(RecordPop)).toHaveLength(0);
     // It floats over the list, beside it rather than in it, so it doesn't scroll away.
-    const list = ui.root.findByType("Scroll" as never);
+    const list = ui.root.findByType(KeyboardRoom);
+    expect(list.findAllByType("Scroll" as never)).toHaveLength(1);
     expect(list.findAllByType(RecordPop)).toHaveLength(0);
     expect(list.parent?.findAllByType(RecordPop)).toHaveLength(1);
     // Nor is the Undo toast, which floats in the same place.

@@ -3,12 +3,16 @@ import {
   forwardRef,
   type Ref,
   useCallback,
+  useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
 } from "react";
 import { TextInput as NativeTextInput, Platform, type TextInputProps } from "react-native";
 import { focusOpenedField } from "./focus.ts";
+import { ModalReady } from "./sheet-modal.tsx";
+import { useColors } from "./themed.ts";
 
 type Field = ComponentRef<typeof NativeTextInput>;
 
@@ -16,7 +20,9 @@ type Field = ComponentRef<typeof NativeTextInput>;
  * React Native's text field, for fields that may open focused. In a browser React focuses an
  * autoFocus field with focus(), which scrolls every page around the app to show it, so a note
  * opened for editing in the web demo moved the landing page. Here the browser focuses it without
- * that and only the list it sits in moves. Phones keep React Native's own autoFocus.
+ * that and only the list it sits in moves. Phones keep React Native's own autoFocus, except in a
+ * modal that is still opening on Android: focused then, a field gets no keyboard, so it waits until
+ * the modal is ready for one.
  *
  * On phones every field also carries PostHog's ph-no-capture mark in its testID (the view's
  * accessibilityIdentifier, which VoiceOver doesn't read), so a TestFlight session replay hides
@@ -32,6 +38,10 @@ export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
   ref,
 ) {
   const web = Platform.OS === "web";
+  const android = Platform.OS === "android";
+  const c = useColors();
+  const modalReady = useContext(ModalReady);
+  const focusLate = useRef(android && !!autoFocus && modalReady === false);
   const mark = useId();
   const node = useRef<Field | null>(null);
   const attach = useCallback(
@@ -51,12 +61,19 @@ export const TextInput = forwardRef<Field, TextInputProps>(function TextInput(
       opened.current = true;
     });
   }, [focusOnOpen]);
+  useEffect(() => {
+    if (!focusLate.current || modalReady === false) return;
+    focusLate.current = false;
+    node.current?.focus();
+  }, [modalReady]);
   return (
     <NativeTextInput
       ref={attach}
+      // Android draws its own teal unless told otherwise.
+      {...(android && { cursorColor: c.fg, selectionHandleColor: c.fg })}
       {...props}
       testID={web ? testID : noCapture(testID, props.multiline ? `${mark}m` : mark)}
-      {...(!web && autoFocus !== undefined ? { autoFocus } : {})}
+      {...(!web && autoFocus !== undefined ? { autoFocus: autoFocus && !focusLate.current } : {})}
     />
   );
 });
