@@ -5,6 +5,7 @@ export type Run = {
   id: number;
   event: string;
   path: string;
+  conclusion: string | null;
   run_attempt: number;
   head_branch: string;
   head_sha: string;
