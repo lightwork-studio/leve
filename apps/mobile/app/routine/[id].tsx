@@ -24,6 +24,7 @@ import { EditorSyncReview, hasEditorConflict } from "../../src/ui/editor-sync-re
 import { ErrorRow } from "../../src/ui/field.tsx";
 import { haptic } from "../../src/ui/haptics.ts";
 import { CheckIcon } from "../../src/ui/icons.tsx";
+import { KeyboardRoom } from "../../src/ui/keyboard-room.tsx";
 import { Banner } from "../../src/ui/notice.tsx";
 import {
   planSummary,
@@ -106,19 +107,21 @@ function Page({
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
   return (
-    <ScrollView
-      style={styles.page}
-      scrollEnabled={scrollEnabled}
-      keyboardShouldPersistTaps="handled"
-      // The keyboard pushes the page up, so the last sets stay visible while they are typed in.
-      automaticallyAdjustKeyboardInsets
-      contentContainerStyle={[
-        styles.content,
-        { paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.xxl },
-      ]}
-    >
-      {children}
-    </ScrollView>
+    <KeyboardRoom>
+      <ScrollView
+        style={styles.page}
+        scrollEnabled={scrollEnabled}
+        keyboardShouldPersistTaps="handled"
+        // The keyboard pushes the page up, so the last sets stay visible while they are typed in.
+        automaticallyAdjustKeyboardInsets
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + space.md, paddingBottom: insets.bottom + space.xxl },
+        ]}
+      >
+        {children}
+      </ScrollView>
+    </KeyboardRoom>
   );
 }
 

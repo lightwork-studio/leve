@@ -43,7 +43,16 @@ async function pad(props: { disabled?: boolean } = {}) {
       label,
     );
   await act(() => {
-    screen = create(createElement("View", null, key("1"), key("0")));
+    screen = create(createElement("View", null, key("1"), key("0")), {
+      // The two keys side by side, with a gap between them.
+      createNodeMock: (element) => {
+        const left = (element.props as { accessibilityLabel?: string }).accessibilityLabel === "1";
+        const start = left ? 0 : 120;
+        return {
+          getBoundingClientRect: () => ({ left: start, right: start + 100, top: 0, bottom: 40 }),
+        };
+      },
+    });
   });
   const root = screen?.root;
   if (!root) throw Error("Did not mount");
@@ -102,14 +111,66 @@ it("does nothing while disabled", async () => {
   expect(pressed).toEqual([]);
 });
 
-it.each(["web", "android"])("keeps the ordinary press on %s", async (os) => {
-  // Android sends a second finger to the first finger's view, so a touch-down key there would
-  // type the held key again.
-  platform.OS = os;
+it("keeps the ordinary press on web", async () => {
+  platform.OS = "web";
   const { pressed, find } = await pad();
   const key = find("1");
   expect(key.type).toBe("Pressable");
   expect(key.props.onTouchStart).toBeUndefined();
   await act(() => key.props.onPress());
   expect(pressed).toEqual(["1"]);
+});
+
+// Android sends every later finger to the view the first one landed on, so each event below goes to
+// "1" and only the touch's own position tells which key it is for.
+const at = { "1": 50, "0": 150, gap: 110 };
+const finger = (identifier: number, where: keyof typeof at) => ({
+  identifier,
+  pageX: at[where],
+  pageY: 20,
+});
+const touches = (changed: object[], down: object[]) => ({
+  nativeEvent: { changedTouches: changed, touches: down },
+});
+
+async function androidPad(props: { disabled?: boolean } = {}) {
+  platform.OS = "android";
+  const made = await pad(props);
+  const send = (event: "onTouchStart" | "onTouchEnd" | "onTouchCancel", payload: object) =>
+    act(() => made.find("1").props[event](payload));
+  return { ...made, send };
+}
+
+it("gives a second finger on Android to the key under it", async () => {
+  const { pressed, send } = await androidPad();
+  const [first, second] = [finger(0, "1"), finger(1, "0")];
+  await send("onTouchStart", touches([first], [first]));
+  await send("onTouchStart", touches([second], [first, second]));
+  expect(pressed).toEqual(["1", "0"]);
+  await send("onTouchEnd", touches([first], [second]));
+  const third = finger(0, "0");
+  await send("onTouchStart", touches([third], [second, third]));
+  expect(pressed).toEqual(["1", "0", "0"]);
+});
+
+it("ignores a later finger on Android that lands on no key", async () => {
+  const { pressed, send } = await androidPad();
+  const [first, second] = [finger(0, "1"), finger(1, "gap")];
+  await send("onTouchStart", touches([first], [first]));
+  await send("onTouchStart", touches([second], [first, second]));
+  await send("onTouchCancel", touches([first, second], []));
+  expect(pressed).toEqual(["1"]);
+});
+
+it("presses once for a TalkBack or keyboard click on Android, and not while disabled", async () => {
+  const on = await androidPad();
+  expect(on.find("0").props.focusable).toBe(true);
+  await act(() => on.find("0").props.onClick());
+  expect(on.pressed).toEqual(["0"]);
+  await act(() => screen?.unmount());
+  const off = await androidPad({ disabled: true });
+  expect(off.find("0").props.onClick).toBeUndefined();
+  const down = finger(0, "1");
+  await off.send("onTouchStart", touches([down], [down]));
+  expect(off.pressed).toEqual([]);
 });

@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { radius, space, touch, type } from "../theme.ts";
 import { StillOnOpen } from "./enter.tsx";
 import { ChevronIcon } from "./icons.tsx";
+import { KeyboardRoom } from "./keyboard-room.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 import { useWeekBarFold } from "./week-bar-fold.ts";
@@ -214,24 +215,26 @@ export function TabScreen({
   const paddingBottom = useTabBottomPadding();
   const tab = useTabScroll();
   return (
-    <ScrollView
-      ref={scrollRef}
-      style={styles.scroll}
-      {...(title === undefined ? tab.scrollProps : {})}
-      scrollEnabled={scrollEnabled}
-      automaticallyAdjustKeyboardInsets={hasTextInput}
-      // Dialogs opened from the screen are its children, so with "never" the first tap on a
-      // dialog's button would only put its keyboard away.
-      keyboardShouldPersistTaps="handled"
-      contentContainerStyle={[
-        styles.content,
-        { paddingTop: title === undefined ? tab.paddingTop : insets.top + 20, paddingBottom },
-      ]}
-    >
-      {title !== undefined && <TabTitle title={title} eyebrow={eyebrow} action={action} />}
-      {/* Content shown on opening is simply there; only later changes animate. */}
-      <StillOnOpen>{children}</StillOnOpen>
-    </ScrollView>
+    <KeyboardRoom>
+      <ScrollView
+        ref={scrollRef}
+        style={styles.scroll}
+        {...(title === undefined ? tab.scrollProps : {})}
+        scrollEnabled={scrollEnabled}
+        automaticallyAdjustKeyboardInsets={hasTextInput}
+        // Dialogs opened from the screen are its children, so with "never" the first tap on a
+        // dialog's button would only put its keyboard away.
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: title === undefined ? tab.paddingTop : insets.top + 20, paddingBottom },
+        ]}
+      >
+        {title !== undefined && <TabTitle title={title} eyebrow={eyebrow} action={action} />}
+        {/* Content shown on opening is simply there; only later changes animate. */}
+        <StillOnOpen>{children}</StillOnOpen>
+      </ScrollView>
+    </KeyboardRoom>
   );
 }
 
