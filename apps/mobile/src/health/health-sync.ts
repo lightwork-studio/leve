@@ -140,7 +140,12 @@ async function readChanges(
   const all = widened ? await readAll(health, null) : null;
   // Also then, and after it: what was deleted since the anchor, or while everything was read.
   const read = await readAll(health, anchor);
-  if (all) Object.assign(read, { weights: all.weights, anchor: all.anchor });
+  if (all) {
+    read.weights = all.weights;
+    read.deleted.push(...all.deleted);
+    // Not the later one, which is past weights added since everything was read.
+    read.anchor = all.anchor;
+  }
   if (!current()) return 0;
   const { add, remove } = planHealthChanges(data().store, read.weights, read.deleted);
   if (add.length || remove.length) data().change((store) => store.putAndDelete(add, remove));

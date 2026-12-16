@@ -112,7 +112,8 @@ export function turnOnHealth(): void {
   save({
     on: true,
     phone,
-    anchor: null,
+    // Kept for what was deleted since. Without `oldest`, everything is read again as well.
+    anchor: state?.anchor ?? null,
     oldest: null,
     reading: newId(),
     pending: state?.pending ?? [],

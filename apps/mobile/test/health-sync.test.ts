@@ -166,7 +166,6 @@ it("deletes a reading for its deleted sample, and never for one it can't see any
   await sync();
   expect(readings()).toEqual([80, 81]);
   healthKit.mayRead = true;
-  await sync();
   healthKit.delete(first);
   await sync();
   expect(readings()).toEqual([81]);
@@ -611,6 +610,61 @@ describe("a weight saved as new after another phone deleted it", () => {
     expect(saved()).toEqual([]);
     expect(readHealthState()).toMatchObject({ pending: [], copies: [] });
   });
+});
+
+it("hears about a weight deleted while it was off", async () => {
+  const first = healthKit.add(80, "2026-11-01T07:00:00Z");
+  healthKit.add(81, "2026-11-02T07:00:00Z");
+  turnOnHealth();
+  await sync();
+  turnOffHealth();
+  healthKit.delete(first);
+  turnOnHealth();
+  await sync();
+  expect(readings()).toEqual([81]);
+});
+
+it("finds a weight added just after everything was read again", async () => {
+  healthKit.add(79, "2024-03-01T07:00:00Z");
+  healthKit.add(81, "2026-11-01T07:00:00Z");
+  healthKit.readFrom = Date.parse("2026-10-20T00:00:00Z");
+  turnOnHealth();
+  await sync();
+  healthKit.readFrom = Number.NEGATIVE_INFINITY;
+  const { changes } = apple;
+  let everything = false;
+  let added = false;
+  const read = vi.spyOn(apple, "changes").mockImplementation(async (anchor) => {
+    const page = await changes(anchor);
+    everything ||= anchor === null;
+    if (everything && !page.more && !added) {
+      added = true;
+      healthKit.add(82, "2026-11-03T07:00:00Z");
+    }
+    return page;
+  });
+  await sync();
+  read.mockRestore();
+  await sync();
+  expect(added).toBe(true);
+  expect(readings()).toEqual([79, 81, 82]);
+});
+
+it("hears about a deletion only the full read reports", async () => {
+  healthKit.add(79, "2024-03-01T07:00:00Z");
+  const recent = healthKit.add(81, "2026-11-01T07:00:00Z");
+  healthKit.readFrom = Date.parse("2026-10-20T00:00:00Z");
+  turnOnHealth();
+  await sync();
+  healthKit.readFrom = Number.NEGATIVE_INFINITY;
+  const { changes } = apple;
+  const read = vi.spyOn(apple, "changes").mockImplementation(async (anchor) => {
+    const page = await changes(anchor);
+    return anchor === null ? { ...page, deleted: [recent] } : page;
+  });
+  await sync();
+  read.mockRestore();
+  expect(readings()).toEqual([79]);
 });
 
 it("hears about a weight deleted while everything is read again", async () => {
