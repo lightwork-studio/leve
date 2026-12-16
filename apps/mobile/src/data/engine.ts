@@ -9,7 +9,7 @@ import {
   type SQLiteDatabase,
 } from "expo-sqlite";
 import { removeExportedFiles } from "./exported-files.ts";
-import { PREVIEW_STORAGE } from "./preview-storage.ts";
+import { INSPECTION_FOLDER, PREVIEW_STORAGE } from "./preview-storage.ts";
 
 export interface OpenedEngine {
   engine: SqlEngine;
@@ -59,7 +59,7 @@ export async function openEngine(): Promise<OpenedEngine> {
   if (!folder.exists) folder.create({ intermediates: true, idempotent: true });
   const file = (name: string) => new File(folder, name);
   // Exclusive startup inspection is synchronous. A leftover directory belongs to an interrupted open.
-  const scratch = new Directory(folder, `${PREVIEW_STORAGE}-sqlite-inspection`);
+  const scratch = new Directory(folder, INSPECTION_FOLDER);
   const clearInspection = () => {
     if (scratch.exists) scratch.delete();
   };

@@ -283,10 +283,13 @@ export async function openStorage(options: OpenStorageOptions): Promise<OpenedSt
     if (marker.to === definition.version) {
       await finishUpgrade(options, marker);
       upgradedFrom = marker.from;
-    } else {
+    } else if (engine.exists(snapshotPath(path, marker.from))) {
       // Written by another build; verify by restoring and upgrading again with this build.
       await restoreSnapshot(options, snapshotPath(options.path, marker.from));
       version = marker.from;
+    } else {
+      // Another phone's upgrade, see `keepWithoutSnapshot`. The upgrade from here decodes it all.
+      keepWithoutSnapshot(options, marker);
     }
   }
   if (version < definition.version) {
@@ -414,7 +417,12 @@ function readMarkerFrom(engine: SqlEngine, path: string): UpgradeMarker | null {
   }
 }
 
-function verify(db: SqlConnection, definition: StorageDefinition, marker: UpgradeMarker): string[] {
+/** Whether a committed upgrade left a sound file with every row, whatever build wrote it. */
+function verifyCommitted(
+  db: SqlConnection,
+  definition: StorageDefinition,
+  marker: UpgradeMarker,
+): string[] {
   const problems = integrityProblems(db);
   if (problems.length > 0) return problems;
   const version = readStorageMeta(db)?.storageVersion;
@@ -425,8 +433,34 @@ function verify(db: SqlConnection, definition: StorageDefinition, marker: Upgrad
       problems.push(`${table} has ${counts[table]} rows, expected ${marker.counts[table]}`);
     }
   }
-  problems.push(...definition.verify(db));
   return problems;
+}
+
+function verify(db: SqlConnection, definition: StorageDefinition, marker: UpgradeMarker): string[] {
+  const problems = verifyCommitted(db, definition, marker);
+  // The stored content can't be decoded from a damaged file.
+  if (problems.length === 0) problems.push(...definition.verify(db));
+  return problems;
+}
+
+/**
+ * Ends a committed upgrade that has no snapshot to go back to. A phone's backup leaves snapshots
+ * out, so one made between the commit and its verification restores a database like this. It is
+ * the only copy of the data there: keep it if it is sound, and otherwise leave it untouched.
+ */
+function keepWithoutSnapshot(options: OpenStorageOptions, marker: UpgradeMarker): void {
+  const db = options.engine.open(options.path);
+  try {
+    const problems = verifyCommitted(db, options.definition, marker);
+    if (problems.length > 0) {
+      throw new StorageRecoveryError(
+        `cannot finish the upgrade of ${options.path} without its snapshot: ${problems.join("; ")}`,
+      );
+    }
+    db.run("DELETE FROM storage_upgrade WHERE id = 1");
+  } finally {
+    db.close();
+  }
 }
 
 async function finishUpgrade(options: OpenStorageOptions, marker: UpgradeMarker): Promise<void> {
@@ -437,8 +471,10 @@ async function finishUpgrade(options: OpenStorageOptions, marker: UpgradeMarker)
   try {
     try {
       problems = verify(db, definition, marker);
-      if (problems.length === 0 && definition.verifyPreserved) {
-        const snapshot = engine.open(snapshotPath(path, marker.from), { readOnly: true });
+      const before = snapshotPath(path, marker.from);
+      // Without the snapshot (see `keepWithoutSnapshot`) there is nothing to compare with.
+      if (problems.length === 0 && definition.verifyPreserved && engine.exists(before)) {
+        const snapshot = engine.open(before, { readOnly: true });
         try {
           problems.push(...definition.verifyPreserved(snapshot, db));
         } finally {

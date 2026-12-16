@@ -47,7 +47,8 @@
       ],
       "expo-font",
       "expo-apple-authentication",
-      ["expo-secure-store", { "faceIDPermission": false }],
+      ["expo-secure-store", { "faceIDPermission": false, "configureAndroidBackup": false }],
+      "./plugins/with-android-backup.js",
       ["expo-widgets", { "widgets": [] }],
       [
         "@kingstinct/react-native-healthkit",

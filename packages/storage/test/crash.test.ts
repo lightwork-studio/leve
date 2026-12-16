@@ -22,6 +22,7 @@ import {
   type Checkpoint,
   openStorage,
   type StorageDefinition,
+  StorageRecoveryError,
   StorageTooNewError,
   snapshotPath,
   UpgradeFailedError,
@@ -102,6 +103,63 @@ it.each(["snapshot:ready", "upgrade:write", "upgrade:committed", "verify:passed"
   },
   CRASH_TIMEOUT,
 );
+
+describe("a phone backup made before the upgrade was verified", () => {
+  // Backups leave upgrade snapshots out, so the restored phone gets only the database.
+  async function restoredBackup(): Promise<string> {
+    const path = await deviceFixture();
+    await crashAt(path, "device-v2", "upgrade:committed", 1);
+    engine.remove(snapshotPath(path, 1));
+    return path;
+  }
+
+  it("opens in the same version with everything preserved", async () => {
+    const path = await restoredBackup();
+    await openWith(path, deviceV2, NEW_APP);
+    expectUpgradedFixture(path);
+  });
+
+  it("upgrades further in a newer version with everything preserved", async () => {
+    const path = await restoredBackup();
+    const deviceV3: StorageDefinition = {
+      ...deviceV2,
+      version: 3,
+      steps: [
+        ...deviceV2.steps,
+        {
+          from: 2,
+          description: "test: a new table",
+          run: (db) => db.exec("CREATE TABLE added (id)"),
+        },
+      ],
+    };
+    await openWith(path, deviceV3, NEW_APP);
+    const logical = readDeviceFile(path);
+    expect(logical.storageVersion).toBe(3);
+    expect(meaning(logical)).toEqual(EXPECTED_FIXTURE);
+    expect(dumpFile(snapshotPath(path, 2))).toEqual(upgraded);
+  });
+
+  it.each([
+    ["the same", deviceV2],
+    [
+      "a newer",
+      {
+        ...deviceV2,
+        version: 3,
+        steps: [...deviceV2.steps, { from: 2, description: "test: nothing", run: () => {} }],
+      },
+    ],
+  ])("is left as it is by %s version when records are missing", async (_name, definition) => {
+    const path = await restoredBackup();
+    const db = engine.open(path);
+    db.run("DELETE FROM records WHERE rowid = (SELECT max(rowid) FROM records)");
+    db.close();
+    const before = dumpFile(path);
+    expect(await failure(openWith(path, definition, NEW_APP))).toBeInstanceOf(StorageRecoveryError);
+    expect(dumpFile(path)).toEqual(before);
+  });
+});
 
 describe("crash during a successful upgrade", () => {
   it("covers every checkpoint of the upgrade", () => {
