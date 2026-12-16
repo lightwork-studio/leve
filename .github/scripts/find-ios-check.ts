@@ -3,17 +3,21 @@
  * that leaves them alone doesn't build the same app again. A build that is still running for them
  * is waited for: it keeps its macOS runner, or its place in the queue for one.
  *
+ * The build job's name carries the inputs. A name is only as honest as the workflow that made it,
+ * so an earlier run counts only if it ran the workflow that is under review now.
+ *
  * Prints `reused=true` or `reused=false` for GITHUB_OUTPUT. Anything unexpected means a new build.
  */
 import { pathToFileURL } from "node:url";
-import { type Api, githubApi, type Job, type Run, sameWorkflows } from "./github-api.ts";
+import { type Api, githubApi, type Job, type Run, testedMerge } from "./github-api.ts";
 
 type Options = {
   /** The name of the native inputs, from `requires-ios-check.sh --inputs`. */
   inputs: string;
   branch: string;
-  /** The pull request's head commit. */
-  head: string;
+  pull: number;
+  /** The merge commit that this run tests. */
+  commit: string;
   runId: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -23,13 +27,15 @@ type Options = {
 const MINUTE = 60_000;
 /** Runner images, and with them Xcode, change about weekly. */
 const MAX_AGE = 7 * 24 * 60 * MINUTE;
+/** Longer than GitHub usually takes to find a runner or give up, plus a build. */
 const MAX_WAIT = 50 * MINUTE;
 
 export async function findIosCheck(api: Api, options: Options): Promise<boolean> {
   const {
     inputs,
     branch,
-    head,
+    pull,
+    commit,
     runId,
     now = Date.now,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -51,12 +57,20 @@ export async function findIosCheck(api: Api, options: Options): Promise<boolean>
     return jobs.find((job) => job.name.endsWith(`(native inputs ${inputs})`));
   };
 
+  const workflows = async (sha: string) => {
+    const { tree } = await api<{ tree: { path: string; sha: string }[] }>(`/git/trees/${sha}`);
+    return tree.find((entry) => entry.path === ".github")?.sha;
+  };
+  const reviewed = await workflows(commit);
+  if (!reviewed) return false;
+
   const running: Run[] = [];
   for (const run of workflow_runs) {
-    if (run.id === runId) continue;
+    const merge = testedMerge(run);
+    if (run.id === runId || merge?.pull !== pull) continue;
     const job = await build(run);
     if (!job || (job.status === "completed" && job.conclusion !== "success")) continue;
-    if (!(await sameWorkflows(api, run.head_sha, head))) continue;
+    if ((await workflows(merge.commit)) !== reviewed) continue;
     if (job.status === "completed") {
       log(`Run ${run.id} already passed the iOS check for these native inputs.`);
       return true;
@@ -68,7 +82,8 @@ export async function findIosCheck(api: Api, options: Options): Promise<boolean>
   for (const run of running) {
     log(`Waiting for run ${run.id}, which is checking these native inputs.`);
     while (now() < deadline) {
-      const job = await build(run);
+      // Giving up after one failed request would cancel the build.
+      const job = await build(run).catch((error) => log(String(error)));
       if (job?.status === "completed") {
         log(`Its iOS check ended with ${job.conclusion}.`);
         if (job.conclusion === "success") return true;
@@ -81,11 +96,12 @@ export async function findIosCheck(api: Api, options: Options): Promise<boolean>
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { IOS_INPUTS = "", HEAD_REF = "", HEAD_SHA = "", GITHUB_RUN_ID } = process.env;
+  const { IOS_INPUTS = "", HEAD_REF = "", PULL, GITHUB_SHA = "", GITHUB_RUN_ID } = process.env;
   const reused = await findIosCheck(githubApi(), {
     inputs: IOS_INPUTS,
     branch: HEAD_REF,
-    head: HEAD_SHA,
+    pull: Number(PULL),
+    commit: GITHUB_SHA,
     runId: Number(GITHUB_RUN_ID),
   });
   console.log(`reused=${reused}`);

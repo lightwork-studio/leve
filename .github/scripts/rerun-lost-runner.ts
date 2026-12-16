@@ -34,7 +34,7 @@ export async function rerunLostRunner(api: Api, runId: number): Promise<string> 
   return `Reran ${lost.name}, which never got a runner.`;
 }
 
-/** Whether the run's commit is still the head of its open pull request, or of its branch. */
+/** Whether this is the newest run for the head of an open pull request, or for a branch's tip. */
 async function isCurrent(api: Api, run: Run): Promise<boolean> {
   if (run.event !== "pull_request") {
     const branch = await api<{ commit: { sha: string } }>(
@@ -48,7 +48,12 @@ async function isCurrent(api: Api, run: Run): Promise<boolean> {
     head: `${run.head_repository.owner.login}:${run.head_branch}`,
   });
   const pulls = await api<{ head: { sha: string } }[]>(`/pulls?${query}`);
-  return pulls.some((pull) => pull.head.sha === run.head_sha);
+  if (!pulls.some((pull) => pull.head.sha === run.head_sha)) return false;
+  // Reopening a pull request starts another run for the same commit.
+  const { workflow_runs } = await api<{ workflow_runs: Run[] }>(
+    `/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${run.head_sha}&per_page=100`,
+  );
+  return workflow_runs.every((other) => other.run_number <= run.run_number);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
