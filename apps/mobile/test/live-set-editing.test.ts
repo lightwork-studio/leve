@@ -1221,6 +1221,21 @@ describe("correcting a logged set", () => {
       ]);
       expect(leave).not.toHaveBeenCalled();
       expect(ui.control("Note for Bench Press").props.value).toBe("One too many");
+
+      // A correction open on the pad meanwhile can still be changed and saved.
+      const set = () =>
+        store.list("workout_set").map((row) => row.content as unknown as WorkoutSet)[0];
+      await ui.press("Log set 1");
+      await ui.press("kg for set 1");
+      for (const key of ["7", "0"]) await ui.press(key);
+      for (const leaving of ["Minimise workout", "Finish"])
+        await (leaving === "Finish" ? ui.pressText(leaving) : ui.press(leaving));
+      expect(leave).not.toHaveBeenCalled();
+      await ui.press("Delete");
+      await ui.press("5");
+      await ui.press("Done typing");
+      expect(ui.has("Done typing")).toBe(false);
+      expect(set()?.weightKg).toBe(75);
     });
   });
 

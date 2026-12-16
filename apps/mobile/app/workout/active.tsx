@@ -786,7 +786,9 @@ export default function ActiveWorkoutScreen() {
   /** Minimises the workout, unless a correction or note being typed can't be saved: then it stays, saying why. */
   const minimise = (): boolean => {
     writeUndo();
-    if (!commitTyping() || !saveNotes()) return false;
+    // Notes first: a correction is saved only when the pad closes with it, or it would stay open on
+    // the values from before.
+    if (!saveNotes() || !commitTyping()) return false;
     setRestFor(null);
     settleRemoval(true);
     leave();
@@ -1287,7 +1289,8 @@ export default function ActiveWorkoutScreen() {
 
   /** Goes on to the summary, unless something being typed can't be saved. */
   const finish = () => {
-    if (!commitTyping() || !saveNotes()) return;
+    // Notes first, as in minimise.
+    if (!saveNotes() || !commitTyping()) return;
     closeEditors();
     setRestFor(null);
     router.push("/workout/finish");
