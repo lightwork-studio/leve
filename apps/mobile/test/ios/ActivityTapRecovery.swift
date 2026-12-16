@@ -432,6 +432,12 @@ struct ActivityTapRecovery {
     precondition(LeveRestAction.more.change(target: more, props: props, now: 101_000)?.endsRest == false)
     // −15 and +15 change nothing once the rest is over.
     precondition(LeveRestAction.less.change(target: less, props: props, now: 140_000) == nil)
+    // A press that changed nothing is drawn again only while the rest runs: after it, drawing the
+    // activity again would bring in Log without a tap on Ready.
+    precondition(leveRedrawsUnchangedRest(props: props, now: 101_000))
+    precondition(!leveRedrawsUnchangedRest(props: props, now: 134_500))
+    precondition(!leveRedrawsUnchangedRest(props: props, now: 140_000))
+    precondition(!leveRedrawsUnchangedRest(props: ["restEnd": 0.0], now: 140_000))
     // A Log tap this soon after Ready ended a rest is a second tap on Ready: it never logs.
     precondition(leveIsLogTarget("leve1.e.2.0.digest:log"))
     precondition(leveIsLogTarget("leve1.e.2.0.digest:log+2") && leveIsLogTarget("leve1.e.2.0.digest:log-1"))
