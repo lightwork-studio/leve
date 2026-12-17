@@ -27,7 +27,10 @@ function Running({ health }: { health: HealthWeights }) {
     // where it left off.
     const run = () => void syncHealth(health, () => data.current).catch(() => {});
     run();
-    const edits = onBodyweightEdit(run);
+    // Leaving Leve can set off one last sync. What it brings waits for the next time Leve opens.
+    const edits = onBodyweightEdit(() => {
+      if (AppState.currentState !== "background") run();
+    });
     const app = AppState.addEventListener("change", (state) => {
       if (state === "active") run();
     });

@@ -28,6 +28,13 @@ const samples = () => {
     "added" in entry && !gone.has(entry.added.uuid) ? [entry.added] : [],
   );
 };
+/** What HealthKit keeps of a deleted sample's metadata. */
+const syncMetadata = (uuid: string) => {
+  const { HKSyncIdentifier, HKSyncVersion } =
+    log.flatMap((entry) => ("added" in entry && entry.added.uuid === uuid ? [entry.added] : []))[0]
+      ?.metadata ?? {};
+  return HKSyncIdentifier === undefined ? {} : { HKSyncIdentifier, HKSyncVersion };
+};
 const own = (sample: Sample) => sample.sourceRevision.source.bundleIdentifier === APP;
 const readable = (sample: Sample) =>
   own(sample) || (healthKit.mayRead && sample.startDate.getTime() >= healthKit.readFrom);
@@ -132,7 +139,9 @@ export async function queryQuantitySamplesWithAnchor(
     ),
     // Apple doesn't say whether reading from the start reports earlier deletions, so this doesn't.
     deletedSamples: page.flatMap((entry) =>
-      "deleted" in entry && from > 0 ? [{ uuid: entry.deleted }] : [],
+      "deleted" in entry && from > 0
+        ? [{ uuid: entry.deleted, metadata: syncMetadata(entry.deleted) }]
+        : [],
     ),
     newAnchor: String(from + page.length),
   };

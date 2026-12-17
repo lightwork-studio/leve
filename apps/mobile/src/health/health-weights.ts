@@ -33,6 +33,8 @@ export interface HealthChanges {
   weights: HealthWeight[];
   /** The UUIDs of deleted weights, whoever had saved them. */
   deleted: string[];
+  /** The keys of those that had one, as Leve's do. */
+  deletedKeys: string[];
   anchor: string;
   more: boolean;
 }

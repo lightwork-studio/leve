@@ -315,6 +315,32 @@ describe("MCP writes through phone sync", () => {
     expect(alice.store.list("body_measurement")).toHaveLength(4);
   });
 
+  it("finds a reading from before IDs were marked when the agent sends it again", async () => {
+    const { alice, connect } = await setup();
+    const { call, get } = await connect();
+    const content = { takenAt: createdAt, bodyweightKg: 80.2, fatPercent: null };
+    alice.store.put("body_measurement", "weigh-in", content);
+    alice.store.put("body_measurement", "removed", content);
+    await alice.sync();
+    alice.store.delete("body_measurement", "removed");
+    await alice.sync();
+    const { lineage } = await get();
+    const create = (id: string, bodyweightKg: number) =>
+      call("create_record", {
+        requestId: `again-${id}-${bodyweightKg}`,
+        lineage,
+        kind: "body_measurement",
+        id,
+        content: { ...content, bodyweightKg },
+      });
+    expect(await create("weigh-in", 80.2)).toMatchObject({ status: "accepted", id: "weigh-in" });
+    expect(await create("weigh-in", 81)).toMatchObject({ status: "conflict", id: "weigh-in" });
+    // One the person deleted doesn't come back under a marked ID.
+    expect(await create("removed", 80.2)).toMatchObject({ id: "removed" });
+    await alice.sync();
+    expect(alice.store.list("body_measurement").map(({ id }) => id)).not.toContain("agent:removed");
+  });
+
   it("uses the authenticated agent name and creates notes and comments idempotently", async () => {
     const { server, alice, connect } = await setup();
     const { call, get } = await connect();

@@ -95,21 +95,12 @@ function recordId(clientId: string, requestId: string) {
 }
 
 /**
- * The id of a new record. A bodyweight reading's says that an agent wrote it, also when the agent
- * chose the id: that is how a phone knows to save it to its health store (see AGENT_ID_PREFIX).
+ * The id a new bodyweight reading gets in place of `id`, saying that an agent wrote it. That is how
+ * a phone knows to save it to its health store (see AGENT_ID_PREFIX).
  */
-function newRecordId(
-  clientId: string,
-  kind: string,
-  { id, requestId }: { id?: string; requestId: string },
-) {
-  if (kind !== "body_measurement") return id ?? recordId(clientId, requestId);
-  // One that looks like the health store's is refused further on.
-  if (id?.startsWith(AGENT_ID_PREFIX) || id?.startsWith(HEALTH_ID_PREFIX)) return id;
-  const prefixed = `${AGENT_ID_PREFIX}${id ?? recordId(clientId, requestId)}`;
-  return prefixed.length <= ID_LENGTH
-    ? prefixed
-    : `${AGENT_ID_PREFIX}${recordId(clientId, prefixed)}`;
+function agentReadingId(clientId: string, id: string) {
+  const marked = `${AGENT_ID_PREFIX}${id}`;
+  return marked.length <= ID_LENGTH ? marked : `${AGENT_ID_PREFIX}${recordId(clientId, marked)}`;
 }
 
 export function registerWriteTools(
@@ -140,7 +131,7 @@ export function registerWriteTools(
   const createAnnotations = { ...writeAnnotations, destructiveHint: false };
 
   async function submit(
-    submission: Submission,
+    asked: Submission,
     context: WriteContext,
     { patch = false, author }: { patch?: boolean; author?: string } = {},
   ) {
@@ -160,21 +151,33 @@ export function registerWriteTools(
         true,
       );
     }
-    const { kind, id } = submission;
+    let submission = asked;
+    const { kind } = submission;
     // A reading from the phone's health store mirrors its sample there, so only the store changes
     // it. Nor can an agent make up one: the phone would take it for a sample's. Deleting is fine.
-    if (submission.op === "put" && id.startsWith(HEALTH_ID_PREFIX)) {
+    if (submission.op === "put" && submission.id.startsWith(HEALTH_ID_PREFIX)) {
       return reply(
         {
           status: "read_only",
           message:
             "This reading comes from Apple Health and can only be changed there. It can be deleted here, or a separate measurement created under another ID.",
           kind,
-          id,
+          id: submission.id,
         },
         true,
       );
     }
+    if (
+      submission.op === "put" &&
+      submission.baseRevision === null &&
+      kind === "body_measurement" &&
+      !submission.id.startsWith(AGENT_ID_PREFIX) &&
+      // A reading agents recorded before ids were marked keeps its own, so sending it again finds it.
+      !(await service.read(account, kind, submission.id, release))
+    ) {
+      submission = { ...submission, id: agentReadingId(client.id, submission.id) };
+    }
+    const { id } = submission;
     const taken = writeLimit?.take(account);
     if (taken && !taken.ok) {
       return reply(
@@ -229,7 +232,7 @@ export function registerWriteTools(
       {
         op: "put",
         submissionId: submissionId(args),
-        id: newRecordId(client.id, kind, args),
+        id: args.id ?? recordId(client.id, args.requestId),
         kind,
         baseRevision: null,
         content,

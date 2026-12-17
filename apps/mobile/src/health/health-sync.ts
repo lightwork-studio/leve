@@ -3,6 +3,7 @@ import type { DeviceStore } from "@leve/storage";
 import {
   type HealthState,
   keepAnchor,
+  leaveAgentWeights,
   passedOn,
   placeCopies,
   queueAgentWeights,
@@ -20,8 +21,9 @@ import { type HealthWeight, type HealthWeights, SAVED_PREFIX } from "./health-we
  *   say when Leve may not read it, it only looks empty;
  * - a reading recorded in Leve is saved to the store by the phone it was recorded on, which also
  *   passes on later changes. Leve skips its own weights when it reads;
- * - a reading an agent recorded has no phone of its own, so each phone with this on saves it, under
- *   one key: the store keeps one sample per key, also across phones that share it.
+ * - a reading an agent recorded belongs to no phone, so the first one with this on saves it and
+ *   looks after it from then on, like one typed there. The others leave it alone once they see it
+ *   in the store, or that it was deleted there.
  */
 
 const KIND = "body_measurement";
@@ -39,6 +41,13 @@ export const isHealthReading = (id: string) => id.startsWith(HEALTH_ID_PREFIX);
 
 /** Whether an agent recorded a reading over MCP. */
 const isAgentReading = (id: string) => id.startsWith(AGENT_ID_PREFIX);
+
+/** The agents' weights among what other phones saved to the health store, by their keys. */
+const savedElsewhere = (phone: string, keys: readonly string[]) =>
+  keys.flatMap((key) => {
+    const [, by, id] = /^([^:]*):(.*)$/.exec(key.slice(SAVED_PREFIX.length)) ?? [];
+    return key.startsWith(SAVED_PREFIX) && by !== phone && id && isAgentReading(id) ? [id] : [];
+  });
 
 /** To the gram: what a scale in pounds saves isn't a round number of kilograms. */
 const toGram = (kg: number) => Math.round(kg * 1000) / 1000;
@@ -82,13 +91,15 @@ export function planHealthChanges(
 async function readAll(health: HealthWeights, from: string | null) {
   const weights: HealthWeight[] = [];
   const deleted: string[] = [];
+  const deletedKeys: string[] = [];
   let anchor = from;
   for (;;) {
     const page = await health.changes(anchor);
     weights.push(...page.weights);
     deleted.push(...page.deleted);
+    deletedKeys.push(...page.deletedKeys);
     anchor = page.anchor;
-    if (!page.more) return { weights, deleted, anchor };
+    if (!page.more) return { weights, deleted, deletedKeys, anchor };
   }
 }
 
@@ -144,7 +155,7 @@ type Current = () => Pick<HealthState, "pending" | "copies"> | null;
 async function readChanges(
   health: HealthWeights,
   data: () => HealthData,
-  { reading, anchor, oldest: before }: HealthState,
+  { phone, reading, anchor, oldest: before }: HealthState,
   current: Current,
 ): Promise<number> {
   const oldest = await health.oldest();
@@ -157,10 +168,12 @@ async function readChanges(
   if (all) {
     read.weights = all.weights;
     read.deleted.push(...all.deleted);
+    read.deletedKeys.push(...all.deletedKeys);
     // Not the later one, which is past weights added since everything was read.
     read.anchor = all.anchor;
   }
   if (!current()) return 0;
+  leaveAgentWeights(phone, savedElsewhere(phone, read.deletedKeys));
   const { add, remove } = planHealthChanges(data().store, read.weights, read.deleted);
   if (add.length || remove.length) data().change((store) => store.putAndDelete(add, remove));
   // Only a weight from elsewhere proves that Leve may read. Without that proof, keep the place:
@@ -176,14 +189,18 @@ async function saveReadings(
   current: Current,
 ): Promise<void> {
   if (!current() || !health.canSave()) return;
-  const own = `${SAVED_PREFIX}${phone}:`;
-  const keyOf = (id: string) => `${isAgentReading(id) ? SAVED_PREFIX : own}${id}`;
-  const saved = (await health.saved()).flatMap((weight) => {
-    const id = weight.key.slice((weight.key.startsWith(own) ? own : SAVED_PREFIX).length);
-    return weight.key === keyOf(id) ? [{ ...weight, id }] : [];
-  });
-  const known = new Set(saved.map(({ id }) => id));
-  placeCopies(phone, (id) => known.has(id));
+  const prefix = `${SAVED_PREFIX}${phone}:`;
+  const all = await health.saved();
+  leaveAgentWeights(
+    phone,
+    savedElsewhere(
+      phone,
+      all.map(({ key }) => key),
+    ),
+  );
+  const saved = all.filter(({ key }) => key.startsWith(prefix));
+  const known = new Set(saved.map(({ key }) => key));
+  placeCopies(phone, (id) => known.has(`${prefix}${id}`));
   const reading = (id: string) => {
     // Saved as new during this pass: the next one replaces it with its copy.
     if (current()?.copies.some(({ from }) => from === id)) return "unknown";
@@ -197,6 +214,7 @@ async function saveReadings(
     // what was recorded since.
     return row || current()?.pending.includes(id) ? "deleted" : "unknown";
   };
+  const cleared = (id: string) => data().store.get(KIND, id)?.deleted === false;
   // One weight the health store refuses doesn't hold up the others. It is tried again next time.
   const problems: unknown[] = [];
   const attempt = async (work: () => Promise<void>) => {
@@ -206,30 +224,32 @@ async function saveReadings(
       problems.push(problem);
     }
   };
-  for (const { id, key, uuid, version, at, kg } of saved) {
+  for (const { key, uuid, version, at, kg } of saved) {
     if (!current()) return;
+    const id = key.slice(prefix.length);
     const now = reading(id);
     if (now === "unknown") continue;
     if (now === "deleted")
       await attempt(async () => {
         await health.remove([uuid]);
-        passedOn(phone, id);
+        passedOn(phone, id, cleared(id));
       });
     else if (toGram(now.kg) !== toGram(kg) || Math.abs(now.at - at) >= 1000)
       await attempt(() => health.save({ key, version: version + 1, ...now }));
   }
   for (const id of current()?.pending ?? []) {
     if (!current()) return;
+    const key = `${prefix}${id}`;
     const now = reading(id);
     // Still to be removed above, or hidden for now.
-    if (now === "unknown" || (now === "deleted" && known.has(id))) continue;
+    if (now === "unknown" || (now === "deleted" && known.has(key))) continue;
     await attempt(async () => {
-      if (now !== "deleted" && !known.has(id)) {
-        await health.save({ key: keyOf(id), version: 1, ...now });
+      if (now !== "deleted" && !known.has(key)) {
+        await health.save({ key, version: 1, ...now });
         // Deleted while it was being saved: the next pass removes it.
         if (reading(id) === "deleted") return;
       }
-      passedOn(phone, id);
+      passedOn(phone, id, now === "deleted" && cleared(id));
     });
   }
   if (problems.length) throw problems[0];

@@ -7,6 +7,7 @@ import { correctBodyweight, deleteBodyweight, recordBodyweight } from "../src/da
 import { conflicts, settleConflict } from "../src/data/conflicts.ts";
 import {
   forgetDevicePreferences,
+  readDevicePreference,
   writeDevicePreference,
 } from "../src/data/device-preference-store.ts";
 import { progressData } from "../src/data/read.ts";
@@ -26,6 +27,7 @@ import {
   previewHealth,
   syncHealth,
 } from "../src/health/health-sync.ts";
+import { keepPhoneMark, readPhoneMark } from "../src/health/phone-mark.ios.ts";
 import { hasLocalData } from "../src/sync/sync-session.ts";
 import { File, files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
@@ -720,7 +722,7 @@ describe("a weight an agent recorded", () => {
     expect(saved()).toEqual([]);
 
     // What an earlier version kept says nothing about agents' weights.
-    const { agents: _, ...earlier } = readHealthState() ?? {};
+    const { agents: _, agentsNoted: __, ...earlier } = readHealthState() ?? {};
     writeDevicePreference("health", JSON.stringify(earlier));
     put(80, "agent:by-then");
     await agent.sync();
@@ -732,29 +734,116 @@ describe("a weight an agent recorded", () => {
     expect(saved()).toEqual([81]);
   });
 
-  it("is there once with two phones on the same Apple Health, which both look after it", async () => {
-    const { account, agent, arrives, put } = await setup();
+  it("is saved again once it has a weight again, after the agent cleared it", async () => {
+    const { arrives, put } = await setup();
+    // With this, Leve hears about its own deletion too.
+    healthKit.add(78, "2026-10-01T07:00:00Z");
     turnOnHealth();
     await arrives();
     put(79);
     await arrives();
-    // The other phone: its own mark, the same health store.
-    forgetHealth();
-    turnOnHealth();
-    const other = await world.phone("two", account);
-    const otherPass = () =>
-      syncHealth(apple, () => ({ store: other.store, change: (write) => write(other.store) }));
-    // Nothing has reached it: what it lacks stays.
-    await otherPass();
-    expect(saved()).toEqual([79]);
-    await other.sync();
-    await otherPass();
-    expect(saved()).toEqual([79]);
-    agent.store.delete("body_measurement", id);
-    await agent.sync();
-    await other.sync();
-    await otherPass();
+    put(null);
+    await arrives();
     expect(saved()).toEqual([]);
+    put(80);
+    await arrives();
+    expect(saved()).toEqual([80]);
+  });
+
+  describe("with another phone on the same Apple Health", () => {
+    /** The agent's 79 is on both phones, and the first saved it. Runs passes as either phone. */
+    async function two({ arrivesLater = false } = {}) {
+      const first = await setup();
+      const { account, agent, arrives, pass, put } = first;
+      const other = await world.phone("two", account);
+      const marks = new Map<string, () => void>();
+      let mine = "one";
+      /** Takes the other phone's place: its own notes and mark, the same health store. */
+      const as = (phone: "one" | "two") => {
+        if (phone === mine) return;
+        const state = readDevicePreference("health");
+        const mark = readPhoneMark();
+        marks.set(mine, () => {
+          if (mark) keepPhoneMark(mark);
+          writeDevicePreference("health", String(state));
+        });
+        mine = phone;
+        forgetHealth();
+        marks.get(phone)?.();
+      };
+      const otherPass = () =>
+        syncHealth(apple, () => ({ store: other.store, change: (write) => write(other.store) }));
+      // Leve keeps its place in Apple Health only once it sees a weight that isn't its own.
+      healthKit.add(78, "2026-10-01T07:00:00Z");
+      turnOnHealth();
+      await pass();
+      as("two");
+      turnOnHealth();
+      await otherPass();
+      as("one");
+      put(79);
+      await arrives();
+      expect(saved()).toEqual([79]);
+      as("two");
+      if (!arrivesLater) {
+        await other.sync();
+        await otherPass();
+        expect(saved()).toEqual([79]);
+        expect(readHealthState()?.pending).toEqual([]);
+      }
+      return { ...first, other, as, otherPass };
+    }
+
+    it("is looked after by the phone that saved it, also while the other is behind", async () => {
+      const { agent, arrives, put, other, as, otherPass } = await two();
+      as("one");
+      put(79.5);
+      await arrives();
+      as("two");
+      // It still holds 79.
+      await otherPass();
+      expect(saved()).toEqual([79.5]);
+      agent.store.delete("body_measurement", id);
+      await agent.sync();
+      await other.sync();
+      await otherPass();
+      expect(saved()).toEqual([79.5]);
+      as("one");
+      await arrives();
+      expect(saved()).toEqual([]);
+    });
+
+    it("stays deleted when the person deleted it before it reached the other phone", async () => {
+      const { other, otherPass } = await two({ arrivesLater: true });
+      healthKit.delete(String(healthKit.saved()[0]?.uuid));
+      // Heard of before the weight itself.
+      await otherPass();
+      await other.sync();
+      await otherPass();
+      expect(saved()).toEqual([]);
+      expect(readHealthState()?.pending).toEqual([]);
+    });
+  });
+
+  it("never touches another account's weight with the same id", async () => {
+    const { arrives, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    put(79);
+    await arrives();
+    // The phone starts over with an account whose agent chose the same id.
+    forgetHealth();
+    const bob = { account: "bob", server: "s", transport: world.server().transport("bob") };
+    const phone = await world.phone("bob-phone", bob);
+    const pass = () =>
+      syncHealth(apple, () => ({ store: phone.store, change: (write) => write(phone.store) }));
+    turnOnHealth();
+    await pass();
+    phone.store.put("body_measurement", id, content(60, "2026-12-01T07:00:00Z"));
+    await pass();
+    phone.store.delete("body_measurement", id);
+    await pass();
+    expect(saved()).toEqual([79]);
   });
 });
 

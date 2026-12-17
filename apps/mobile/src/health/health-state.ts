@@ -26,11 +26,12 @@ export interface HealthState {
   /** Readings recorded or deleted in Leve that the health store is still to hear about. */
   pending: string[];
   /**
-   * The weights from agents this phone has already considered, so each is passed on once and not
-   * again after the person deletes it from the health store. Null until the first pass, which only
-   * notes the ones already there.
+   * The agents' weights that are settled here: queued once, saved by another phone, or here before
+   * this was turned on. So none is saved twice, or again after the person deletes it there.
    */
-  agents: string[] | null;
+  agents: string[];
+  /** Whether those here when this was turned on have been noted. */
+  agentsNoted: boolean;
   /** Readings saved as new in a conflict: a copy goes to the health store if its original did. */
   copies: Copy[];
 }
@@ -58,7 +59,8 @@ function parse(value: unknown): HealthState | null {
         : [],
       agents: Array.isArray(state.agents)
         ? state.agents.filter((id): id is string => typeof id === "string")
-        : null,
+        : [],
+      agentsNoted: state.agentsNoted === true,
       copies: Array.isArray(state.copies)
         ? state.copies.filter(
             (copy) => typeof copy?.from === "string" && typeof copy?.to === "string",
@@ -83,11 +85,48 @@ export const wasOnElsewhere = (): boolean => !!stored()?.on && readHealthState()
 
 const save = (state: HealthState) => writeDevicePreference(KEY, JSON.stringify(state));
 
-/** Forgets a reading the health store has heard about, unless the state was forgotten meanwhile. */
-export function passedOn(phone: string, id: string): void {
+/**
+ * Forgets a reading the health store has heard about, unless the state was forgotten meanwhile. An
+ * agent's that only lost its weight is `cleared`: it counts as new once it has one again.
+ */
+export function passedOn(phone: string, id: string, cleared = false): void {
   const state = readHealthState();
-  if (state?.phone === phone)
-    save({ ...state, pending: state.pending.filter((waiting) => waiting !== id) });
+  if (state?.phone !== phone) return;
+  const others = (ids: string[]) => ids.filter((other) => other !== id);
+  save({
+    ...state,
+    pending: others(state.pending),
+    agents: cleared ? others(state.agents) : state.agents,
+  });
+}
+
+/**
+ * Queues the agents' weights that arrived since the last pass for the health store. The first pass
+ * after turning this on only notes the ones already here. One step, so none is noted and not queued.
+ */
+export function queueAgentWeights(ids: readonly string[]): void {
+  const state = readHealthState();
+  if (!state?.on) return;
+  const settled = new Set(state.agents);
+  const arrived = ids.filter((id) => !settled.has(id));
+  if (state.agentsNoted && !arrived.length) return;
+  save({
+    ...state,
+    agents: [...state.agents, ...arrived],
+    agentsNoted: true,
+    pending: state.agentsNoted ? [...state.pending, ...arrived] : state.pending,
+  });
+}
+
+/** Leaves agents' weights to the phone that saved them, whether they have arrived here yet or not. */
+export function leaveAgentWeights(phone: string, ids: readonly string[]): void {
+  const state = readHealthState();
+  if (state?.phone !== phone) return;
+  const theirs = new Set(ids);
+  const agents = [...new Set([...state.agents, ...theirs])];
+  const pending = state.pending.filter((id) => !theirs.has(id));
+  if (agents.length > state.agents.length || pending.length < state.pending.length)
+    save({ ...state, agents, pending });
 }
 
 /**
@@ -102,23 +141,6 @@ export function placeCopies(phone: string, inStore: (id: string) => boolean): vo
   for (const { from, to } of state.copies)
     if (inStore(from) || pending.includes(from)) pending.push(from, to);
   save({ ...state, pending: [...new Set(pending)], copies: [] });
-}
-
-/**
- * Takes in the weights agents recorded, as they are on this phone now: those that weren't here yet
- * are to be saved to the health store. One step, so none is noted without being queued.
- */
-export function queueAgentWeights(ids: readonly string[]): void {
-  const state = readHealthState();
-  if (!state?.on) return;
-  const known = new Set(state.agents);
-  const arrived = ids.filter((id) => !known.has(id));
-  if (state.agents && !arrived.length) return;
-  save({
-    ...state,
-    agents: [...known, ...arrived],
-    pending: state.agents ? [...new Set([...state.pending, ...arrived])] : state.pending,
-  });
 }
 
 /** Notes how far `reading` got, unless another began meanwhile. */
@@ -143,8 +165,9 @@ export function turnOnHealth(): void {
     oldest: null,
     reading: newId(),
     pending: state?.pending ?? [],
-    // What came while it was off stays out, like weights typed then.
-    agents: null,
+    agents: state?.agents ?? [],
+    // What came while this was off stays out, like weights typed then.
+    agentsNoted: false,
     copies: state?.copies ?? [],
   });
 }
