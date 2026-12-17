@@ -102,6 +102,9 @@ export function isChanged({ base, text, pinned }: NoteDraft, from = base) {
   return from !== null && (text.trim() !== from.text.trim() || pinned !== base?.pinned);
 }
 
+/** Whether an edit's text was changed, and not only its pin. */
+const isTyped = ({ base, text }: NoteDraft) => base !== null && text.trim() !== base.text.trim();
+
 /** Whether a draft holds something that would be lost with it. */
 export function holdsWork(draft: NoteDraft) {
   return draft.subject.type === "edit"
@@ -239,11 +242,12 @@ export class NoteDrafts {
     const key = draftKey(subject);
     this.acknowledge(key);
     const draft = this.drafts.get(key);
-    if (!draft?.base || !holdsWork(draft)) {
+    const conflict = !!draft?.base && !sameVersion(draft.base, note);
+    // With only its pin changed, there is no text to keep over a newer version.
+    if (!draft?.base || !holdsWork(draft) || (conflict && !isTyped(draft))) {
       this.start(key, subject, note);
       return;
     }
-    const conflict = !sameVersion(draft.base, note);
     this.put(key, {
       ...draft,
       shown: conflict ? note : null,
@@ -285,9 +289,11 @@ export class NoteDrafts {
   togglePin(key: string) {
     const opened = this.drafts.get(key);
     if (!opened?.base) return;
+    // The opposite of what the note shows, also when a pin chosen earlier is saved with the text.
+    const pinned = !opened.base.pinned;
     if (isChanged(opened) && !this.writeEdit(key, opened, opened.base, true)) return;
     const { base, subject } = this.drafts.get(key) ?? opened;
-    if (!base || subject.type !== "edit") return;
+    if (!base || subject.type !== "edit" || base.pinned === pinned) return;
     const latest = this.version(subject);
     if (!latest || !sameVersion(latest, base)) return this.showLatest(key, latest);
     try {
@@ -295,12 +301,11 @@ export class NoteDrafts {
         if (subject.kind === "workout_note")
           writeWorkoutNote(db, String(subject.workoutId), asWorkoutNote(base), {
             text: base.text,
-            pinned: !base.pinned,
+            pinned,
           });
-        else setExerciseNotePinned(db, base.id, !base.pinned);
+        else setExerciseNotePinned(db, base.id, pinned);
       });
-      const next = { ...base, pinned: !base.pinned };
-      this.patch(key, { base: next, pinned: next.pinned, problem: null });
+      this.patch(key, { base: { ...base, pinned }, pinned, problem: null });
     } catch (cause) {
       this.patch(key, { problem: message(cause, "Couldn't save the note.") });
     }
@@ -568,8 +573,7 @@ export class NoteDrafts {
     if (!draft) return;
     if (!latest) return this.patch(key, { problem: NOTE_GONE, gone: true });
     const open = !!this.openIn.get(key);
-    const typed = draft.text.trim() !== draft.base?.text.trim();
-    if (typed && draft.text.trim() !== latest.text.trim())
+    if (isTyped(draft) && draft.text.trim() !== latest.text.trim())
       // Only a field that is open tells the lifter about this version, for Done to replace it.
       this.patch(key, { shown: open ? latest : null, problem: REPLACE_OR_KEEP });
     else if (open)

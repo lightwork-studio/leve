@@ -2940,11 +2940,8 @@ it("shows toasts on the screen on top only, so a cover never hides them", async 
     createElement(
       OnTop.Provider,
       { value: onTop },
-      createElement(
-        ScreenLayout,
-        { route: { name } } as never,
-        createElement(View, { testID: name }),
-      ),
+      // Run as the router runs it: outside the screen it lays out.
+      ScreenLayout({ route: { name }, children: createElement(View, { testID: name }) }),
     );
   await act(() => {
     screen = create(
@@ -2952,7 +2949,7 @@ it("shows toasts on the screen on top only, so a cover never hides them", async 
     );
   });
   const shown = screen?.root
-    .findAllByType(ScreenLayout)
-    .map((node) => node.findAllByType(ToastHost).length);
+    .findAllByType(KeptNotes)
+    .map((node) => node.parent?.findAllByType(ToastHost).length);
   expect(shown).toEqual([0, 1]);
 });

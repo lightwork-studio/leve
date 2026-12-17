@@ -30,14 +30,18 @@ export function NoteDraftsHost() {
  * workout and the summary. For the stack's `screenLayout`.
  */
 export function ScreenLayout(props: ComponentProps<typeof SyncLineLayout>) {
-  const focused = useIsFocused();
   return (
     <View style={fill}>
       <SyncLineLayout {...props} />
       <KeptNotes />
-      {focused && <ToastHost />}
+      <ScreenToasts />
     </View>
   );
+}
+
+/** Toasts, on the screen being shown. The layout itself can't tell: the router runs it outside. */
+function ScreenToasts() {
+  return useIsFocused() ? <ToastHost /> : null;
 }
 
 /** What to say about a draft: what happened to it, and where it is now. */

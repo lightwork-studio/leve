@@ -291,7 +291,8 @@ describe("leaving an edit", () => {
     expect(store.list("exercise_note_comment")).toEqual([]);
   });
 
-  it("never offers the old text as typed when only the pin was changed", () => {
+  /** A note on a routine's workout, opened in its sheet with only its pin switched on. */
+  const pinnedInSheet = () => {
     const seen = { text: "Slept badly", pinned: false };
     store.put("workout", workout, {
       ...store.get("workout", workout)?.content,
@@ -309,10 +310,39 @@ describe("leaving an edit", () => {
     };
     drafts().openEdit(onNote, { ...(row.content as unknown as SeenNote), id: row.id });
     drafts().choosePin(onNote, true);
-    store.put("workout_note", row.id, { ...row.content, text: "Slept well" } as never);
+    const now = () => store.get("workout_note", row.id)?.content;
+    return {
+      onNote,
+      key: draftKey(onNote),
+      now,
+      seen: () => ({ ...(now() as unknown as SeenNote), id: row.id }),
+      elsewhere: () => store.put("workout_note", row.id, { ...now(), text: "Slept well" } as never),
+    };
+  };
+
+  it("never offers the old text as typed when only the pin was changed", () => {
+    const { key, elsewhere } = pinnedInSheet();
+    elsewhere();
     drafts().leaveAll();
-    expect(drafts().get(draftKey(onNote))).toBeUndefined();
+    expect(drafts().get(key)).toBeUndefined();
     expect(texts("workout_note")).toEqual(["Slept well"]);
+  });
+
+  it("opens on the newer text when only a pin was kept", () => {
+    const { onNote, key, seen, elsewhere } = pinnedInSheet();
+    elsewhere();
+    drafts().openEdit(onNote, seen());
+    expect(drafts().get(key)?.text).toBe("Slept well");
+    drafts().finishEdit(key);
+    expect(texts("workout_note")).toEqual(["Slept well"]);
+  });
+
+  it("pins a note whose pin wasn't saved yet with one press", () => {
+    const { key, now } = pinnedInSheet();
+    const close = drafts().attend(key, true);
+    drafts().togglePin(key);
+    expect(now()).toMatchObject({ text: "Slept badly", pinned: true });
+    close();
   });
 
   it("has nothing left to tell once the lifter goes on typing", () => {
