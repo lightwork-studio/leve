@@ -166,6 +166,36 @@ describe("deleting an account", () => {
     expect(phone.store.summary()).toMatchObject({ pending: 0, conflict: 0, inFlight: 0 });
   });
 
+  it("keeps readings removed from Leve away when the health store is read again", async () => {
+    const server = world.server();
+    const phone = await world.phone("phone", {
+      account: "alice",
+      server: "s",
+      transport: server.transport("alice"),
+    });
+    const reading = { takenAt: "2026-11-12T08:00:00.000Z", bodyweightKg: 80, fatPercent: null };
+    phone.store.put("body_measurement", "health:a", reading);
+    phone.store.put("body_measurement", "health:b", reading);
+    phone.store.put("body_measurement", "typed", reading);
+    expectSynced(await phone.sync());
+    phone.store.delete("body_measurement", "health:a");
+    phone.store.delete("body_measurement", "typed");
+    expectSynced(await phone.sync());
+
+    await server.service.deleteAccount("alice");
+    await phone.sync();
+    phone.store.forgetAccount();
+    expect(phone.store.get("body_measurement", "health:a")).toMatchObject({ deleted: true });
+    expect(phone.store.get("body_measurement", "typed")).toBeNull();
+    expect(phone.store.list("body_measurement").map(({ id }) => id)).toEqual(["health:b"]);
+
+    // Another account takes the deletion like any other, with nothing to ask.
+    await phone.restart({ server: "s", account: "bob", transport: server.transport("bob") });
+    expectSynced(await phone.sync());
+    expect(phone.store.summary()).toMatchObject({ pending: 0, conflict: 0, inFlight: 0 });
+    expect(phone.store.get("body_measurement", "health:a")).toMatchObject({ deleted: true });
+  });
+
   it("changes nothing on a phone that never synced", async () => {
     const server = world.server();
     const phone = await world.phone("phone", {

@@ -1,6 +1,5 @@
-import type { DeviceStore } from "@leve/storage";
 import { useAppData } from "../data/app-data.tsx";
-import { addExerciseNote, commentsByNote } from "../data/exercise-notes.ts";
+import { commentsByNote } from "../data/exercise-notes.ts";
 import type { ExerciseNote, NoteComment } from "../model/types.ts";
 import type { ExerciseCardNotes as CardNotes } from "../model/workout-notes.ts";
 import { type NoteLine, NoteLines } from "./note-lines.tsx";
@@ -14,12 +13,12 @@ export function ExerciseCardNotes({
   exerciseId,
   exerciseName,
   workoutId,
+  entryId = null,
   notes,
   commentsById,
   add = true,
   pinnedOnly = false,
   variant = "inset",
-  live = false,
   onInteract,
   onBusy,
 }: {
@@ -27,6 +26,8 @@ export function ExerciseCardNotes({
   exerciseName: string;
   /** The workout a new note is written in; null outside a workout. */
   workoutId: string | null;
+  /** The exercise's place in that workout: an exercise done twice has two. */
+  entryId?: string | null;
   /** The notes as the card lists them; a plain list shows them in that order without labels. */
   notes: CardNotes | readonly ExerciseNote[] | undefined;
   commentsById?: ReadonlyMap<string, NoteComment[]> | undefined;
@@ -34,13 +35,11 @@ export function ExerciseCardNotes({
   /** A new note is always pinned, as on the exercise's own screen. */
   pinnedOnly?: boolean;
   variant?: "inset" | "card";
-  /** In the running workout, where adding a note needn't refresh history. */
-  live?: boolean;
   onInteract?: () => void;
   /** Told whether a note is being written, edited or answered, with nothing saved yet. */
   onBusy?: (busy: boolean) => void;
 }) {
-  const { store, change } = useAppData();
+  const { store } = useAppData();
   const all = !notes
     ? []
     : "pinned" in notes
@@ -64,6 +63,7 @@ export function ExerciseCardNotes({
   return (
     <NoteLines
       kind="exercise_note"
+      about={exerciseName}
       variant={variant}
       notes={lines}
       foldLabels
@@ -77,14 +77,15 @@ export function ExerciseCardNotes({
               pinnedHint: `Shows on every ${exerciseName}`,
               alwaysPinned: pinnedOnly,
               unpinnedHint: `Shows next time you do ${exerciseName}`,
-              onSave: (text: string, pinned: boolean, left: boolean) => {
-                // Left for somewhere else, such as another exercise: that one is being used now.
-                if (!left) onInteract?.();
-                const write = (db: DeviceStore) =>
-                  addExerciseNote(db, { exerciseId, workoutId, text, pinned });
-                if (live) change(write, "active-workout");
-                else change(write);
+              subject: {
+                type: "add",
+                kind: "exercise_note",
+                about: exerciseName,
+                exerciseId,
+                workoutId,
+                entryId,
               },
+              ...(onInteract ? { onSave: onInteract } : {}),
             },
           }
         : {})}

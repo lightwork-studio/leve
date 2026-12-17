@@ -7,10 +7,10 @@ const OTHER_INPUTS = "b".repeat(40);
 const THIS_RUN = 100;
 
 type Build = { inputs?: string; status?: string; conclusion?: string | null };
-type Earlier = { id: number; pull?: number; merge?: string; builds: (Build | Error)[] };
+type Earlier = { id: number; from?: string | null; builds: (Build | Error)[] };
 
 /** Runs the lookup against earlier runs. A run's builds are what each look at it finds. */
-async function find(earlier: Earlier[], workflows: Record<string, string> = {}, inputs = INPUTS) {
+async function find(earlier: Earlier[], inputs = INPUTS) {
   const asked: string[] = [];
   let clock = Date.parse("2026-12-16T12:00:00Z");
   const looks = new Map<number, number>();
@@ -18,22 +18,12 @@ async function find(earlier: Earlier[], workflows: Record<string, string> = {}, 
     asked.push(path);
     if (path.startsWith("/actions/workflows/ci.yml/runs?"))
       return {
-        workflow_runs: earlier.map(({ id, pull = 5, merge = "earlier" }) => ({
+        workflow_runs: earlier.map(({ id, from = "owner/leve" }) => ({
           id,
-          event: "pull_request",
-          path: ".github/workflows/ci.yml",
+          head_repository: from && { full_name: from },
           repository: { full_name: "owner/leve" },
-          referenced_workflows: [
-            {
-              path: `owner/leve/.github/workflows/workout-activity.yml@refs/pull/${pull}/merge`,
-              ref: `refs/pull/${pull}/merge`,
-              sha: merge,
-            },
-          ],
         })),
       };
-    const tree = /^\/git\/trees\/(.+)$/.exec(path)?.[1];
-    if (tree) return { tree: [{ path: ".github", sha: workflows[tree] ?? "reviewed" }] };
     const id = Number(/^\/actions\/runs\/(\d+)\/jobs/.exec(path)?.[1]);
     const run = earlier.find((candidate) => candidate.id === id);
     if (!run) throw new Error(`Unexpected request: ${path}`);
@@ -53,8 +43,6 @@ async function find(earlier: Earlier[], workflows: Record<string, string> = {}, 
   const reused = await findIosCheck((async (path) => answer(path)) as Api, {
     inputs,
     branch: "feature",
-    pull: 5,
-    commit: "merge",
     runId: THIS_RUN,
     now: () => clock,
     sleep: async (ms) => {
@@ -82,20 +70,17 @@ it("builds when no earlier run checked these inputs, or it did not pass", async 
 
 it("does not count its own run, or a lookup without named inputs", async () => {
   expect((await find([{ id: THIS_RUN, builds: [{}] }])).reused).toBe(false);
-  const unnamed = await find([{ id: 1, builds: [{ inputs: "" }] }], {}, "");
+  const unnamed = await find([{ id: 1, builds: [{ inputs: "" }] }], "");
   expect(unnamed).toMatchObject({ reused: false, asked: [] });
 });
 
-it("ignores a run whose workflow differs from the one under review", async () => {
-  const forged = [{ id: 1, merge: "forged", builds: [{}] }];
-  expect((await find(forged, { forged: "edited" })).reused).toBe(false);
-  // A run still going is not waited for either.
-  const pending = await find([{ id: 1, merge: "forged", builds: [running] }], { forged: "edited" });
-  expect(pending).toMatchObject({ reused: false, waited: 0 });
-});
-
-it("ignores another pull request's run, even from a branch of the same name", async () => {
-  expect((await find([{ id: 1, pull: 6, builds: [{}] }])).reused).toBe(false);
+it("ignores runs from forks, even from a branch of the same name", async () => {
+  for (const from of ["someone/leve", null]) {
+    expect((await find([{ id: 1, from, builds: [{}] }])).reused).toBe(false);
+    // A run still going is not waited for either.
+    const pending = await find([{ id: 1, from, builds: [running] }]);
+    expect(pending).toMatchObject({ reused: false, waited: 0 });
+  }
 });
 
 it("waits for a running check of the same inputs and takes its result", async () => {
@@ -133,8 +118,6 @@ it("fails on an API error, which the workflow answers with a new build", async (
     findIosCheck(api, {
       inputs: INPUTS,
       branch: "feature",
-      pull: 5,
-      commit: "merge",
       runId: THIS_RUN,
     }),
   ).rejects.toThrow("HTTP 502");

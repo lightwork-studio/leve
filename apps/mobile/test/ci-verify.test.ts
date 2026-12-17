@@ -20,7 +20,13 @@ it("runs every part of `pnpm check` and `pnpm check:builds` in CI", () => {
 
 const TREE = "c".repeat(40);
 const OTHER_TREE = "d".repeat(40);
-type Checked = Partial<{ event: string; path: string; conclusion: string | null; tree: string }> & {
+type Checked = {
+  event?: string;
+  conclusion?: string | null;
+  from?: string | null;
+  tree?: string;
+  /** The pull request's commit in the merge that the run recorded. */
+  merged?: string;
   workflow?: string;
   ref?: string;
 };
@@ -33,21 +39,27 @@ function find(runs: Checked[], tree = TREE) {
         workflow_runs: runs.map((run, id) => ({
           id,
           event: run.event ?? "pull_request",
-          path: run.path ?? ".github/workflows/ci.yml",
           conclusion: run.conclusion === undefined ? "success" : run.conclusion,
+          head_branch: "feature",
+          head_sha: `head-${id}`,
+          head_repository: run.from === null ? null : { full_name: run.from ?? "owner/leve" },
           repository: { full_name: "owner/leve" },
           referenced_workflows: [
             {
-              path: `${run.workflow ?? "owner/leve/.github/workflows/workout-activity.yml"}@ref`,
+              path: run.workflow ?? `owner/leve/.github/workflows/workout-activity.yml@merge-${id}`,
               ref: run.ref ?? "refs/pull/5/merge",
-              sha: String(id),
+              sha: `merge-${id}`,
             },
           ],
         })),
       };
-    const run = runs[Number(/^\/git\/commits\/(\d+)$/.exec(path)?.[1])];
+    const id = /^\/git\/commits\/merge-(\d+)$/.exec(path)?.[1];
+    const run = runs[Number(id)];
     if (!run) throw new Error(`Unexpected request: ${path}`);
-    return { tree: { sha: run.tree ?? TREE } };
+    return {
+      tree: { sha: run.tree ?? TREE },
+      parents: [{ sha: "base" }, { sha: run.merged ?? `head-${id}` }],
+    };
   };
   return findCheckedTree((async (path) => answer(path)) as Api, tree);
 }
@@ -64,9 +76,13 @@ it("checks files again that no pull request's CI passed on", async () => {
   expect(await find([{}], "")).toBe(false);
 });
 
-it("ignores runs of other workflows and events, and merge commits from elsewhere", async () => {
-  expect(await find([{ path: ".github/workflows/other.yml" }])).toBe(false);
+it("ignores runs from forks and other events, and merge commits that aren't the run's own", async () => {
+  expect(await find([{ from: "someone/leve" }, { from: null }])).toBe(false);
   expect(await find([{ event: "push" }])).toBe(false);
   expect(await find([{ ref: "refs/heads/main" }])).toBe(false);
-  expect(await find([{ workflow: "someone/else/.github/workflows/a.yml" }])).toBe(false);
+  expect(await find([{ merged: "another pull request" }])).toBe(false);
+  expect(await find([{ workflow: "someone/else/.github/workflows/a.yml@merge-0" }])).toBe(false);
+  expect(await find([{ workflow: "owner/leve/.github/workflows/a.yml@refs/pull/5/merge" }])).toBe(
+    false,
+  );
 });

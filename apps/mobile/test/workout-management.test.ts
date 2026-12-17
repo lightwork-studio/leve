@@ -79,6 +79,7 @@ import { currentEntryIndex, emptyWorkoutSet } from "../src/model/live.ts";
 import { heldRecords } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
 import { ExerciseCardNotes } from "../src/ui/exercise-card-notes.tsx";
+import { KeptNotes } from "../src/ui/kept-notes.tsx";
 import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
 import { buildWorkoutPlayer, useWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
@@ -8263,7 +8264,9 @@ describe("notes where they apply", () => {
         agent: null,
       },
     ]);
-    expect(field.value).toBe("");
+    // A new field, so nothing the sent one still sends can put the text back.
+    expect(addField("Reply to Elbow felt sore")).not.toBe(field);
+    expect(addField("Reply to Elbow felt sore").value).toBe("");
     expect(host.querySelector('[aria-label="Send reply"]')).toBeNull();
     await render();
     expect(host.textContent).toContain("YOUMon, Mar 2");
@@ -8324,6 +8327,53 @@ describe("notes where they apply", () => {
     expect(repliesButton("1 reply")?.getAttribute("aria-expanded")).toBe("false");
     expect(host.textContent).not.toContain("Drop the weight 5 kg today");
     expect(host.querySelector('[aria-label="Reply to Elbow felt sore"]')).toBeNull();
+  });
+
+  it("shows a note whole while its replies are open, and cut short again once they close", async () => {
+    const { today, lastTime } = benchWithNotes();
+    const reply = (id: string, noteId: string, text: string, createdAt: string) =>
+      store.put("exercise_note_comment", id, { noteId, text, createdAt, agent: "Coach" });
+    reply("on-last-time", lastTime, "Drop the weight 5 kg today", "2026-03-01T20:00:00.000Z");
+    reply("on-today", today, "Add a lighter set first", "2026-03-02T09:07:00.000Z");
+    // Only the reply on today's note is new, so only that one opens by itself.
+    writeDevicePreference(
+      "seenNoteComments",
+      JSON.stringify({ [lastTime]: "2026-03-01T20:00:00.000Z" }),
+    );
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    const note = (text: string) => {
+      const button = host.querySelector(`button[aria-label*="${text}"]`);
+      if (!button) throw Error(`Missing ${text}`);
+      return button;
+    };
+    /** How many lines a note's text may take, or "whole" without a limit. */
+    const lines = (text: string) =>
+      note(text).querySelector("[data-lines]")?.getAttribute("data-lines") ?? "whole";
+    /** Presses the replies button beside a note. */
+    const toggleReplies = async (text: string) => {
+      const button = note(text).parentElement?.querySelector<HTMLElement>(
+        'button[aria-label^="1 reply"]',
+      );
+      if (!button) throw Error(`Missing replies to ${text}`);
+      await act(() => button.click());
+    };
+    expect(host.textContent).toContain("Add a lighter set first");
+    expect(lines("Warm-up felt heavy")).toBe("whole");
+    expect(host.textContent).not.toContain("Drop the weight 5 kg today");
+    expect(lines("Elbow felt sore")).toBe("1");
+
+    await toggleReplies("Elbow felt sore");
+    expect(host.textContent).toContain("Drop the weight 5 kg today");
+    expect(lines("Elbow felt sore")).toBe("whole");
+    // Reading the replies doesn't start an edit, and leaves the other notes as they were.
+    expect(editField()).toBeNull();
+    expect(lines("Feet tucked")).toBe("3");
+
+    await toggleReplies("Elbow felt sore");
+    await toggleReplies("Warm-up felt heavy");
+    expect(host.textContent).not.toContain("Drop the weight 5 kg today");
+    expect(lines("Elbow felt sore")).toBe("1");
+    expect(lines("Warm-up felt heavy")).toBe("3");
   });
 
   it("opens the workout's notes under its tile and adds one there", async () => {
@@ -8587,7 +8637,7 @@ describe("notes where they apply", () => {
     expect(host.textContent).toContain("Try the early slot");
 
     vi.setSystemTime(new Date("2026-03-02T09:10:00.000Z"));
-    const field = await typeIn("Reply to Gym was busy", " Will do ");
+    await typeIn("Reply to Gym was busy", " Will do ");
     await press("Send reply");
     expect(
       store
@@ -8598,7 +8648,7 @@ describe("notes where they apply", () => {
       expect.objectContaining({ text: "Try the early slot", agent: "Coach" }),
       { noteId, text: "Will do", createdAt: "2026-03-02T09:10:00.000Z", agent: null },
     ]);
-    expect(field.value).toBe("");
+    expect(addField("Reply to Gym was busy").value).toBe("");
     await render();
     expect(labels(/badly|busy/)).toEqual(["Last time. Slept badly", "Gym was busy. 2 replies"]);
 
@@ -8691,6 +8741,98 @@ describe("notes where they apply", () => {
         createdAt: expect.any(String),
         agent: null,
       },
+    ]);
+  });
+
+  /** A finished workout with a note on its exercise and a field to write another. */
+  function finishedBench() {
+    const id = beginWorkout(store);
+    const entry = addExercise(store, id, EXERCISES.bench, 0);
+    const set = store.list("workout_set", { parentId: entry })[0];
+    if (!set) throw Error("Missing set");
+    logSet(store, set.id, { weightKg: 60, reps: 8 });
+    const noteId = addExerciseNote(store, {
+      exerciseId: EXERCISES.bench.id,
+      workoutId: id,
+      text: "Felt quick",
+      pinned: true,
+    });
+    finishWorkout(store, id, { countForRoutine: false });
+    return { id, noteId };
+  }
+
+  it.each([
+    ["a past workout", WorkoutDetailScreen],
+    ["an exercise's page", ExerciseScreen],
+  ])("saves notes typed on %s when it goes away with its fields focused", async (_, Screen) => {
+    const { id, noteId } = finishedBench();
+    detailId = Screen === ExerciseScreen ? EXERCISES.bench.id : id;
+    const show = () => act(() => root.render(h("div", null, h(Screen), h(KeptNotes))));
+    const leave = () => act(() => root.render(h("div", null, null, h(KeptNotes))));
+    await show();
+    await press("Pinned. Felt quick");
+    await typeIn("Edit note", "Felt slow");
+    await typeIn("Note for Bench Press", "Seat on 4");
+    await leave();
+    const texts = () => store.list("exercise_note").map((row) => row.content?.text);
+    expect(texts().sort()).toEqual(["Felt slow", "Seat on 4"]);
+    expect(host.textContent).not.toContain("not saved");
+
+    // Changed elsewhere meanwhile: the other version stays, and the typed text is shown.
+    await show();
+    await press("Pinned. Felt slow");
+    await typeIn("Edit note", "Felt fine");
+    changeNote(noteId, { text: "Felt heavy" });
+    await leave();
+    expect(texts().sort()).toEqual(["Felt heavy", "Seat on 4"]);
+    expect(host.textContent).toContain("Note not saved · Bench Press");
+    expect(host.textContent).toContain("Felt fine");
+    // Seen, it waits under its note, where only Done puts it in place of the other version.
+    await press("OK");
+    expect(host.textContent).toBe("");
+    await show();
+    expect(host.textContent).toContain(UNSAVED);
+    await press("Pinned. Felt heavy");
+    expect(editField()?.value).toBe("Felt fine");
+    expect(host.textContent).toContain(REPLACE_OR_KEEP);
+    await press("Done");
+    expect(texts().sort()).toEqual(["Felt fine", "Seat on 4"]);
+  });
+
+  it("writes nothing to a past workout deleted with a note half typed", async () => {
+    const { id } = finishedBench();
+    detailId = id;
+    await act(() => root.render(h("div", null, h(WorkoutDetailScreen), h(KeptNotes))));
+    await typeIn("Workout note", "Slept badly");
+    await typeIn("Note for Bench Press", "Seat on 4");
+    backRoute.mockImplementation(() => root.render(h("div", null, null, h(KeptNotes))));
+    await press("Workout options");
+    await press("Delete workout");
+    await confirmAction("Delete workout");
+    expect(store.get("workout", id)?.deleted ?? true).toBe(true);
+    expect(store.list("workout_note")).toEqual([]);
+    expect(store.list("exercise_note").map((row) => row.content?.text)).toEqual(["Felt quick"]);
+    expect(host.textContent).toBe("");
+  });
+
+  it("keeps the summary's note while logging more, and saves it once with the workout", async () => {
+    const { workout } = benchWithNotes();
+    const set = store
+      .list("workout_set")
+      .find((row) => row.content?.completedAt === null || !row.content?.completedAt);
+    if (!set) throw Error("Missing set");
+    logSet(store, set.id, { weightKg: 60, reps: 8 });
+    await act(() => root.render(h(FinishScreen)));
+    await typeIn("Workout note", "Good one");
+    await act(() => root.render(h(ActiveWorkoutScreen)));
+    expect(store.list("workout_note")).toEqual([]);
+    await act(() => root.render(h(FinishScreen)));
+    expect(addField("Workout note").value).toBe("Good one");
+    await press("Save workout");
+    await act(feedback.release);
+    await act(() => root.render(null));
+    expect(store.list("workout_note").map((row) => row.content)).toEqual([
+      expect.objectContaining({ workoutId: workout, text: "Good one" }),
     ]);
   });
 

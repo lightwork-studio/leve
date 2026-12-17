@@ -60,6 +60,18 @@ set in `eas.json`. Keep `EXPO_PUBLIC_HEVY_IMPORT_URL` out of the EAS `production
 would override this in updates but not in builds. Browsers don't offer it: the Worker sends no CORS
 headers.
 
+## Apple Health
+
+Settings offers **Apple Health** on iPhones, off until turned on. It reads and saves bodyweight, when
+Leve opens and after an edit, never in the background. `src/health/health-sync.ts` holds the rules,
+which [the data standard](../../docs/data-compatibility.md#accounts-local-mode-backups-and-import)
+describes, and `apple-health.ts` the calls to HealthKit. Another platform's health store needs its own
+`HealthWeights`. Expo Go and browsers don't offer it.
+
+The app's App ID needs the HealthKit capability, and its provisioning profile must be issued after
+that was turned on, or the build fails to sign. Check on an iPhone: the simulator has a Health app to
+add weights in, but no scale or other apps that write to it.
+
 ## Diagnostics
 
 Leve Preview, the TestFlight build, sends PostHog (EU Cloud) a session replay, screen views,
@@ -178,13 +190,14 @@ cover, so use test data there.
 
 When deployment is enabled, every push to `main` runs the checks and then `scripts/deploy-ios.sh`.
 
-- If an existing build has the same runtime version, the change is published as an over-the-air
+- If the newest build has the same runtime version, the change is published as an over-the-air
   update to the `preview` channel. The installed app downloads it on launch and runs it on the
   next launch.
-- If the native layer changed (new native module, app config change), there is no matching build
-  yet, so the **build-ios** job makes one on a GitHub macOS runner (`eas build --local`, which uses
-  no EAS build credits), uploads it to TestFlight with `eas submit`, and then records it on EAS
-  with `eas upload` under its fingerprint, the runtime version later pushes look for.
+- If the native layer changed (new native module, app config change), the newest build doesn't
+  match, so the **build-ios** job makes one on a GitHub macOS runner (`eas build --local`, which
+  uses no EAS build credits) and uploads it to TestFlight with `eas submit`. **record-ios-build**
+  then records its runtime version as a GitHub deployment (environment `testflight`, task
+  `ios-build`), where later pushes look for it.
 
 The runtime version fingerprints the native layer and dependency patches in the workspace's
 `patches/` directory. To force a new build, run the Release workflow manually on `main` with
@@ -204,10 +217,10 @@ hostile dependency: the build runs dependency code (install scripts, CocoaPods, 
 the same runner, with `EXPO_TOKEN` and the signing certificate it needs anyway.
 
 A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
-push with that runtime builds again; running the workflow manually with "build" set retries at
-once. If only the recording fails, TestFlight already has the build and the next push adds
-another one. Builds made on EAS's servers before the move to runners still count as builds for their
-runtime.
+push builds again; running the workflow manually with "build" set retries at once. If only
+**record-ios-build** fails, TestFlight already has the build: re-run that job before the next build is
+recorded, since the newest record counts as the newest build. After that, run the workflow with
+"build" set instead.
 
 ## App Store
 

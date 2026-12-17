@@ -232,6 +232,49 @@ describe("MCP writes through phone sync", () => {
     expect(await server.head("alice")).toBe(2);
   });
 
+  it("leaves Apple Health's readings as they are, apart from deleting them", async () => {
+    const { server, alice, connect } = await setup();
+    const id = "health:5c3d8b1e-0f4a-4e57-9a53-6d1f0b7f2c11";
+    const content = { takenAt: createdAt, bodyweightKg: 80.2, fatPercent: null };
+    alice.store.put("body_measurement", id, content);
+    await alice.sync();
+    const { call, get } = await connect();
+    const reading = await get("body_measurement", id);
+    const context = { lineage: reading.lineage, kind: "body_measurement" };
+    const baseRevision = reading.record?.revision;
+    expect(
+      await call("update_record", {
+        ...context,
+        requestId: "edit",
+        id,
+        baseRevision,
+        fields: { bodyweightKg: 70 },
+      }),
+    ).toMatchObject({ status: "read_only", id });
+    expect(
+      await call("create_record", {
+        ...context,
+        requestId: "made-up",
+        id: "health:made-up",
+        content,
+      }),
+    ).toMatchObject({ status: "read_only" });
+    expect((await server.row("alice", "body_measurement", id))?.content).toMatchObject(content);
+    expect(await server.row("alice", "body_measurement", "health:made-up")).toBeFalsy();
+
+    expect(
+      await call("delete_record", {
+        ...context,
+        requestId: "delete",
+        id,
+        baseRevision,
+        descendants: [],
+      }),
+    ).toMatchObject({ status: "accepted" });
+    await alice.sync();
+    expect(alice.store.list("body_measurement")).toEqual([]);
+  });
+
   it("uses the authenticated agent name and creates notes and comments idempotently", async () => {
     const { server, alice, connect } = await setup();
     const { call, get } = await connect();

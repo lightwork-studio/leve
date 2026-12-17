@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { LiveActivityEnvironment, LiveActivityLayout } from "expo-widgets";
-import { cloneElement, isValidElement, type ReactElement } from "react";
+import { isValidElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { graphite as darkSurfaces, sheet } from "../../../design/surface-colors";
 import { workoutActivity } from "../src/activity/layout.ios.tsx";
@@ -109,16 +109,13 @@ const typeName = (node: unknown) =>
 /**
  * While resting, a slot draws the set's view and, over it, the rest's, each through a mask that
  * iOS's timer switches at the rest's end: the rest's (0) until then, the set's (1) after. Any other
- * slot is returned as it is. The banner's Skip and Ready are one toggle over both cards.
+ * slot is returned as it is. The banner lays the toggle that draws Skip's check over both.
  */
 function bannerParts(slot: unknown) {
-  let cards = slot as Node;
-  if (typeName(cards) === "Background") cards = (cards.props.children as Node[])[0] as Node;
-  const parts = isValidElement(cards) ? ((cards as Node).props.children as Node[]) : [];
-  const [under, over] = Array.isArray(parts) ? parts : [];
-  return typeName(under) === "ZStack" && typeName(over) === "VStack"
-    ? { cards: under as Node, skip: over as Node }
-    : { cards, skip: undefined };
+  const node = slot as Node;
+  if (typeName(node) !== "Background") return { cards: node, check: undefined };
+  const [cards, check] = ((node.props.children as Node[])[0] as Node).props.children as Node[];
+  return { cards: cards as Node, check: check ?? undefined };
 }
 function layer(slot: unknown, which: 0 | 1): unknown {
   const node = bannerParts(slot).cards;
@@ -156,42 +153,11 @@ function toggles(node: unknown): Toggle[] {
   if (node.props.leveTapToggle) return [node as unknown as Toggle];
   return toggles(node.props.children);
 }
-const isFreePlace = (node: unknown) =>
-  typeName(node) === "Spacer" && modifier(node, "frame") !== undefined;
-/** The banner's card as it shows, with Skip or Ready in the place the card leaves free for it. */
-function bannerCard(slot: unknown, which: 0 | 1): unknown {
-  const card = layer(slot, which);
-  const [skip] = toggles(bannerParts(slot).skip);
-  if (!skip) return card;
-  const { nextLabel, nextFill, nextText, modifiers = [] } = skip.props;
-  const face = which
-    ? cloneElement(skip as unknown as ReactElement<Record<string, unknown>>, {
-        label: nextLabel,
-        modifiers: modifiers.map((m) =>
-          m.$type === "tint"
-            ? { ...m, args: [nextFill] }
-            : m.$type === "foregroundStyle"
-              ? { ...m, args: [nextText] }
-              : m,
-        ),
-      })
-    : skip;
-  const place = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(place);
-    if (isFreePlace(node)) return face;
-    if (!isValidElement<{ children?: unknown }>(node) || node.props.children === undefined)
-      return node;
-    return cloneElement(node as ReactElement<{ children?: unknown }>, {
-      children: place(node.props.children),
-    });
-  };
-  return place(card);
-}
 /** The view as it shows until the rest's end (0) or after it (1). */
 function shown(view: LiveActivityLayout, which: 0 | 1) {
   return {
     ...view,
-    banner: bannerCard(view.banner, which),
+    banner: layer(view.banner, which),
     expandedBottom: layer(view.expandedBottom, which),
     compactLeading: layer(view.compactLeading, which),
     minimal: layer(view.minimal, which),
@@ -1114,10 +1080,12 @@ describe("the buttons while resting", () => {
   it("leaves VoiceOver the rest's view", () => {
     const view = render(120_000, "dark");
     // The banner's cards: the set's mask, then the rest's over it.
-    const cards = bannerParts(view.banner).cards as Node;
+    const { cards, check } = bannerParts(view.banner);
     const [from, until] = cards.props.children as Node[];
     expect(modifier(from, "accessibilityHidden")).toBe(true);
     expect(modifier(until, "accessibilityHidden")).toBeUndefined();
+    // And its Skip, rather than the toggle over it.
+    expect(modifier(toggles(check)[0], "accessibilityHidden")).toBe(true);
   });
 });
 
@@ -1137,21 +1105,22 @@ describe("the Lock Screen's buttons as toggles", () => {
     Object.fromEntries(toggles(slot).map((t) => [t.props.label, t.props]));
 
   it("make every button one, each holding its own pill alone", () => {
-    for (const [change, expected] of [
-      [{}, ["−1", "+1", "Log"]],
-      [{ reps: null }, ["Log"]],
-      [{ restEnd: 120_000 }, ["−15", "+15", "Skip"]],
+    for (const [change, expected, plain] of [
+      [{}, ["−1", "+1", "Log"], []],
+      [{ reps: null }, ["Log"], []],
+      // Skip and Ready are buttons, with one toggle over both.
+      [{ restEnd: 120_000 }, ["−15", "+15", "Skip"], ["Ready", "Skip"]],
     ] as const) {
       const { banner } = drawn(change);
       expect(toggles(banner).map((t) => t.props.label)).toEqual(expected);
-      // No plain button is left, which would show nothing at the tap.
-      expect(buttons(banner)).toHaveLength(expected.length);
+      const left = buttons(banner).filter((b) => b.type === "Button");
+      expect(left.map((b) => (b.props as { label?: string }).label)).toEqual(plain);
       for (const toggle of toggles(banner)) expect(toggle.props.children ?? null).toBeNull();
     }
   });
 
   it.each(["dark", "light"] as const)(
-    "fill the ones that adjust, in solid ink, and check the ones that finish (%s)",
+    "fill the ones that adjust, in solid ink, and check Log (%s)",
     (scheme) => {
       const set = byLabel(drawn({}, scheme).banner);
       const rest = byLabel(drawn({ restEnd: 120_000 }, scheme).banner);
@@ -1165,48 +1134,70 @@ describe("the Lock Screen's buttons as toggles", () => {
         expect(rest[label]).toMatchObject({ pressedFill: restInk, pressedText: restGround });
       // Without a fill of its own, the patch draws a check.
       expect(set.Log?.pressedFill).toBeUndefined();
-      expect(rest.Skip?.pressedFill).toBeUndefined();
       expect(set.Log?.spokenPressed).toBe("Logged");
-      expect(rest.Skip?.spokenPressed).toBe("Skipped");
     },
   );
 
-  it("draw Skip and Ready as one toggle over both cards, so the tap shows on the one drawn", () => {
-    const view = drawn({ restEnd: 120_000 });
-    const { cards, skip } = bannerParts(view.banner);
-    // The hidden rest's card still takes taps: a Skip inside it would be pressed unseen.
-    for (const which of [0, 1] as const)
-      expect(controls(layer(view.banner, which))).not.toContain(which ? "Ready" : "Skip");
-    expect(toggles(cards).map((t) => t.props.label)).toEqual(["−15", "+15"]);
-    const [toggle, ...more] = toggles(skip);
-    expect(more).toEqual([]);
-    expect(toggle?.props).toMatchObject({
-      label: "Skip",
-      target: "leveRest.k:skip",
-      nextLabel: "Ready",
-      nextFill: bone,
-      nextText: darkGround,
-      switchAt: 120_000,
-    });
-    // In the place each card leaves free: same padding, spacing, header and row.
-    const layout = (node: unknown) => {
-      const { alignment, spacing } = (node as { props: Record<string, unknown> }).props;
-      return { alignment, spacing, padding: modifier(node, "padding") };
-    };
-    const header = (node: unknown) => ((node as Node).props.children as Node[])[0];
-    const rowHeight = (node: unknown) =>
-      modifier(((node as Node).props.children as unknown[]).filter(Boolean)[1], "frame");
-    for (const which of [0, 1] as const) {
-      const card = layer(view.banner, which);
-      expect(layout(skip)).toEqual(layout(card));
-      expect(modifier(header(skip), "frame")).toEqual(modifier(header(card), "frame"));
-      expect(modifier(header(card), "frame")).toEqual({ height: expect.any(Number) });
-      expect(rowHeight(skip)).toEqual(rowHeight(card));
-      expect(collect(card, isFreePlace).map((n) => modifier(n, "frame"))).toEqual([
-        modifier(toggle, "frame"),
-      ]);
-    }
-  });
+  it.each(["dark", "light"] as const)(
+    "lay one toggle over Skip and Ready, which checks whichever shows (%s)",
+    (scheme) => {
+      const view = drawn({ restEnd: 120_000 }, scheme);
+      const { cards, check } = bannerParts(view.banner);
+      // The hidden rest's card still takes taps: a check inside it would never show on Ready.
+      expect(toggles(cards).map((t) => t.props.label)).toEqual(["−15", "+15"]);
+      const [toggle, ...more] = toggles(check);
+      expect(more).toEqual([]);
+      const button = (which: 0 | 1) =>
+        buttons(layer(view.banner, which)).find((b) => b.type === "Button") as Node & {
+          props: { label?: string; target?: string };
+        };
+      const [skip, ready] = [button(0), button(1)];
+      // A tap that misses the toggle reaches a button that does the same.
+      expect(skip.props.target).toBe(toggle?.props.target);
+      expect(ready.props.target).toBe(toggle?.props.target);
+      // The check covers each in its own colours, and nothing is drawn pressed but the check.
+      expect(toggle?.props).toMatchObject({
+        label: skip.props.label,
+        fill: modifier(skip, "tint"),
+        text: modifier(skip, "foregroundStyle"),
+        nextLabel: ready.props.label,
+        nextFill: modifier(ready, "tint"),
+        nextText: modifier(ready, "foregroundStyle"),
+        switchAt: 120_000,
+      });
+      expect(toggle?.props.pressedFill).toBeUndefined();
+      // In their place on each card: drawn from the same corner, last in a row that ends with them,
+      // with the same padding, spacing, header, row, width and text.
+      const over = ((view.banner as Node).props.children as Node[])[0] as Node;
+      expect((over.props as { alignment?: string }).alignment).toBe("top");
+      const inRow = (node: unknown) => {
+        const row = ((node as Node).props.children as unknown[]).filter(Boolean)[1] as Node;
+        return (row.props.children as unknown[]).filter(Boolean);
+      };
+      expect(inRow(check).map(typeName)).toEqual(["Spacer", "ZStack"]);
+      expect(inRow(check)[1]).toBe(toggle);
+      for (const which of [0, 1] as const) {
+        const [spacer, last] = inRow(layer(view.banner, which)).slice(-2);
+        expect(typeName(spacer)).toBe("Spacer");
+        expect(buttons(last).at(-1)).toBe(button(which));
+      }
+      const spacing = (node: unknown) => {
+        const { alignment, spacing } = (node as { props: Record<string, unknown> }).props;
+        return { alignment, spacing, padding: modifier(node, "padding") };
+      };
+      const line = (node: unknown, i: number) =>
+        modifier(((node as Node).props.children as unknown[]).filter(Boolean)[i], "frame");
+      expect(line(check, 0)).toEqual({ height: expect.any(Number) });
+      for (const which of [0, 1] as const) {
+        const card = layer(view.banner, which);
+        expect(spacing(check)).toEqual(spacing(card));
+        expect(line(check, 0)).toEqual(line(card, 0));
+        expect(line(check, 1)).toEqual(line(card, 1));
+        for (const name of ["frame", "font", "buttonStyle", "fixedSize"])
+          expect(modifier(toggle, name)).toEqual(modifier(button(which), name));
+      }
+    },
+  );
 
   it("change their mark with each update, so a pressed one is drawn unpressed again", () => {
     const mark = (change: Partial<WorkoutContent>) => toggles(drawn(change).banner)[0]?.props.mark;
@@ -1231,16 +1222,13 @@ describe("the Lock Screen's buttons as toggles", () => {
     const toggle = read("LeveTapToggle.swift");
     // A new mark is a new toggle, drawn unpressed.
     expect(toggle).toContain(".id(props.mark");
-    // Skip gives way to Ready through the cards' own mask, which the patch repeats.
-    const [skip] = toggles(drawn({ restEnd: 120_000 }).banner).slice(-1);
-    const mask = collect(drawn({ restEnd: 120_000 }).banner, () => true).find(
-      (n) => modifier(n, "brightness") !== undefined,
-    ) as Node;
-    const [, bar] = mask.props.children as [
-      Node,
-      Node & { props: { timerInterval: { lower: Date } } },
-    ];
-    const window = ((skip?.props.switchAt ?? 0) - bar.props.timerInterval.lower.getTime()) / 1000;
+    // The check moves from Skip to Ready through the cards' own mask, which the patch repeats.
+    const banner = drawn({ restEnd: 120_000 }).banner;
+    const mask = collect(banner, (n) => modifier(n, "brightness") !== undefined)[0] as Node;
+    const bar = (mask.props.children as Node[])[1] as Node & {
+      props: { timerInterval: { lower: Date } };
+    };
+    const window = (120_000 - bar.props.timerInterval.lower.getTime()) / 1000;
     for (const part of [
       `addingTimeInterval(-${window})`,
       `.brightness(${modifier(mask, "brightness")})`,
@@ -1262,10 +1250,11 @@ describe("the Lock Screen's buttons as toggles", () => {
       const island = buttons(view.expandedBottom);
       buttons(view.banner).forEach((toggle, i) => {
         // The patch draws the pill in these, over the modifiers around it.
-        expect((toggle as Toggle).props).toMatchObject({
-          fill: modifier(island[i], "tint"),
-          text: modifier(island[i], "foregroundStyle"),
-        });
+        if (toggle.type !== "Button")
+          expect((toggle as Toggle).props).toMatchObject({
+            fill: modifier(island[i], "tint"),
+            text: modifier(island[i], "foregroundStyle"),
+          });
         for (const name of [
           "buttonStyle",
           "tint",

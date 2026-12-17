@@ -1,9 +1,7 @@
-import type { DeviceStore } from "@leve/storage";
 import type { StyleProp, ViewStyle } from "react-native";
 import { View } from "react-native";
-import { useAppData } from "../data/app-data.tsx";
 import type { workoutJournalData } from "../data/read.ts";
-import { canPinWorkoutNotes, writeWorkoutNote } from "../data/workout-notes.ts";
+import { canPinWorkoutNotes } from "../data/workout-notes.ts";
 import type { WorkoutNote } from "../model/types.ts";
 import { type NoteLine, NoteLines } from "./note-lines.tsx";
 
@@ -16,18 +14,14 @@ type Journal = NonNullable<ReturnType<typeof workoutJournalData>>;
  */
 export function WorkoutNotesPanel({
   journal,
-  live = false,
   onlyOwn = false,
   style,
 }: {
   journal: Journal;
   /** Only the notes written in this workout, as a finished workout shows them. */
   onlyOwn?: boolean;
-  /** In the running workout, where adding a note needn't refresh history. */
-  live?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { change } = useAppData();
   const { workout, notes, carried, comments } = journal;
   const title = workout.content.title || "Workout";
   const pinTo = canPinWorkoutNotes(workout.content) ? title : null;
@@ -67,6 +61,7 @@ export function WorkoutNotesPanel({
     <View style={style}>
       <NoteLines
         kind="workout_note"
+        about={title}
         variant="card"
         notes={lines}
         add={{
@@ -74,12 +69,7 @@ export function WorkoutNotesPanel({
           pinTo,
           pinnedHint: `Shows in every ${title}`,
           unpinnedHint: pinTo ? `Shows in the next ${title}` : "Shows in your next workout",
-          onSave: (text, pinned) => {
-            const write = (db: DeviceStore) =>
-              writeWorkoutNote(db, workout.id, null, { text, pinned });
-            if (live) change(write, "active-workout");
-            else change(write);
-          },
+          subject: { type: "add", kind: "workout_note", about: title, workoutId: workout.id },
         }}
       />
     </View>

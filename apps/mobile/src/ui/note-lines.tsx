@@ -1,27 +1,27 @@
 import { agentLabel, LIMITS } from "@leve/core";
-import {
-  type ComponentRef,
-  createContext,
-  Fragment,
-  type Ref,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ComponentRef, Fragment, type Ref, useEffect, useRef, useState } from "react";
 import { Platform, Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
 import type { NoteKind } from "../data/exercise-notes.ts";
+import {
+  type DraftSubject,
+  draftKey,
+  holdsWork,
+  isChanged,
+  type NoteDraft,
+  REPLACE_OR_KEEP,
+} from "../data/note-drafts.ts";
 import { hasUnread, isUnread, markSeen, useSeenComments } from "../data/note-seen.ts";
 import type { NoteComment } from "../model/types.ts";
 import { font, radius, space, type } from "../theme.ts";
 import { ActionSheet, useConfirmation } from "./action-sheet.tsx";
 import { dayLabel } from "./format.ts";
 import { CommentIcon, NoteIcon, PinIcon, PlusIcon } from "./icons.tsx";
-import { canKeepMine, type SeenNote, useNoteWrites } from "./note-writes.ts";
+import { canKeepMine, useNoteWrites } from "./note-writes.ts";
 import { Tap } from "./tap.tsx";
 import { TextInput } from "./text-input.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
+import { useFromNoteDrafts, useNoteDraft } from "./use-note-drafts.ts";
 
 const ICON = 13;
 /** One line of note text. */
@@ -64,11 +64,10 @@ export interface NoteAdd {
   unpinnedHint: string;
   /** Every note written here is pinned, as on an exercise's own screen. */
   alwaysPinned?: boolean;
-  /**
-   * Saves the note, when Save is pressed or when the lifter leaves the field (`left`), as by
-   * tapping elsewhere; a thrown error shows under the field and keeps the text.
-   */
-  onSave: (text: string, pinned: boolean, left: boolean) => void;
+  /** Where the note goes; what is typed is kept there until it is saved. */
+  subject: DraftSubject & { type: "add" };
+  /** Told when Save is pressed, unlike when the note saves because its field was left. */
+  onSave?: () => void;
 }
 
 /** The message to show for something that couldn't be saved. */
@@ -85,40 +84,11 @@ const keepFieldFocused =
     ? { onMouseDown: (e: { preventDefault(): void }) => e.preventDefault() }
     : {};
 
-/** Saves what a field holds. Null once saved or with nothing to save, otherwise why it couldn't be. */
-type SaveField = () => string | null;
-
-/** The new-note fields of one screen, for `useNoteFields`. */
-const NoteFields = createContext<Set<SaveField> | null>(null);
-
-/**
- * Lets a screen save the new notes still being written on it before it closes: a phone tells a
- * field that goes away while it has the keyboard nothing, so it can't save the note itself. `save`
- * returns null, or why a note couldn't be saved, which its field says as well.
- */
-export function useNoteFields() {
-  const [fields] = useState(() => new Set<SaveField>());
-  const [save] = useState(() => (): string | null => {
-    const problems = [...fields].map((field) => field());
-    return problems.find((problem) => problem !== null) ?? null;
-  });
-  return { fields, save };
-}
-export const NoteFieldsProvider = NoteFields.Provider;
-
-/** Has the screen save this field's note before it closes. */
-function useSavedOnLeave(save: SaveField) {
-  const fields = useContext(NoteFields);
-  const latest = useRef(save);
-  latest.current = save;
-  useEffect(() => {
-    if (!fields) return;
-    const field = () => latest.current();
-    fields.add(field);
-    return () => {
-      fields.delete(field);
-    };
-  }, [fields]);
+/** What an unsaved change says on its note while the note isn't open. */
+function keptText(draft: NoteDraft) {
+  return draft.problem === REPLACE_OR_KEEP
+    ? "Your change wasn't saved: this note changed elsewhere. Tap it to choose."
+    : `Your change wasn't saved. ${draft.problem ?? ""} Tap it to try again.`;
 }
 
 /**
@@ -141,10 +111,11 @@ function focusMovesInto(event: unknown, ...within: unknown[]) {
  * Notes shown where they apply, always open: one slim line each, then a field to write one. The
  * lines sit in a shaded box once there is a note or one is being written; with neither, the field
  * stands alone. A note is changed where it is: tap it to edit, pin or delete it, and open its
- * replies under it to read and answer them.
+ * replies under it to read and answer them below the whole note.
  */
 export function NoteLines({
   kind,
+  about,
   notes,
   add,
   boxed = "auto",
@@ -154,10 +125,13 @@ export function NoteLines({
   onBusy,
 }: {
   kind: NoteKind;
+  /** What the notes are on, by name: an exercise or a workout. */
+  about: string;
   notes: readonly NoteLine[];
   /**
    * Notes with a label, such as "Last time", share one small header with it and show one line
-   * each, read whole once tapped. Otherwise each note carries its label and up to three lines.
+   * each. Otherwise each note carries its label and up to three lines. Either way a note shows
+   * whole while it is open or its replies are.
    */
   foldLabels?: boolean;
   add?: NoteAdd;
@@ -170,26 +144,30 @@ export function NoteLines({
   onBusy?: (busy: boolean) => void;
 }) {
   const styles = useStyles(sheet);
-  const [writing, setWriting] = useState(false);
   // One note is edited at a time.
   const [chosen, setChosen] = useState<string | null>(null);
-  const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
-  // Only notes still listed are edited or answered: one deleted, here or elsewhere, while open
-  // takes its edit and reply with it, so they can't keep the list busy.
-  const listed = (id: string) => notes.some((note) => note.id === id);
-  const editing = chosen !== null && listed(chosen) ? chosen : null;
-  const replying = [...answering].some(listed);
-  const busy = writing || editing !== null || replying;
+  // Only notes still listed are edited: one deleted, here or elsewhere, while open can't keep the
+  // list busy.
+  const editing = chosen !== null && notes.some((note) => note.id === chosen) ? chosen : null;
+  const writing = useFromNoteDrafts((drafts) => {
+    const draft = add && drafts.get(draftKey(add.subject));
+    return !!draft && holdsWork(draft);
+  });
+  // A reply being typed, or a change that couldn't be saved yet.
+  const waiting = useFromNoteDrafts((drafts) =>
+    notes.some(({ id }) =>
+      (["reply", "edit"] as const).some((type) => {
+        const draft = drafts.get(draftKey({ type, kind, about, noteId: id, workoutId: null }));
+        return !!draft && holdsWork(draft);
+      }),
+    ),
+  );
+  const busy = writing || editing !== null || waiting;
   // Forgotten too, so a note restored under its id later doesn't come back open.
   const ids = notes.map((note) => note.id).join(" ");
   useEffect(() => {
     const kept = new Set(ids.split(" "));
     setChosen((before) => (before !== null && !kept.has(before) ? null : before));
-    setAnswering((before) =>
-      [...before].every((id) => kept.has(id))
-        ? before
-        : new Set([...before].filter((id) => kept.has(id))),
-    );
   }, [ids]);
   useEffect(() => {
     onBusy?.(busy);
@@ -218,6 +196,7 @@ export function NoteLines({
             )}
             <NoteItem
               kind={kind}
+              about={about}
               note={note}
               folded={folded}
               editing={editing === note.id}
@@ -225,21 +204,12 @@ export function NoteLines({
                 onInteract?.();
                 setChosen(on ? note.id : null);
               }}
-              onReplying={(on) =>
-                setAnswering((before) => {
-                  if (before.has(note.id) === on) return before;
-                  const next = new Set(before);
-                  if (on) next.add(note.id);
-                  else next.delete(note.id);
-                  return next;
-                })
-              }
               onInteract={onInteract}
             />
           </Fragment>
         );
       })}
-      {add && <AddField add={add} onWriting={setWriting} />}
+      {add && <AddField add={add} />}
     </View>
   );
 }
@@ -251,21 +221,20 @@ export function NoteLines({
  */
 function NoteItem({
   kind,
+  about,
   note,
   folded = false,
   editing,
   onEdit,
-  onReplying,
   onInteract,
 }: {
   kind: NoteKind;
+  about: string;
   note: NoteLine;
   /** Listed under its label's header: one line, without the label, until it is opened. */
   folded?: boolean;
   editing: boolean;
   onEdit: (on: boolean) => void;
-  /** Told whether a reply is being typed under this note. */
-  onReplying: (replying: boolean) => void;
   onInteract?: () => void;
 }) {
   const styles = useStyles(sheet);
@@ -274,22 +243,28 @@ function NoteItem({
   const writes = useNoteWrites(kind);
   const seen = useSeenComments();
   const unread = hasUnread(note.comments, seen);
-  // Replies open by themselves while one is new, so an answer shows without a tap.
-  const [repliesOpen, setRepliesOpen] = useState(unread);
+  const on = { kind, about, noteId: note.id, workoutId: note.workoutId ?? null };
+  const editSubject: DraftSubject = { type: "edit", ...on };
+  // What is typed into this note and its reply, shown here even while neither is open.
+  const { drafts, key, draft, session } = useNoteDraft(editSubject, editing);
+  const { draft: reply } = useNoteDraft({ type: "reply", ...on }, false);
+  // A reply being typed keeps its thread, even one opened empty to write the first reply.
+  const replying = !!reply && holdsWork(reply);
+  // Replies open by themselves while one is new, so an answer shows without a tap, and while one
+  // typed earlier is still to be sent.
+  const [repliesOpen, setRepliesOpen] = useState(unread || replying);
   // A reply that arrives while the note is shown opens them as well.
   useEffect(() => {
     if (unread) setRepliesOpen(true);
   }, [unread]);
-  const [text, setText] = useState(note.text);
-  const [opened, setOpened] = useState<SeenNote>(note);
   const [error, setError] = useState("");
   const own = note.agent === null;
   const row = store.get(kind, note.id);
   const problem = row?.problem ? row : null;
-  // A reply being typed keeps its thread open, even one opened empty to write the first reply.
-  const [replying, setReplying] = useState(false);
   // Open with no replies yet only to write the first one.
   const showReplies = repliesOpen && (note.comments.length > 0 || editing || replying);
+  // Replies are read against the note they answer, so it is never cut short above them.
+  const whole = editing || showReplies;
   // An empty thread opened to write a first reply closes again once editing ends.
   useEffect(() => {
     if (!editing && note.comments.length === 0 && !replying) setRepliesOpen(false);
@@ -313,91 +288,50 @@ function NoteItem({
       setError(problemText(cause, "Couldn't save the note."));
     }
   };
-  // Text typed into an edit that ended without being saved, kept to offer again.
-  const [unsaved, setUnsaved] = useState(false);
-  /** Whether the field holds text that differs from the note, beyond spaces at its ends. */
-  const typed = () => own && text.trim() !== opened.text;
+  const seenNote = {
+    id: note.id,
+    text: note.text,
+    pinned: note.pinned,
+    createdAt: note.createdAt,
+    agent: note.agent,
+    workoutId: note.workoutId ?? null,
+  };
   const startEditing = () => {
-    if (unsaved) {
-      // The draft that couldn't be saved comes back, against the note's newest copy.
-      setOpened(note);
-      setError(
-        "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version.",
-      );
-      setUnsaved(false);
-    } else {
-      setText(note.text);
-      setOpened(note);
-      setError("");
-    }
+    drafts.openEdit(editSubject, seenNote);
+    setError("");
     onEdit(true);
   };
-  /** Saves typed text, and returns the copy of the note it was saved over. */
-  const saveDraft = () => {
-    if (!typed()) return opened;
-    writes.edit(opened, text);
-    // Stored trimmed, so the copy to check later writes against is trimmed too.
-    const saved = { ...opened, text: text.trim() };
-    setOpened(saved);
-    setText(saved.text);
-    return saved;
-  };
-  /** A write refused because the note changed elsewhere: show its latest copy to decide on. */
-  const refused = (cause: unknown) => {
-    const changed = note.text !== opened.text || note.pinned !== opened.pinned;
-    if (changed) {
-      // Nothing typed: take the new text, so a later Done can't write the old one back.
-      const draft = typed();
-      setOpened(note);
-      if (!draft) setText(note.text);
-      setError(
-        draft && text.trim() !== note.text
-          ? "This note was changed on another device. Done replaces it with your text; Cancel keeps the new version."
-          : "This note was changed on another device. This is the new version.",
-      );
-    } else setError(problemText(cause, "Couldn't save the note."));
-  };
-  const done = () => {
-    try {
-      saveDraft();
-      setError("");
-      onEdit(false);
-    } catch (cause) {
-      refused(cause);
-    }
-  };
-  const cancel = () => {
-    setText(opened.text);
+  /** Runs what was pressed in the open edit, which another list may have saved meanwhile. */
+  const onOpened = (act: () => void) => {
+    if (!drafts.get(key)) drafts.openEdit(editSubject, seenNote);
     setError("");
-    setUnsaved(false);
+    act();
+  };
+  const done = () =>
+    onOpened(() => {
+      if (drafts.finishEdit(key)) onEdit(false);
+    });
+  const cancel = () => {
+    drafts.cancel(key);
+    setError("");
     onEdit(false);
   };
-  // Leaving edit mode another way, such as by tapping another note, keeps what was typed.
+  // Leaving edit mode another way, such as by tapping another note, saves what was typed.
   const wasEditing = useRef(editing);
   useEffect(() => {
-    if (wasEditing.current && !editing && typed()) {
-      try {
-        saveDraft();
-      } catch (cause) {
-        refused(cause);
-        // Changed elsewhere and closed with nothing to press: keep the draft for the next tap.
-        // Any other refusal, such as an empty note, keeps the message it gave.
-        if (note.text !== opened.text || note.pinned !== opened.pinned) {
-          setUnsaved(true);
-          setError("Your change wasn't saved: this note changed elsewhere. Tap it to choose.");
-        }
-      }
+    if (wasEditing.current && !editing) {
+      const left = drafts.get(key);
+      // Emptied, there is nothing to keep: the note stays as it was.
+      if (left && isChanged(left) && !holdsWork(left)) setError("Enter a note.");
+      drafts.settle(key);
     }
     wasEditing.current = editing;
-  });
-  const removal = useConfirmation(() => {
-    try {
-      writes.remove(opened);
-      setError("");
-    } catch (cause) {
-      refused(cause);
-    }
-  });
+  }, [editing, drafts, key]);
+  const removal = useConfirmation(() => onOpened(() => drafts.removeNote(key)));
+  const said =
+    error ||
+    (editing ? draft?.problem : draft && holdsWork(draft) && keptText(draft)) ||
+    reply?.problem;
   const count = `${note.comments.length} ${note.comments.length === 1 ? "reply" : "replies"}`;
   const spoken = [
     note.pinned ? "Pinned" : note.label,
@@ -422,9 +356,9 @@ function NoteItem({
           <GrowingInput
             label="Edit note"
             autoFocus
-            value={text}
+            value={draft?.text ?? note.text}
             onChange={(next) => {
-              setText(next);
+              drafts.typeEdit(editSubject, seenNote, session, next);
               setError("");
             }}
           />
@@ -447,7 +381,7 @@ function NoteItem({
             hitSlop={{ top: 4, bottom: 4 }}
             style={styles.flex}
           >
-            <Text style={styles.text} numberOfLines={editing ? undefined : folded ? 1 : 3}>
+            <Text style={styles.text} numberOfLines={whole ? undefined : folded ? 1 : 3}>
               {note.label && !note.pinned && !folded && (
                 <Text style={styles.prefix}>{`${note.label.toUpperCase()}  `}</Text>
               )}
@@ -485,16 +419,7 @@ function NoteItem({
               accessibilityRole="switch"
               accessibilityLabel={note.pinTo ? `Pin to ${note.pinTo}` : "Pinned"}
               accessibilityState={{ checked: note.pinned }}
-              onPress={() => {
-                try {
-                  const saved = saveDraft();
-                  writes.setPinned(saved, !note.pinned);
-                  setOpened({ ...saved, pinned: !note.pinned });
-                  setError("");
-                } catch (cause) {
-                  refused(cause);
-                }
-              }}
+              onPress={() => onOpened(() => drafts.togglePin(key))}
               style={[styles.pin, note.pinned && styles.pinOn]}
             >
               <PinIcon color={note.pinned ? c.bg : c.fg2} size={12} />
@@ -575,18 +500,25 @@ function NoteItem({
       {showReplies && (
         <Replies
           kind={kind}
+          about={about}
           note={note}
           unread={(comment) => fresh.has(comment.id) || isUnread(comment, seen)}
           onError={setError}
-          onReplying={(on) => {
-            setReplying(on);
-            onReplying(on);
-          }}
         />
       )}
-      {error !== "" && (
+      {replying && !showReplies && (
+        <Tap
+          accessibilityRole="button"
+          accessibilityHint="Opens the replies"
+          onPress={() => setRepliesOpen(true)}
+          style={styles.kept}
+        >
+          <Text style={styles.keptText}>Your reply isn’t sent. Tap to finish it.</Text>
+        </Tap>
+      )}
+      {said && (
         <Text accessibilityRole="alert" style={styles.error}>
-          {error}
+          {said}
         </Text>
       )}
       {removal.asking && (
@@ -607,36 +539,28 @@ function NoteItem({
 /** A note's replies under it, oldest first, then a field to answer. */
 function Replies({
   kind,
+  about,
   note,
   unread,
   onError,
-  onReplying,
 }: {
   kind: NoteKind;
+  about: string;
   note: NoteLine;
   unread: (comment: NoteComment) => boolean;
   onError: (message: string) => void;
-  onReplying: (replying: boolean) => void;
 }) {
   const styles = useStyles(sheet);
   const writes = useNoteWrites(kind);
-  const [text, setText] = useState("");
-  const type = (next: string) => {
-    setText(next);
-    onReplying(next.trim() !== "");
+  const subject: DraftSubject = {
+    type: "reply",
+    kind,
+    about,
+    noteId: note.id,
+    workoutId: note.workoutId ?? null,
   };
-  // Closed with a reply half typed, the thread no longer holds it open.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the replies close.
-  useEffect(() => () => onReplying(false), []);
-  const send = () => {
-    try {
-      writes.reply(note.id, text);
-      type("");
-      onError("");
-    } catch (cause) {
-      onError(problemText(cause, "Couldn't save the reply."));
-    }
-  };
+  const { drafts, key, draft, session } = useNoteDraft(subject, true);
+  const text = draft?.text ?? "";
   return (
     <View style={styles.thread}>
       {note.comments.map((comment) => (
@@ -669,16 +593,21 @@ function Replies({
       ))}
       <View style={styles.replyField}>
         <GrowingInput
+          // Each reply sent hands the next one a new field, as a saved note does.
+          key={session}
           label={`Reply to ${note.text}`}
           placeholder="Reply"
           value={text}
-          onChange={type}
+          onChange={(next) => {
+            drafts.type(subject, session, next);
+            onError("");
+          }}
         />
         {text.trim() !== "" && (
           <Tap
             accessibilityRole="button"
             accessibilityLabel="Send reply"
-            onPress={send}
+            onPress={() => drafts.send(key)}
             style={styles.save}
           >
             <Text style={styles.saveText}>Send</Text>
@@ -739,54 +668,26 @@ function GrowingInput({
   );
 }
 
-function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boolean) => void }) {
+function AddField({ add }: { add: NoteAdd }) {
   const styles = useStyles(sheet);
   const c = useColors();
-  const [text, setText] = useState("");
-  const [pinned, setPinned] = useState(false);
-  const [error, setError] = useState("");
-  // Each saved note hands the next one a new field. On iOS, a word the keyboard was still
-  // correcting can come back from the old field after Save has emptied it, which put the saved
-  // text back in the field. The old field's late changes and blur are ignored.
-  const [field, setField] = useState(0);
-  const current = useRef(0);
-  // The text as last typed: a save reads it, so a second blur can't save the same note again.
-  const draft = useRef("");
+  const { subject } = add;
+  // Each saved note hands the next one a new field, by its session. On iOS, a word the keyboard was
+  // still correcting can come back from the old field after Save has emptied it, which put the
+  // saved text back in the field. What the old field still sends is ignored.
+  const { drafts, key, draft, session } = useNoteDraft(subject, true);
+  const text = draft?.text ?? "";
   const writing = text.trim() !== "";
-  const pin = add.alwaysPinned || pinned;
+  const pin = add.alwaysPinned || !!draft?.pinned;
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const actions = useRef<ComponentRef<typeof View>>(null);
-  const change = (next: string) => {
-    draft.current = next;
-    setText(next);
-    setError("");
-    onWriting(next.trim() !== "");
-  };
-  /** Null once saved or with nothing to save, otherwise why it couldn't be. */
-  const save = (left: boolean): string | null => {
-    const written = draft.current;
-    if (written.trim() === "") return null;
-    try {
-      add.onSave(written, pin, left);
-      change("");
-      setPinned(false);
-      current.current += 1;
-      setField(current.current);
-      return null;
-    } catch (cause) {
-      const problem = problemText(cause, "Couldn't save the note.");
-      setError(problem);
-      return problem;
-    }
-  };
-  useSavedOnLeave(() => save(true));
   // Leaving the field saves what was written, so a note needs no press on Save. Tabbing between
   // the field and its Pin and Save on the web isn't leaving it.
   const blurField = (event: unknown) => {
-    if (!focusMovesInto(event, actions.current)) save(true);
+    if (!focusMovesInto(event, actions.current)) drafts.settle(key);
   };
   const blurAction = (event: unknown) => {
-    if (!focusMovesInto(event, input.current, actions.current)) save(true);
+    if (!focusMovesInto(event, input.current, actions.current)) drafts.settle(key);
   };
   return (
     <View>
@@ -795,15 +696,13 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           <PlusIcon color={writing ? c.fg : c.fg3} size={ICON} strokeWidth={2} />
         </View>
         <GrowingInput
-          key={field}
+          key={session}
           label={add.label}
           placeholder={add.alwaysPinned ? "Add a pinned note" : "Add a note"}
           value={text}
-          onChange={(next) => {
-            if (field === current.current) change(next);
-          }}
+          onChange={(next) => drafts.type(subject, session, next, !!add.alwaysPinned)}
           onBlur={(event) => {
-            if (field === current.current) blurField(event);
+            if (session === drafts.session(key)) blurField(event);
           }}
           ref={input}
         />
@@ -814,13 +713,13 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
             <Tap
               accessibilityRole="switch"
               accessibilityLabel={`Pin to ${add.pinTo}`}
-              accessibilityState={{ checked: pinned }}
-              onPress={() => setPinned(!pinned)}
+              accessibilityState={{ checked: pin }}
+              onPress={() => drafts.choosePin(subject, !pin)}
               onBlur={blurAction}
-              style={[styles.pin, pinned && styles.pinOn]}
+              style={[styles.pin, pin && styles.pinOn]}
             >
-              <PinIcon color={pinned ? c.bg : c.fg2} size={12} />
-              <Text style={[styles.pinText, pinned && styles.pinTextOn]}>Pin</Text>
+              <PinIcon color={pin ? c.bg : c.fg2} size={12} />
+              <Text style={[styles.pinText, pin && styles.pinTextOn]}>Pin</Text>
             </Tap>
           )}
           <Text style={styles.hint} numberOfLines={2}>
@@ -829,7 +728,10 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           <Tap
             accessibilityRole="button"
             accessibilityLabel={`Save ${add.label.toLowerCase()}`}
-            onPress={() => save(false)}
+            onPress={() => {
+              add.onSave?.();
+              drafts.settle(key);
+            }}
             onBlur={blurAction}
             style={styles.save}
           >
@@ -837,9 +739,9 @@ function AddField({ add, onWriting }: { add: NoteAdd; onWriting: (writing: boole
           </Tap>
         </View>
       )}
-      {error !== "" && (
+      {draft?.problem && (
         <Text accessibilityRole="alert" style={styles.error}>
-          {error}
+          {draft.problem}
         </Text>
       )}
     </View>
@@ -921,6 +823,8 @@ const sheet = themedStyles((c) => ({
   editHint: { ...type.meta, fontSize: 10.5, color: c.fg3, paddingLeft: ICON + 8, paddingBottom: 4 },
   quietText: { ...type.action, color: c.fg2 },
   error: { ...type.meta, color: c.alert, paddingLeft: ICON + 8, paddingBottom: 4 },
+  kept: { minHeight: 28, paddingLeft: ICON + 8, justifyContent: "center" },
+  keptText: { ...type.meta, color: c.fg2 },
   problem: { paddingLeft: ICON + 8, paddingBottom: 4, gap: 2 },
   problemText: { ...type.meta, color: c.alert },
   problemActions: { flexDirection: "row", gap: space.sm },
