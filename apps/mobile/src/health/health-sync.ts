@@ -4,11 +4,13 @@ import {
   type HealthState,
   keepAnchor,
   leaveAgentWeights,
-  passedOn,
+  noteDeletions,
   placeCopies,
   queueAgentWeights,
-  queueReadings,
   readHealthState,
+  removedReading,
+  savedReading,
+  settledDeletion,
 } from "./health-state.ts";
 import { type HealthWeight, type HealthWeights, SAVED_PREFIX } from "./health-weights.ts";
 
@@ -151,9 +153,6 @@ const agentWeights = (store: DeviceStore) =>
     .filter(({ id, content }) => isAgentReading(id) && Number(content?.bodyweightKg) > 0)
     .map(({ id }) => id);
 
-const isLive = (data: () => HealthData) => (id: string) =>
-  data().store.get(KIND, id)?.deleted === false;
-
 /**
  * Forgets the deleted account on this phone (see DeviceStore.forgetAccount). That drops every
  * deletion the account held, so the health store's sync notes them first.
@@ -161,7 +160,7 @@ const isLive = (data: () => HealthData) => (id: string) =>
 export function forgetAccount(store: DeviceStore): void {
   const state = readHealthState();
   if (state)
-    queueReadings(
+    noteDeletions(
       state.phone,
       store.db
         .all(
@@ -174,7 +173,7 @@ export function forgetAccount(store: DeviceStore): void {
   store.forgetAccount();
 }
 
-type Current = () => Pick<HealthState, "pending" | "copies" | "removed"> | null;
+type Current = () => Pick<HealthState, "pending" | "deleted" | "removed" | "copies"> | null;
 
 async function readChanges(
   health: HealthWeights,
@@ -197,7 +196,7 @@ async function readChanges(
     read.anchor = all.anchor;
   }
   if (!current()) return 0;
-  leaveAgentWeights(phone, savedElsewhere(phone, read.deletedKeys), isLive(data));
+  leaveAgentWeights(phone, savedElsewhere(phone, read.deletedKeys), false);
   const { add, remove } = planHealthChanges(data().store, read.weights, read.deleted);
   if (add.length || remove.length) data().change((store) => store.putAndDelete(add, remove));
   // Only a weight from elsewhere proves that Leve may read. Without that proof, keep the place:
@@ -215,35 +214,31 @@ async function saveReadings(
   if (!current() || !health.canSave()) return;
   const prefix = `${SAVED_PREFIX}${phone}:`;
   const all = await health.saved();
-  const live = isLive(data);
   leaveAgentWeights(
     phone,
     savedElsewhere(
       phone,
       all.map(({ key }) => key),
     ),
-    live,
+    true,
   );
   const saved = all.filter(({ key }) => key.startsWith(prefix));
   const known = new Set(saved.map(({ key }) => key));
   placeCopies(phone, (id) => known.has(`${prefix}${id}`));
+  const row = (id: string) => data().store.get(KIND, id);
   const reading = (id: string) => {
     // Saved as new during this pass: the next one replaces it with its copy.
     if (current()?.copies.some(({ from }) => from === id)) return "unknown";
-    const row = data().store.get(KIND, id);
+    const held = row(id);
     // Which version stays in a conflict is the person's to settle first.
-    if (row?.unavailable || row?.status === "conflict") return "unknown";
-    const kg = row?.deleted ? null : row?.content?.bodyweightKg;
+    if (held?.unavailable || held?.status === "conflict") return "unknown";
+    const kg = held?.deleted ? null : held?.content?.bodyweightKg;
     if (typeof kg === "number" && kg > 0)
-      return { at: Date.parse(String(row?.content?.takenAt)), kg };
+      return { at: Date.parse(String(held?.content?.takenAt)), kg };
     // Nothing is deleted for being missing here either: data brought back from an older backup lacks
     // what was recorded since.
-    return row || current()?.pending.includes(id) ? "deleted" : "unknown";
+    return held || current()?.deleted.includes(id) ? "deleted" : "unknown";
   };
-  queueReadings(
-    phone,
-    (current()?.removed ?? []).filter((id) => typeof reading(id) === "object"),
-  );
   // One weight the health store refuses doesn't hold up the others. It is tried again next time.
   const problems: unknown[] = [];
   const attempt = async (work: () => Promise<void>) => {
@@ -261,28 +256,30 @@ async function saveReadings(
     if (now === "deleted")
       await attempt(async () => {
         await health.remove([uuid]);
-        passedOn(phone, id, true);
+        known.delete(key);
+        removedReading(phone, id);
       });
     else if (toGram(now.kg) !== toGram(kg) || Math.abs(now.at - at) >= 1000)
       await attempt(() => health.save({ key, version: version + 1, ...now }));
   }
-  for (const id of current()?.pending ?? []) {
+  // Before anything is saved, so one deleted while it is being saved stays noted.
+  for (const id of current()?.deleted ?? []) {
+    const now = reading(id);
+    if (typeof now === "object" || (now === "deleted" && !known.has(`${prefix}${id}`)))
+      settledDeletion(phone, id, row(id) !== null);
+  }
+  const { pending = [], removed = [] } = current() ?? {};
+  for (const id of new Set([...pending, ...removed])) {
     if (!current()) return;
     const key = `${prefix}${id}`;
     const now = reading(id);
-    // Still to be removed above, or hidden for now.
-    if (now === "unknown" || (now === "deleted" && known.has(key))) continue;
+    // Without a weight for now. It stays this phone's to save if it gets one.
+    if (typeof now === "string") continue;
     await attempt(async () => {
-      if (now !== "deleted" && !known.has(key)) {
-        // A version above any it had there before: the health store may still know a deleted one's.
-        const again = current()?.removed.includes(id);
-        const version = again ? Math.floor(Date.now() / 1000) : 1;
-        await health.save({ key, version, ...now });
-        // Deleted while it was being saved: the next pass removes it.
-        if (reading(id) === "deleted") return;
-      }
-      // Deleted before it was saved, it was never there. Without its weight, it can still get one.
-      passedOn(phone, id, now === "deleted" && live(id));
+      // A version above any it had there before: the health store may still know a deleted one's.
+      const version = removed.includes(id) ? Math.floor(Date.now() / 1000) : 1;
+      if (!known.has(key)) await health.save({ key, version, ...now });
+      savedReading(phone, id);
     });
   }
   if (problems.length) throw problems[0];
