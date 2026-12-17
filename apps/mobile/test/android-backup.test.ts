@@ -11,7 +11,8 @@ import { DATABASE_PATH, INSPECTION_FOLDER } from "../src/data/preview-storage.ts
 import { saveRest } from "../src/data/saved-rest.ts";
 import { files } from "./support/expo-file-system.ts";
 
-// Android matches whole file names only, so a renamed file would silently stop being backed up.
+// Android matches whole file names only, so a renamed file would silently stop being backed up. A
+// new file that should survive a new phone has to be added to the rules and written below.
 
 const require = createRequire(import.meta.url);
 const { getConfig } = require("expo/config");
@@ -91,9 +92,19 @@ it("uses these rules in the app rather than secure store's", async () => {
   const { android } = (
     await compileModsAsync(exp, { projectRoot: app, introspect: true, platforms: ["android"] })
   )._internal.modResults;
-  expect(android.manifest.manifest.application[0].$).toMatchObject({
+  const application = android.manifest.manifest.application[0];
+  expect(application.$).toMatchObject({
     "android:allowBackup": "true",
     "android:fullBackupContent": "@xml/leve_backup_rules",
     "android:dataExtractionRules": "@xml/leve_data_extraction_rules",
   });
+  // Android shuts the app down while it copies the database.
+  expect(application.property).toEqual([
+    {
+      $: {
+        "android:name": "android.app.backup.PROPERTY_USE_RESTRICTED_BACKUP_MODE",
+        "android:value": "true",
+      },
+    },
+  ]);
 });

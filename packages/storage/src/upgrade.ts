@@ -275,9 +275,6 @@ export async function openStorage(options: OpenStorageOptions): Promise<OpenedSt
     new StorageTooOldError(
       `${path} uses storage version ${found}; this build upgrades from ${definition.oldestUpgradable}`,
     );
-  if (marker && marker.to !== definition.version && marker.from < definition.oldestUpgradable) {
-    throw tooOld(marker.from);
-  }
   if (marker) {
     // A previous run committed an upgrade but did not finish verifying it.
     if (marker.to === definition.version) {
@@ -285,11 +282,11 @@ export async function openStorage(options: OpenStorageOptions): Promise<OpenedSt
       upgradedFrom = marker.from;
     } else if (engine.exists(snapshotPath(path, marker.from))) {
       // Written by another build; verify by restoring and upgrading again with this build.
+      if (marker.from < definition.oldestUpgradable) throw tooOld(marker.from);
       await restoreSnapshot(options, snapshotPath(options.path, marker.from));
       version = marker.from;
     } else {
-      // Another phone's upgrade, see `keepWithoutSnapshot`. The upgrade from here decodes it all.
-      keepWithoutSnapshot(options, marker);
+      checkWithoutSnapshot(options, marker);
     }
   }
   if (version < definition.version) {
@@ -383,7 +380,8 @@ async function upgrade(options: OpenStorageOptions, from: number): Promise<void>
       }
       tx.exec(MARKER_TABLE_SQL);
       tx.run(
-        "INSERT INTO storage_upgrade (id, from_version, to_version, counts) VALUES (1, ?, ?, ?)",
+        // Replaces the marker that `checkWithoutSnapshot` left in place.
+        "INSERT OR REPLACE INTO storage_upgrade (id, from_version, to_version, counts) VALUES (1, ?, ?, ?)",
         [from, definition.version, JSON.stringify(counts)],
       );
       writeStorageMeta(tx, {
@@ -444,12 +442,14 @@ function verify(db: SqlConnection, definition: StorageDefinition, marker: Upgrad
 }
 
 /**
- * Ends a committed upgrade that has no snapshot to go back to. A phone's backup leaves snapshots
- * out, so one made between the commit and its verification restores a database like this. It is
- * the only copy of the data there: keep it if it is sound, and otherwise leave it untouched.
+ * Checks an older build's committed upgrade that has no snapshot to go back to. A phone's backup
+ * leaves snapshots out, so one made between the commit and its verification restores a database
+ * like this. It is the only copy of the data there, so nothing is written to it. The marker stays
+ * until the upgrade to this build commits: that one decodes every record, and if it fails, the
+ * database still counts as unverified for every build.
  */
-function keepWithoutSnapshot(options: OpenStorageOptions, marker: UpgradeMarker): void {
-  const db = options.engine.open(options.path);
+function checkWithoutSnapshot(options: OpenStorageOptions, marker: UpgradeMarker): void {
+  const db = options.engine.open(options.path, { readOnly: true });
   try {
     const problems = verifyCommitted(db, options.definition, marker);
     if (problems.length > 0) {
@@ -457,7 +457,6 @@ function keepWithoutSnapshot(options: OpenStorageOptions, marker: UpgradeMarker)
         `cannot finish the upgrade of ${options.path} without its snapshot: ${problems.join("; ")}`,
       );
     }
-    db.run("DELETE FROM storage_upgrade WHERE id = 1");
   } finally {
     db.close();
   }
@@ -472,7 +471,7 @@ async function finishUpgrade(options: OpenStorageOptions, marker: UpgradeMarker)
     try {
       problems = verify(db, definition, marker);
       const before = snapshotPath(path, marker.from);
-      // Without the snapshot (see `keepWithoutSnapshot`) there is nothing to compare with.
+      // Without the snapshot (see `checkWithoutSnapshot`) there is nothing to compare with.
       if (problems.length === 0 && definition.verifyPreserved && engine.exists(before)) {
         const snapshot = engine.open(before, { readOnly: true });
         try {

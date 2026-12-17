@@ -433,7 +433,11 @@ Before an upgrade, the database is snapshotted with SQLite's backup mechanism (`
 backup API), never by copying files. The upgrade runs in one transaction and is then verified:
 integrity check, foreign-key check where foreign keys exist, record counts, and every record must
 decode. If verification fails, the snapshot is restored. The snapshot is kept until the next
-successful upgrade. Every release that holds real data must upgrade directly to the newest release,
+successful upgrade. A phone's backup leaves snapshots out, so one made between the commit and its
+verification restores an unverified database without its snapshot. That database must pass the same
+verification, on its own or as part of the upgrade to a newer version; only the comparison with the
+snapshot's uploads is left out. If it fails, opening stops and the database stays as it is, still
+marked as unverified. Every release that holds real data must upgrade directly to the newest release,
 including across skipped releases. Released migrations are never edited; later changes add new ones.
 Migrations count as released once their release is listed under `shipped` in `frozen-paths.json`.
 The v1.0.0 layouts (device storage version 5, server storage version 4) and the migrations leading
@@ -525,7 +529,10 @@ to them are released.
   replaces local data after confirmation and an offer to export the current state first. A backup
   from an older storage version is upgraded like any database; one from a newer version, or a
   damaged one, is refused before anything is replaced. Platform device backups are a bonus whose coverage
-  must be verified per platform.
+  must be verified per platform. On Android, Google's backup and the transfer to a new phone copy
+  the workout database, this phone's settings and a running rest, and nothing else
+  ([the rules](../apps/mobile/plugins/with-android-backup.js)). Google's cloud backup stops once
+  these exceed 25 MB.
 - CSV import only adds data. Imported workouts get ids derived from the import (local start time to
   the minute, plus how often that start time occurred before in the file); nested items get ids from
   their position, and custom exercises created by import from a hash of their normalised name, which

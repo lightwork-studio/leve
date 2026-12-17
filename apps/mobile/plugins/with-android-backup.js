@@ -21,6 +21,8 @@ const BACKED_UP_FILES = [
   "leve-rest-timer.json",
 ];
 
+const RESTRICTED_MODE = "android.app.backup.PROPERTY_USE_RESTRICTED_BACKUP_MODE";
+
 const includes = (indent) =>
   BACKED_UP_FILES.map((path) => `${indent}<include domain="file" path="${path}"/>`).join("\n");
 
@@ -61,6 +63,12 @@ module.exports = function withAndroidBackup(config) {
     application.$["android:allowBackup"] = "true";
     application.$["android:fullBackupContent"] = "@xml/leve_backup_rules";
     application.$["android:dataExtractionRules"] = "@xml/leve_data_extraction_rules";
+    // Android shuts the app down while it copies the files, so a set logged meanwhile can't leave
+    // half a write in the backup. From Android 16 an app has to ask for that.
+    application.property = [
+      ...(application.property ?? []).filter((item) => item.$["android:name"] !== RESTRICTED_MODE),
+      { $: { "android:name": RESTRICTED_MODE, "android:value": "true" } },
+    ];
     return mod;
   });
 };
