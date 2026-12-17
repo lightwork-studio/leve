@@ -833,7 +833,7 @@ describe("a weight an agent recorded", () => {
   async function deletedAndBack(
     { phone, agent }: Awaited<ReturnType<typeof setup>>,
     kg: number,
-    meanwhile = async () => {},
+    meanwhile: () => Promise<unknown> = async () => {},
   ) {
     deleteBodyweight(phone.store, id, phone.store.get("body_measurement", id)?.content ?? {});
     bodyweightEdited({ deleted: id });
@@ -1058,7 +1058,7 @@ describe("a weight an agent recorded", () => {
           weights: [],
           deleted: [],
           deletedKeys: [],
-          anchor,
+          anchor: String(anchor),
           more: false,
         });
         if (late) changes.mockImplementationOnce(nothing).mockImplementationOnce(nothing);
