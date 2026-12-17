@@ -1131,7 +1131,7 @@ it("shows which readings came from Apple Health, and offers to remove one instea
     );
     await act(() => row.props.onPress());
     expect(root.findAllByType(BodyweightEditor)).toHaveLength(0);
-    expect(texts(root).join(" ")).toContain("can’t be edited in Leve");
+    expect(texts(root).join(" ")).toContain("Can only be changed in Apple Health");
     await act(() => {
       let button = pressable(root, "Remove from Leve");
       while (!button.props.onPress && button.parent) button = button.parent;
