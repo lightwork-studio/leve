@@ -213,7 +213,7 @@ index 55fb9b3d5fa04d38ab8c2a8b3de7f7656afc401e..e4d27ce832249ed08fd9cdb2bc4f8dee
  }
 diff --git a/ios/Widgets/LeveActivityTap.swift b/ios/Widgets/LeveActivityTap.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..e452a847f7a59b43af26ee65781171c2d2fef9bc
+index 0000000000000000000000000000000000000000..4b4c4e9238822602f625be802c0d0acdacee4206
 --- /dev/null
 +++ b/ios/Widgets/LeveActivityTap.swift
 @@ -0,0 +1,564 @@
@@ -394,8 +394,8 @@ index 0000000000000000000000000000000000000000..e452a847f7a59b43af26ee65781171c2
 +}
 +
 +// Whether a rest button that changed nothing is drawn again, since iOS drew it pressed at the tap.
-+// Only while the rest clearly runs: past its end the rest's buttons are unseen, and drawing the
-+// activity again would bring in Log without a tap on Ready.
++// Only while the rest clearly runs: past its end −15 and +15 are unseen, and drawing the activity
++// again would bring in Log without a tap on Ready.
 +func leveRedrawsUnchangedRest(props: [String: Any], now: Double) -> Bool {
 +  guard let end = props["restEnd"] as? Double else { return false }
 +  return end > now + 1_000
@@ -1000,7 +1000,7 @@ index 0000000000000000000000000000000000000000..5d1fded5afc6f93688072d7ad86f2fe7
 +}
 diff --git a/ios/Widgets/LeveTapToggle.swift b/ios/Widgets/LeveTapToggle.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..6191909afb9f7a980acb447599f05f0e332577a6
+index 0000000000000000000000000000000000000000..9b0d4d27fb2491163eb023e285f48d0b24476c1d
 --- /dev/null
 +++ b/ios/Widgets/LeveTapToggle.swift
 @@ -0,0 +1,168 @@
@@ -1101,9 +1101,9 @@ index 0000000000000000000000000000000000000000..6191909afb9f7a980acb447599f05f0e
 +          }
 +          .allowsHitTesting(false)
 +        }
-+        // The one button that takes the tap, the same in both states and under no mask: with the
-+        // masked pills as its buttons, a toggle took no taps on the Lock Screen. Not fully clear,
-+        // since SwiftUI leaves invisible views out of hit testing.
++        // The one button that takes the tap, the same in both states and under no mask. A toggle
++        // whose buttons were the two masked pills took no taps on the Lock Screen; why isn't known.
++        // Not fully clear, since SwiftUI leaves invisible views out of hit testing.
 +        Button {
 +          configuration.isOn.toggle()
 +        } label: {

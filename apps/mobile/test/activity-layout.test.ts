@@ -1166,7 +1166,21 @@ describe("the Lock Screen's buttons as toggles", () => {
         switchAt: 120_000,
       });
       expect(toggle?.props.pressedFill).toBeUndefined();
-      // In their place on each card: same padding, spacing, header, row, width and text.
+      // In their place on each card: drawn from the same corner, last in a row that ends with them,
+      // with the same padding, spacing, header, row, width and text.
+      const over = ((view.banner as Node).props.children as Node[])[0] as Node;
+      expect((over.props as { alignment?: string }).alignment).toBe("top");
+      const inRow = (node: unknown) => {
+        const row = ((node as Node).props.children as unknown[]).filter(Boolean)[1] as Node;
+        return (row.props.children as unknown[]).filter(Boolean);
+      };
+      expect(inRow(check).map(typeName)).toEqual(["Spacer", "ZStack"]);
+      expect(inRow(check)[1]).toBe(toggle);
+      for (const which of [0, 1] as const) {
+        const [spacer, last] = inRow(layer(view.banner, which)).slice(-2);
+        expect(typeName(spacer)).toBe("Spacer");
+        expect(buttons(last).at(-1)).toBe(button(which));
+      }
       const spacing = (node: unknown) => {
         const { alignment, spacing } = (node as { props: Record<string, unknown> }).props;
         return { alignment, spacing, padding: modifier(node, "padding") };

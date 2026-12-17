@@ -524,8 +524,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // The check Skip and Ready show at the tap. The rest's card lies on top and takes the taps even
   // once hidden, so a check drawn in it would never be seen on Ready. This toggle lies over both
   // cards instead, in their buttons' place, and is clear until tapped: the check it then draws
-  // covers whichever of the two shows. A tap it misses reaches the button under it, which does the
-  // same. The empty space around it takes no taps.
+  // covers whichever of the two shows. The buttons under it do the same, for a tap it misses. The
+  // empty space around it takes no taps.
   const checkOverSkip = (
     <VStack alignment="leading" spacing={cardSpacing} modifiers={[cardPadding]}>
       <Spacer modifiers={[headerHeight]} />
