@@ -748,6 +748,17 @@ describe("a weight an agent recorded", () => {
     put(80);
     await arrives();
     expect(saved()).toEqual([80]);
+
+    // Also when the first one never got there.
+    const other = "agent:refused";
+    put(90, other);
+    healthKit.refused = [90];
+    await expect(arrives()).rejects.toThrow("Not authorized");
+    put(null, other);
+    await arrives();
+    put(81, other);
+    await arrives();
+    expect(saved().toSorted()).toEqual([80, 81]);
   });
 
   describe("with another phone on the same Apple Health", () => {
