@@ -7,7 +7,9 @@ const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.m
 
 it("runs every part of `pnpm check` and `pnpm check:builds` in CI", () => {
   const { scripts } = JSON.parse(read("package.json")) as { scripts: Record<string, string> };
-  const runs = [...read(".github/workflows/ci.yml").matchAll(/- \{ part: .+?, run: "(.+)" \}/g)]
+  const ci = read(".github/workflows/ci.yml");
+  expect(ci).toMatch(/^ {6}- run: \$\{\{ matrix\.run \}\}$/m);
+  const runs = [...ci.matchAll(/^ +- \{ part: .+?, run: "(.+)" \}$/gm)]
     .flatMap((match) => match[1]?.split(" && ") ?? [])
     .sort();
   const parts = `${scripts.check} && ${scripts["check:builds"]}`

@@ -196,9 +196,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUNS: repos/${{ github.repository }}/actions/workflows/ci.yml/runs?event=pull_request&per_page=100&head_sha=${{ github.event.pull_request.head.sha }}
+          # Anyone can open a pull request with the same commit from a fork. That one doesn't count.
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          NEWER: >-
+            [.workflow_runs[] | select(.head_repository.full_name == env.HEAD_REPOSITORY and
+            .head_branch == env.GITHUB_HEAD_REF and .run_number > (env.GITHUB_RUN_NUMBER | tonumber))] | length
         run: |
           for wait in 5 15 0; do
-            if newer="$(gh api "$RUNS" --jq "[.workflow_runs[] | select(.run_number > $GITHUB_RUN_NUMBER)] | length")"; then
+            if newer="$(gh api "$RUNS" --jq "$NEWER")"; then
               break
             fi
             newer=unknown
