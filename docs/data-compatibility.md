@@ -562,9 +562,10 @@ to them are released.
   - It does the same for weights agents record over MCP that reach it while this is on, in a version
     that knows them. The server makes their ids: `agent:` plus a hash of the account and the id
     the agent asked for. The prefix tells a phone that no other phone typed it and saves it itself,
-    and the hash keeps two accounts' weights apart. Agents' weights from before the prefix stay in Leve alone. The first phone to save one
-    looks after it, and others that share its Apple Health leave it alone once they see it there, or
-    that it was deleted there. Until Apple Health has told them, they can save it as well.
+    and the hash keeps two accounts' weights apart. Agents' weights from before the prefix stay in
+    Leve alone. The first phone to save one looks after it, and others that share its Apple Health
+    leave it alone once they see it there, or that it was deleted there. Until Apple Health has told
+    them, they can save it as well.
   - Whether it is on, how far it has read and which weights it has still to pass on stay on the
     phone. They are forgotten whenever its data is deleted or replaced, and it is then off. They
     count only on the phone they were made on, which a keychain item bound to that phone shows: on
