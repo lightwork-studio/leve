@@ -206,8 +206,9 @@ the same runner, with `EXPO_TOKEN` and the signing certificate it needs anyway.
 
 A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
 push builds again; running the workflow manually with "build" set retries at once. If only
-**record-ios-build** fails, TestFlight already has the build: re-run that job, or the next push adds
-another one.
+**record-ios-build** fails, TestFlight already has the build: re-run that job before the next build is
+recorded, since the newest record counts as the newest build. After that, run the workflow with
+"build" set instead.
 
 ## App Store
 

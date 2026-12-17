@@ -14,9 +14,10 @@
 #
 # Needs EXPO_TOKEN, and GH_TOKEN and GITHUB_REPOSITORY to read that record. A build also needs
 # ASC_API_KEY_P8 (the App Store Connect API key's contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID.
-# Those three are taken out of the environment first, so no command run here gets them, and the key is written to a file outside the project only for the upload.
-# That keeps it from being captured by accident, not from a hostile dependency: the build runs on
-# the same runner as the same user, with EXPO_TOKEN and the signing certificate it needs anyway.
+# GH_TOKEN and those three are taken out of the environment first, so no other command gets them,
+# and the key is written to a file outside the project only for the upload. That keeps it from being
+# captured by accident, not from a hostile dependency: the build runs on the same runner as the same
+# user, with EXPO_TOKEN and the signing certificate it needs anyway.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Builds run only in CI, whose
 # fresh checkout holds nothing but committed files: the build takes the working tree.
 set -euo pipefail
@@ -26,7 +27,8 @@ cd "$(dirname "$0")/.."
 asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID
+gh_token="${GH_TOKEN:-}"
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
 
 EAS_CLI="eas-cli@27.11.0"
 eas() { npx --yes "$EAS_CLI" "$@"; }
@@ -78,12 +80,10 @@ echo "Release $release, commit $commit, iOS runtime version $runtime"
 # build testers have, and an update for an older runtime wouldn't reach them.
 newest=""
 if [ "${FORCE_BUILD:-false}" != "true" ]; then
-  newest="$(gh api \
+  newest="$(GH_TOKEN="$gh_token" gh api \
     "repos/$GITHUB_REPOSITORY/deployments?environment=testflight&task=ios-build&per_page=1" \
     --jq '.[0].payload.runtime // ""')"
 fi
-# Nothing after this needs it, and a build runs dependency code.
-unset GH_TOKEN
 
 report() {
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

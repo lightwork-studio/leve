@@ -55,6 +55,8 @@ const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("nod
 const args = process.argv.slice(2);
 if (process.env.LEVE_APP_VARIANT !== "preview") process.exit(2);
 const command = args[2];
+const secretEnv = Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN");
+if (command === "env:exec" && secretEnv.length > 0) process.exit(4);
 if (command === "env:exec" && args[3] === "preview" &&
     args[4] === "EXPO_NO_DOTENV=1 pnpm exec expo-updates runtimeversion:resolve --platform ios --workflow managed") {
   console.log('{"runtimeVersion":"test-runtime"}');
@@ -71,7 +73,7 @@ appendFileSync(process.env.TEST_EAS_LOG, JSON.stringify({
   submitKeyFile: config.submit.preview.ios.ascApiKeyPath && existsSync(config.submit.preview.ios.ascApiKeyPath)
     ? readFileSync(config.submit.preview.ios.ascApiKeyPath, "utf8")
     : undefined,
-  secretEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN"),
+  secretEnv,
 }) + "\\n");
 if (command === "build") {
   writeFileSync(args[args.indexOf("--output") + 1], process.env.TEST_APP_RUNTIME);
@@ -83,13 +85,15 @@ if (command === "build") {
 `,
     { mode: 0o755 },
   );
-  // Stands in for GitHub: answers with the newest recorded build's runtime, or fails.
+  // Stands in for GitHub: answers with the newest recorded build's runtime, or fails. The query is
+  // checked in full, since one that finds nothing would only show as a build on every push.
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env node
-const { searchParams, pathname } = new URL(process.argv[3], "https://api.github.com");
+const [, , , path, option, filter] = process.argv;
 if (process.env.GH_TOKEN !== "test-token" || process.env.TEST_GITHUB_FAILS === "true") process.exit(1);
-if (pathname !== "/repos/test/leve/deployments" || searchParams.get("task") !== "ios-build") process.exit(3);
+if (path !== "repos/test/leve/deployments?environment=testflight&task=ios-build&per_page=1") process.exit(3);
+if (option !== "--jq" || filter !== '.[0].payload.runtime // ""') process.exit(3);
 console.log(process.env.TEST_NEWEST_BUILD);
 `,
     { mode: 0o755 },
@@ -209,6 +213,16 @@ it("builds on the macOS runner, uploads to TestFlight, then reports the build's 
   // need this job.
   deploy({ buildHere: true, decidedRuntime: "linux-runtime" });
   expect(stdout).toContain("::warning::deploy-ios resolved runtime linux-runtime");
+});
+
+it("is recorded by the Release workflow where the script looks", () => {
+  const workflow = readFileSync(
+    new URL("../../../.github/workflows/release.yml", import.meta.url),
+    "utf8",
+  );
+  const job = workflow.split(/^ {2}(?=[\w-]+:\r?$)/m).find((text) => text.startsWith("record-ios"));
+  expect(job).toContain("-f environment=testflight -f task=ios-build");
+  expect(job).toContain('-f "payload[runtime]=$RUNTIME"');
 });
 
 it("reports no build when TestFlight refuses it, so the next commit builds again", {
