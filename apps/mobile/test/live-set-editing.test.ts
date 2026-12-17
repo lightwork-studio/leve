@@ -11,7 +11,7 @@ import {
   useContext,
   useState,
 } from "react";
-import { Platform, Text } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { withTiming } from "react-native-reanimated";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import initSqlJs from "sql.js";
@@ -53,7 +53,7 @@ import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
 import { moveFocus } from "../src/ui/focus.ts";
 import { haptic } from "../src/ui/haptics.ts";
-import { KeptNotes, NoteDraftsHost } from "../src/ui/kept-notes.tsx";
+import { KeptNotes, NoteDraftsHost, ScreenLayout } from "../src/ui/kept-notes.tsx";
 import { KeyboardRoom } from "../src/ui/keyboard-room.tsx";
 import {
   RestSlab,
@@ -67,6 +67,7 @@ import { isSwipe, SWIPE_OPEN, swipeOffset } from "../src/ui/live/swipe-row.tsx";
 import { dockTarget } from "../src/ui/live/targets.ts";
 import { UndoToast } from "../src/ui/live/undo-toast.tsx";
 import { buildWorkoutPlayer } from "../src/ui/live/use-workout-player.ts";
+import { ToastHost } from "../src/ui/notice.tsx";
 
 // The live workout's set editor in the dock, removing with Undo, and reps in reserve. Native views
 // and animations are inert in Node; the screen's controls and its writes are real.
@@ -2931,4 +2932,27 @@ describe("replacing an exercise", () => {
     expect(cell(ui, "kg for set 1")).toBe("40");
     expect(hint()).toBe("Suggested");
   });
+});
+
+it("shows toasts on the screen on top only, so a cover never hides them", async () => {
+  // The live workout, under its summary.
+  const layer = (name: string, onTop: boolean) =>
+    createElement(
+      OnTop.Provider,
+      { value: onTop },
+      createElement(
+        ScreenLayout,
+        { route: { name } } as never,
+        createElement(View, { testID: name }),
+      ),
+    );
+  await act(() => {
+    screen = create(
+      createElement(Fragment, null, layer("workout/active", false), layer("workout/finish", true)),
+    );
+  });
+  const shown = screen?.root
+    .findAllByType(ScreenLayout)
+    .map((node) => node.findAllByType(ToastHost).length);
+  expect(shown).toEqual([0, 1]);
 });

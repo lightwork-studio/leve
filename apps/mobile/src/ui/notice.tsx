@@ -107,5 +107,6 @@ const sheet = themedStyles((c) => ({
   bannerText: { flex: 1, minWidth: 0, gap: 4 },
   bannerLabel: { ...type.label, color: c.alert },
   bannerMessage: popupMessage(c),
-  toastDock: { position: "absolute", left: gutter.group, right: gutter.group, zIndex: 25 },
+  // Over the card about unsaved notes, which waits for OK while a toast goes by itself.
+  toastDock: { position: "absolute", left: gutter.group, right: gutter.group, zIndex: 35 },
 }));
