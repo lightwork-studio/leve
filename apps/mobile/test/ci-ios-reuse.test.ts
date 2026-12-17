@@ -60,6 +60,16 @@ it("reuses an iOS check that passed for the same native inputs", async () => {
   expect((await find([{ id: 1, builds: [{}] }])).reused).toBe(true);
 });
 
+it("asks for the branch's pull request runs of the last seven days", async () => {
+  const { asked } = await find([]);
+  const query = new URLSearchParams(asked[0]?.split("?")[1]);
+  expect(Object.fromEntries(query)).toMatchObject({
+    event: "pull_request",
+    branch: "feature",
+    created: ">=2026-12-09T12:00:00Z",
+  });
+});
+
 it("builds when no earlier run checked these inputs, or it did not pass", async () => {
   expect((await find([])).reused).toBe(false);
   expect((await find([{ id: 1, builds: [] }])).reused).toBe(false);

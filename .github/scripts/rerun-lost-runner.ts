@@ -49,11 +49,17 @@ async function isCurrent(api: Api, run: Run): Promise<boolean> {
   });
   const pulls = await api<{ head: { sha: string } }[]>(`/pulls?${query}`);
   if (!pulls.some((pull) => pull.head.sha === run.head_sha)) return false;
-  // Reopening a pull request starts another run for the same commit.
+  // Reopening a pull request starts another run for the same commit. So does a pull request that
+  // someone else opens with it, which doesn't count.
   const { workflow_runs } = await api<{ workflow_runs: Run[] }>(
     `/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${run.head_sha}&per_page=100`,
   );
-  return workflow_runs.every((other) => other.run_number <= run.run_number);
+  return !workflow_runs.some(
+    (other) =>
+      other.run_number > run.run_number &&
+      other.head_branch === run.head_branch &&
+      other.head_repository?.full_name === run.head_repository?.full_name,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

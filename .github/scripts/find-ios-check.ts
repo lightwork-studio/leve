@@ -43,7 +43,7 @@ export async function findIosCheck(api: Api, options: Options): Promise<boolean>
     event: "pull_request",
     branch,
     created: `>=${new Date(now() - MAX_AGE).toISOString().slice(0, 19)}Z`,
-    per_page: "20",
+    per_page: "100",
   });
   const { workflow_runs } = await api<{ workflow_runs: Run[] }>(
     `/actions/workflows/ci.yml/runs?${query}`,

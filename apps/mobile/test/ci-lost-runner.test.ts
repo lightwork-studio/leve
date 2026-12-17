@@ -14,15 +14,15 @@ async function rerun({
   event = "pull_request",
   attempt = 1,
   current = "sha",
-  newerRun = false,
+  newerRun,
 }: {
   jobs: Job[];
   event?: string;
   attempt?: number;
   /** The head of the open pull request or branch, or null when the pull request is closed. */
   current?: string | null;
-  /** Whether the same commit has a newer run. */
-  newerRun?: boolean;
+  /** A newer run of the same commit, by the owner and branch it came from. */
+  newerRun?: { owner: string; branch: string };
 }) {
   const posted: string[] = [];
   const answer = (path: string, method: string): unknown => {
@@ -34,7 +34,7 @@ async function rerun({
         run_number: 10,
         head_branch: "feature/a",
         head_sha: "sha",
-        head_repository: { owner: { login: "someone" } },
+        head_repository: { full_name: "someone/leve", owner: { login: "someone" } },
       };
     if (path.startsWith(`/actions/runs/1/attempts/${attempt}/jobs`))
       return { jobs: jobs.map((job) => ({ ...job, name: `job ${job.id}` })) };
@@ -43,7 +43,17 @@ async function rerun({
     if (path === "/pulls?state=open&head=someone%3Afeature%2Fa")
       return current === null ? [] : [{ head: { sha: current } }];
     if (path.startsWith("/actions/workflows/ci.yml/runs?event=pull_request&head_sha=sha&"))
-      return { workflow_runs: [{ run_number: newerRun ? 11 : 9 }, { run_number: 10 }] };
+      return {
+        workflow_runs: [
+          { number: 9, owner: "someone", branch: "feature/a" },
+          { number: 10, owner: "someone", branch: "feature/a" },
+          ...(newerRun ? [{ number: 11, ...newerRun }] : []),
+        ].map(({ number, owner, branch }) => ({
+          run_number: number,
+          head_branch: branch,
+          head_repository: { full_name: `${owner}/leve` },
+        })),
+      };
     if (path === "/branches/feature%2Fa") return { commit: { sha: current } };
     throw new Error(`Unexpected request: ${path}`);
   };
@@ -72,6 +82,20 @@ it("stops after the fourth attempt", async () => {
 it("does not rerun a commit that is no longer current", async () => {
   expect(await rerun({ jobs: [lostJob], current: "newer" })).toEqual([]);
   expect(await rerun({ jobs: [lostJob], current: null })).toEqual([]);
-  expect(await rerun({ jobs: [lostJob], newerRun: true })).toEqual([]);
+  const newerRun = { owner: "someone", branch: "feature/a" };
+  expect(await rerun({ jobs: [lostJob], newerRun })).toEqual([]);
   expect(await rerun({ jobs: [lostJob], event: "push", current: "newer" })).toEqual([]);
+});
+
+it("reruns although someone else opened a pull request with the same commit", async () => {
+  for (const newerRun of [
+    { owner: "outsider", branch: "feature/a" },
+    { owner: "someone", branch: "feature/b" },
+  ])
+    expect(await rerun({ jobs: [lostJob], newerRun })).toHaveLength(1);
+});
+
+it("never reruns a job that started", async () => {
+  const started: Job = { ...lostJob, steps: [{}] };
+  expect(await rerun({ jobs: [started] })).toEqual([]);
 });

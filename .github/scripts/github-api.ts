@@ -23,7 +23,7 @@ export type Job = {
 export function githubApi(): Api {
   const { GITHUB_API_URL = "https://api.github.com", GITHUB_REPOSITORY, GH_TOKEN } = process.env;
   if (!GITHUB_REPOSITORY || !GH_TOKEN) throw new Error("Set GITHUB_REPOSITORY and GH_TOKEN.");
-  return async <T>(path: string, method = "GET") => {
+  const request = async <T>(path: string, method: string) => {
     const response = await fetch(`${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}${path}`, {
       method,
       headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${GH_TOKEN}` },
@@ -32,5 +32,13 @@ export function githubApi(): Api {
     if (!response.ok) throw new Error(`${method} ${path}: HTTP ${response.status}`);
     const body = await response.text();
     return (body ? JSON.parse(body) : undefined) as T;
+  };
+  return async <T>(path: string, method = "GET") => {
+    // A failed lookup costs a build or a full check, so reads get a second try.
+    if (method !== "GET") return request<T>(path, method);
+    return request<T>(path, method).catch(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
+      return request<T>(path, method);
+    });
   };
 }
