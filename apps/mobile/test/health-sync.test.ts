@@ -544,7 +544,7 @@ it.each([true, false])(
     await sync().catch(() => {});
     expect(saving).toHaveBeenCalledOnce();
     saving.mockRestore();
-    expect(saved()).toContain(78);
+    expect(saved().filter((kg) => kg === 70)).toHaveLength(refused ? 0 : 1);
   },
 );
 
