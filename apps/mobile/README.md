@@ -60,6 +60,18 @@ set in `eas.json`. Keep `EXPO_PUBLIC_HEVY_IMPORT_URL` out of the EAS `production
 would override this in updates but not in builds. Browsers don't offer it: the Worker sends no CORS
 headers.
 
+## Apple Health
+
+Settings offers **Apple Health** on iPhones, off until turned on. It reads and saves bodyweight, when
+Leve opens and after an edit, never in the background. `src/health/health-sync.ts` holds the rules,
+which [the data standard](../../docs/data-compatibility.md#accounts-local-mode-backups-and-import)
+describes, and `apple-health.ts` the calls to HealthKit. Another platform's health store needs its own
+`HealthWeights`. Expo Go and browsers don't offer it.
+
+The app's App ID needs the HealthKit capability, and its provisioning profile must be issued after
+that was turned on, or the build fails to sign. Check on an iPhone: the simulator has a Health app to
+add weights in, but no scale or other apps that write to it.
+
 ## Diagnostics
 
 Leve Preview, the TestFlight build, sends PostHog (EU Cloud) a session replay, screen views,

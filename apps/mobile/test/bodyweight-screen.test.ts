@@ -15,6 +15,7 @@ import { EXERCISES } from "../src/data/exercises.ts";
 import { progressData } from "../src/data/read.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
+import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 import { AboutSheet } from "../src/ui/about-sheet.tsx";
 import { BodyweightEditor } from "../src/ui/bodyweight-editor.tsx";
 import { dayLabel } from "../src/ui/format.ts";
@@ -22,6 +23,7 @@ import { Group, InfoAside } from "../src/ui/group.tsx";
 import { LineChart } from "../src/ui/line-chart.tsx";
 import { MuscleCard } from "../src/ui/muscle-map.tsx";
 
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
   FlatList: ({
@@ -1087,6 +1089,106 @@ it("opens the sync review instead of deleting when the held reading has another 
   } finally {
     await act(() => screen?.unmount());
     await world.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows which readings came from Apple Health, and offers to remove one instead of editing it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/from-health",
+    appVersion: "test",
+  });
+  let screen: ReactTestRenderer | undefined;
+  try {
+    const id = "health:5c3d8b1e-0f4a-4e57-9a53-6d1f0b7f2c11";
+    store.put("body_measurement", "typed", {
+      takenAt: "2026-11-10T08:00:00.000Z",
+      bodyweightKg: 70,
+      fatPercent: null,
+    });
+    store.put("body_measurement", id, {
+      takenAt: "2026-11-11T08:00:00.000Z",
+      bodyweightKg: 71,
+      fatPercent: null,
+    });
+    await act(() => {
+      screen = create(createElement(BodyweightHistory));
+    });
+    if (!screen) throw Error("Missing history");
+    const root = screen.root;
+    const texts = (node: ReactTestInstance) =>
+      node.findAllByType(Text).map((n) => n.children.filter((c) => typeof c === "string").join(""));
+    const rows = root.findAll((n) => String(n.type) === "Row");
+    expect(rows.map((row) => texts(row).some((text) => text.endsWith("· Apple Health")))).toEqual([
+      true,
+      false,
+    ]);
+
+    const row = root.find((n) =>
+      String(n.props.accessibilityLabel).startsWith("Bodyweight from Apple Health for "),
+    );
+    await act(() => row.props.onPress());
+    expect(root.findAllByType(BodyweightEditor)).toHaveLength(0);
+    expect(texts(root).join(" ")).toContain("can’t be edited in Leve");
+    await act(() => {
+      let button = pressable(root, "Remove from Leve");
+      while (!button.props.onPress && button.parent) button = button.parent;
+      button.props.onPress();
+    });
+    expect(texts(root).join(" ")).toMatch(
+      /The 71 kg reading from .+ will be removed from Leve\. It stays in Apple Health\./,
+    );
+    await confirmAction(root, "Remove from Leve");
+    expect(store.get("body_measurement", id)?.deleted).toBe(true);
+    expect(store.list("body_measurement").map((r) => r.id)).toEqual(["typed"]);
+    expect(root.findAllByType(Modal)).toHaveLength(0);
+  } finally {
+    await act(() => screen?.unmount());
+    store.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("passes a weight recorded on the screen on to Apple Health's sync", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/to-health",
+    appVersion: "test",
+  });
+  let screen: ReactTestRenderer | undefined;
+  try {
+    turnOnHealth();
+    for (const Screen of [BodyweightHistory, ProgressScreen]) {
+      await act(() => {
+        screen = create(createElement(Screen));
+      });
+      if (!screen) throw Error("Missing screen");
+      const root = screen.root;
+      const press = (label: string) =>
+        act(() => {
+          let button = pressable(root, label);
+          while (!button.props.onPress && button.parent) button = button.parent;
+          button.props.onPress();
+        });
+      await press("Record bodyweight");
+      await act(() =>
+        root
+          .findByProps({ accessibilityLabel: "Today's bodyweight in kg" })
+          .props.onChangeText("70"),
+      );
+      await press("Save");
+      await act(() => screen?.unmount());
+    }
+    const recorded = store.list("body_measurement").map((row) => row.id);
+    expect(recorded).toHaveLength(2);
+    expect(readHealthState()?.pending.toSorted()).toEqual(recorded.toSorted());
+  } finally {
+    await act(() => screen?.unmount());
+    forgetHealth();
+    store.close();
     vi.unstubAllGlobals();
   }
 });

@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  HEALTH_ID_PREFIX,
   type JsonObject,
   MAX_DESCENDANTS,
   MAX_REVISION,
@@ -140,6 +141,20 @@ export function registerWriteTools(
       );
     }
     const { kind, id } = submission;
+    // A reading from the phone's health store mirrors its sample there, so only the store changes
+    // it. Nor can an agent make up one: the phone would take it for a sample's. Deleting is fine.
+    if (submission.op === "put" && id.startsWith(HEALTH_ID_PREFIX)) {
+      return reply(
+        {
+          status: "read_only",
+          message:
+            "This reading comes from Apple Health and can only be changed there. It can be deleted here, or a separate measurement created under another ID.",
+          kind,
+          id,
+        },
+        true,
+      );
+    }
     const taken = writeLimit?.take(account);
     if (taken && !taken.ok) {
       return reply(

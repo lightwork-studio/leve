@@ -3,7 +3,8 @@
 # Leve
 
 A workout tracker for iPhone. Build routines, log sets, keep workout notes, and follow your progress.
-In Settings, **Import from Hevy** adds workouts from a Hevy CSV export.
+In Settings, **Import from Hevy** adds workouts from a Hevy CSV export, and **Apple Health** keeps your
+bodyweight in step with the Health app.
 
 ## Get Leve
 

@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../src/data/app-data.tsx";
 import { correctBodyweight, deleteBodyweight, recordBodyweight } from "../src/data/bodyweight.ts";
 import { useProgress } from "../src/data/queries.ts";
+import { bodyweightEdited } from "../src/health/health-state.ts";
+import { isHealthReading } from "../src/health/health-sync.ts";
 import { measurementClock } from "../src/model/measurement-clock.ts";
 import { lineAxis } from "../src/model/progress.ts";
 import { font, gutter, numeral, radius, space, type } from "../src/theme.ts";
@@ -51,11 +53,37 @@ export default function BodyweightHistory() {
     const content = store.get("body_measurement", reading.id)?.content;
     if (content) setDeleting({ reading, content });
   };
-  const fat = deleting?.content.fatPercent;
+  const removeReading = (reading: (typeof measurements)[number], content: JsonObject) => {
+    try {
+      change((store) => deleteBodyweight(store, reading.id, content));
+    } catch (cause) {
+      // A toast shows wherever the list is scrolled to, and reads the reason out.
+      haptic.warning();
+      showToast((cause as Error).message);
+      return;
+    }
+    if (!isHealthReading(reading.id)) bodyweightEdited({ deleted: reading.id });
+    haptic.tap();
+    announce("Measurement deleted");
+  };
+  const deletion = ({ reading, content }: NonNullable<typeof deleting>) => {
+    const fat = content.fatPercent;
+    const what = `The ${weightValue(reading.kg, unit)} ${unit} reading from ${dayLabel(new Date(reading.at).toISOString())} at ${measurementTime(reading.at)}${typeof fat === "number" ? `, with ${fat.toLocaleString()}% body fat,` : ""}`;
+    return isHealthReading(reading.id)
+      ? `${what} will be removed from Leve. It stays in Apple Health.`
+      : `${what} will be deleted.`;
+  };
   const reading = editor?.reading;
   const conflict = conflicts.find((row) => row.id === reading?.id);
   const reviewing = !!conflict && !!editor?.reviewing;
-  const editorTitle = reading ? "Edit measurement" : "Record bodyweight";
+  const fromHealth = !!reading && isHealthReading(reading.id);
+  const openContent =
+    reading && fromHealth ? store.get("body_measurement", reading.id)?.content : null;
+  const editorTitle = fromHealth
+    ? "From Apple Health"
+    : reading
+      ? "Edit measurement"
+      : "Record bodyweight";
   const unit = settings.weightUnit;
   const insets = useSafeAreaInsets();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -182,6 +210,7 @@ export default function BodyweightHistory() {
         renderItem={({ item, index }) => {
           const iso = new Date(item.at).toISOString();
           const time = measurementTime(item.at);
+          const imported = isHealthReading(item.id);
           return (
             <Tap
               style={[
@@ -191,7 +220,7 @@ export default function BodyweightHistory() {
                 index > 0 && styles.divider,
               ]}
               accessibilityRole="button"
-              accessibilityLabel={`Edit bodyweight for ${dayLabel(iso)} at ${time}, ${weightValue(item.kg, unit)} ${unit}`}
+              accessibilityLabel={`${imported ? "Bodyweight from Apple Health" : "Edit bodyweight"} for ${dayLabel(iso)} at ${time}, ${weightValue(item.kg, unit)} ${unit}`}
               // Holding a reading offers to delete it; screen readers get that as an action.
               accessibilityActions={[{ name: "delete", label: "Delete measurement" }]}
               onAccessibilityAction={({ nativeEvent }) => {
@@ -206,7 +235,7 @@ export default function BodyweightHistory() {
             >
               <View style={styles.date}>
                 <Text style={styles.day}>{dayLabel(iso)}</Text>
-                <Text style={styles.time}>{time}</Text>
+                <Text style={styles.time}>{imported ? `${time} · Apple Health` : time}</Text>
               </View>
               <Text style={styles.value}>{`${weightValue(item.kg, unit)} ${unit}`}</Text>
               <ChevronIcon size={16} strokeWidth={2} color={c.fg3} />
@@ -216,21 +245,12 @@ export default function BodyweightHistory() {
       />
       {deleting && (
         <ActionSheet
-          message={`The ${weightValue(deleting.reading.kg, unit)} ${unit} reading from ${dayLabel(new Date(deleting.reading.at).toISOString())} at ${measurementTime(deleting.reading.at)}${typeof fat === "number" ? `, with ${fat.toLocaleString()}% body fat,` : ""} will be deleted.`}
-          action="Delete measurement"
+          message={deletion(deleting)}
+          action={isHealthReading(deleting.reading.id) ? "Remove from Leve" : "Delete measurement"}
           keep="Keep measurement"
           onConfirm={() => {
             setDeleting(null);
-            try {
-              change((store) => deleteBodyweight(store, deleting.reading.id, deleting.content));
-            } catch (cause) {
-              // A toast shows wherever the list is scrolled to, and reads the reason out.
-              haptic.warning();
-              showToast((cause as Error).message);
-              return;
-            }
-            haptic.tap();
-            announce("Measurement deleted");
+            removeReading(deleting.reading, deleting.content);
           }}
           onClose={() => setDeleting(null)}
         />
@@ -243,11 +263,33 @@ export default function BodyweightHistory() {
                 eyebrow: `${dayLabel(new Date(reading.at).toISOString())} · ${measurementTime(reading.at)}`,
               }
             : {})}
-          {...(reviewing ? { close: "x" as const, closeLabel: "Close review" } : {})}
+          {...(reviewing
+            ? { close: "x" as const, closeLabel: "Close review" }
+            : fromHealth
+              ? { close: "x" as const, closeLabel: "Close" }
+              : {})}
           onClose={() => setEditor(null)}
         >
           {conflict && reviewing ? (
             <EditorSyncReview record={conflict} onResolved={() => setEditor(null)} />
+          ) : reading && fromHealth ? (
+            <View style={styles.source}>
+              <Text style={styles.sourceText}>
+                {`${weightValue(reading.kg, editor.unit)} ${editor.unit}. Weights from Apple Health can’t be edited in Leve. Correct it there or in the app that recorded it.`}
+              </Text>
+              {openContent && (
+                <DestructiveButton
+                  label="Remove from Leve"
+                  message={deletion({ reading, content: openContent })}
+                  keep="Keep measurement"
+                  capture
+                  onConfirm={() => {
+                    setEditor(null);
+                    removeReading(reading, openContent);
+                  }}
+                />
+              )}
+            </View>
           ) : (
             <>
               {conflict && (
@@ -269,10 +311,15 @@ export default function BodyweightHistory() {
                 initialText={reading ? String(weightFromKg(reading.kg, editor.unit)) : undefined}
                 onCancel={() => setEditor(null)}
                 onSave={(text, measuredAt) => {
-                  change((store) => {
-                    if (reading) correctBodyweight(store, reading, text, editor.unit);
-                    else recordBodyweight(store, text, editor.unit, measuredAt);
-                  });
+                  if (reading) {
+                    change((store) => correctBodyweight(store, reading, text, editor.unit));
+                    bodyweightEdited();
+                  } else {
+                    const { id } = change((store) =>
+                      recordBodyweight(store, text, editor.unit, measuredAt),
+                    );
+                    bodyweightEdited({ recorded: id });
+                  }
                   setEditor(null);
                 }}
               />
@@ -299,6 +346,8 @@ const sheet = themedStyles((c) => ({
   titles: { paddingHorizontal: gutter.screen, paddingTop: 2, paddingBottom: 18 },
   review: { marginHorizontal: gutter.group, marginBottom: space.md },
   conflict: { gap: space.sm, marginBottom: space.md },
+  source: { gap: space.md, alignItems: "center", paddingHorizontal: gutter.screen },
+  sourceText: { ...type.body, fontSize: 15, lineHeight: 22, color: c.fg2, alignSelf: "stretch" },
   label: { ...type.label, color: c.fg3 },
   strong: { color: c.fg },
   card: {

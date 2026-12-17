@@ -124,9 +124,14 @@ export const SYNC_TIMING: SyncTiming = {
   quota: 15 * 60_000,
 };
 
-/** Whether the phone holds any data at all. */
+/**
+ * Whether the phone holds any data at all. Deletions alone aren't data: those of Apple Health's
+ * readings outlive the account they were made in.
+ */
 export function hasLocalData(store: DeviceStore): boolean {
-  return !!store.db.get("SELECT 1 FROM records LIMIT 1");
+  return !!store.db.get(
+    "SELECT 1 FROM records WHERE local_state IS NOT 'deleted' OR server_state IS NOT NULL LIMIT 1",
+  );
 }
 
 /** How many records have local changes the server hasn't accepted yet. */

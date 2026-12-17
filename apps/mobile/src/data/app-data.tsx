@@ -10,9 +10,11 @@ import {
   useState,
 } from "react";
 import { buildInfo } from "../build-info.ts";
+import { forgetHealth } from "../health/health-state.ts";
 import { mayEverSync, syncConfigured } from "../sync/sync-server.ts";
 import { exportStoredRecovery, type OpenedEngine, openEngine } from "./engine";
 import { newId } from "./ids.ts";
+import { forgetNoteDrafts } from "./note-drafts.ts";
 import { PREVIEW_STORAGE } from "./preview-storage.ts";
 import { applyAppChange } from "./read.ts";
 import { seedSyntheticData, wantsSampleData } from "./seed.ts";
@@ -161,6 +163,9 @@ export function AppDataProvider({
       // (the press that asked for this repaints at once). Take them off the store before closing
       // it, so none reads a closed one.
       setState({ status: "loading" });
+      forgetHealth();
+      // Notes not saved yet go with everything else: no field left now may write to the new store.
+      if (current.current) forgetNoteDrafts(current.current);
       try {
         current.current?.close();
         current.current = null;

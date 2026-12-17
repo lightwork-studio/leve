@@ -12,3 +12,16 @@ export const HEVY_EXERCISE_ID_PREFIX = `${HEVY_ID_PREFIX}exercise:`;
  * target sets have ids from their position.
  */
 export const HEVY_ROUTINE_ID_PREFIX = `${HEVY_ID_PREFIX}routine:`;
+
+/**
+ * Bodyweight readings that came from the phone's health store have ids made from the sample's own
+ * UUID there, so reading the store again finds them.
+ */
+export const HEALTH_ID_PREFIX = "health:";
+
+/** Every prefix of an id an import derived from its source rather than made up. */
+export const IMPORT_ID_PREFIXES = [HEVY_ID_PREFIX, HEALTH_ID_PREFIX] as const;
+
+/** Whether an import created the record: the same import elsewhere creates it under the same id. */
+export const isImportedId = (id: string): boolean =>
+  IMPORT_ID_PREFIXES.some((prefix) => id.startsWith(prefix));

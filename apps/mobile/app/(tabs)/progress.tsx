@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { recordBodyweight } from "../../src/data/bodyweight.ts";
 import { useProgress } from "../../src/data/queries.ts";
+import { bodyweightEdited } from "../../src/health/health-state.ts";
 import { muscleWeeks } from "../../src/model/muscle-weeks.ts";
 import { mainLifts, recentRecords } from "../../src/model/progress.ts";
 import { calendarDaysBetween } from "../../src/model/time.ts";
@@ -289,7 +290,10 @@ function MoreRows({
             unit={entryUnit}
             onCancel={() => setEntryUnit(null)}
             onSave={(text, measuredAt) => {
-              change((store) => recordBodyweight(store, text, entryUnit, measuredAt));
+              const { id } = change((store) =>
+                recordBodyweight(store, text, entryUnit, measuredAt),
+              );
+              bodyweightEdited({ recorded: id });
               setEntryUnit(null);
             }}
           />
