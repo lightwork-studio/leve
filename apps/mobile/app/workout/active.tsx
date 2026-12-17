@@ -198,7 +198,6 @@ import { UndoToast } from "../../src/ui/live/undo-toast.tsx";
 import { layout } from "../../src/ui/motion.ts";
 import { WorkoutMuscleSummary } from "../../src/ui/muscle-map.tsx";
 import { goHome } from "../../src/ui/navigation.ts";
-import { NoteFieldsProvider, useNoteFields } from "../../src/ui/note-lines.tsx";
 import { showToast } from "../../src/ui/notice.tsx";
 import { type Anchor, PopoverMenu, useAnchor } from "../../src/ui/popover-menu.tsx";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
@@ -762,11 +761,14 @@ export default function ActiveWorkoutScreen() {
   // Leaving the workout, in any way, closes the rest dialog first, so it never stays on top of
   // the screen that comes next.
   const navigation = useNavigation();
-  const noteFields = useNoteFields();
+  // A way out that doesn't close the pad first, such as the Live Activity's link to the summary,
+  // saves the correction typed there, or says why it can't be.
+  const leaveTyping = useRef(() => {});
   useEffect(
     () =>
       navigation.addListener("blur", () => {
         setRestFor(null);
+        leaveTyping.current();
         settle.current(true);
       }),
     [navigation],
@@ -775,20 +777,13 @@ export default function ActiveWorkoutScreen() {
     if (router.canGoBack()) router.back();
     else router.replace("/");
   };
-  /** Saves the new notes still being typed. False when one can't be: it says why, wherever the field is. */
-  const saveNotes = (): boolean => {
-    const problem = noteFields.save();
-    if (problem === null) return true;
-    haptic.warning();
-    showToast(problem);
-    return false;
-  };
-  /** Minimises the workout, unless a correction or note being typed can't be saved: then it stays, saying why. */
+  /**
+   * Minimises the workout, unless a correction being typed can't be saved: then it stays, saying
+   * why. Notes being typed never hold it up (see `note-drafts.ts`).
+   */
   const minimise = (): boolean => {
     writeUndo();
-    // Notes first: a correction is saved only when the pad closes with it, or it would stay open on
-    // the values from before.
-    if (!saveNotes() || !commitTyping()) return false;
+    if (!commitTyping()) return false;
     setRestFor(null);
     settleRemoval(true);
     leave();
@@ -1093,6 +1088,15 @@ export default function ActiveWorkoutScreen() {
     const at = editingNow.current;
     return !at || commit(at);
   };
+  leaveTyping.current = () => {
+    const at = editingNow.current;
+    if (at?.correction?.text === undefined) return;
+    // Its workout was discarded: the correction went with it.
+    const set = store.get("workout_set", at.setId);
+    if (!set?.content || set.deleted) return;
+    if (commit(at)) setEditing(null);
+    else showToast("Your correction isn’t saved. Go back to the workout to fix it.");
+  };
   const open = (entry: Entry, shownSet: LiveSet, metric: SetMetric, from: Editing["from"]) => {
     writeUndo();
     // The pad types into the field, not a note still holding the keyboard: leaving the note
@@ -1287,10 +1291,9 @@ export default function ActiveWorkoutScreen() {
     event.preventDefault();
   };
 
-  /** Goes on to the summary, unless something being typed can't be saved. */
+  /** Goes on to the summary, unless a correction being typed can't be saved. */
   const finish = () => {
-    // Notes first, as in minimise.
-    if (!saveNotes() || !commitTyping()) return;
+    if (!commitTyping()) return;
     closeEditors();
     setRestFor(null);
     router.push("/workout/finish");
@@ -2048,7 +2051,7 @@ export default function ActiveWorkoutScreen() {
                         }}
                       />
                     </View>
-                    {notesOpen && journal && <WorkoutNotesPanel journal={journal} live />}
+                    {notesOpen && journal && <WorkoutNotesPanel journal={journal} />}
                     {problem &&
                       !tree.entries.some((e) => e.entry.id === shownProblem?.at?.entryId) && (
                         <Enter leaves>
@@ -2613,11 +2616,7 @@ export default function ActiveWorkoutScreen() {
     </StillOnOpen>
   );
   return (
-    <NoteFieldsProvider value={noteFields.fields}>
-      <SheetKeyboardAccessory.Provider value={editingRest}>
-        {screen}
-      </SheetKeyboardAccessory.Provider>
-    </NoteFieldsProvider>
+    <SheetKeyboardAccessory.Provider value={editingRest}>{screen}</SheetKeyboardAccessory.Provider>
   );
 }
 
@@ -3152,9 +3151,9 @@ function EntryCard({
             exerciseId={entry.entry.content.exerciseId}
             exerciseName={name}
             workoutId={entry.entry.content.workoutId}
+            entryId={entry.entry.id}
             notes={notes}
             commentsById={noteComments}
-            live
             onInteract={onInteract}
             onBusy={onNotesBusy}
           />

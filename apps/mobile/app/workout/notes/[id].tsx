@@ -1,13 +1,13 @@
 import { agentLabel, LIMITS } from "@leve/core";
 import { router, useLocalSearchParams } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../../src/data/app-data.tsx";
+import { CHANGED_ELSEWHERE, type DraftSubject, holdsWork } from "../../../src/data/note-drafts.ts";
 import { workoutJournalData } from "../../../src/data/read.ts";
 import {
   canPinWorkoutNotes,
-  type NoteDraft,
   unpinWorkoutNote,
   workoutNoteReadOnlyReason,
   writeWorkoutNote,
@@ -29,6 +29,7 @@ import { EditingRest } from "../../../src/ui/live/editing-rest.tsx";
 import { type MenuItem, MoreButton } from "../../../src/ui/popover-menu.tsx";
 import { TabTitle } from "../../../src/ui/screen.tsx";
 import { themedStyles, useColors, useStyles } from "../../../src/ui/themed.ts";
+import { useNoteDraft, useNoteDrafts } from "../../../src/ui/use-note-drafts.ts";
 import { WorkoutSyncReview } from "../../../src/ui/workout-sync-review.tsx";
 
 function sessionLabel(title: string, startedAt: string, number?: number) {
@@ -56,31 +57,23 @@ export default function WorkoutNotesScreen() {
     workoutId: string;
     original: WorkoutNote | null;
   } | null>(null);
-  // A second press may arrive before React has removed the editor.
-  const openEditor = useRef<typeof editing>(null);
-  const showEditor = (next: typeof editing) => {
-    openEditor.current = next;
-    setEditing(next);
-  };
-  const [draft, setDraft] = useState<NoteDraft>({ text: "", pinned: false });
+  const drafts = useNoteDrafts();
   const [listError, setListError] = useState<{ workoutId: string; message: string } | null>(null);
-  const [error, setError] = useState("");
   const [deleting, setDeleting] = useState<WorkoutNote | null>(null);
   const readOnlyReason = workoutNoteReadOnlyReason(store);
   const writable = readOnlyReason === null;
   const edit = (original: WorkoutNote | null) => {
-    setDraft({ text: original?.text ?? "", pinned: original?.pinned ?? false });
-    setError("");
-    showEditor({ workoutId: id, original });
+    if (original) drafts.openEdit(noteSubject(original), { ...original, workoutId: id });
+    setEditing({ workoutId: id, original });
   };
-  const save = (value: NoteDraft | null) => {
-    if (!editing || editing !== openEditor.current || editing.workoutId !== id) return;
-    try {
-      change((db) => writeWorkoutNote(db, id, editing.original, value));
-      showEditor(null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  /** A note's draft is the same one its line elsewhere shows; a new note's, the one under the tile. */
+  const noteSubject = (original: WorkoutNote | null): DraftSubject => {
+    const note = {
+      kind: "workout_note",
+      about: data?.workout.content.title || "Workout",
+      workoutId: id,
+    } as const;
+    return original ? { type: "edit", noteId: original.id, ...note } : { type: "add", ...note };
   };
   // Deleting from a note's menu, after the action sheet: the same as deleting it in the editor.
   const removal = useConfirmation(() => {
@@ -88,6 +81,7 @@ export default function WorkoutNotesScreen() {
     if (!note) return;
     try {
       change((db) => writeWorkoutNote(db, id, note, null));
+      drafts.forgetNote("workout_note", note.id);
       setListError(null);
     } catch (e) {
       setListError({ workoutId: id, message: (e as Error).message });
@@ -257,64 +251,16 @@ export default function WorkoutNotesScreen() {
         )}
 
         {data && editing?.workoutId === id && (
-          <BottomSheet
-            keyboardAccessory={
-              data.workout.content.endedAt === null ? <EditingRest key={id} workoutId={id} /> : null
-            }
-            title={editing.original ? "Edit note" : "New note"}
-            eyebrow={data.workout.content.title || "Workout"}
-            onClose={() => showEditor(null)}
-            footer={
-              <>
-                {writable && (
-                  <Button
-                    rank="primary"
-                    label="Save note"
-                    icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
-                    onPress={() => save(draft)}
-                  />
-                )}
-                {writable && editing.original && (
-                  <DestructiveButton
-                    label="Delete note"
-                    message="This note and its comments will be deleted."
-                    keep="Keep it"
-                    busyLabel="Deleting…"
-                    onConfirm={() => save(null)}
-                  />
-                )}
-              </>
-            }
-          >
-            <View style={styles.form}>
-              <TextArea
-                label="Note"
-                editable={writable}
-                maxLength={LIMITS.noteLength}
-                value={draft.text}
-                onChangeText={(text) => setDraft({ ...draft, text })}
-              />
-            </View>
-            {(draft.pinned || canPinWorkoutNotes(data.workout.content)) && (
-              <Group style={styles.formGroup}>
-                <ToggleRow
-                  label="Pin for future workouts"
-                  hint="Shown again each time you train this routine"
-                  disabled={!writable}
-                  on={draft.pinned}
-                  onChange={(on) => setDraft({ ...draft, pinned: on })}
-                />
-              </Group>
-            )}
-            <View style={styles.form}>
-              {readOnlyReason && (
-                <Text accessibilityRole="alert" style={styles.session}>
-                  {readOnlyReason}
-                </Text>
-              )}
-              <FieldError message={error} />
-            </View>
-          </BottomSheet>
+          <NoteSheet
+            key={editing.original?.id ?? "new"}
+            subject={noteSubject(editing.original)}
+            workoutId={id}
+            title={data.workout.content.title || "Workout"}
+            running={data.workout.content.endedAt === null}
+            canPin={canPinWorkoutNotes(data.workout.content)}
+            readOnlyReason={readOnlyReason}
+            onClose={() => setEditing(null)}
+          />
         )}
 
         {removal.asking && deleting && (
@@ -333,6 +279,126 @@ export default function WorkoutNotesScreen() {
         )}
       </ScrollView>
     </KeyboardRoom>
+  );
+}
+
+/**
+ * Writing or changing one note. Closing the sheet leaves the note as leaving any other note field
+ * does: it is saved if it can be (see `note-drafts.ts`).
+ */
+function NoteSheet({
+  subject,
+  workoutId,
+  title,
+  running,
+  canPin,
+  readOnlyReason,
+  onClose,
+}: {
+  subject: DraftSubject;
+  workoutId: string;
+  title: string;
+  running: boolean;
+  canPin: boolean;
+  readOnlyReason: string | null;
+  onClose: () => void;
+}) {
+  const styles = useStyles(sheet);
+  const c = useColors();
+  const { drafts, key, draft, session } = useNoteDraft(subject, true);
+  const writable = readOnlyReason === null;
+  const existing = subject.type === "edit";
+  const pinned = !!draft?.pinned;
+  /** Only the agent that wrote a note can change its text; the lifter can pin or delete it. */
+  const byAgent = draft?.base?.agent ?? null;
+  const save = () => {
+    if (!existing && !draft?.text.trim()) drafts.refuse(subject, "Enter a note.");
+    else if (existing ? drafts.finishEdit(key) : drafts.settle(key)) onClose();
+  };
+  return (
+    <BottomSheet
+      keyboardAccessory={running ? <EditingRest key={workoutId} workoutId={workoutId} /> : null}
+      title={existing ? "Edit note" : "New note"}
+      eyebrow={title}
+      // Leaving saves, so it isn't a Cancel: that is the button under Save.
+      close="x"
+      onClose={onClose}
+      footer={
+        <>
+          {writable && (
+            <Button
+              rank="primary"
+              label="Save note"
+              icon={<CheckIcon color={c.bg} size={16} strokeWidth={2.4} />}
+              onPress={save}
+            />
+          )}
+          {draft && holdsWork(draft) && (
+            <Button
+              label={
+                draft.shown ? "Keep the new version" : existing ? "Discard changes" : "Discard note"
+              }
+              onPress={() => {
+                drafts.cancel(key);
+                onClose();
+              }}
+            />
+          )}
+          {writable && existing && (
+            <DestructiveButton
+              label="Delete note"
+              message="This note and its comments will be deleted."
+              keep="Keep it"
+              busyLabel="Deleting…"
+              onConfirm={() => {
+                drafts.removeNote(key);
+                if (!drafts.get(key)) onClose();
+              }}
+            />
+          )}
+        </>
+      }
+    >
+      <View style={styles.form}>
+        <TextArea
+          label="Note"
+          editable={writable && !byAgent}
+          maxLength={LIMITS.noteLength}
+          value={draft?.text ?? ""}
+          onChangeText={(text) => drafts.type(subject, session, text)}
+        />
+      </View>
+      {(pinned || canPin) && (
+        <Group style={styles.formGroup}>
+          <ToggleRow
+            label="Pin for future workouts"
+            hint="Shown again each time you train this routine"
+            disabled={!writable}
+            on={pinned}
+            onChange={(on) => drafts.choosePin(subject, on)}
+          />
+        </Group>
+      )}
+      <View style={styles.form}>
+        {readOnlyReason && (
+          <Text accessibilityRole="alert" style={styles.session}>
+            {readOnlyReason}
+          </Text>
+        )}
+        {writable && byAgent && (
+          <Text style={styles.session}>
+            {`Written by ${agentLabel(byAgent)}. You can ${canPin ? "pin or " : ""}delete it.`}
+          </Text>
+        )}
+        <FieldError
+          message={
+            draft?.shown
+              ? `${CHANGED_ELSEWHERE} Save note replaces it with your text.`
+              : (draft?.problem ?? "")
+          }
+        />
+      </View>
+    </BottomSheet>
   );
 }
 

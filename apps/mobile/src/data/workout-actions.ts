@@ -13,6 +13,7 @@ import type { Routine, Workout, WorkoutEntry, WorkoutSet } from "../model/types.
 import { customExerciseNames, pickerLibrary } from "./custom-exercises.ts";
 import type { BuiltInExercise } from "./exercises.ts";
 import { newId } from "./ids.ts";
+import { forgetWorkoutDrafts } from "./note-drafts.ts";
 import type { RoutineUpdate } from "./routine-update.ts";
 import { parseRestSeconds } from "./settings-actions.ts";
 import { checkedNoteText, workoutNoteReadOnlyReason } from "./workout-notes.ts";
@@ -845,6 +846,7 @@ function routineWrite(
 /** Deletes the workout and everything in it. */
 export function discardWorkout(store: DeviceStore, workoutId: string): void {
   store.delete("workout", workoutId);
+  forgetWorkoutDrafts(store, workoutId);
 }
 
 /** A stale screen must never discard a finished or replacement session. */

@@ -15,11 +15,11 @@ import { HealthHost } from "../src/health/health-host.tsx";
 import { RestAlertHost } from "../src/rest-alert/rest-alert-host";
 // Without an extension, so browsers get the version without sync.
 import { SyncHost } from "../src/sync/sync-host";
-import { SyncLineLayout } from "../src/sync/sync-note.tsx";
 import { gutter, space, type } from "../src/theme.ts";
 import { Button } from "../src/ui/buttons.tsx";
 import { EmptyState } from "../src/ui/empty-state.tsx";
-import { Banner, ToastHost } from "../src/ui/notice.tsx";
+import { NoteDraftsHost, ScreenLayout } from "../src/ui/kept-notes.tsx";
+import { Banner } from "../src/ui/notice.tsx";
 // Without an extension, so each platform gets its own file (stack.web.tsx in browsers).
 import { AppStack } from "../src/ui/stack";
 import { themedStyles, useAppearance, useColors, useStyles } from "../src/ui/themed.ts";
@@ -71,9 +71,11 @@ export default function RootLayout() {
           <HealthHost />
           <SaveProblemBanner />
           <SyncHost />
+          <NoteDraftsHost />
           <AppStack
-            // Sync's note, as a line at the top of every screen that doesn't show it itself.
-            layout={SyncLineLayout}
+            // Sync's note, as a line at the top of every screen that doesn't show it itself, and a
+            // card about notes left unsaved, and toasts.
+            layout={ScreenLayout}
             screens={[
               { name: "(tabs)", transition: "push" },
               { name: "bodyweight", transition: "push" },
@@ -90,7 +92,6 @@ export default function RootLayout() {
             ]}
           />
           <NavigationButtonsGround />
-          <ToastHost />
         </AppDataProvider>
       </AccountProvider>
     </SafeAreaProvider>
