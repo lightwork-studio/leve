@@ -25,6 +25,12 @@ export interface HealthState {
   reading: string;
   /** Readings recorded or deleted in Leve that the health store is still to hear about. */
   pending: string[];
+  /**
+   * The weights from agents this phone has already considered, so each is passed on once and not
+   * again after the person deletes it from the health store. Null until the first pass, which only
+   * notes the ones already there.
+   */
+  agents: string[] | null;
   /** Readings saved as new in a conflict: a copy goes to the health store if its original did. */
   copies: Copy[];
 }
@@ -50,6 +56,9 @@ function parse(value: unknown): HealthState | null {
       pending: Array.isArray(state.pending)
         ? state.pending.filter((id): id is string => typeof id === "string")
         : [],
+      agents: Array.isArray(state.agents)
+        ? state.agents.filter((id): id is string => typeof id === "string")
+        : null,
       copies: Array.isArray(state.copies)
         ? state.copies.filter(
             (copy) => typeof copy?.from === "string" && typeof copy?.to === "string",
@@ -95,6 +104,23 @@ export function placeCopies(phone: string, inStore: (id: string) => boolean): vo
   save({ ...state, pending: [...new Set(pending)], copies: [] });
 }
 
+/**
+ * Takes in the weights agents recorded, as they are on this phone now: those that weren't here yet
+ * are to be saved to the health store. One step, so none is noted without being queued.
+ */
+export function queueAgentWeights(ids: readonly string[]): void {
+  const state = readHealthState();
+  if (!state?.on) return;
+  const known = new Set(state.agents);
+  const arrived = ids.filter((id) => !known.has(id));
+  if (state.agents && !arrived.length) return;
+  save({
+    ...state,
+    agents: [...known, ...arrived],
+    pending: state.agents ? [...new Set([...state.pending, ...arrived])] : state.pending,
+  });
+}
+
 /** Notes how far `reading` got, unless another began meanwhile. */
 export function keepAnchor(reading: string, anchor: string, oldest: number): void {
   const state = readHealthState();
@@ -117,6 +143,8 @@ export function turnOnHealth(): void {
     oldest: null,
     reading: newId(),
     pending: state?.pending ?? [],
+    // What came while it was off stays out, like weights typed then.
+    agents: null,
     copies: state?.copies ?? [],
   });
 }
@@ -149,7 +177,7 @@ export function useHealthOn(): boolean {
 
 const listeners = new Set<() => void>();
 
-/** Runs `listener` when a reading was recorded, changed or deleted in Leve while this is on. */
+/** Runs `listener` when readings may have changed in Leve, here or through sync, while this is on. */
 export function onBodyweightEdit(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

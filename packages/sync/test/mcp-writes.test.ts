@@ -275,6 +275,46 @@ describe("MCP writes through phone sync", () => {
     expect(alice.store.list("body_measurement")).toEqual([]);
   });
 
+  it("marks a bodyweight reading as an agent's in its ID, whichever ID the agent asked for", async () => {
+    const { alice, connect } = await setup();
+    const { call, get } = await connect();
+    const { lineage } = await get();
+    let kg = 80;
+    const create = (requestId: string, id?: string, kind = "body_measurement") =>
+      call("create_record", {
+        requestId,
+        lineage,
+        kind,
+        ...(id === undefined ? {} : { id }),
+        content:
+          kind === "body_measurement"
+            ? { takenAt: createdAt, bodyweightKg: ++kg, fatPercent: null }
+            : workout("Pull"),
+      });
+    const written = await create("plain");
+    expect(written).toMatchObject({ status: "accepted", id: expect.stringMatching(/^agent:/) });
+    // A retry finds the same one.
+    kg = 80;
+    expect(await create("plain")).toEqual(written);
+    expect(await create("named", "weigh-in")).toMatchObject({ id: "agent:weigh-in" });
+    expect(await create("returned", "agent:mine")).toMatchObject({ id: "agent:mine" });
+    // Another request can't take over a reading by its ID.
+    expect(await create("again", "weigh-in")).toMatchObject({ status: "conflict" });
+    // Too long to hold the mark as well: still marked, and still one ID per name.
+    const long = await create("long", "x".repeat(64));
+    expect(long).toMatchObject({ status: "accepted", id: expect.stringMatching(/^agent:/) });
+    expect(String(long?.id).length).toBeLessThanOrEqual(64);
+    expect(await create("long-again", "x".repeat(64))).toMatchObject({
+      status: "conflict",
+      id: long?.id,
+    });
+    expect(await create("other-kind", "workout-c", "workout")).toMatchObject({ id: "workout-c" });
+
+    await alice.sync();
+    expect(alice.store.list("body_measurement").map(({ id }) => id)).toContain("agent:weigh-in");
+    expect(alice.store.list("body_measurement")).toHaveLength(4);
+  });
+
   it("uses the authenticated agent name and creates notes and comments idempotently", async () => {
     const { server, alice, connect } = await setup();
     const { call, get } = await connect();

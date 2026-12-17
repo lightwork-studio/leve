@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  AGENT_ID_PREFIX,
   HEALTH_ID_PREFIX,
   type JsonObject,
   MAX_DESCENDANTS,
@@ -17,10 +18,11 @@ import { allows, type Principal, SCOPES } from "../auth.ts";
 import { QuotaExceededError, type RateWindow } from "../limits.ts";
 import { LineageChangedError, type SyncService } from "../service.ts";
 
+const ID_LENGTH = 64;
 const id = z
   .string()
   .min(1)
-  .max(64)
+  .max(ID_LENGTH)
   .regex(/^[A-Za-z0-9._:-]+$/);
 const revision = z.number().int().min(1).max(MAX_REVISION);
 const writableKinds = [
@@ -90,6 +92,24 @@ function recordId(clientId: string, requestId: string) {
     `${variant}${key.slice(17, 20)}`,
     key.slice(20, 32),
   ].join("-");
+}
+
+/**
+ * The id of a new record. A bodyweight reading's says that an agent wrote it, also when the agent
+ * chose the id: that is how a phone knows to save it to its health store (see AGENT_ID_PREFIX).
+ */
+function newRecordId(
+  clientId: string,
+  kind: string,
+  { id, requestId }: { id?: string; requestId: string },
+) {
+  if (kind !== "body_measurement") return id ?? recordId(clientId, requestId);
+  // One that looks like the health store's is refused further on.
+  if (id?.startsWith(AGENT_ID_PREFIX) || id?.startsWith(HEALTH_ID_PREFIX)) return id;
+  const prefixed = `${AGENT_ID_PREFIX}${id ?? recordId(clientId, requestId)}`;
+  return prefixed.length <= ID_LENGTH
+    ? prefixed
+    : `${AGENT_ID_PREFIX}${recordId(clientId, prefixed)}`;
 }
 
 export function registerWriteTools(
@@ -209,7 +229,7 @@ export function registerWriteTools(
       {
         op: "put",
         submissionId: submissionId(args),
-        id: args.id ?? recordId(client.id, args.requestId),
+        id: newRecordId(client.id, kind, args),
         kind,
         baseRevision: null,
         content,
@@ -247,7 +267,7 @@ export function registerWriteTools(
     {
       title: "Create a record",
       description:
-        "Create a record with complete sync content. See get_record with includeSchema for its fields. Use add_note or add_comment for notes. Reuse the request ID and arguments if retrying.",
+        'Create a record with complete sync content. See get_record with includeSchema for its fields. Use add_note or add_comment for notes. Use the returned ID from then on: a body measurement\'s starts with "agent:" even if you chose another. Reuse the request ID and arguments if retrying.',
       inputSchema: z.strictObject({ ...newRecord, kind: writeKind, content: fields }),
       annotations: createAnnotations,
       scopeChallenge,

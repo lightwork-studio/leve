@@ -22,6 +22,7 @@ import { useAppData } from "../data/app-data.tsx";
 import { conflicts, type ReviewTarget } from "../data/conflicts.ts";
 import { subscribeDevicePreferences } from "../data/device-preference-store.ts";
 import { startNotingWorkoutHere, workoutHere } from "../data/workout-here.ts";
+import { bodyweightEdited } from "../health/health-state.ts";
 import { radius, space, type } from "../theme.ts";
 import { Button } from "../ui/buttons.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -449,7 +450,11 @@ function Sync({
         if (!token) throw new Error("no session token");
         return token;
       },
-      onStoreChanged: () => latest.current.change(() => undefined),
+      onStoreChanged: () => {
+        latest.current.change(() => undefined);
+        // An agent may have recorded or changed a weight.
+        bodyweightEdited();
+      },
       onStatus: (next) => {
         setStatus(next);
         // A deletion this phone never heard back about: the account was deleted after all (the

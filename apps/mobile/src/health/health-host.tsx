@@ -9,7 +9,7 @@ import { health } from "./native";
 
 /**
  * Keeps bodyweight in step with the phone's health store while that is on: when Leve opens or comes
- * back to the screen, and after an edit in Leve.
+ * back to the screen, after an edit in Leve, and when sync brings changes while Leve is open.
  */
 export function HealthHost() {
   const on = useHealthOn();

@@ -17,6 +17,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { beginWorkout } from "../src/data/workout-actions.ts";
 import { noteWorkoutHere } from "../src/data/workout-here.ts";
+import { onBodyweightEdit, turnOnHealth } from "../src/health/health-state.ts";
 import { forgetServerChoice } from "../src/sync/own-server-store.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import { useSyncNote } from "../src/sync/sync-note.tsx";
@@ -34,10 +35,15 @@ vi.mock("../src/data/ids.ts", () => {
   let id = 0;
   return { newId: () => `id-${++id}` };
 });
+const session = vi.hoisted(() => ({ arrived: () => {} }));
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 // Syncing is driven by the test; the host's own session does nothing.
 vi.mock("../src/sync/sync-session.ts", () => ({
   unsyncedChanges: () => 0,
   SyncSession: class {
+    constructor(options: { onStoreChanged(): void }) {
+      session.arrived = options.onStoreChanged;
+    }
     start() {}
     stop() {}
     setForeground() {}
@@ -211,6 +217,18 @@ function NoteDetails() {
 }
 
 const screen = () => document.body.textContent ?? "";
+
+it("tells Apple Health's sync when changes arrive, so an agent's weight doesn't wait for the next opening", async () => {
+  const { store } = await phone("a");
+  turnOnHealth();
+  const heard = vi.fn();
+  const stop = onBodyweightEdit(heard);
+  await show(store);
+  expect(heard).not.toHaveBeenCalled();
+  act(() => session.arrived());
+  expect(heard).toHaveBeenCalledOnce();
+  stop();
+});
 
 it("syncs independent routine exercise changes together without a popup", async () => {
   const a = await phone("a");

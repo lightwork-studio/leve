@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../packages/sync/test/support/harness.ts";
 import { correctBodyweight, deleteBodyweight, recordBodyweight } from "../src/data/bodyweight.ts";
 import { conflicts, settleConflict } from "../src/data/conflicts.ts";
-import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
+import {
+  forgetDevicePreferences,
+  writeDevicePreference,
+} from "../src/data/device-preference-store.ts";
 import { progressData } from "../src/data/read.ts";
 import { health } from "../src/health/apple-health.ts";
 import {
@@ -609,6 +612,149 @@ describe("a weight saved as new after another phone deleted it", () => {
     await pass();
     expect(saved()).toEqual([]);
     expect(readHealthState()).toMatchObject({ pending: [], copies: [] });
+  });
+});
+
+describe("a weight an agent recorded", () => {
+  let world: World;
+  beforeEach(() => {
+    world = new World();
+  });
+  afterEach(() => world.dispose());
+
+  const id = "agent:weigh-in";
+  const content = (bodyweightKg: number | null, at = "2026-11-01T07:00:00Z") => ({
+    takenAt: new Date(at).toISOString(),
+    bodyweightKg,
+    fatPercent: bodyweightKg === null ? 20 : null,
+  });
+  /** A phone with Apple Health, and the account as the agent changes it. */
+  async function setup() {
+    const server = world.server();
+    const account = { account: "alice", server: "s", transport: server.transport("alice") };
+    const phone = await world.phone("one", account);
+    const agent = await world.phone("agent", account);
+    const pass = () =>
+      syncHealth(apple, () => ({ store: phone.store, change: (write) => write(phone.store) }));
+    /** The agent's change arrives on the phone, which then passes it on. */
+    const arrives = async () => {
+      await agent.sync();
+      await phone.sync();
+      await pass();
+    };
+    const put = (kg: number | null, key = id) =>
+      agent.store.put("body_measurement", key, content(kg));
+    return { account, phone, agent, pass, arrives, put };
+  }
+
+  it("goes to Apple Health with its later changes, and isn't read back", async () => {
+    const { phone, agent, pass, arrives, put } = await setup();
+    put(90, "agent:before");
+    await agent.sync();
+    await phone.sync();
+    turnOnHealth();
+    await pass();
+    // Like a typed one, a weight from before it was turned on stays in Leve alone.
+    expect(saved()).toEqual([]);
+
+    put(79);
+    await arrives();
+    expect(healthKit.saved()).toMatchObject([{ kg: 79, at: "2026-11-01T07:00:00.000Z" }]);
+    put(79.5);
+    await arrives();
+    expect(saved()).toEqual([79.5]);
+    await pass();
+    expect(progressData(phone.store).measurements).toHaveLength(2);
+    agent.store.delete("body_measurement", id);
+    await arrives();
+    expect(saved()).toEqual([]);
+    expect(readHealthState()?.pending).toEqual([]);
+  });
+
+  it("waits for a weight when it starts as body fat alone", async () => {
+    const { arrives, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    put(null);
+    await arrives();
+    expect(saved()).toEqual([]);
+    put(79);
+    await arrives();
+    expect(saved()).toEqual([79]);
+  });
+
+  it("isn't saved again after the person deletes it in Apple Health", async () => {
+    const { pass, arrives, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    put(79);
+    await arrives();
+    healthKit.delete(String(healthKit.saved()[0]?.uuid));
+    await pass();
+    put(79.5);
+    await arrives();
+    expect(saved()).toEqual([]);
+  });
+
+  it("is saved later when Apple Health refused it", async () => {
+    const { pass, arrives, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    put(79);
+    healthKit.refused = [79];
+    await expect(arrives()).rejects.toThrow("Not authorized");
+    healthKit.refused = [];
+    await pass();
+    expect(saved()).toEqual([79]);
+  });
+
+  it("stays out when it arrived while this was off, or before this version", async () => {
+    const { phone, agent, pass, arrives, put } = await setup();
+    turnOnHealth();
+    await pass();
+    turnOffHealth();
+    put(79);
+    await arrives();
+    turnOnHealth();
+    await pass();
+    expect(saved()).toEqual([]);
+
+    // What an earlier version kept says nothing about agents' weights.
+    const { agents: _, ...earlier } = readHealthState() ?? {};
+    writeDevicePreference("health", JSON.stringify(earlier));
+    put(80, "agent:by-then");
+    await agent.sync();
+    await phone.sync();
+    await pass();
+    expect(saved()).toEqual([]);
+    put(81, "agent:from-then-on");
+    await arrives();
+    expect(saved()).toEqual([81]);
+  });
+
+  it("is there once with two phones on the same Apple Health, which both look after it", async () => {
+    const { account, agent, arrives, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    put(79);
+    await arrives();
+    // The other phone: its own mark, the same health store.
+    forgetHealth();
+    turnOnHealth();
+    const other = await world.phone("two", account);
+    const otherPass = () =>
+      syncHealth(apple, () => ({ store: other.store, change: (write) => write(other.store) }));
+    // Nothing has reached it: what it lacks stays.
+    await otherPass();
+    expect(saved()).toEqual([79]);
+    await other.sync();
+    await otherPass();
+    expect(saved()).toEqual([79]);
+    agent.store.delete("body_measurement", id);
+    await agent.sync();
+    await other.sync();
+    await otherPass();
+    expect(saved()).toEqual([]);
   });
 });
 
