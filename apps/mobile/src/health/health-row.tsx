@@ -70,8 +70,8 @@ export function HealthRow({
       tell(
         "Apple Health",
         readHealthState()?.on
-          ? "It is on, but Leve couldn't bring everything up to date yet. It tries again when you open Leve."
-          : "Leve couldn't turn this on. Try again.",
+          ? "Couldn't finish syncing. Leve tries again when you open it."
+          : "Couldn't turn this on. Try again.",
       );
     } finally {
       running.current = false;
@@ -97,9 +97,7 @@ export function HealthRow({
       haptic.success();
       tell(
         "Apple Health is on",
-        added
-          ? `Added ${weights(added)} to your bodyweight history.`
-          : "New weights are added when you open Leve.",
+        added ? `Added ${weights(added)}.` : "New weights appear when you open Leve.",
       );
     });
   };
@@ -112,10 +110,10 @@ export function HealthRow({
           busy
             ? "Reading Apple Health…"
             : on && !canSave
-              ? "Leve can't save weights there. Turn this off and on, or allow it in the Health app under Sharing › Apps"
+              ? "Can't save weights. Allow it in Health › Sharing › Apps"
               : !on && wasOnElsewhere()
-                ? "Turn it on again after setting up this iPhone"
-                : "Reads and saves your bodyweight"
+                ? "Turn on again for this iPhone"
+                : "Syncs your bodyweight"
         }
         on={on}
         onChange={(next) => {
@@ -124,7 +122,7 @@ export function HealthRow({
           if (!turnOffHealth())
             tell(
               "Apple Health",
-              "It is off, but this iPhone couldn't save that. Free up some space, or it is on again when Leve restarts.",
+              "Free up space on this iPhone, or this turns on again when Leve restarts.",
             );
         }}
         divider
@@ -138,17 +136,11 @@ export function HealthRow({
         >
           <Text style={styles.body}>
             {found.count && found.first !== null
-              ? `Leve found ${weights(found.count)} to add to your bodyweight history, the first from ${shortDay(found.first)}. Past workouts with bodyweight exercises then count what you weighed at the time. If you have older ones, allow Leve to read all your Weight data in the Health app, under Sharing › Apps, and they are added too.`
-              : "Leve found no weights to add. If there should be some, allow Leve to read Weight in the Health app, under Sharing › Apps."}
+              ? `Adds ${weights(found.count)}, the first from ${shortDay(found.first)}.`
+              : "No new weights found. If some are missing, allow access in Health › Sharing › Apps."}
           </Text>
           <Text style={styles.body}>
-            From now on, Leve adds new weights when you open it, and saves the ones you record here
-            to Apple Health.
-          </Text>
-          <Text style={styles.body}>
-            Weights from Apple Health are kept like the ones you type: with sync on they go to your
-            sync server, and an assistant you connect can read them. They stay in Leve when you turn
-            this off.
+            With sync on, your sync server and connected assistants get them too.
           </Text>
         </Dialog>
       )}
