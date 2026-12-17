@@ -2,7 +2,7 @@
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { router } from "expo-router";
-import { act, createElement, type ReactElement, useState } from "react";
+import { act, createElement, Fragment, type ReactElement, useState } from "react";
 import { Platform, Text } from "react-native";
 import { withTiming } from "react-native-reanimated";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -45,6 +45,7 @@ import type { WorkoutSet } from "../src/model/types.ts";
 import { radius } from "../src/theme.ts";
 import { moveFocus } from "../src/ui/focus.ts";
 import { haptic } from "../src/ui/haptics.ts";
+import { KeptNotes, NoteDraftsHost } from "../src/ui/kept-notes.tsx";
 import { KeyboardRoom } from "../src/ui/keyboard-room.tsx";
 import {
   RestSlab,
@@ -116,7 +117,8 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("expo-router", () => ({
   router: { push: () => {}, back: () => {}, canGoBack: () => true },
   useNavigation: () => navigation,
-  usePathname: () => "/workout/active",
+  useIsFocused: () => true,
+  usePathname: () => pathname,
 }));
 vi.mock("../src/ui/enter.tsx", () => ({
   Enter: "View",
@@ -162,6 +164,8 @@ vi.mock("../src/ui/use-ticker.ts", () => ({ useTicker: () => 0, clock: () => "0:
 vi.mock("../src/ui/count-up.tsx", () => ({ useRolling: (n: number) => n }));
 
 let store: DeviceStore;
+/** Raised when another device's change comes in. */
+let version = 0;
 /** Whether the screen reads the finished workouts, for last time's values. */
 let withHistory = false;
 /** Where focus was sent, latest last, and whether a screen reader runs. */
@@ -181,8 +185,14 @@ const backButton: (() => boolean)[] = [];
 const navigation = {
   focused: true,
   isFocused: () => navigation.focused,
-  addListener: () => () => {},
+  addListener: (event: string, listener: () => void) => {
+    if (event === "blur") blurred.add(listener);
+    return () => blurred.delete(listener);
+  },
 };
+/** What runs when the screen stops being the one shown, and where the app is. */
+const blurred = new Set<() => void>();
+let pathname = "/workout/active";
 /** What closing the keyboard does: on a phone, the field holding it loses focus. */
 let dismissKeyboard = () => {};
 vi.mock("../src/data/queries.ts", () => ({
@@ -196,7 +206,7 @@ vi.mock("../src/data/queries.ts", () => ({
 vi.mock("../src/data/app-data.tsx", () => ({
   useAppData: () => ({
     store,
-    version: 0,
+    version,
     change: (write: (store: DeviceStore) => void) => write(store),
   }),
 }));
@@ -208,6 +218,7 @@ let n = 0;
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   withHistory = false;
+  pathname = "/workout/active";
   vi.stubGlobal("requestAnimationFrame", () => 1);
   vi.stubGlobal("cancelAnimationFrame", () => {});
   store = await openDeviceStore({
@@ -254,9 +265,27 @@ const nativeView = (element: ReactElement) => ({
   focus: () => {},
 });
 
+/** The workout with the parts of the app around it that look after notes being typed. */
+const App = () =>
+  createElement(
+    Fragment,
+    null,
+    createElement(NoteDraftsHost),
+    createElement(ActiveWorkoutScreen),
+    createElement(KeptNotes),
+  );
+/** Shows another screen over the workout, by a button or by a link that asks it nothing. */
+const go = (path: string) =>
+  act(() => {
+    pathname = path;
+    for (const listener of [...blurred]) listener();
+    screen?.update(createElement(App));
+  });
+type Ui = Awaited<ReturnType<typeof mount>>;
+
 async function mount(nodeMock: (element: ReactElement) => object = nativeView) {
   await act(() => {
-    screen = create(createElement(ActiveWorkoutScreen), {
+    screen = create(createElement(App), {
       createNodeMock: nodeMock,
     });
   });
@@ -301,7 +330,7 @@ async function mount(nodeMock: (element: ReactElement) => object = nativeView) {
     if (vi.isFakeTimers()) await act(() => vi.advanceTimersByTime(100));
     else await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
   };
-  const rerender = () => act(() => screen?.update(createElement(ActiveWorkoutScreen)));
+  const rerender = () => act(() => screen?.update(createElement(App)));
   return { root, all, control, has, press, pressTogether, byText, pressText, undo, rerender };
 }
 
@@ -1155,87 +1184,198 @@ describe("correcting a logged set", () => {
     expect(back).toHaveBeenCalledTimes(1);
   });
 
-  it("saves a note still being written when the workout is minimised", async () => {
-    benchWorkout();
-    const ui = await mount();
-    const field = () => ui.control("Note for Bench Press");
-    await act(() => field().props.onFocus?.({}));
-    await act(() => field().props.onChangeText("Elbows in"));
-    // The field goes away with the keyboard still up, so it never hears that it lost it.
-    await ui.press("Minimise workout");
-    expect(
-      store.list("exercise_note").map((row) => (row.content as { text: string }).text),
-    ).toEqual(["Elbows in"]);
-    // A blur that does arrive afterwards doesn't save it again.
-    await act(() => field().props.onBlur({ nativeEvent: {} }));
-    expect(store.list("exercise_note")).toHaveLength(1);
-  });
-
-  describe("with a new note still being typed", () => {
-    const notes = () =>
-      store.list("exercise_note").map((row) => (row.content as { text: string }).text);
-    const openNote = async (rest = 120) => {
-      const { workout } = benchWorkout(3, rest);
-      const exerciseId = EXERCISES.bench.id;
+  describe("with notes still being typed", () => {
+    const texts = (kind = "exercise_note") =>
+      store.list(kind).map((row) => (row.content as { text: string }).text);
+    const open = async (rest = 120) => {
+      const { workout, entry, sets } = benchWorkout(3, rest);
       const write = (text: string, pinned = false) =>
-        addExerciseNote(store, { exerciseId, workoutId: workout, text, pinned });
-      write("Slow");
-      const leave = vi.spyOn(router, "back");
-      leave.mockClear();
-      const finish = vi.spyOn(router, "push");
-      finish.mockClear();
+        addExerciseNote(store, {
+          exerciseId: EXERCISES.bench.id,
+          workoutId: workout,
+          text,
+          pinned,
+        });
+      const noteId = write("Slow");
       const ui = await mount();
-      return { ui, write, leave, finish };
+      const type = (label: string, text: string) =>
+        act(() => ui.control(label).props.onChangeText(text));
+      /** The card about what couldn't be saved: its label, its message and the text. */
+      const card = () =>
+        ui.root
+          .findByType(KeptNotes)
+          .findAllByType(Text)
+          .map((node) => node.props.children)
+          .filter((text) => text !== "OK");
+      /** Another device's change to the note, as sync brings it in. */
+      const elsewhere = (text: string) =>
+        act(() => {
+          const content = store.get("exercise_note", noteId)?.content;
+          store.put("exercise_note", noteId, { ...content, text });
+          version++;
+        });
+      return { ui, workout, entry, sets, write, type, card, elsewhere };
     };
-    const type = (ui: Awaited<ReturnType<typeof mount>>, label: string, text: string) =>
-      act(() => ui.control(label).props.onChangeText(text));
-
-    it("saves notes still being typed when the workout is finished from its header", async () => {
-      const { ui, finish } = await openNote();
-      await type(ui, "Note for Bench Press", "Elbows in");
-      await ui.pressText("Finish");
-      expect(notes().sort()).toEqual(["Elbows in", "Slow"]);
-      expect(finish).toHaveBeenCalledWith("/workout/finish");
+    /** Every way out of the workout: what is pressed, and the screen it ends on. */
+    const waysOut: [string, (ui: Ui) => unknown, string][] = [
+      ["Minimise", (ui) => ui.press("Minimise workout"), "/"],
+      ["Finish in the header", (ui) => ui.pressText("Finish"), "/workout/finish"],
+      ["Android's back button", () => act(() => void backButton.at(-1)?.()), "/"],
+      ["the Live Activity's link to the summary", () => {}, "/workout/finish"],
+    ];
+    beforeEach(() => {
+      Platform.OS = "android";
+      return () => {
+        Platform.OS = "ios";
+      };
     });
 
-    it("saves them when it is finished from the dock, once every set is logged", async () => {
-      // With no rest after the last set, the dock offers to finish.
-      const { ui, finish } = await openNote(0);
-      for (const set of [1, 2, 3]) await ui.press(`Log set ${set}`);
-      await type(ui, "Note for Bench Press", "Elbows in");
-      await act(() => ui.root.findByProps({ label: "Finish workout" }).props.onPress());
-      expect(notes().sort()).toEqual(["Elbows in", "Slow"]);
-      expect(finish).toHaveBeenCalledWith("/workout/finish");
+    it.each(waysOut)("saves a new note and an edit through %s", async (_, press, path) => {
+      const { ui, type, card } = await open();
+      await ui.press("Slow");
+      await type("Edit note", "Slower");
+      await type("Note for Bench Press", "Elbows in");
+      const { onChangeText, onBlur } = ui.control("Note for Bench Press").props;
+      await press(ui);
+      await go(path);
+      expect(texts().sort()).toEqual(["Elbows in", "Slower"]);
+      // A blur and a last correction that arrive afterwards don't save it again.
+      await act(() => onChangeText("Elbows in"));
+      await act(() => onBlur({ nativeEvent: {} }));
+      await go("/");
+      expect(texts()).toHaveLength(2);
+      expect(card()).toEqual([]);
     });
 
-    it("stays and says why when a note can't be saved, wherever its field is", async () => {
-      const { ui, write, leave } = await openNote();
-      await type(ui, "Note for Bench Press", "One too many");
+    it.each(waysOut)("keeps an unsent reply through %s, and says so", async (_, press, path) => {
+      const { ui, type, card } = await open();
+      await ui.press("Slow");
+      await ui.press("Reply to this note");
+      await type("Reply to Slow", "Felt right");
+      await press(ui);
+      await go(path);
+      expect(store.list("exercise_note_comment")).toEqual([]);
+      expect(card()).toEqual([
+        "Reply not sent · Bench Press",
+        "Your reply waits under its note until you send it or Leve closes.",
+        "Felt right",
+      ]);
+      await ui.press("OK");
+      expect(card()).toEqual([]);
+      // The workout opened again shows the reply under its note, ready to send once.
+      await act(() => screen?.unmount());
+      const again = await mount();
+      expect(again.control("Reply to Slow").props.value).toBe("Felt right");
+      await again.pressTogether("Send reply", "Send reply");
+      expect(texts("exercise_note_comment")).toEqual(["Felt right"]);
+      expect(again.has("Send reply")).toBe(false);
+    });
+
+    it.each(waysOut)(
+      "never replaces another device's version through %s",
+      async (_, press, path) => {
+        const { ui, type, card, elsewhere } = await open();
+        await ui.press("Slow");
+        await type("Edit note", "Slower");
+        await elsewhere("Two seconds down");
+        await press(ui);
+        await go(path);
+        await go("/history");
+        expect(texts()).toEqual(["Two seconds down"]);
+        expect(card()).toEqual([
+          "Note not saved · Bench Press",
+          expect.stringContaining("Open it and press Done to use your text."),
+          "Slower",
+        ]);
+        await act(() => screen?.unmount());
+        const again = await mount();
+        await again.press("Two seconds down");
+        expect(again.control("Edit note").props.value).toBe("Slower");
+        await again.press("Done");
+        expect(texts()).toEqual(["Slower"]);
+      },
+    );
+
+    it("leaves with a note that can't be saved, says why, and has it when it comes back", async () => {
+      const { ui, write, type, card } = await open();
+      const back = vi.spyOn(router, "back");
+      back.mockClear();
+      await type("Note for Bench Press", "One too many");
       await ui.press("Pin to Bench Press");
       await act(() => {
         for (let i = 0; i < MAX_PINNED_PER_EXERCISE; i++) write(`Pinned ${i}`, true);
       });
       await ui.press("Minimise workout");
-      expect(toasts).toEqual([
-        `This exercise already has ${MAX_PINNED_PER_EXERCISE} pinned notes.`,
+      expect(back).toHaveBeenCalledTimes(1);
+      await go("/");
+      expect(card()).toEqual([
+        "Note not saved · Bench Press",
+        `This exercise already has ${MAX_PINNED_PER_EXERCISE} pinned notes. Your text waits in its field until Leve closes.`,
+        "One too many",
       ]);
-      expect(leave).not.toHaveBeenCalled();
       expect(ui.control("Note for Bench Press").props.value).toBe("One too many");
+    });
 
-      // A correction open on the pad meanwhile can still be changed and saved.
-      const set = () =>
-        store.list("workout_set").map((row) => row.content as unknown as WorkoutSet)[0];
+    it("saves a note when the Notes panel is closed with its keyboard up", async () => {
+      const { ui, type } = await open();
+      await ui.press("Workout notes, 0");
+      await type("Workout note", "Slept badly");
+      await ui.press("Workout notes, 0");
+      expect(ui.has("Workout note")).toBe(false);
+      expect(texts("workout_note")).toEqual(["Slept badly"]);
+    });
+
+    it("writes nothing to a workout discarded with a note half typed", async () => {
+      const { ui, type, card } = await open();
+      await ui.press("Workout notes, 0");
+      await type("Workout note", "Slept badly");
+      await type("Note for Bench Press", "Elbows in");
+      await act(() => {
+        const discard = ui.root.findByProps({ label: "Discard workout" });
+        discard.props.onAsk();
+        discard.props.onConfirm();
+      });
+      await go("/");
+      expect(store.list("workout")).toEqual([]);
+      expect(store.list("workout_note")).toEqual([]);
+      expect(texts()).toEqual(["Slow"]);
+      expect(card()).toEqual([]);
+    });
+
+    it("gives back the text of a note whose exercise was removed", async () => {
+      const { workout, entry, type, card } = await open();
+      await type("Note for Bench Press", "Elbows in");
+      await act(() => removeWorkoutExercise(store, workout, entry));
+      await go("/workout/active");
+      await go("/");
+      expect(texts()).toEqual(["Slow"]);
+      expect(card()).toEqual([
+        "Note not saved · Bench Press",
+        "The exercise was removed from the workout. Copy your text if you still need it.",
+        "Elbows in",
+      ]);
+    });
+
+    it("saves a correction on the number pad when a link opens the summary over it", async () => {
+      const { ui, sets } = await open();
       await ui.press("Log set 1");
       await ui.press("kg for set 1");
-      for (const key of ["7", "0"]) await ui.press(key);
-      for (const leaving of ["Minimise workout", "Finish"])
-        await (leaving === "Finish" ? ui.pressText(leaving) : ui.press(leaving));
-      expect(leave).not.toHaveBeenCalled();
-      await ui.press("Delete");
-      await ui.press("5");
-      await ui.press("Done typing");
+      for (const key of ["7", "5"]) await ui.press(key);
+      await go("/workout/finish");
+      expect(sets()[0]?.weightKg).toBe(75);
       expect(ui.has("Done typing")).toBe(false);
-      expect(set()?.weightKg).toBe(75);
+      expect(toasts).toEqual([]);
+    });
+
+    it("says a correction a link left behind isn't saved, and keeps it on the pad", async () => {
+      const { ui, sets } = await open();
+      await ui.press("Log set 1");
+      await ui.press("kg for set 1");
+      for (const key of ["9", "9", "9", "9"]) await ui.press(key);
+      await go("/workout/finish");
+      expect(sets()[0]?.weightKg).toBe(60);
+      expect(toasts).toEqual(["Your correction isn’t saved. Go back to the workout to fix it."]);
+      expect(ui.has("Done typing")).toBe(true);
     });
   });
 

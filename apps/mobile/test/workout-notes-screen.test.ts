@@ -142,8 +142,13 @@ it("records a pinned note, shows its comments read-only, and brings it back in e
     expect(overflow).toBe("hidden");
     expect(outline).toMatchObject({ borderWidth: 1, borderRadius: height, bottom: -height });
     expect(outline).not.toHaveProperty("borderTopWidth");
+    // Closed with nothing in it, or discarded, a note isn't written.
+    const close = () =>
+      act(() => root.findAllByProps({ accessibilityLabel: "Close" })[0]?.props.onPress());
+    await close();
+    await press("Add note");
     await enter("Note", "Check grip");
-    await press("Cancel");
+    await press("Discard note");
     expect(store.list("workout_note", { parentId: "first" })).toHaveLength(0);
     await press("Add note");
     await enter("Note", "Check grip");
@@ -930,6 +935,101 @@ it("deletes a note from its menu only once the action sheet is confirmed", async
     await pressLast("Delete note");
     expect(store.list("workout_note", { parentId: id })).toHaveLength(0);
     expect(texts()).toContain("No notes on this workout");
+  } finally {
+    await act(() => screen?.unmount());
+    store.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("saves a note when its sheet is closed, and over another device's version only on Save note", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/close-note.db",
+    appVersion: "test",
+  });
+  let screen: ReactTestRenderer | undefined;
+  try {
+    id = "only";
+    store.put("workout", id, {
+      title: "Strength",
+      routineId: null,
+      startedAt: "2026-11-01T10:00:00.000Z",
+      endedAt: "2026-11-01T11:00:00.000Z",
+    });
+    await act(() => {
+      screen = create(createElement(WorkoutNotesScreen));
+    });
+    if (!screen) throw Error("Missing journal");
+    const root = screen.root;
+    const shown = () => root.findAllByType(Text).map((n) => n.children.join(""));
+    const notes = () =>
+      store.list("workout_note", { parentId: id }).map((row) => String(row.content?.text));
+    const press = (label: string) =>
+      act(() => {
+        let button = root.findAll((n) => n.type === Text && n.props.children === label).at(-1);
+        while (button && !button.props.onPress && button.parent) button = button.parent;
+        if (!button) throw Error(`Missing ${label}`);
+        button.props.onPress();
+      });
+    const close = async () => {
+      await act(async () =>
+        root.findAllByProps({ accessibilityLabel: "Close" })[0]?.props.onPress(),
+      );
+      // The real store repaints after every write, also one made once the sheet is gone.
+      await act(() => screen?.update(createElement(WorkoutNotesScreen)));
+    };
+    const enter = (text: string) =>
+      act(() => root.findByProps({ accessibilityLabel: "Note" }).props.onChangeText(text));
+    /** Changes the note as a sync from another device does. */
+    const elsewhere = (text: string) =>
+      act(() => {
+        const row = store.list("workout_note", { parentId: id })[0];
+        if (!row?.content) throw Error("Missing note");
+        store.put("workout_note", row.id, { ...row.content, text });
+        version++;
+      });
+
+    await press("Add note");
+    await enter("Knees felt good");
+    await close();
+    expect(notes()).toEqual(["Knees felt good"]);
+
+    await press("Edit note");
+    await enter("Knees felt great");
+    await close();
+    expect(notes()).toEqual(["Knees felt great"]);
+
+    await press("Edit note");
+    await enter("Knees felt sore");
+    await elsewhere("Left knee felt sore");
+    await close();
+    expect(notes()).toEqual(["Left knee felt sore"]);
+
+    // What was typed is back, beside the choice between the two.
+    await press("Edit note");
+    expect(root.findByProps({ accessibilityLabel: "Note" }).props.value).toBe("Knees felt sore");
+    expect(shown()).toContain(
+      "This note was changed on another device. Save note replaces it with your text.",
+    );
+    await close();
+    expect(notes()).toEqual(["Left knee felt sore"]);
+    await press("Edit note");
+    await press("Save note");
+    expect(notes()).toEqual(["Knees felt sore"]);
+
+    await press("Edit note");
+    await enter("Both knees felt sore");
+    await elsewhere("Right knee felt sore");
+    await press("Save note");
+    expect(notes()).toEqual(["Right knee felt sore"]);
+    await press("Keep the new version");
+    expect(notes()).toEqual(["Right knee felt sore"]);
+    await press("Edit note");
+    expect(root.findByProps({ accessibilityLabel: "Note" }).props.value).toBe(
+      "Right knee felt sore",
+    );
   } finally {
     await act(() => screen?.unmount());
     store.close();

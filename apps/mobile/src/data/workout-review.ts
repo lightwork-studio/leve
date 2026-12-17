@@ -1,6 +1,7 @@
 import { jsonEqual } from "@leve/contract";
 import type { DeviceRecord, DeviceStore, Resolution } from "@leve/storage";
 import { newId } from "./ids.ts";
+import { forgetWorkoutDrafts } from "./note-drafts.ts";
 import { rejectedWorkoutDeletion, reviewWorkoutId } from "./read.ts";
 import {
   checkActiveDiscard,
@@ -94,6 +95,7 @@ export function replaceReviewedActiveWorkout(
   checkActiveDiscard(store, id);
   const started = workoutStart(store, routineId);
   store.putAndDelete(started.records, [{ kind: "workout", id }]);
+  forgetWorkoutDrafts(store, id);
   return started.id;
 }
 

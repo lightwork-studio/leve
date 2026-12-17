@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
+import type { DraftSubject } from "../../src/data/note-drafts.ts";
 import { useLive } from "../../src/data/queries.ts";
 import { finishPreview } from "../../src/data/read.ts";
 import { restTimer } from "../../src/data/rest-timer.ts";
@@ -59,6 +60,7 @@ import { SheetOutline, sheetBorderWidth, sheetRadius } from "../../src/ui/sheet-
 import { Tap } from "../../src/ui/tap.tsx";
 import { TextInput } from "../../src/ui/text-input.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
+import { useNoteDraft } from "../../src/ui/use-note-drafts.ts";
 import { useTicker } from "../../src/ui/use-ticker.ts";
 import { ExercisesCompared, WorkoutResults } from "../../src/ui/workout-results.tsx";
 
@@ -96,8 +98,6 @@ export default function FinishScreen() {
   const [draft, setDraft] = useState<{
     id: string;
     title?: TextDraft;
-    /** A note on the whole workout, saved with it as a workout note. */
-    note?: TextDraft;
     /**
      * How long the workout lasted, when the lifter set it (otherwise it ends on saving), and the
      * start it was counted from: saving is refused if the start changed since.
@@ -124,7 +124,15 @@ export default function FinishScreen() {
     setLeft(new Set());
     setChoosing(false);
   };
-  const [pinNote, setPinNote] = useState(false);
+  // A note on the whole workout, saved with it as a workout note. It waits with the other notes
+  // being typed, so it is still here after going back to log more.
+  const noteSubject: DraftSubject = {
+    type: "summary",
+    about: data?.tree.workout.content.title || "Workout",
+    workoutId: data?.tree.workout.id ?? "",
+  };
+  const note = useNoteDraft(noteSubject, true);
+  const pinNote = !!note.draft?.pinned;
   const [problem, setProblem] = useState<string | null>(null);
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [refusals, setRefusals] = useState(0);
@@ -173,12 +181,13 @@ export default function FinishScreen() {
   const routineTitle = initialPlan?.title || tree.workout.content.title || "routine";
   const edits = draft?.id === tree.workout.id ? draft : undefined;
   const title = edits?.title?.value ?? tree.workout.content.title;
-  const notes = edits?.note?.value ?? "";
-  const edit = (field: "title" | "note", value: string) =>
+  const editTitle = (value: string) =>
     setDraft((current) => {
       const same = current?.id === tree.workout.id ? current : { id: tree.workout.id };
-      const original = field === "title" ? tree.workout.content.title : "";
-      return { ...same, [field]: { original: same[field]?.original ?? original, value } };
+      return {
+        ...same,
+        title: { original: same.title?.original ?? tree.workout.content.title, value },
+      };
     });
   const effort = workoutEffort(summary, settings.weightUnit);
   const progress = setProgress(tree);
@@ -206,6 +215,7 @@ export default function FinishScreen() {
 
   const commit = () => {
     let updated: string | null = null;
+    const written = note.drafts.get(note.key);
     try {
       change((store) => {
         // Worked out again from the workout as it is now, and saved with it. When the routine
@@ -222,7 +232,7 @@ export default function FinishScreen() {
           tree.workout.id,
           {
             ...(edits?.title && { title: edits.title.value }),
-            ...(edits?.note && { note: { text: edits.note.value, pinned: counting && pinNote } }),
+            ...(written && { note: { text: written.text, pinned: counting && written.pinned } }),
             ...(edits?.duration && { durationSeconds: edits.duration.seconds }),
             ...(update && { routineUpdate: update }),
             countForRoutine,
@@ -234,6 +244,8 @@ export default function FinishScreen() {
         );
         updated = update?.title ?? null;
       });
+      // Saved with the workout just now.
+      note.drafts.cancel(note.key);
     } catch (error) {
       if (error instanceof RoutineUpdateRefused) setUpdateRoutine(false);
       haptic.warning();
@@ -310,7 +322,7 @@ export default function FinishScreen() {
                 maxLength={LIMITS.titleLength}
                 value={title}
                 editable={!saving}
-                onChangeText={(value) => edit("title", value)}
+                onChangeText={editTitle}
                 placeholder={autoTitle(startedAt)}
               />
             </View>
@@ -421,9 +433,9 @@ export default function FinishScreen() {
               <TextInput
                 accessibilityLabel="Workout note"
                 maxLength={LIMITS.noteLength}
-                value={notes}
+                value={note.draft?.text ?? ""}
                 editable={!saving}
-                onChangeText={(value) => edit("note", value)}
+                onChangeText={(value) => note.drafts.type(noteSubject, note.session, value)}
                 multiline
                 placeholder="How did it go?"
                 placeholderTextColor={c.fg3}
@@ -435,7 +447,7 @@ export default function FinishScreen() {
                   label={`Pin to ${routineTitle}`}
                   disabled={saving}
                   on={pinNote}
-                  onChange={setPinNote}
+                  onChange={(on) => note.drafts.choosePin(noteSubject, on)}
                 />
               )}
             </Group>
