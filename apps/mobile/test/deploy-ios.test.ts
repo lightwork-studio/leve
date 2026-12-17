@@ -19,8 +19,8 @@ type Call = {
   submitKey?: string;
   /** The submission key file's contents while the command ran, if it existed. */
   submitKeyFile?: string;
-  /** Names of App Store Connect variables in the command's environment. */
-  ascEnv: string[];
+  /** Names of the App Store Connect and GitHub credentials in the command's environment. */
+  secretEnv: string[];
 };
 
 let cwd: string;
@@ -71,24 +71,36 @@ appendFileSync(process.env.TEST_EAS_LOG, JSON.stringify({
   submitKeyFile: config.submit.preview.ios.ascApiKeyPath && existsSync(config.submit.preview.ios.ascApiKeyPath)
     ? readFileSync(config.submit.preview.ios.ascApiKeyPath, "utf8")
     : undefined,
-  ascEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_")),
+  secretEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN"),
 }) + "\\n");
-const value = (name) => args[args.indexOf(name) + 1];
-if (command === "build:list" && args.includes("--fingerprint-hash")) {
-  // Builds made on a runner are found by the app's runtime only.
-  if (value("--fingerprint-hash") !== "test-runtime") process.exit(3);
-  const recorded = existsSync(process.env.TEST_UPLOADED) && process.env.TEST_UPLOAD_LISTED === "true";
-  console.log(recorded ? '[{"status":"FINISHED"}]' : process.env.TEST_RUNNER_BUILDS);
-} else if (command === "build:list") {
-  if (value("--channel") !== "preview" || value("--runtime-version") !== "test-runtime") process.exit(3);
-  console.log(process.env.TEST_SERVER_BUILDS);
-} else if (command === "upload") {
-  writeFileSync(process.env.TEST_UPLOADED, "");
+if (command === "build") {
+  writeFileSync(args[args.indexOf("--output") + 1], process.env.TEST_APP_RUNTIME);
 } else if (command === "submit" && process.env.TEST_SUBMIT_FAILS === "true") {
   process.exit(1);
-} else if (!["update", "build", "submit"].includes(command)) {
+} else if (!["update", "submit"].includes(command)) {
   process.exit(1);
 }
+`,
+    { mode: 0o755 },
+  );
+  // Stands in for GitHub: answers with the newest recorded build's runtime, or fails.
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env node
+const { searchParams, pathname } = new URL(process.argv[3], "https://api.github.com");
+if (process.env.GH_TOKEN !== "test-token" || process.env.TEST_GITHUB_FAILS === "true") process.exit(1);
+if (pathname !== "/repos/test/leve/deployments" || searchParams.get("task") !== "ios-build") process.exit(3);
+console.log(process.env.TEST_NEWEST_BUILD);
+`,
+    { mode: 0o755 },
+  );
+  // Reads the runtime from the "app" the fake build wrote: its contents are just that.
+  writeFileSync(
+    join(bin, "unzip"),
+    `#!/usr/bin/env node
+const [, , print, ipa, entry] = process.argv;
+if (print !== "-p" || entry !== "Payload/*.app/EXUpdates.bundle/fingerprint") process.exit(11);
+process.stdout.write(require("node:fs").readFileSync(ipa, "utf8"));
 `,
     { mode: 0o755 },
   );
@@ -111,16 +123,16 @@ function git(...args: string[]) {
 }
 
 function deploy({
-  serverBuilds = "[]",
-  runnerBuilds = "[]",
+  newestBuild = "",
+  githubFails = false,
+  forceBuild = false,
   buildHere = false,
   releaseBase = "",
   submitFails = false,
-  uploadListed = true,
+  appRuntime = "test-runtime",
   decidedRuntime = "",
 } = {}): Call[] {
   writeFileSync(log, "");
-  rmSync(join(cwd, "uploaded"), { force: true });
   writeFileSync(output, "");
   stdout = execFileSync("bash", [join(mobile, "scripts", "deploy-ios.sh")], {
     cwd,
@@ -134,7 +146,9 @@ function deploy({
       GITHUB_SHA: "",
       GITHUB_OUTPUT: output,
       GITHUB_STEP_SUMMARY: "",
-      FORCE_BUILD: "false",
+      GITHUB_REPOSITORY: "test/leve",
+      GH_TOKEN: "test-token",
+      FORCE_BUILD: forceBuild ? "true" : "false",
       COMMIT: "",
       LEVE_RELEASE_BASE: releaseBase,
       LEVE_BUILD_HERE: buildHere ? "true" : "false",
@@ -143,23 +157,25 @@ function deploy({
       ASC_API_KEY_ID: "test",
       ASC_API_ISSUER_ID: "test",
       TEST_EAS_LOG: log,
-      TEST_SERVER_BUILDS: serverBuilds,
-      TEST_RUNNER_BUILDS: runnerBuilds,
+      TEST_NEWEST_BUILD: newestBuild,
+      TEST_GITHUB_FAILS: githubFails ? "true" : "false",
       TEST_SUBMIT_FAILS: submitFails ? "true" : "false",
-      TEST_UPLOADED: join(cwd, "uploaded"),
-      TEST_UPLOAD_LISTED: uploadListed ? "true" : "false",
+      TEST_APP_RUNTIME: appRuntime,
     },
   });
-  return readFileSync(log, "utf8")
+  return calls();
+}
+
+const calls = () =>
+  readFileSync(log, "utf8")
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as Call)
-    .filter((call) => call.command !== "build:list");
-}
+    .map((line) => JSON.parse(line) as Call);
+const commands = () => calls().map((call) => call.command);
 
 const flag = (call: Call | undefined, name: string) => call?.args[call.args.indexOf(name) + 1];
 
-it("builds on the macOS runner, uploads to TestFlight, then records the build", {
+it("builds on the macOS runner, uploads to TestFlight, then reports the build's runtime", {
   timeout: 30_000,
 }, () => {
   git("commit", "-q", "--allow-empty", "-m", "First merge");
@@ -168,12 +184,13 @@ it("builds on the macOS runner, uploads to TestFlight, then records the build", 
   expect(deploy()).toEqual([]);
   expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
 
-  const calls = deploy({ buildHere: true, decidedRuntime: "test-runtime" });
-  expect(calls.map((call) => call.command)).toEqual(["build", "submit", "upload"]);
+  const [build, submit, ...rest] = deploy({ buildHere: true, decidedRuntime: "test-runtime" });
+  expect(commands()).toEqual(["build", "submit"]);
+  expect(rest).toEqual([]);
   expect(stdout).not.toContain("::warning::");
-  // No EAS command gets the App Store Connect key in its environment: submit reads the file.
-  for (const call of calls) expect(call.ascEnv).toEqual([]);
-  const [build, submit, upload] = calls;
+  // No EAS command gets the GitHub token or the App Store Connect key in its environment: submit
+  // reads the key's file.
+  for (const call of calls()) expect(call.secretEnv).toEqual([]);
   expect(build?.args).toEqual(expect.arrayContaining(["--local", "--profile", "preview"]));
   expect(build?.args).not.toContain("--auto-submit");
   expect(build?.release).toBe("1");
@@ -183,10 +200,7 @@ it("builds on the macOS runner, uploads to TestFlight, then records the build", 
   expect(ipa).toMatch(/LevePreview\.ipa$/);
   expect(flag(submit, "--path")).toBe(ipa);
   expect(submit?.submitKeyFile).toBe("test-key\n");
-  expect(flag(upload, "--build-path")).toBe(ipa);
-  // Recorded under the fingerprint built into the app, not one the script passes.
-  expect(upload?.args).not.toContain("--fingerprint");
-  expect(readFileSync(output, "utf8")).toBe("");
+  expect(readFileSync(output, "utf8")).toBe("built=test-runtime\n");
   expect(readFileSync(profile, "utf8")).toBe(easConfig);
   expect(existsSync(ipa ?? "")).toBe(false);
   expect(existsSync(submit?.submitKey ?? "")).toBe(false);
@@ -197,60 +211,68 @@ it("builds on the macOS runner, uploads to TestFlight, then records the build", 
   expect(stdout).toContain("::warning::deploy-ios resolved runtime linux-runtime");
 });
 
-it("records nothing when TestFlight refuses the build, so the next commit builds again", {
+it("reports no build when TestFlight refuses it, so the next commit builds again", {
   timeout: 30_000,
 }, () => {
   git("commit", "-q", "--allow-empty", "-m", "First merge");
   expect(() => deploy({ buildHere: true, submitFails: true })).toThrow();
-  const calls = readFileSync(log, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => (JSON.parse(line) as Call).command);
-  expect(calls).toContain("submit");
-  expect(calls).not.toContain("upload");
+  expect(commands()).toEqual(["build", "submit"]);
+  expect(readFileSync(output, "utf8")).toBe("");
   expect(readFileSync(profile, "utf8")).toBe(easConfig);
 });
 
-it("fails when EAS doesn't list the recorded build for this runtime", { timeout: 30_000 }, () => {
+it("fails when the app's own runtime isn't the one resolved here", { timeout: 30_000 }, () => {
   git("commit", "-q", "--allow-empty", "-m", "First merge");
-  // For example the app's own runtime differs from the one resolved here: later commits would
-  // rebuild every time, or publish updates no build takes.
-  expect(() => deploy({ buildHere: true, uploadListed: false })).toThrow(/lists no build/);
-  const calls = readFileSync(log, "utf8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => (JSON.parse(line) as Call).command);
-  expect(calls.filter((command) => command !== "build:list")).toEqual([
-    "build",
-    "submit",
-    "upload",
-  ]);
+  // Recording it would make later commits rebuild every time, or publish updates no build takes.
+  expect(() => deploy({ buildHere: true, appRuntime: "other-runtime" })).toThrow(
+    /its runtime is other-runtime, not test-runtime/,
+  );
+  expect(() => deploy({ buildHere: true, appRuntime: "" })).toThrow(/its runtime is unreadable/);
+  expect(commands()).toEqual(["build", "submit"]);
+  expect(readFileSync(output, "utf8")).toBe("");
 });
 
-it("updates a build made on a runner or on EAS's servers, numbering releases", {
+it("updates the newest build when it has this runtime, numbering releases", {
   timeout: 30_000,
 }, () => {
   git("commit", "-q", "--allow-empty", "-m", "First merge");
   git("commit", "-q", "--allow-empty", "-m", "Second merge");
   const second = git("rev-parse", "--short", "HEAD");
   const update = (release: string) => [expect.objectContaining({ command: "update", release })];
+  const newestBuild = "test-runtime";
 
-  const fromRunner = deploy({ runnerBuilds: '[{"status":"FINISHED"}]' });
-  expect(fromRunner).toEqual(update("2"));
-  expect(flag(fromRunner[0], "--message")).toBe(`Release 2 (${second}) Second merge`);
+  const published = deploy({ newestBuild });
+  expect(published).toEqual(update("2"));
+  expect(flag(published[0], "--message")).toBe(`Release 2 (${second}) Second merge`);
   expect(readFileSync(output, "utf8")).toBe("");
-
-  expect(deploy({ serverBuilds: '[{"status":"IN_PROGRESS"}]' })).toEqual(update("2"));
-  expect(deploy({ runnerBuilds: '[{"status":"FINISHED"}]', releaseBase: "17" })).toEqual(
-    update("19"),
-  );
-  // The macOS job decides again: a build recorded while it waited gets an update instead.
-  const waited = deploy({ runnerBuilds: '[{"status":"FINISHED"}]', buildHere: true });
+  expect(deploy({ newestBuild, releaseBase: "17" })).toEqual(update("19"));
+  // The macOS job decides again: a build recorded while it waited gets an update instead. It
+  // reports no build of its own, so nothing is recorded twice.
+  const waited = deploy({ newestBuild, buildHere: true });
   expect(waited).toEqual(update("2"));
-  expect(waited[0]?.ascEnv).toEqual([]);
-  // A failed or cancelled build doesn't count, nor does a simulator build with the fingerprint.
-  expect(deploy({ serverBuilds: '[{"status":"ERRORED"}]' })).toEqual([]);
-  expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
-  expect(deploy({ runnerBuilds: '[{"status":"FINISHED","isForIosSimulator":true}]' })).toEqual([]);
-  expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
+  expect(waited[0]?.secretEnv).toEqual([]);
+  expect(readFileSync(output, "utf8")).toBe("");
+});
+
+it("asks for a build when the newest one has another runtime or a build is forced", {
+  timeout: 30_000,
+}, () => {
+  git("commit", "-q", "--allow-empty", "-m", "First merge");
+  for (const options of [
+    { newestBuild: "other-runtime" },
+    { newestBuild: "test-runtime", forceBuild: true },
+  ]) {
+    expect(deploy(options)).toEqual([]);
+    expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
+  }
+});
+
+it("stops when GitHub can't say which build is newest", { timeout: 30_000 }, () => {
+  git("commit", "-q", "--allow-empty", "-m", "First merge");
+  // Neither an hour's build nor an update is right on a failed lookup: the job can be re-run.
+  for (const buildHere of [false, true]) {
+    expect(() => deploy({ githubFails: true, buildHere })).toThrow();
+    expect(commands()).toEqual([]);
+    expect(readFileSync(output, "utf8")).toBe("");
+  }
 });

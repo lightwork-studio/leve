@@ -178,13 +178,14 @@ cover, so use test data there.
 
 When deployment is enabled, every push to `main` runs the checks and then `scripts/deploy-ios.sh`.
 
-- If an existing build has the same runtime version, the change is published as an over-the-air
+- If the newest build has the same runtime version, the change is published as an over-the-air
   update to the `preview` channel. The installed app downloads it on launch and runs it on the
   next launch.
-- If the native layer changed (new native module, app config change), there is no matching build
-  yet, so the **build-ios** job makes one on a GitHub macOS runner (`eas build --local`, which uses
-  no EAS build credits), uploads it to TestFlight with `eas submit`, and then records it on EAS
-  with `eas upload` under its fingerprint, the runtime version later pushes look for.
+- If the native layer changed (new native module, app config change), the newest build doesn't
+  match, so the **build-ios** job makes one on a GitHub macOS runner (`eas build --local`, which
+  uses no EAS build credits) and uploads it to TestFlight with `eas submit`. **record-ios-build**
+  then records its runtime version as a GitHub deployment (environment `testflight`, task
+  `ios-build`), where later pushes look for it.
 
 The runtime version fingerprints the native layer and dependency patches in the workspace's
 `patches/` directory. To force a new build, run the Release workflow manually on `main` with
@@ -204,10 +205,9 @@ hostile dependency: the build runs dependency code (install scripts, CocoaPods, 
 the same runner, with `EXPO_TOKEN` and the signing certificate it needs anyway.
 
 A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
-push with that runtime builds again; running the workflow manually with "build" set retries at
-once. If only the recording fails, TestFlight already has the build and the next push adds
-another one. Builds made on EAS's servers before the move to runners still count as builds for their
-runtime.
+push builds again; running the workflow manually with "build" set retries at once. If only
+**record-ios-build** fails, TestFlight already has the build: re-run that job, or the next push adds
+another one.
 
 ## App Store
 

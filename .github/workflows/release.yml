@@ -26,6 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      deployments: read
     outputs:
       build: ${{ steps.deploy.outputs.build }}
       runtime: ${{ steps.deploy.outputs.runtime }}
@@ -67,6 +68,8 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Reads which build TestFlight has.
+          GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ github.sha }}
           FORCE_BUILD: ${{ inputs.build == true }}
           LEVE_RELEASE_BASE: ${{ vars.LEVE_RELEASE_BASE }}
@@ -85,6 +88,9 @@ jobs:
     timeout-minutes: 120
     permissions:
       contents: read
+      deployments: read
+    outputs:
+      built: ${{ steps.build.outputs.built }}
     # One group with deploy-ios: both can publish updates, which must go out in commit order.
     concurrency:
       group: deploy-ios-${{ github.ref }}
@@ -100,9 +106,12 @@ jobs:
           node-version-file: .node-version
       - run: pnpm install --frozen-lockfile
       - name: Build, upload to TestFlight, or publish an update
+        id: build
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Reads which build TestFlight has.
+          GH_TOKEN: ${{ github.token }}
           # The script takes it out of the environment and writes it to a file only for the upload.
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
@@ -115,6 +124,32 @@ jobs:
         run: |
           : "${LEVE_RELEASE_BASE:?Set the release base before enabling TestFlight deployments.}"
           COMMIT="${COMMIT::7}" ./scripts/deploy-ios.sh
+
+  # Records the build TestFlight just got, so later pushes with its runtime ship as updates. It is a
+  # job of its own because build-ios runs dependency code, which must not get a token that can write.
+  # If it fails, re-run it alone: without the record, the next push builds again.
+  record-ios-build:
+    needs: build-ios
+    if: needs.build-ios.outputs.built != ''
+    runs-on: ubuntu-latest
+    permissions:
+      deployments: write
+    steps:
+      - name: Record the build's runtime
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME: ${{ needs.build-ios.outputs.built }}
+        run: |
+          if [[ ! "$RUNTIME" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Not a runtime version: $RUNTIME" >&2
+            exit 1
+          fi
+          # deploy-ios.sh looks it up by this environment and task.
+          gh api "repos/$GITHUB_REPOSITORY/deployments" --jq .url \
+            -f ref="$GITHUB_SHA" -f environment=testflight -f task=ios-build \
+            -f description="iOS build on TestFlight" -f "payload[runtime]=$RUNTIME" \
+            -F auto_merge=false -F 'required_contexts[]'
 
   # The development sync Worker (`leve-sync`), used by Leve Dev and TestFlight preview builds. The
   # production Worker deploys from release tags in the App Store workflow.
