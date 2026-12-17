@@ -425,6 +425,62 @@ it("removes a weight whose deletion an earlier version had still to pass on", as
   expect(readHealthState()).toMatchObject({ pending: [], deleted: [], removed: [] });
 });
 
+it.each([true, false])(
+  "never saves one for a deletion an earlier version had still to pass on (on: %s)",
+  async (on) => {
+    const world = new World();
+    try {
+      const server = world.server();
+      const account = { account: "alice", server: "s", transport: server.transport("alice") };
+      const phone = await world.phone("one", account);
+      const other = await world.phone("two", account);
+      const pass = () =>
+        syncHealth(apple, () => ({ store: phone.store, change: (write) => write(phone.store) }));
+      // Typed on the other phone, so this one has nothing to do with it in Apple Health.
+      const at = new Date("2026-11-01T07:00:00Z");
+      const { id } = recordBodyweight(other.store, "79", "kg", at);
+      await other.sync();
+      await phone.sync();
+      const held = phone.store.get("body_measurement", id)?.content ?? {};
+      deleteBodyweight(phone.store, id, held);
+      turnOnHealth();
+      const waiting = recordBodyweight(phone.store, "70", "kg", at).id;
+      if (!on) turnOffHealth();
+      const { deleted: _, earlier: __, ...before } = readHealthState() ?? {};
+      writeDevicePreference("health", JSON.stringify({ ...before, pending: [id, waiting] }));
+      if (!on) turnOnHealth();
+      await pass();
+      // What was waiting to be saved still is.
+      expect(saved()).toEqual([70]);
+      other.store.put("body_measurement", id, { ...held, bodyweightKg: 80 });
+      await other.sync();
+      await phone.sync();
+      const [conflict] = conflicts(phone.store);
+      if (!conflict) throw new Error("No conflict");
+      settleConflict(phone.store, conflict, "account");
+      await pass();
+      expect(readings(phone.store).toSorted()).toEqual([70, 80]);
+      expect(saved()).toEqual([70]);
+    } finally {
+      await world.dispose();
+    }
+  },
+);
+
+it("removes a weight that left no trace once Apple Health lets it, after refusing", async () => {
+  turnOnHealth();
+  const id = record("79", "2026-11-01T07:00:00Z");
+  await sync();
+  deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
+  bodyweightEdited({ deleted: id });
+  const removing = vi.spyOn(apple, "remove").mockRejectedValueOnce(new Error("Locked"));
+  await expect(sync()).rejects.toThrow("Locked");
+  removing.mockRestore();
+  expect(saved()).toEqual([79]);
+  await sync();
+  expect(saved()).toEqual([]);
+});
+
 it("tries a weight again that couldn't be saved, without saving it twice", async () => {
   turnOnHealth();
   healthKit.maySave = false;
@@ -453,6 +509,23 @@ it("writes nothing once it is turned off or the data is deleted while Apple Heal
   // Off until the person turns it on again.
   expect(readHealthState()).toBeNull();
   expect(await sync()).toBe(0);
+});
+
+it("saves no more once it is turned off while a weight is being saved", async () => {
+  turnOnHealth();
+  record("79", "2026-11-01T07:00:00Z");
+  record("78", "2026-11-02T07:00:00Z");
+  const { save } = apple;
+  const saving = vi.spyOn(apple, "save").mockImplementationOnce(async (weight) => {
+    await save(weight);
+    turnOffHealth();
+  });
+  await sync();
+  saving.mockRestore();
+  expect(saved()).toEqual([79]);
+  turnOnHealth();
+  await sync();
+  expect(saved()).toEqual([79, 78]);
 });
 
 it("runs passes one after another, so none adds or saves what another is on", async () => {
@@ -786,6 +859,8 @@ describe("a weight an agent recorded", () => {
       await arrives();
       const typed = recordBodyweight(phone.store, "78", "kg", new Date("2026-11-02T07:00:00Z")).id;
       bodyweightEdited({ recorded: typed });
+      phone.store.put("body_measurement", "health:a", content(77));
+      phone.store.delete("body_measurement", "health:a");
       await pass();
       await phone.sync();
       await agent.sync();
@@ -797,6 +872,7 @@ describe("a weight an agent recorded", () => {
       // No pass heard of it yet, and the account takes the deletions along.
       forgetAccount(phone.store);
       expect(phone.store.get("body_measurement", id)).toBeNull();
+      expect(readHealthState()?.deleted.toSorted()).toEqual([id, typed].toSorted());
       if (!on) turnOnHealth();
       await pass();
       expect(saved()).toEqual([]);
@@ -918,6 +994,43 @@ describe("a weight an agent recorded", () => {
       await arrives();
       expect(saved()).toEqual(kg === null ? [] : [kg]);
     }
+  });
+
+  it("stays out when the person deletes it there after it went back", async () => {
+    const { pass, arrives, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    for (const kg of [79, null, 80]) {
+      put(kg);
+      await arrives();
+    }
+    healthKit.delete(String(healthKit.saved()[0]?.uuid));
+    await pass();
+    put(81);
+    await arrives();
+    expect(saved()).toEqual([]);
+  });
+
+  it("is replaced by the copy saved as new, also while it is taken out", async () => {
+    const first = await setup();
+    const { phone, agent, pass, arrives, put } = first;
+    turnOnHealth();
+    await arrives();
+    put(79);
+    await arrives();
+    put(null);
+    await arrives();
+    expect(saved()).toEqual([]);
+    phone.store.put("body_measurement", id, content(80));
+    agent.store.delete("body_measurement", id);
+    await agent.sync();
+    await phone.sync();
+    const [conflict] = conflicts(phone.store);
+    if (!conflict) throw new Error("No conflict");
+    settleConflict(phone.store, conflict, "phone");
+    await pass();
+    expect(readings(phone.store)).toEqual([80]);
+    expect(saved()).toEqual([80]);
   });
 
   it("goes back when it returns while it is being taken out", async () => {

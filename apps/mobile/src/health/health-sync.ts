@@ -11,6 +11,7 @@ import {
   removedReading,
   savedReading,
   settledDeletion,
+  sortEarlier,
 } from "./health-state.ts";
 import { type HealthWeight, type HealthWeights, SAVED_PREFIX } from "./health-weights.ts";
 
@@ -135,6 +136,7 @@ async function runPass(health: HealthWeights, data: () => HealthData): Promise<n
   const started = readHealthState();
   if (!started?.on) return 0;
   const { phone } = started;
+  sortEarlier(phone, (id) => data().store.get(KIND, id)?.deleted === false);
   queueAgentWeights(agentWeights(data().store));
   // Turned off, or this phone's data replaced, while the health store answered.
   const current = () => {
@@ -225,10 +227,12 @@ async function saveReadings(
   const saved = all.filter(({ key }) => key.startsWith(prefix));
   const known = new Set(saved.map(({ key }) => key));
   placeCopies(phone, (id) => known.has(`${prefix}${id}`));
+  // Read again only after waiting: each time takes the keychain.
+  let state = current();
   const row = (id: string) => data().store.get(KIND, id);
   const reading = (id: string) => {
     // Saved as new during this pass: the next one replaces it with its copy.
-    if (current()?.copies.some(({ from }) => from === id)) return "unknown";
+    if (state?.copies.some(({ from }) => from === id)) return "unknown";
     const held = row(id);
     // Which version stays in a conflict is the person's to settle first.
     if (held?.unavailable || held?.status === "conflict") return "unknown";
@@ -237,7 +241,7 @@ async function saveReadings(
       return { at: Date.parse(String(held?.content?.takenAt)), kg };
     // Nothing is deleted for being missing here either: data brought back from an older backup lacks
     // what was recorded since.
-    return held || current()?.deleted.includes(id) ? "deleted" : "unknown";
+    return held || state?.deleted.includes(id) ? "deleted" : "unknown";
   };
   // One weight the health store refuses doesn't hold up the others. It is tried again next time.
   const problems: unknown[] = [];
@@ -247,9 +251,10 @@ async function saveReadings(
     } catch (problem) {
       problems.push(problem);
     }
+    state = current();
   };
   for (const { key, uuid, version, at, kg } of saved) {
-    if (!current()) return;
+    if (!state) return;
     const id = key.slice(prefix.length);
     const now = reading(id);
     if (now === "unknown") continue;
@@ -263,15 +268,16 @@ async function saveReadings(
       await attempt(() => health.save({ key, version: version + 1, ...now }));
   }
   // Before anything is saved, so one deleted while it is being saved stays noted.
-  for (const id of current()?.deleted ?? []) {
+  for (const id of state?.deleted ?? []) {
     const now = reading(id);
     if (typeof now === "object" || (now === "deleted" && !known.has(`${prefix}${id}`)))
       settledDeletion(phone, id, row(id) !== null);
   }
-  const { pending = [], removed = [] } = current() ?? {};
+  state = current();
+  const { pending = [], removed = [] } = state ?? {};
   const versions = new Map(removed.map(({ id, version }) => [id, version]));
   for (const id of new Set([...pending, ...versions.keys()])) {
-    if (!current()) return;
+    if (!state) return;
     const key = `${prefix}${id}`;
     const now = reading(id);
     // Without a weight for now. It stays this phone's to save if it gets one.

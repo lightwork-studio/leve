@@ -567,7 +567,8 @@ to them are released.
     and the hash keeps two accounts' weights apart. Agents' weights from before the prefix stay in
     Leve alone. The first phone to save one looks after it, and others that share its Apple Health
     leave it alone once they see it there, or that it was deleted there. Until Apple Health has told
-    them, they can save it as well.
+    them, they can save it as well. If two did and both took it out again, one can put it back once
+    more after the other did and the person deleted it there.
   - Whether it is on, how far it has read and which weights it has still to pass on stay on the
     phone. They are forgotten whenever its data is deleted or replaced, and it is then off. They
     count only on the phone they were made on, which a keychain item bound to that phone shows: on

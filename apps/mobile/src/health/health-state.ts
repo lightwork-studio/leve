@@ -30,6 +30,8 @@ export interface HealthState {
    * reason to remove a weight this phone saved, never to save one.
    */
   deleted: string[];
+  /** What an earlier version had queued: readings to save and deletions alike (see `sortEarlier`). */
+  earlier: string[];
   /**
    * The agents' weights that are settled here: queued once, saved by another phone, or here before
    * this was turned on. So none is saved twice, or again after the person deletes it there.
@@ -73,9 +75,9 @@ function parse(value: unknown): HealthState | null {
       anchor: typeof state.anchor === "string" ? state.anchor : null,
       oldest: typeof state.oldest === "number" ? state.oldest : null,
       reading: state.reading,
-      pending: strings(state.pending),
-      // An earlier version kept deletions in `pending`.
-      deleted: strings(state.deleted ?? state.pending),
+      pending: state.deleted ? strings(state.pending) : [],
+      deleted: strings(state.deleted),
+      earlier: strings(state.deleted ? state.earlier : state.pending),
       agents: strings(state.agents),
       agentsNoted: state.agentsNoted === true,
       removed: Array.isArray(state.removed)
@@ -143,6 +145,18 @@ export const settledDeletion = (phone: string, id: string, trace: boolean): void
 /** Notes readings deleted in Leve. */
 export const noteDeletions = (phone: string, ids: readonly string[]): void =>
   change(phone, ({ deleted }) => ({ deleted: [...new Set([...deleted, ...ids])] }));
+
+/** Tells what an earlier version had queued apart: the readings Leve still `holds` are to be saved. */
+export function sortEarlier(phone: string, holds: (id: string) => boolean): void {
+  const state = readHealthState();
+  if (state?.phone !== phone || !state.earlier.length) return;
+  save({
+    ...state,
+    earlier: [],
+    pending: [...new Set([...state.pending, ...state.earlier.filter(holds)])],
+    deleted: [...new Set([...state.deleted, ...state.earlier.filter((id) => !holds(id))])],
+  });
+}
 
 /**
  * Queues the agents' weights that arrived since the last pass for the health store. The first pass
@@ -224,6 +238,7 @@ export function turnOnHealth(): void {
     reading: newId(),
     pending: state?.pending ?? [],
     deleted: state?.deleted ?? [],
+    earlier: state?.earlier ?? [],
     agents: state?.agents ?? [],
     // What came while this was off stays out, like weights typed then.
     agentsNoted: false,
