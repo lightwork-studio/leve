@@ -111,7 +111,7 @@ function focusMovesInto(event: unknown, ...within: unknown[]) {
  * Notes shown where they apply, always open: one slim line each, then a field to write one. The
  * lines sit in a shaded box once there is a note or one is being written; with neither, the field
  * stands alone. A note is changed where it is: tap it to edit, pin or delete it, and open its
- * replies under it to read and answer them.
+ * replies under it to read and answer them below the whole note.
  */
 export function NoteLines({
   kind,
@@ -130,7 +130,8 @@ export function NoteLines({
   notes: readonly NoteLine[];
   /**
    * Notes with a label, such as "Last time", share one small header with it and show one line
-   * each, read whole once tapped. Otherwise each note carries its label and up to three lines.
+   * each. Otherwise each note carries its label and up to three lines. Either way a note shows
+   * whole while it is open or its replies are.
    */
   foldLabels?: boolean;
   add?: NoteAdd;
@@ -262,6 +263,8 @@ function NoteItem({
   const problem = row?.problem ? row : null;
   // Open with no replies yet only to write the first one.
   const showReplies = repliesOpen && (note.comments.length > 0 || editing || replying);
+  // Replies are read against the note they answer, so it is never cut short above them.
+  const whole = editing || showReplies;
   // An empty thread opened to write a first reply closes again once editing ends.
   useEffect(() => {
     if (!editing && note.comments.length === 0 && !replying) setRepliesOpen(false);
@@ -378,7 +381,7 @@ function NoteItem({
             hitSlop={{ top: 4, bottom: 4 }}
             style={styles.flex}
           >
-            <Text style={styles.text} numberOfLines={editing ? undefined : folded ? 1 : 3}>
+            <Text style={styles.text} numberOfLines={whole ? undefined : folded ? 1 : 3}>
               {note.label && !note.pinned && !folded && (
                 <Text style={styles.prefix}>{`${note.label.toUpperCase()}  `}</Text>
               )}
