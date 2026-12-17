@@ -416,33 +416,35 @@ function readMarkerFrom(engine: SqlEngine, path: string): UpgradeMarker | null {
 }
 
 /** Whether a committed upgrade left a sound file with every row, whatever build wrote it. */
-function verifyCommitted(
-  db: SqlConnection,
-  definition: StorageDefinition,
-  marker: UpgradeMarker,
-): string[] {
+function verifyCommitted(db: SqlConnection, marker: UpgradeMarker): string[] {
   const problems = integrityProblems(db);
   if (problems.length > 0) return problems;
   const version = readStorageMeta(db)?.storageVersion;
   if (version !== marker.to) problems.push(`storage version is ${version}, expected ${marker.to}`);
-  const counts = countRows(db, definition.countedTables);
-  for (const table of definition.countedTables) {
-    if (counts[table] !== marker.counts[table]) {
-      problems.push(`${table} has ${counts[table]} rows, expected ${marker.counts[table]}`);
+  // The tables the upgrading build counted: this build may count others.
+  const counts = countRows(db, Object.keys(marker.counts));
+  for (const [table, expected] of Object.entries(marker.counts)) {
+    if (counts[table] !== expected) {
+      problems.push(`${table} has ${counts[table]} rows, expected ${expected}`);
     }
   }
   return problems;
 }
 
 function verify(db: SqlConnection, definition: StorageDefinition, marker: UpgradeMarker): string[] {
-  const problems = verifyCommitted(db, definition, marker);
+  const problems = verifyCommitted(db, marker);
   // The stored content can't be decoded from a damaged file.
   if (problems.length === 0) problems.push(...definition.verify(db));
   return problems;
 }
 
+const unverified = (path: string, problems: string[]) =>
+  new StorageRecoveryError(
+    `cannot finish the upgrade of ${path} without its snapshot: ${problems.join("; ")}`,
+  );
+
 /**
- * Checks an older build's committed upgrade that has no snapshot to go back to. A phone's backup
+ * Checks an older build's committed upgrade that has no snapshot to go back to. Android's backup
  * leaves snapshots out, so one made between the commit and its verification restores a database
  * like this. It is the only copy of the data there, so nothing is written to it. The marker stays
  * until the upgrade to this build commits: that one decodes every record, and if it fails, the
@@ -451,12 +453,8 @@ function verify(db: SqlConnection, definition: StorageDefinition, marker: Upgrad
 function checkWithoutSnapshot(options: OpenStorageOptions, marker: UpgradeMarker): void {
   const db = options.engine.open(options.path, { readOnly: true });
   try {
-    const problems = verifyCommitted(db, options.definition, marker);
-    if (problems.length > 0) {
-      throw new StorageRecoveryError(
-        `cannot finish the upgrade of ${options.path} without its snapshot: ${problems.join("; ")}`,
-      );
-    }
+    const problems = verifyCommitted(db, marker);
+    if (problems.length > 0) throw unverified(options.path, problems);
   } finally {
     db.close();
   }
@@ -497,7 +495,9 @@ async function finishUpgrade(options: OpenStorageOptions, marker: UpgradeMarker)
     }
     return;
   }
-  await restoreSnapshot(options, snapshotPath(options.path, marker.from));
+  const snapshot = snapshotPath(path, marker.from);
+  if (!engine.exists(snapshot)) throw unverified(path, problems);
+  await restoreSnapshot(options, snapshot);
   throw new UpgradeFailedError(marker.from, marker.to, problems, true);
 }
 

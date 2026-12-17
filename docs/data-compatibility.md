@@ -433,11 +433,12 @@ Before an upgrade, the database is snapshotted with SQLite's backup mechanism (`
 backup API), never by copying files. The upgrade runs in one transaction and is then verified:
 integrity check, foreign-key check where foreign keys exist, record counts, and every record must
 decode. If verification fails, the snapshot is restored. The snapshot is kept until the next
-successful upgrade. A phone's backup leaves snapshots out, so one made between the commit and its
-verification restores an unverified database without its snapshot. That database must pass the same
-verification, on its own or as part of the upgrade to a newer version; only the comparison with the
-snapshot's uploads is left out. If it fails, opening stops and the database stays as it is, still
-marked as unverified. Every release that holds real data must upgrade directly to the newest release,
+successful upgrade. Android's backup leaves snapshots out, so one made between the commit and its
+verification restores an unverified database without its snapshot. A database in that state must
+pass the same verification, on its own or as part of the upgrade to a newer version; only the
+comparison with the snapshot's uploads is left out. If it fails, opening stops and the database
+stays as it is, still marked as unverified. The snapshot such a newer upgrade makes carries that mark
+too, so the server's restore command refuses it. Every release that holds real data must upgrade directly to the newest release,
 including across skipped releases. Released migrations are never edited; later changes add new ones.
 Migrations count as released once their release is listed under `shipped` in `frozen-paths.json`.
 The v1.0.0 layouts (device storage version 5, server storage version 4) and the migrations leading
