@@ -71,7 +71,7 @@ export function showToast(text: string) {
   }, TOAST_MS);
 }
 
-/** Where toasts appear: once, near the root of the app. */
+/** Where toasts appear: on the screen being shown (see `ScreenLayout`). */
 export function ToastHost() {
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();

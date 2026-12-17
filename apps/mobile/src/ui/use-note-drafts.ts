@@ -1,3 +1,4 @@
+import { useIsFocused } from "expo-router";
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { useAppData } from "../data/app-data.tsx";
 import { type DraftSubject, draftKey, type NoteDraft, noteDrafts } from "../data/note-drafts.ts";
@@ -11,7 +12,8 @@ export function useNoteDrafts() {
 /**
  * The draft for one place, kept up to date, with the session its field types in. A component that
  * uses this shows the draft: once none does, the draft is left, and saved if it can be. `open`
- * says that it can be typed in here.
+ * says that it can be typed in here. A screen under another one doesn't count: what is closed on the
+ * screen above it is left, even if the same draft's field is there below.
  */
 export function useNoteDraft(subject: DraftSubject, open: boolean) {
   const drafts = useNoteDrafts();
@@ -26,8 +28,10 @@ export function useNoteDraft(subject: DraftSubject, open: boolean) {
     () => drafts.session(key),
     () => 0,
   );
-  useEffect(() => drafts.attend(key, false), [drafts, key]);
-  useEffect(() => (open ? drafts.attend(key, true) : undefined), [drafts, key, open]);
+  const focused = useIsFocused();
+  const typing = focused && open;
+  useEffect(() => (focused ? drafts.attend(key, false) : undefined), [drafts, key, focused]);
+  useEffect(() => (typing ? drafts.attend(key, true) : undefined), [drafts, key, typing]);
   return { drafts, key, draft, session };
 }
 

@@ -309,6 +309,8 @@ function NoteSheet({
   const writable = readOnlyReason === null;
   const existing = subject.type === "edit";
   const pinned = !!draft?.pinned;
+  /** Only the agent that wrote a note can change its text; the lifter can pin or delete it. */
+  const byAgent = draft?.base?.agent ?? null;
   const save = () => {
     if (!existing && !draft?.text.trim()) drafts.refuse(subject, "Enter a note.");
     else if (existing ? drafts.finishEdit(key) : drafts.settle(key)) onClose();
@@ -360,7 +362,7 @@ function NoteSheet({
       <View style={styles.form}>
         <TextArea
           label="Note"
-          editable={writable}
+          editable={writable && !byAgent}
           maxLength={LIMITS.noteLength}
           value={draft?.text ?? ""}
           onChangeText={(text) => drafts.type(subject, session, text)}
@@ -381,6 +383,11 @@ function NoteSheet({
         {readOnlyReason && (
           <Text accessibilityRole="alert" style={styles.session}>
             {readOnlyReason}
+          </Text>
+        )}
+        {writable && byAgent && (
+          <Text style={styles.session}>
+            {`Written by ${agentLabel(byAgent)}. You can ${canPin ? "pin or " : ""}delete it.`}
           </Text>
         )}
         <FieldError

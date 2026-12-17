@@ -2,7 +2,15 @@
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { router } from "expo-router";
-import { act, createElement, Fragment, type ReactElement, useState } from "react";
+import {
+  act,
+  createContext,
+  createElement,
+  Fragment,
+  type ReactElement,
+  useContext,
+  useState,
+} from "react";
 import { Platform, Text } from "react-native";
 import { withTiming } from "react-native-reanimated";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -117,7 +125,7 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("expo-router", () => ({
   router: { push: () => {}, back: () => {}, canGoBack: () => true },
   useNavigation: () => navigation,
-  useIsFocused: () => true,
+  useIsFocused: () => useContext(OnTop),
   usePathname: () => pathname,
 }));
 vi.mock("../src/ui/enter.tsx", () => ({
@@ -213,6 +221,8 @@ vi.mock("../src/data/app-data.tsx", () => ({
 
 const SQL = await initSqlJs();
 let screen: ReactTestRenderer | undefined;
+/** Whether a part of the tree is on the screen being shown, not on one under it. */
+const OnTop = createContext(true);
 let n = 0;
 
 beforeEach(async () => {
@@ -271,7 +281,11 @@ const App = () =>
     Fragment,
     null,
     createElement(NoteDraftsHost),
-    createElement(ActiveWorkoutScreen),
+    createElement(
+      OnTop.Provider,
+      { value: pathname === "/workout/active" },
+      createElement(ActiveWorkoutScreen),
+    ),
     createElement(KeptNotes),
   );
 /** Shows another screen over the workout, by a button or by a link that asks it nothing. */
@@ -1340,6 +1354,34 @@ describe("correcting a logged set", () => {
       expect(store.list("workout_note")).toEqual([]);
       expect(texts()).toEqual(["Slow"]);
       expect(card()).toEqual([]);
+    });
+
+    it("says nothing about a correction left on the number pad of a discarded workout", async () => {
+      const { ui } = await open();
+      await ui.press("Log set 1");
+      await ui.press("kg for set 1");
+      for (const key of ["9", "9", "9", "9"]) await ui.press(key);
+      await act(() => {
+        const discard = ui.root.findByProps({ label: "Discard workout" });
+        discard.props.onAsk();
+        discard.props.onConfirm();
+      });
+      await go("/");
+      expect(store.list("workout")).toEqual([]);
+      expect(toasts).toEqual([]);
+    });
+
+    it("has an edit to choose on when the workout comes back with it still open", async () => {
+      const { ui, type, elsewhere } = await open();
+      await ui.press("Slow");
+      await type("Edit note", "Slower");
+      await elsewhere("Two seconds down");
+      await go("/history");
+      await ui.press("OK");
+      await go("/workout/active");
+      expect(ui.control("Edit note").props.value).toBe("Slower");
+      await ui.press("Done");
+      expect(texts()).toEqual(["Slower"]);
     });
 
     it("gives back the text of a note whose exercise was removed", async () => {

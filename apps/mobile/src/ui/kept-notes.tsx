@@ -6,6 +6,7 @@ import { type NoteDraft, REPLACE_OR_KEEP } from "../data/note-drafts.ts";
 import { SyncLineLayout } from "../sync/sync-note.tsx";
 import { gutter, type } from "../theme.ts";
 import { announce } from "./focus.ts";
+import { ToastHost } from "./notice.tsx";
 import { PopupAction, popupCard, popupMessage } from "./popup.tsx";
 import { themedStyles, useStyles } from "./themed.ts";
 import { useNoteDrafts } from "./use-note-drafts.ts";
@@ -24,15 +25,17 @@ export function NoteDraftsHost() {
 }
 
 /**
- * Every screen, with the card about notes that were left unsaved over it while it is the one shown.
- * Part of each screen, since iOS draws anything at the root of the app behind the live workout and
- * the summary. For the stack's `screenLayout`.
+ * Every screen, with toasts and the card about notes that were left unsaved over it while it is the
+ * one shown. Part of each screen, since iOS draws anything at the root of the app behind the live
+ * workout and the summary. For the stack's `screenLayout`.
  */
 export function ScreenLayout(props: ComponentProps<typeof SyncLineLayout>) {
+  const focused = useIsFocused();
   return (
     <View style={fill}>
       <SyncLineLayout {...props} />
       <KeptNotes />
+      {focused && <ToastHost />}
     </View>
   );
 }

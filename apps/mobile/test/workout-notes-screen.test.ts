@@ -1,7 +1,7 @@
 import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { router } from "expo-router";
-import { act, createElement } from "react";
+import { act, createContext, createElement, Fragment, useContext } from "react";
 import { Text, View } from "react-native";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import initSqlJs from "sql.js";
@@ -10,18 +10,22 @@ import { previewContract } from "../../../packages/contract/test/support/preview
 import { entry, set, workout } from "../../../packages/sync/test/support/content.ts";
 import { World } from "../../../packages/sync/test/support/harness.ts";
 import WorkoutNotesScreen from "../app/workout/notes/[id].tsx";
-import { liveData, readWorkoutTree } from "../src/data/read.ts";
+import { noteDrafts } from "../src/data/note-drafts.ts";
+import { liveData, readWorkoutTree, workoutJournalData } from "../src/data/read.ts";
 import { setExerciseRest, updateRunningWorkoutDetails } from "../src/data/workout-actions.ts";
 import { resolveWorkoutRecord } from "../src/data/workout-review.ts";
 import { dayLabel, timeLabel } from "../src/ui/format.ts";
 import { SheetOutline } from "../src/ui/sheet-outline.tsx";
 import { WorkoutDetailsEditor } from "../src/ui/workout-details-editor.tsx";
+import { WorkoutNotesPanel } from "../src/ui/workout-notes-panel.tsx";
 import { WorkoutSyncReview } from "../src/ui/workout-sync-review.tsx";
 
 const HERMES = "https://nousresearch.github.io/hermes-agent/docs/oauth/clien";
 let store: DeviceStore;
 let version = 0;
 let id = "first";
+/** Whether a part of the tree is on the screen being shown, not on one under it. */
+const OnTop = createContext(true);
 vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
   Platform: { OS: "web" },
@@ -41,6 +45,7 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("expo-router", () => ({
   useLocalSearchParams: () => ({ id }),
   router: { push: vi.fn(), replace: vi.fn() },
+  useIsFocused: () => useContext(OnTop),
 }));
 vi.mock("../src/ui/back-link.tsx", () => ({ BackLink: "BackLink" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
@@ -66,6 +71,9 @@ vi.mock("../src/ui/icons.tsx", () => ({
   MinusIcon: "Minus",
   MoreIcon: "More",
   PlusIcon: "Plus",
+  CommentIcon: "Comment",
+  NoteIcon: "Note",
+  PinIcon: "Pin",
 }));
 // A note's menu lists its actions in place, so they can be pressed by name.
 vi.mock("../src/ui/popover-menu.tsx", async () => {
@@ -942,11 +950,133 @@ it("deletes a note from its menu only once the action sheet is confirmed", async
   }
 });
 
-it("saves a note when its sheet is closed, and over another device's version only on Save note", async () => {
+/** The workout's own screen, which stays open under its notes with the same note fields. */
+function WorkoutBelow() {
+  const journal = workoutJournalData(store, id);
+  return (
+    journal &&
+    createElement(OnTop.Provider, { value: false }, createElement(WorkoutNotesPanel, { journal }))
+  );
+}
+
+it.each([
+  ["alone", false],
+  ["over the workout it was opened from", true],
+])(
+  "saves a note when its sheet is closed %s, and over another device's version only on Save note",
+  async (_, below) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    store = await openDeviceStore({
+      engine: createSqlJsEngine(await initSqlJs()),
+      path: "/close-note.db",
+      appVersion: "test",
+    });
+    let screen: ReactTestRenderer | undefined;
+    try {
+      id = "only";
+      store.put("workout", id, {
+        title: "Strength",
+        routineId: null,
+        startedAt: "2026-11-01T10:00:00.000Z",
+        endedAt: "2026-11-01T11:00:00.000Z",
+      });
+      const screens = () =>
+        createElement(
+          Fragment,
+          null,
+          below && createElement(WorkoutBelow),
+          createElement(WorkoutNotesScreen),
+        );
+      await act(() => {
+        screen = create(screens());
+      });
+      if (!screen) throw Error("Missing journal");
+      const root = screen.root;
+      /** How many notes the lifter is told weren't saved. */
+      const told = () => noteDrafts(store, (write) => write(store)).unread().length;
+      const shown = () => root.findAllByType(Text).map((n) => n.children.join(""));
+      const notes = () =>
+        store.list("workout_note", { parentId: id }).map((row) => String(row.content?.text));
+      const press = (label: string) =>
+        act(() => {
+          let button = root.findAll((n) => n.type === Text && n.props.children === label).at(-1);
+          while (button && !button.props.onPress && button.parent) button = button.parent;
+          if (!button) throw Error(`Missing ${label}`);
+          button.props.onPress();
+        });
+      const close = async () => {
+        await act(async () =>
+          root.findAllByProps({ accessibilityLabel: "Close" })[0]?.props.onPress(),
+        );
+        // The real store repaints after every write, also one made once the sheet is gone.
+        await act(() => screen?.update(screens()));
+      };
+      const enter = (text: string) =>
+        act(() => root.findByProps({ accessibilityLabel: "Note" }).props.onChangeText(text));
+      /** Changes the note as a sync from another device does. */
+      const elsewhere = (text: string) =>
+        act(() => {
+          const row = store.list("workout_note", { parentId: id })[0];
+          if (!row?.content) throw Error("Missing note");
+          store.put("workout_note", row.id, { ...row.content, text });
+          version++;
+        });
+
+      await press("Add note");
+      await enter("Knees felt good");
+      await close();
+      expect(notes()).toEqual(["Knees felt good"]);
+
+      await press("Edit note");
+      await enter("Knees felt great");
+      await close();
+      expect(notes()).toEqual(["Knees felt great"]);
+
+      await press("Edit note");
+      await enter("Knees felt sore");
+      await elsewhere("Left knee felt sore");
+      expect(told()).toBe(0);
+      await close();
+      expect(notes()).toEqual(["Left knee felt sore"]);
+      expect(told()).toBe(1);
+
+      // What was typed is back, beside the choice between the two.
+      await press("Edit note");
+      expect(root.findByProps({ accessibilityLabel: "Note" }).props.value).toBe("Knees felt sore");
+      expect(shown()).toContain(
+        "This note was changed on another device. Save note replaces it with your text.",
+      );
+      await close();
+      expect(notes()).toEqual(["Left knee felt sore"]);
+      await press("Edit note");
+      await press("Save note");
+      expect(notes()).toEqual(["Knees felt sore"]);
+
+      await press("Edit note");
+      await enter("Both knees felt sore");
+      await elsewhere("Right knee felt sore");
+      await press("Save note");
+      expect(notes()).toEqual(["Right knee felt sore"]);
+      await press("Keep the new version");
+      expect(notes()).toEqual(["Right knee felt sore"]);
+      await press("Edit note");
+      expect(root.findByProps({ accessibilityLabel: "Note" }).props.value).toBe(
+        "Right knee felt sore",
+      );
+    } finally {
+      await act(() => screen?.unmount());
+      store.close();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("lets the lifter pin an agent's note in its sheet, but not change its text", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   store = await openDeviceStore({
     engine: createSqlJsEngine(await initSqlJs()),
-    path: "/close-note.db",
+    contract: previewContract,
+    path: "/agent-note.db",
     appVersion: "test",
   });
   let screen: ReactTestRenderer | undefined;
@@ -954,82 +1084,39 @@ it("saves a note when its sheet is closed, and over another device's version onl
     id = "only";
     store.put("workout", id, {
       title: "Strength",
-      routineId: null,
+      routineId: "strength",
       startedAt: "2026-11-01T10:00:00.000Z",
       endedAt: "2026-11-01T11:00:00.000Z",
+    });
+    store.put("workout_note", "agent-note", {
+      workoutId: id,
+      createdAt: "2026-11-01T11:05:00.000Z",
+      text: "Add 2.5 kg next time",
+      pinned: false,
+      agent: HERMES,
     });
     await act(() => {
       screen = create(createElement(WorkoutNotesScreen));
     });
-    if (!screen) throw Error("Missing journal");
-    const root = screen.root;
-    const shown = () => root.findAllByType(Text).map((n) => n.children.join(""));
-    const notes = () =>
-      store.list("workout_note", { parentId: id }).map((row) => String(row.content?.text));
+    const root = screen?.root;
+    if (!root) throw Error("Missing journal");
     const press = (label: string) =>
-      act(() => {
+      act(async () => {
         let button = root.findAll((n) => n.type === Text && n.props.children === label).at(-1);
         while (button && !button.props.onPress && button.parent) button = button.parent;
         if (!button) throw Error(`Missing ${label}`);
         button.props.onPress();
       });
-    const close = async () => {
-      await act(async () =>
-        root.findAllByProps({ accessibilityLabel: "Close" })[0]?.props.onPress(),
-      );
-      // The real store repaints after every write, also one made once the sheet is gone.
-      await act(() => screen?.update(createElement(WorkoutNotesScreen)));
-    };
-    const enter = (text: string) =>
-      act(() => root.findByProps({ accessibilityLabel: "Note" }).props.onChangeText(text));
-    /** Changes the note as a sync from another device does. */
-    const elsewhere = (text: string) =>
-      act(() => {
-        const row = store.list("workout_note", { parentId: id })[0];
-        if (!row?.content) throw Error("Missing note");
-        store.put("workout_note", row.id, { ...row.content, text });
-        version++;
-      });
-
-    await press("Add note");
-    await enter("Knees felt good");
-    await close();
-    expect(notes()).toEqual(["Knees felt good"]);
-
     await press("Edit note");
-    await enter("Knees felt great");
-    await close();
-    expect(notes()).toEqual(["Knees felt great"]);
-
-    await press("Edit note");
-    await enter("Knees felt sore");
-    await elsewhere("Left knee felt sore");
-    await close();
-    expect(notes()).toEqual(["Left knee felt sore"]);
-
-    // What was typed is back, beside the choice between the two.
-    await press("Edit note");
-    expect(root.findByProps({ accessibilityLabel: "Note" }).props.value).toBe("Knees felt sore");
-    expect(shown()).toContain(
-      "This note was changed on another device. Save note replaces it with your text.",
+    expect(root.findByProps({ accessibilityLabel: "Note" }).props.editable).toBe(false);
+    await act(() =>
+      root.findAll((n) => n.props.label === "Pin for future workouts")[0]?.props.onChange(true),
     );
-    await close();
-    expect(notes()).toEqual(["Left knee felt sore"]);
-    await press("Edit note");
     await press("Save note");
-    expect(notes()).toEqual(["Knees felt sore"]);
-
-    await press("Edit note");
-    await enter("Both knees felt sore");
-    await elsewhere("Right knee felt sore");
-    await press("Save note");
-    expect(notes()).toEqual(["Right knee felt sore"]);
-    await press("Keep the new version");
-    expect(notes()).toEqual(["Right knee felt sore"]);
-    await press("Edit note");
-    expect(root.findByProps({ accessibilityLabel: "Note" }).props.value).toBe(
-      "Right knee felt sore",
-    );
+    expect(store.get("workout_note", "agent-note")?.content).toMatchObject({
+      text: "Add 2.5 kg next time",
+      pinned: true,
+    });
   } finally {
     await act(() => screen?.unmount());
     store.close();

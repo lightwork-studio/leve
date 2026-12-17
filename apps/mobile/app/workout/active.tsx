@@ -1091,6 +1091,9 @@ export default function ActiveWorkoutScreen() {
   leaveTyping.current = () => {
     const at = editingNow.current;
     if (at?.correction?.text === undefined) return;
+    // Its workout was discarded: the correction went with it.
+    const set = store.get("workout_set", at.setId);
+    if (!set?.content || set.deleted) return;
     if (commit(at)) setEditing(null);
     else showToast("Your correction isn’t saved. Go back to the workout to fix it.");
   };

@@ -291,6 +291,30 @@ describe("leaving an edit", () => {
     expect(store.list("exercise_note_comment")).toEqual([]);
   });
 
+  it("never offers the old text as typed when only the pin was changed", () => {
+    const seen = { text: "Slept badly", pinned: false };
+    store.put("workout", workout, {
+      ...store.get("workout", workout)?.content,
+      routineId: "push",
+    } as never);
+    writeWorkoutNote(store, workout, null, seen);
+    const row = store.list("workout_note")[0];
+    if (!row) throw Error("Missing note");
+    const onNote: DraftSubject = {
+      type: "edit",
+      kind: "workout_note",
+      about: "Workout",
+      noteId: row.id,
+      workoutId: workout,
+    };
+    drafts().openEdit(onNote, { ...(row.content as unknown as SeenNote), id: row.id });
+    drafts().choosePin(onNote, true);
+    store.put("workout_note", row.id, { ...row.content, text: "Slept well" } as never);
+    drafts().leaveAll();
+    expect(drafts().get(draftKey(onNote))).toBeUndefined();
+    expect(texts("workout_note")).toEqual(["Slept well"]);
+  });
+
   it("has nothing left to tell once the lifter goes on typing", () => {
     const { edit, subject, elsewhere } = written();
     drafts().attend(draftKey(subject("edit")), true);
@@ -364,6 +388,29 @@ describe("the summary's note", () => {
     expect(texts("workout_note")).toEqual(["Good one"]);
     expect(told()).toEqual([]);
   });
+});
+
+it("saves a pinned note without its pin once the workout can't pin any more", () => {
+  type(onWorkout(), "Slept badly");
+  drafts().choosePin(onWorkout(), true);
+  drafts().leaveAll();
+  expect(store.list("workout_note")[0]?.content).toMatchObject({
+    text: "Slept badly",
+    pinned: false,
+  });
+  expect(told()).toEqual([]);
+});
+
+it("keeps a text whose exercise came back when the message about it is dismissed", () => {
+  type(onBench(), "Elbows in");
+  const before = store.get("workout_exercise", entry)?.content;
+  store.put("workout_exercise", entry, { ...before, exerciseId: EXERCISES.squat.id } as never);
+  drafts().leaveAll();
+  expect(told()).toHaveLength(1);
+  store.put("workout_exercise", entry, before as never);
+  drafts().dismiss(draftKey(onBench()));
+  expect(told()).toEqual([]);
+  expect(drafts().get(draftKey(onBench()))?.text).toBe("Elbows in");
 });
 
 it("drops every draft with the data on the device, and writes nothing afterwards", async () => {

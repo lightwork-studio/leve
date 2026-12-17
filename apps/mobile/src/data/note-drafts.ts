@@ -8,7 +8,7 @@ import {
   type NoteKind,
   setExerciseNotePinned,
 } from "./exercise-notes.ts";
-import { checkedNoteText, writeWorkoutNote } from "./workout-notes.ts";
+import { canPinWorkoutNotes, checkedNoteText, writeWorkoutNote } from "./workout-notes.ts";
 
 // Everything typed into a note field and not saved yet lives here, not in the field, so a field or
 // screen can go away at any time without taking text with it. Fields show a draft and change it;
@@ -359,7 +359,9 @@ export class NoteDrafts {
 
   /** The lifter has read a notice. One whose note is gone has nowhere to wait, so it ends here. */
   dismiss(key: string) {
-    if (this.drafts.get(key)?.gone) return this.end(key);
+    const draft = this.drafts.get(key);
+    // What it was for can have come back since, and its field with it.
+    if (draft?.gone && this.goneReason(draft.subject)) return this.end(key);
     this.acknowledge(key);
     this.tell();
   }
@@ -374,6 +376,7 @@ export class NoteDrafts {
   attend(key: string, open: boolean): () => void {
     const counts = open ? [this.shownBy, this.openIn] : [this.shownBy];
     for (const count of counts) count.set(key, (count.get(key) ?? 0) + 1);
+    if (open) this.showAgain(key);
     return () => {
       for (const count of counts) count.set(key, (count.get(key) ?? 1) - 1);
       queueMicrotask(() => {
@@ -381,6 +384,14 @@ export class NoteDrafts {
         if (!this.shownBy.get(key)) this.report(key);
       });
     };
+  }
+
+  /** An edit still open on a screen come back to says what it would replace, for Done to do so. */
+  private showAgain(key: string) {
+    const draft = this.drafts.get(key);
+    if (draft?.problem !== REPLACE_OR_KEEP || draft.shown) return;
+    const latest = this.version(draft.subject);
+    if (latest) this.patch(key, { shown: latest });
   }
 
   /** Leaves every note field at once, as a change of screen does. */
@@ -487,9 +498,12 @@ export class NoteDrafts {
     try {
       this.change(
         (db) => {
-          if (subject.kind === "workout_note")
-            writeWorkoutNote(db, subject.workoutId, null, { text, pinned });
-          else
+          if (subject.kind === "workout_note") {
+            // The workout can have lost its routine since, and with it the pin's switch.
+            const workout = db.get("workout", subject.workoutId)?.content;
+            const canPin = !!workout && canPinWorkoutNotes(workout);
+            writeWorkoutNote(db, subject.workoutId, null, { text, pinned: pinned && canPin });
+          } else
             addExerciseNote(db, {
               exerciseId: subject.exerciseId,
               workoutId: subject.workoutId,
@@ -546,15 +560,16 @@ export class NoteDrafts {
 
   /**
    * A change refused because the note isn't the version it was made on: says so, and keeps what was
-   * typed for the lifter to decide on. With nothing typed the field takes the new version, so Done
-   * can't write the old text back.
+   * typed for the lifter to decide on. With no text typed the field takes the new version, pin and
+   * all, so Done can't write the old text back.
    */
   private showLatest(key: string, latest: SeenNote | null) {
     const draft = this.drafts.get(key);
     if (!draft) return;
     if (!latest) return this.patch(key, { problem: NOTE_GONE, gone: true });
     const open = !!this.openIn.get(key);
-    if (isChanged(draft) && draft.text.trim() !== latest.text.trim())
+    const typed = draft.text.trim() !== draft.base?.text.trim();
+    if (typed && draft.text.trim() !== latest.text.trim())
       // Only a field that is open tells the lifter about this version, for Done to replace it.
       this.patch(key, { shown: open ? latest : null, problem: REPLACE_OR_KEEP });
     else if (open)
