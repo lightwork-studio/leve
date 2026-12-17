@@ -109,11 +109,16 @@ const typeName = (node: unknown) =>
 /**
  * While resting, a slot draws the set's view and, over it, the rest's, each through a mask that
  * iOS's timer switches at the rest's end: the rest's (0) until then, the set's (1) after. Any other
- * slot is returned as it is.
+ * slot is returned as it is. The banner lays the toggle that draws Skip's check over both.
  */
+function bannerParts(slot: unknown) {
+  const node = slot as Node;
+  if (typeName(node) !== "Background") return { cards: node, check: undefined };
+  const [cards, check] = ((node.props.children as Node[])[0] as Node).props.children as Node[];
+  return { cards: cards as Node, check: check ?? undefined };
+}
 function layer(slot: unknown, which: 0 | 1): unknown {
-  let node = slot as Node;
-  if (typeName(node) === "Background") node = (node.props.children as Node[])[0] as Node;
+  const node = bannerParts(slot).cards;
   const masks = isValidElement(node) ? (node.props.children as Node[]) : [];
   if (
     typeName(node) !== "ZStack" ||
@@ -135,6 +140,10 @@ type Toggle = Node & {
     spokenPressed?: string;
     pressedFill?: string;
     pressedText?: string;
+    nextLabel?: string;
+    nextFill?: string;
+    nextText?: string;
+    switchAt?: number;
   };
 };
 /** The Lock Screen's buttons: nodes Leve's expo-widgets patch draws as toggles. */
@@ -1049,7 +1058,7 @@ describe("the buttons while resting", () => {
       }
       // The banner's two cards are drawn from the top, with the buttons' row second in each, at
       // one height.
-      const cards = ((view.banner as Node).props.children as Node[])[0] as Node & {
+      const cards = bannerParts(view.banner).cards as Node & {
         props: { alignment?: string };
       };
       expect(cards.props.alignment).toBe("top");
@@ -1071,10 +1080,12 @@ describe("the buttons while resting", () => {
   it("leaves VoiceOver the rest's view", () => {
     const view = render(120_000, "dark");
     // The banner's cards: the set's mask, then the rest's over it.
-    const cards = ((view.banner as Node).props.children as Node[])[0] as Node;
+    const { cards, check } = bannerParts(view.banner);
     const [from, until] = cards.props.children as Node[];
     expect(modifier(from, "accessibilityHidden")).toBe(true);
     expect(modifier(until, "accessibilityHidden")).toBeUndefined();
+    // And its Skip, rather than the toggle over it.
+    expect(modifier(toggles(check)[0], "accessibilityHidden")).toBe(true);
   });
 });
 
@@ -1093,15 +1104,15 @@ describe("the Lock Screen's buttons as toggles", () => {
   const byLabel = (slot: unknown) =>
     Object.fromEntries(toggles(slot).map((t) => [t.props.label, t.props]));
 
-  it("make every button one but Skip and Ready, each holding its own pill alone", () => {
+  it("make every button one, each holding its own pill alone", () => {
     for (const [change, expected, plain] of [
       [{}, ["−1", "+1", "Log"], []],
       [{ reps: null }, ["Log"], []],
-      [{ restEnd: 120_000 }, ["−15", "+15"], ["Ready", "Skip"]],
+      // Skip and Ready are buttons, with one toggle over both.
+      [{ restEnd: 120_000 }, ["−15", "+15", "Skip"], ["Ready", "Skip"]],
     ] as const) {
       const { banner } = drawn(change);
       expect(toggles(banner).map((t) => t.props.label)).toEqual(expected);
-      // As toggles, Skip and Ready took no taps on the Lock Screen.
       const left = buttons(banner).filter((b) => b.type === "Button");
       expect(left.map((b) => (b.props as { label?: string }).label)).toEqual(plain);
       for (const toggle of toggles(banner)) expect(toggle.props.children ?? null).toBeNull();
@@ -1124,6 +1135,67 @@ describe("the Lock Screen's buttons as toggles", () => {
       // Without a fill of its own, the patch draws a check.
       expect(set.Log?.pressedFill).toBeUndefined();
       expect(set.Log?.spokenPressed).toBe("Logged");
+    },
+  );
+
+  it.each(["dark", "light"] as const)(
+    "lay one toggle over Skip and Ready, which checks whichever shows (%s)",
+    (scheme) => {
+      const view = drawn({ restEnd: 120_000 }, scheme);
+      const { cards, check } = bannerParts(view.banner);
+      // The hidden rest's card still takes taps: a check inside it would never show on Ready.
+      expect(toggles(cards).map((t) => t.props.label)).toEqual(["−15", "+15"]);
+      const [toggle, ...more] = toggles(check);
+      expect(more).toEqual([]);
+      const button = (which: 0 | 1) =>
+        buttons(layer(view.banner, which)).find((b) => b.type === "Button") as Node & {
+          props: { label?: string; target?: string };
+        };
+      const [skip, ready] = [button(0), button(1)];
+      // A tap that misses the toggle reaches a button that does the same.
+      expect(skip.props.target).toBe(toggle?.props.target);
+      expect(ready.props.target).toBe(toggle?.props.target);
+      // The check covers each in its own colours, and nothing is drawn pressed but the check.
+      expect(toggle?.props).toMatchObject({
+        label: skip.props.label,
+        fill: modifier(skip, "tint"),
+        text: modifier(skip, "foregroundStyle"),
+        nextLabel: ready.props.label,
+        nextFill: modifier(ready, "tint"),
+        nextText: modifier(ready, "foregroundStyle"),
+        switchAt: 120_000,
+      });
+      expect(toggle?.props.pressedFill).toBeUndefined();
+      // In their place on each card: drawn from the same corner, last in a row that ends with them,
+      // with the same padding, spacing, header, row, width and text.
+      const over = ((view.banner as Node).props.children as Node[])[0] as Node;
+      expect((over.props as { alignment?: string }).alignment).toBe("top");
+      const inRow = (node: unknown) => {
+        const row = ((node as Node).props.children as unknown[]).filter(Boolean)[1] as Node;
+        return (row.props.children as unknown[]).filter(Boolean);
+      };
+      expect(inRow(check).map(typeName)).toEqual(["Spacer", "ZStack"]);
+      expect(inRow(check)[1]).toBe(toggle);
+      for (const which of [0, 1] as const) {
+        const [spacer, last] = inRow(layer(view.banner, which)).slice(-2);
+        expect(typeName(spacer)).toBe("Spacer");
+        expect(buttons(last).at(-1)).toBe(button(which));
+      }
+      const spacing = (node: unknown) => {
+        const { alignment, spacing } = (node as { props: Record<string, unknown> }).props;
+        return { alignment, spacing, padding: modifier(node, "padding") };
+      };
+      const line = (node: unknown, i: number) =>
+        modifier(((node as Node).props.children as unknown[]).filter(Boolean)[i], "frame");
+      expect(line(check, 0)).toEqual({ height: expect.any(Number) });
+      for (const which of [0, 1] as const) {
+        const card = layer(view.banner, which);
+        expect(spacing(check)).toEqual(spacing(card));
+        expect(line(check, 0)).toEqual(line(card, 0));
+        expect(line(check, 1)).toEqual(line(card, 1));
+        for (const name of ["frame", "font", "buttonStyle", "fixedSize"])
+          expect(modifier(toggle, name)).toEqual(modifier(button(which), name));
+      }
     },
   );
 
@@ -1150,11 +1222,25 @@ describe("the Lock Screen's buttons as toggles", () => {
     const toggle = read("LeveTapToggle.swift");
     // A new mark is a new toggle, drawn unpressed.
     expect(toggle).toContain(".id(props.mark");
+    // The check moves from Skip to Ready through the cards' own mask, which the patch repeats.
+    const banner = drawn({ restEnd: 120_000 }).banner;
+    const mask = collect(banner, (n) => modifier(n, "brightness") !== undefined)[0] as Node;
+    const bar = (mask.props.children as Node[])[1] as Node & {
+      props: { timerInterval: { lower: Date } };
+    };
+    const window = (120_000 - bar.props.timerInterval.lower.getTime()) / 1000;
+    for (const part of [
+      `addingTimeInterval(-${window})`,
+      `.brightness(${modifier(mask, "brightness")})`,
+      `.contrast(${modifier(mask, "contrast")})`,
+      `y: ${(modifier(bar, "scaleEffect") as { y: number }).y})`,
+    ])
+      expect(toggle).toContain(part);
     const fields = [...toggle.matchAll(/@Field var (\w+):/g)].map((m) => m[1]);
     const sent = [drawn(), drawn({ restEnd: 120_000 })].flatMap((view) =>
       toggles(view.banner).flatMap((t) => Object.keys(t.props)),
     );
-    for (const prop of new Set(sent)) expect([...fields, "modifiers", "children"]).toContain(prop);
+    expect(new Set(sent)).toEqual(new Set([...fields, "modifiers", "children"]));
   });
 
   it("are styled as the buttons they replace", () => {
