@@ -411,6 +411,20 @@ it("deletes what it saved for a reading deleted while it was off", async () => {
   expect(readHealthState()?.pending).toEqual([]);
 });
 
+it("removes a weight whose deletion an earlier version had still to pass on", async () => {
+  turnOnHealth();
+  const id = record("79", "2026-11-01T07:00:00Z");
+  await sync();
+  // Never synced, so its deletion leaves no record.
+  deleteBodyweight(store, id, store.get("body_measurement", id)?.content ?? {});
+  expect(store.get("body_measurement", id)).toBeNull();
+  const { deleted: _, ...earlier } = readHealthState() ?? {};
+  writeDevicePreference("health", JSON.stringify({ ...earlier, pending: [id] }));
+  await sync();
+  expect(saved()).toEqual([]);
+  expect(readHealthState()).toMatchObject({ pending: [], deleted: [], removed: [] });
+});
+
 it("tries a weight again that couldn't be saved, without saving it twice", async () => {
   turnOnHealth();
   healthKit.maySave = false;
@@ -895,6 +909,25 @@ describe("a weight an agent recorded", () => {
     expect(saved()).toEqual([81]);
   });
 
+  it("goes back when it returns while it is being taken out", async () => {
+    const { phone, arrives, pass, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    put(79);
+    await arrives();
+    const { remove } = apple;
+    const removing = vi.spyOn(apple, "remove").mockImplementationOnce(async (uuids) => {
+      await remove(uuids);
+      phone.store.put("body_measurement", id, content(80));
+    });
+    put(null);
+    await arrives();
+    expect(removing).toHaveBeenCalled();
+    removing.mockRestore();
+    await pass();
+    expect(saved()).toEqual([80]);
+  });
+
   it("goes there when Apple Health refused it, and it was deleted and returned", async () => {
     const first = await setup();
     turnOnHealth();
@@ -992,9 +1025,13 @@ describe("a weight an agent recorded", () => {
       expect(saved()).toEqual([79]);
     });
 
-    it.each(["one", "two"] as const)(
-      "is saved by one phone when it returns after both took theirs out (first: %s)",
-      async (first) => {
+    it.each([
+      ["one", false],
+      ["two", false],
+      ["one", true],
+    ] as const)(
+      "is saved by one phone when it returns after both took theirs out (first: %s, told late: %s)",
+      async (first, late) => {
         const { agent, pass, phone, put, other, as, otherPass } = await two({ arrivesLater: true });
         const told = vi.spyOn(apple, "saved").mockResolvedValueOnce([]);
         await other.sync();
@@ -1015,7 +1052,18 @@ describe("a weight an agent recorded", () => {
           await other.sync();
         };
         await change(null);
+        // Told late, neither hears of the other's removal until it has made its own.
+        const changes = vi.spyOn(apple, "changes");
+        const nothing = async (anchor: string | null) => ({
+          weights: [],
+          deleted: [],
+          deletedKeys: [],
+          anchor,
+          more: false,
+        });
+        if (late) changes.mockImplementationOnce(nothing).mockImplementationOnce(nothing);
         await both();
+        changes.mockRestore();
         expect(saved()).toEqual([]);
         await change(80);
         await both();
