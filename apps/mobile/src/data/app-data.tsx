@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { buildInfo } from "../build-info.ts";
+import { forgetHealth } from "../health/health-state.ts";
 import { mayEverSync, syncConfigured } from "../sync/sync-server.ts";
 import { exportStoredRecovery, type OpenedEngine, openEngine } from "./engine";
 import { newId } from "./ids.ts";
@@ -161,6 +162,7 @@ export function AppDataProvider({
       // (the press that asked for this repaints at once). Take them off the store before closing
       // it, so none reads a closed one.
       setState({ status: "loading" });
+      forgetHealth();
       try {
         current.current?.close();
         current.current = null;

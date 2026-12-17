@@ -29,7 +29,7 @@
     </header>
 
     <main id="main" class="doc shell" tabindex="-1">
-      <p class="kicker">Last updated 13 December 2026</p>
+      <p class="kicker">Last updated 15 December 2026</p>
       <h1>Privacy policy</h1>
       <p class="doc-lede">
         This policy covers the Leve app for iPhone from version 1.0 and this website. It explains what data Leve
@@ -75,6 +75,7 @@
         <ul>
           <li><strong>Rest alerts and Live Activities</strong> are scheduled and updated on the iPhone. Leve doesn’t use push notifications, so no notification server receives your data. iOS can show the alerts on a paired Apple Watch.</li>
           <li><strong>Importing a Hevy CSV export</strong> reads the file you pick on the iPhone. The file isn’t uploaded. Imported workouts are treated like any others, so they sync if you use sync.</li>
+          <li><strong>Apple Health</strong> is off until you turn it on in Settings and allow access on the iPhone. Leve then reads the body weights in Apple Health, adds them to your body measurements, and saves the ones you record in Leve to Apple Health. It reads and saves nothing else there. Weights read from Apple Health are treated like those you type: they sync if you use sync, and tools you connect can read them. I use them only to show your bodyweight and to calculate the volume of your exercises, never for advertising, and I don’t sell them. They reach only the providers named in this policy and the tools you connect. Turning Apple Health off stops both directions and keeps the weights already in Leve, where you can delete them.</li>
           <li><strong>Sign-in and sync state</strong>, such as Clerk’s client token and your session, are kept in the iPhone’s keychain and app storage. Leve stores only what it needs to offer sign-in and provide the features you use (§ 25 (2) no. 2 TDDDG).</li>
         </ul>
       </section>
@@ -102,8 +103,9 @@
         <p>
           The sync server runs on <strong>Cloudflare</strong> and keeps one database per account. It stores
           everything you record in Leve: workouts with their exercises, sets and times, routines and folders, custom
-          exercises, workout and exercise notes and their comments, body measurements (bodyweight and body fat) and
-          settings. For deleted items it keeps a marker without content so other devices learn about the deletion.
+          exercises, workout and exercise notes and their comments, body measurements (bodyweight and body fat,
+          including weights read from Apple Health if you turned that on) and settings. For deleted items it keeps
+          a marker without content so other devices learn about the deletion.
           It also keeps short technical receipts for 90 days so it can recognise a change that a device sends twice.
         </p>
         <p>
@@ -182,7 +184,7 @@
           the screen while it is open, the screens and taps, when the app is opened, installed or updated and when it
           comes to the front or goes to the background, the app’s log and errors, how long Lock Screen buttons take,
           and the addresses and durations of its network requests. The recording shows what is on screen, including
-          workouts, notes and body weight and, in Settings, the email address of the account you signed in with and the
+          workouts, notes and body weight (also from Apple Health) and, in Settings, the email address of the account you signed in with and the
           address of a sync server you connect to or review. What you type into a text field is hidden, and so is a
           search repeated back on screen; once saved, it shows like the rest of the screen. Weights and reps entered on
           Leve’s own keypad during a workout are shown. Request addresses can include a sign-in session’s identifier;

@@ -279,3 +279,35 @@ it("asks as before when a record that wasn't imported meets the account's copy",
   await sync(second);
   expect(second.get("workout", "w1")).toMatchObject({ status: "conflict" });
 });
+
+const READING = "health:5c3d8b1e-0f4a-4e57-9a53-6d1f0b7f2c11";
+const reading = (bodyweightKg: number) => ({ takenAt: BERLIN, bodyweightKg, fatPercent: null });
+
+it("settles a health store's reading that two phones added, whichever came first", async () => {
+  const { phone, sync } = await setup();
+  const first = await phone("first");
+  first.put("body_measurement", READING, reading(80.2));
+  await sync(first);
+
+  const second = await phone("second");
+  second.put("body_measurement", READING, reading(80.3));
+  await sync(second);
+  expect(conflicts(second)).toBe(0);
+  expect(second.summary()).toMatchObject({ pending: 0, inFlight: 0 });
+  expect(second.list("body_measurement").map(({ content }) => content)).toEqual([reading(80.2)]);
+});
+
+it("keeps a reading removed before it synced away from another phone that adds it too", async () => {
+  const { phone, sync } = await setup();
+  const first = await phone("first");
+  first.put("body_measurement", READING, reading(80.2));
+  first.delete("body_measurement", READING);
+  expect(await sync(first)).toMatchObject({ state: "synced", pushed: 1 });
+
+  const second = await phone("second");
+  second.put("body_measurement", READING, reading(80.2));
+  await sync(second);
+  expect(conflicts(second)).toBe(0);
+  expect(second.list("body_measurement")).toEqual([]);
+  expect(second.get("body_measurement", READING)).toMatchObject({ deleted: true });
+});

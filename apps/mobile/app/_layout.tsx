@@ -10,6 +10,7 @@ import { buildInfo } from "../src/build-info.ts";
 import { AppDataProvider, useAppData } from "../src/data/app-data.tsx";
 // Without an extension, so iPhones get the version that sends diagnostics in TestFlight builds.
 import { DiagnosticsHost } from "../src/diagnostics/diagnostics";
+import { HealthHost } from "../src/health/health-host.tsx";
 // Without an extension, so iPhones get the version with the native module.
 import { RestAlertHost } from "../src/rest-alert/rest-alert-host";
 // Without an extension, so browsers get the version without sync.
@@ -67,6 +68,7 @@ export default function RootLayout() {
         >
           <WorkoutActivityHost />
           <RestAlertHost />
+          <HealthHost />
           <SaveProblemBanner />
           <SyncHost />
           <AppStack

@@ -499,7 +499,8 @@ to them are released.
   request for it is answered `account_deleted`. A phone that deletes its account, or later hears
   `account_deleted`, keeps everything it shows as data that never synced, in one transaction: its
   latest version of each record (pending edits and kept conflicts included) stays, and the server's
-  copies, deletions and the sync state go. A phone that gets no answer remembers the request and
+  copies, deletions and the sync state go. Only deletions of readings from Apple Health stay, since
+  reading it again would bring those back. A phone that gets no answer remembers the request and
   settles it from what it learns next. `account_deleted`, or a sign-in that ended other than by signing out, means the
   account is deleted and the phone keeps its data; a completed sync means nothing was deleted.
   Other phones whose sign-in ended with the account ask to sign in again, as for any lapsed
@@ -542,6 +543,26 @@ to them are released.
   - Deleting an imported record that never synced keeps its deletion and sends it, rather than
     forgetting the record, so another device's import of the same file can't bring it back. Until
     it is sent, it counts as unsynced work.
+- Reading Apple Health is an import as well, repeated while the person keeps it on. Each weight
+  another app or device saved there becomes a `body_measurement` whose id is `health:` plus the
+  sample's own UUID, so reading it again, or on another phone, adds nothing twice, and the same
+  rules for untouched imports and kept deletions apply. Each
+  sample is its own reading, so two apps that save the same weight give two.
+  - These readings can't be edited in Leve or over MCP, only deleted: a sample never changes, so an
+    edit would drift from its source. An app version from before this rule can still edit them; its
+    edit stands, and reading Apple Health again doesn't undo it.
+  - Only a deletion Apple Health reports deletes a reading. A missing sample never does, since
+    Apple Health looks empty when Leve may not read it, and iOS 27 can hide all but recent weights.
+    When older weights than before can be read, Leve reads everything again. A reading deleted in
+    Leve stays deleted.
+  - In the other direction, the phone saves weights recorded on it while this is on, and passes on
+    their later edits and deletions, never deleting one there only because the phone lacks its
+    record, nor while its record is in conflict. A weight Leve saved is never read back, and one
+    deleted in Apple Health stays in Leve.
+  - Whether it is on, how far it has read and which weights it has still to pass on stay on the
+    phone. They are forgotten whenever its data is deleted or replaced, and it is then off. They
+    count only on the phone they were made on, which a keychain item bound to that phone shows: on
+    another phone set up from its backup it is off until the person turns it on there.
 - A routine shared from Hevy as a link (`hevy.com/routine/<short id>`) can be imported in every
   mode, with or without an account or server: the app asks Leve's import Worker
   (`apps/hevy-import`), which reads the routine from Hevy and stores nothing. It is not part of
