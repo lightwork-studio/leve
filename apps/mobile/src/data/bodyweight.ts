@@ -1,6 +1,7 @@
 import { type JsonObject, jsonEqual, leveContract } from "@leve/contract";
 import { type WeightUnit, weightToKg } from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
+import { isHealthReading } from "../health/health-sync.ts";
 import { newId } from "./ids.ts";
 
 function parseBodyweight(text: string, unit: WeightUnit) {
@@ -39,6 +40,8 @@ export function correctBodyweight(
   text: string,
   unit: WeightUnit,
 ) {
+  // It would no longer match its sample, and reading Apple Health again wouldn't set it right.
+  if (isHealthReading(original.id)) throw new Error("Change this weight in Apple Health.");
   const row = store.get("body_measurement", original.id);
   if (!row?.content || row.deleted) throw new Error("This measurement is no longer available.");
   if (row.status === "conflict")

@@ -47,6 +47,9 @@ import { shareCsv } from "../src/data/share-csv";
 import { saveShowTargets, useShowTargets } from "../src/data/show-targets.ts";
 import { canChangeTrackRir, useTrackRir } from "../src/data/track-rir.ts";
 import { exportWorkouts, type WorkoutExport } from "../src/data/workout-export.ts";
+import { HealthRow } from "../src/health/health-row.tsx";
+// Without an extension, so iPhones get the version with the native module.
+import { health } from "../src/health/native";
 import { restAlertNative } from "../src/rest-alert/native";
 import { DENIED_MESSAGE, useNotificationsBlocked } from "../src/rest-alert/rest-alert-host";
 import { turnOnRestAlert } from "../src/rest-alert/rest-alerts.ts";
@@ -588,6 +591,7 @@ export default function SettingsScreen() {
                   onPress={openRoutineLink}
                 />
               )}
+              {health && <HealthRow health={health} tell={tell} />}
             </Group>
 
             <Group

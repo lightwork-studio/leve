@@ -5,7 +5,7 @@ export class Directory {
   constructor(readonly uri: string) {}
 }
 
-export const Paths = { document: new Directory("document") };
+export const Paths = { document: new Directory("document"), cache: new Directory("cache") };
 
 export class File {
   readonly path: string;

@@ -35,6 +35,7 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           base="$(git rev-parse HEAD)"
           ios_required=false
@@ -48,7 +49,8 @@ jobs:
 
             git show "$base:.github/scripts/requires-ios-check.sh" > "$RUNNER_TEMP/requires-ios-check.sh"
             ios_required="$(bash "$RUNNER_TEMP/requires-ios-check.sh" "$base")"
-            if [ "$ios_required" = true ]; then
+            # Forks always build, so an outside change can't pass on a result it faked.
+            if [ "$ios_required" = true ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ]; then
               # A base from before `--inputs` can't name the inputs. Then they are always built.
               ios_inputs="$(bash "$RUNNER_TEMP/requires-ios-check.sh" --inputs)" || ios_inputs=
             fi
@@ -84,8 +86,8 @@ jobs:
           FROZEN_BASE_REF: ${{ needs.preflight.outputs.base }}
       - run: pnpm check:builds
 
-  # Looks for an iOS check of the same native inputs in the pull request's earlier runs, and waits
-  # for one that is still running. Without native changes it only ends an earlier run's lookup.
+  # Looks for an iOS check of the same native inputs in earlier runs of the branch, and waits for one
+  # that is still running. Without native changes it only ends an earlier run's lookup.
   ios-reuse:
     needs: preflight
     if: github.event_name == 'pull_request'
@@ -118,7 +120,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.head_ref }}
-          PULL: ${{ github.event.pull_request.number }}
           IOS_INPUTS: ${{ needs.preflight.outputs.ios_inputs }}
         run: node .github/scripts/find-ios-check.ts >> "$GITHUB_OUTPUT"
 
@@ -137,10 +138,13 @@ jobs:
     with:
       native-inputs: ${{ needs.preflight.outputs.ios_inputs }}
 
-  # A push that takes the native changes back needs no build, so it ends the earlier run's.
+  # A push that takes the native changes back, or returns to ones that passed, needs no build. It
+  # ends the one an earlier run may still have going.
   ios-cancel:
     needs: [preflight, ios-reuse]
-    if: github.event_name == 'pull_request' && needs.preflight.outputs.ios_required == 'false'
+    if: >-
+      github.event_name == 'pull_request' &&
+      (needs.preflight.outputs.ios_required == 'false' || needs.ios-reuse.outputs.reused == 'true')
     concurrency:
       group: ci-ios-native-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -148,7 +152,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - run: echo "No native changes."
+      - run: echo "No iOS build needed."
 
   check:
     needs: [preflight, verify, ios-reuse, ios-native]

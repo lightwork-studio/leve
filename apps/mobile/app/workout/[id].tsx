@@ -500,6 +500,7 @@ function ExerciseCard({
             exerciseId={exerciseId}
             exerciseName={exerciseName}
             workoutId={workoutId}
+            entryId={entry.id}
             notes={notes}
           />
         )}

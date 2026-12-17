@@ -198,12 +198,13 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // +1 can't record a count the activity no longer shows.
   const logAction = repsDelta ? `log${repsDelta > 0 ? "+" : ""}${repsDelta}` : "log";
   const skipTarget = `${restTicket}:skip`;
-  // On the Lock Screen each button is a toggle (Leve's expo-widgets patch draws a node marked
-  // leveTapToggle as one). iOS draws a toggle's other state the moment it is tapped, while a
-  // button shows nothing new until the activity's update has been drawn. Pressed, −15, +15, −1
-  // and +1 fill with `pressedFill`; Skip, Ready and Log, which finish something, turn into a
-  // check. Each toggle holds its pill alone, so no other tap on the card can reach it. The mark
-  // changes with every update, so the next one is drawn unpressed. The island keeps buttons.
+  // On the Lock Screen −15, +15, −1, +1 and Log are toggles (Leve's expo-widgets patch draws a
+  // node marked leveTapToggle as one). iOS draws a toggle's other state the moment it is tapped,
+  // while a button shows nothing new until the activity's update has been drawn. Pressed, the ones
+  // that adjust fill with `pressedFill`; Log turns into a check. Each toggle holds its pill alone,
+  // so no other tap on the card can reach it. The mark changes with every update, so the next one
+  // is drawn unpressed. Skip and Ready stay buttons in their cards, with one clear toggle over both
+  // that draws only their check (`checkOverSkip`). The island keeps buttons.
   const mark = `${logTarget}.${repsDelta}.${p.leveRedrawn ?? 0}`;
   const tapToggle = (
     label: string,
@@ -211,7 +212,6 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     fill: string,
     text: string,
     more: {
-      slot?: number;
       spoken?: string;
       spokenPressed?: string;
       pressedFill?: string;
@@ -221,18 +221,20 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       nextText?: string;
       switchAt?: number;
     },
-  ) => {
-    const { slot, ...props } = more;
-    return (
-      <ZStack
-        {...{ leveTapToggle: true, label, target, mark, fill, text, ...props }}
-        modifiers={controlStyle(fill, text, slot)}
-      >
-        {/* The patch draws the toggle's label itself. */}
-        {null}
-      </ZStack>
-    );
-  };
+    slot?: number,
+  ) => (
+    <ZStack
+      {...{ leveTapToggle: true, label, target, mark, fill, text, ...more }}
+      modifiers={[
+        ...controlStyle(fill, text, slot),
+        // A toggle with a second pill lies over buttons, which VoiceOver reads instead.
+        ...(more.nextLabel ? [accessibilityHidden(true)] : []),
+      ]}
+    >
+      {/* The patch draws the toggle's label itself. */}
+      {null}
+    </ZStack>
+  );
   const name = (
     <Text
       modifiers={[
@@ -349,26 +351,18 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
               pressedText: bg,
             })
           : control(label, target, nudge, fg, undefined, spoken);
-      // Skip and Ready are one toggle over both cards (`skipOverCards`), so each card leaves its
-      // place free.
-      const skip = (label: string) =>
-        lockScreen ? (
-          <Spacer modifiers={[frame({ width: skipSlot })]} />
-        ) : (
-          control(label, skipTarget, fg, bg, skipSlot)
-        );
       return !p.interactive ? (
         open(onPaper)
       ) : rest ? (
         <HStack spacing={5}>
           {adjust("−15", `${restTicket}:less`)}
           {adjust("+15", `${restTicket}:more`)}
-          {skip("Skip")}
+          {control("Skip", skipTarget, fg, bg, skipSlot)}
         </HStack>
       ) : kind === "ready" ? (
         // The rest is over but Leve, suspended, hasn't ended it. Ready is Skip, styled as the
         // rest's: it ends the rest, and the set's own buttons follow, Log in a place of its own.
-        skip("Ready")
+        control("Ready", skipTarget, fg, bg, skipSlot)
       ) : !p.canLog || p.logReviewTarget ? (
         open(onPaper)
       ) : hasReps ? (
@@ -527,24 +521,24 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   }
   const rest = look("rest");
   const ready = look("ready");
-  const cards = atRestEnd(rest.card, ready.card, "top");
-  // Skip until the rest's end, Ready after it. The rest's card lies on top and takes the taps even
-  // once hidden, so a Skip drawn in it would be pressed unseen under Ready. One toggle over both
-  // cards, in the place each leaves free, shows its check on whichever of the two is drawn. The
+  // The check Skip and Ready show at the tap. The rest's card lies on top and takes the taps even
+  // once hidden, so a check drawn in it would never be seen on Ready. This toggle lies over both
+  // cards instead, in their buttons' place, and is clear until tapped: the check it then draws
+  // covers whichever of the two shows. The buttons under it do the same, for a tap it misses. The
   // empty space around it takes no taps.
-  const skipOverCards = (
+  const checkOverSkip = (
     <VStack alignment="leading" spacing={cardSpacing} modifiers={[cardPadding]}>
       <Spacer modifiers={[headerHeight]} />
       <HStack modifiers={[row]}>
         <Spacer />
-        {tapToggle("Skip", skipTarget, rest.ink, rest.ground, {
-          slot: skipSlot,
-          spokenPressed: "Skipped",
-          nextLabel: "Ready",
-          nextFill: ready.ink,
-          nextText: ready.ground,
-          switchAt: p.restEnd,
-        })}
+        {tapToggle(
+          "Skip",
+          skipTarget,
+          rest.ink,
+          rest.ground,
+          { nextLabel: "Ready", nextFill: ready.ink, nextText: ready.ground, switchAt: p.restEnd },
+          skipSlot,
+        )}
       </HStack>
     </VStack>
   );
@@ -558,14 +552,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     // The tint under a rest is the set's: it is what remains once the rest has ended.
     banner: (
       <Background modifiers={[activityBackgroundTint(ready.ground), privacySensitive()]}>
-        {p.interactive ? (
-          <ZStack alignment="top">
-            {cards}
-            {skipOverCards}
-          </ZStack>
-        ) : (
-          cards
-        )}
+        <ZStack alignment="top">
+          {atRestEnd(rest.card, ready.card, "top")}
+          {p.interactive ? checkOverSkip : null}
+        </ZStack>
         <Background.Content>
           {atRestEnd(
             <Rectangle modifiers={[foregroundStyle(rest.ground)]} />,

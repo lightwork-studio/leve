@@ -13,6 +13,7 @@ export default defineProject({
       { find: "expo-file-system", replacement: support("expo-file-system.ts") },
       { find: "expo-updates", replacement: support("expo-updates.ts") },
       { find: "expo-secure-store", replacement: support("expo-secure-store.ts") },
+      { find: "@kingstinct/react-native-healthkit", replacement: support("healthkit.ts") },
       {
         find: /^(@clerk\/expo(\/apple|\/legacy|\/token-cache|\/resource-cache)?|expo-apple-authentication)$/,
         replacement: support("clerk-expo.ts"),

@@ -3,6 +3,7 @@ import { type JsonObject, jsonEqual } from "@leve/contract";
 type JsonValue = unknown;
 
 import type { DeviceRecord, DeviceStore, Resolution } from "@leve/storage";
+import { bodyweightEdited } from "../health/health-state.ts";
 import { durationLabel, weightInput } from "../ui/format.ts";
 import { exerciseNoteReadOnlyReason } from "./exercise-notes.ts";
 import { newId } from "./ids.ts";
@@ -484,11 +485,13 @@ export function settleConflict(store: DeviceStore, shown: Conflict, side: Side):
     const choice = resolutionFor(row, kept);
     // Still here after its ancestor was copied: the copy didn't take it along.
     if (!choice || choice === "with_parent") throw Error("That version can't be kept.");
-    store.resolve(
-      row.kind,
-      row.id,
-      choice === "save_as_new" ? { choice, newId: newId() } : { choice },
-    );
+    if (choice !== "save_as_new") {
+      store.resolve(row.kind, row.id, { choice });
+      continue;
+    }
+    const copy = newId();
+    store.resolve(row.kind, row.id, { choice, newId: copy });
+    if (row.kind === "body_measurement") bodyweightEdited({ copied: { from: row.id, to: copy } });
   }
 }
 
