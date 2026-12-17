@@ -1000,10 +1000,10 @@ index 0000000000000000000000000000000000000000..5d1fded5afc6f93688072d7ad86f2fe7
 +}
 diff --git a/ios/Widgets/LeveTapToggle.swift b/ios/Widgets/LeveTapToggle.swift
 new file mode 100644
-index 0000000000000000000000000000000000000000..42daa43de98d4c82e39fec162836bf4577c15933
+index 0000000000000000000000000000000000000000..6191909afb9f7a980acb447599f05f0e332577a6
 --- /dev/null
 +++ b/ios/Widgets/LeveTapToggle.swift
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,168 @@
 +import AppIntents
 +import ExpoModulesCore
 +import ExpoUI
@@ -1026,7 +1026,9 @@ index 0000000000000000000000000000000000000000..42daa43de98d4c82e39fec162836bf45
 +  // Pressed, the pill takes these colours and keeps its label. Without them a check replaces it.
 +  @Field var pressedFill: Color?
 +  @Field var pressedText: Color?
-+  // The pill shown from `switchAt` (milliseconds) on, in place of the first: Ready after Skip.
++  // With a second pill the toggle lies over two buttons, of which the second shows from `switchAt`
++  // (milliseconds) on: Ready after Skip. It is clear until tapped, then draws the check on the one
++  // that shows.
 +  @Field var nextLabel: String?
 +  @Field var nextFill: Color?
 +  @Field var nextText: Color?
@@ -1089,14 +1091,29 @@ index 0000000000000000000000000000000000000000..42daa43de98d4c82e39fec162836bf45
 +
 +  func makeBody(configuration: Configuration) -> some View {
 +    if let nextLabel, let switchAt {
-+      // One toggle for both pills: whichever shows, the tap draws the check on it. VoiceOver
-+      // keeps the first, as it keeps the rest's view.
 +      ZStack {
-+        pill(nextLabel, configuration, fill: nextFill ?? fill, text: nextText ?? text)
-+          .mask { LeveSwitchMask(end: switchAt, after: true) }
-+          .accessibilityHidden(true)
-+        pill(label, configuration, fill: fill, text: text)
-+          .mask { LeveSwitchMask(end: switchAt, after: false) }
++        if configuration.isOn {
++          ZStack {
++            pill(nextLabel, configuration, fill: nextFill ?? fill, text: nextText ?? text)
++              .mask { LeveSwitchMask(end: switchAt, after: true) }
++            pill(label, configuration, fill: fill, text: text)
++              .mask { LeveSwitchMask(end: switchAt, after: false) }
++          }
++          .allowsHitTesting(false)
++        }
++        // The one button that takes the tap, the same in both states and under no mask: with the
++        // masked pills as its buttons, a toggle took no taps on the Lock Screen. Not fully clear,
++        // since SwiftUI leaves invisible views out of hit testing.
++        Button {
++          configuration.isOn.toggle()
++        } label: {
++          ZStack {
++            Text(label)
++            Text(nextLabel)
++          }
++          .opacity(0)
++        }
++        .tint(fill.opacity(0.01))
 +      }
 +    } else {
 +      pill(

@@ -203,9 +203,8 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // while a button shows nothing new until the activity's update has been drawn. Pressed, the ones
   // that adjust fill with `pressedFill`; Log turns into a check. Each toggle holds its pill alone,
   // so no other tap on the card can reach it. The mark changes with every update, so the next one
-  // is drawn unpressed. Skip and Ready stay buttons: as one toggle holding both pills under timer
-  // masks, they took no taps on the Lock Screen, and iOS opened Leve instead. The island keeps
-  // buttons.
+  // is drawn unpressed. Skip and Ready stay buttons in their cards, with one clear toggle over both
+  // that draws only their check (`checkOverSkip`). The island keeps buttons.
   const mark = `${logTarget}.${repsDelta}.${p.leveRedrawn ?? 0}`;
   const tapToggle = (
     label: string,
@@ -217,11 +216,20 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       spokenPressed?: string;
       pressedFill?: string;
       pressedText?: string;
+      nextLabel?: string;
+      nextFill?: string;
+      nextText?: string;
+      switchAt?: number;
     },
+    slot?: number,
   ) => (
     <ZStack
       {...{ leveTapToggle: true, label, target, mark, fill, text, ...more }}
-      modifiers={controlStyle(fill, text)}
+      modifiers={[
+        ...controlStyle(fill, text, slot),
+        // A toggle with a second pill lies over buttons, which VoiceOver reads instead.
+        ...(more.nextLabel ? [accessibilityHidden(true)] : []),
+      ]}
     >
       {/* The patch draws the toggle's label itself. */}
       {null}
@@ -251,6 +259,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   // While resting, the banner's row with the buttons, at one height in both states: the rest's
   // countdown, or the exercise over its values beside Ready.
   const row = frame({ height: 58 });
+  const cardPadding = padding({ all: 14 });
+  const cardSpacing = 5;
+  // One height for the card's header, so what lies over the cards can be placed under it.
+  const headerHeight = frame({ height: 17 });
 
   /**
    * Everything that differs between the states: a rest, the set after a rest that has run out
@@ -391,7 +403,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
         name
       );
     const header = (
-      <HStack spacing={6}>
+      <HStack spacing={6} modifiers={[headerHeight]}>
         {/* The wordmark's full stop is vermilion, as in the logo. */}
         <Text modifiers={[font({ weight: "bold", size: 14 })]}>
           Leve
@@ -409,13 +421,14 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     // khaki), so paint the ground too. The tint stays for the system's own controls. While
     // resting, the banner paints both grounds under the cards, each until or from the rest's end.
     const card = [
-      padding({ all: 14 }),
+      cardPadding,
       ...(resting ? [] : [background(ground), activityBackgroundTint(ground)]),
       foregroundStyle(ink),
       privacySensitive(),
     ];
     return {
       ground,
+      ink,
       disc,
       metric: islandMetric,
       expandedBottom: (
@@ -440,7 +453,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
       // While resting, the row with the buttons comes second in both states, at one height, so
       // Ready lies under Skip.
       card: rest ? (
-        <VStack alignment="leading" spacing={5} modifiers={card}>
+        <VStack alignment="leading" spacing={cardSpacing} modifiers={card}>
           {header}
           <HStack modifiers={[row]}>
             {countdown}
@@ -451,7 +464,7 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
           {captionLine(muted)}
         </VStack>
       ) : (
-        <VStack alignment="leading" spacing={5} modifiers={card}>
+        <VStack alignment="leading" spacing={cardSpacing} modifiers={card}>
           {header}
           {kind === "ready" ? null : name}
           <HStack modifiers={kind === "ready" ? [row] : []}>
@@ -508,6 +521,27 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
   }
   const rest = look("rest");
   const ready = look("ready");
+  // The check Skip and Ready show at the tap. The rest's card lies on top and takes the taps even
+  // once hidden, so a check drawn in it would never be seen on Ready. This toggle lies over both
+  // cards instead, in their buttons' place, and is clear until tapped: the check it then draws
+  // covers whichever of the two shows. A tap it misses reaches the button under it, which does the
+  // same. The empty space around it takes no taps.
+  const checkOverSkip = (
+    <VStack alignment="leading" spacing={cardSpacing} modifiers={[cardPadding]}>
+      <Spacer modifiers={[headerHeight]} />
+      <HStack modifiers={[row]}>
+        <Spacer />
+        {tapToggle(
+          "Skip",
+          skipTarget,
+          rest.ink,
+          rest.ground,
+          { nextLabel: "Ready", nextFill: ready.ink, nextText: ready.ground, switchAt: p.restEnd },
+          skipSlot,
+        )}
+      </HStack>
+    </VStack>
+  );
   return {
     compactLeading: atRestEnd(rest.disc, ready.disc),
     minimal: atRestEnd(rest.disc, ready.disc),
@@ -518,7 +552,10 @@ function workoutLayout(p: WorkoutContent, env: LiveActivityEnvironment) {
     // The tint under a rest is the set's: it is what remains once the rest has ended.
     banner: (
       <Background modifiers={[activityBackgroundTint(ready.ground), privacySensitive()]}>
-        {atRestEnd(rest.card, ready.card, "top")}
+        <ZStack alignment="top">
+          {atRestEnd(rest.card, ready.card, "top")}
+          {p.interactive ? checkOverSkip : null}
+        </ZStack>
         <Background.Content>
           {atRestEnd(
             <Rectangle modifiers={[foregroundStyle(rest.ground)]} />,
