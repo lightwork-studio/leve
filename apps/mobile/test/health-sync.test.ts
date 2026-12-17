@@ -909,6 +909,17 @@ describe("a weight an agent recorded", () => {
     expect(saved()).toEqual([81]);
   });
 
+  it("goes back each time it returns, also after changes there", async () => {
+    const { arrives, put } = await setup();
+    turnOnHealth();
+    await arrives();
+    for (const kg of [79, 80, null, 81, 82, 83, null, 84]) {
+      put(kg);
+      await arrives();
+      expect(saved()).toEqual(kg === null ? [] : [kg]);
+    }
+  });
+
   it("goes back when it returns while it is being taken out", async () => {
     const { phone, arrives, pass, put } = await setup();
     turnOnHealth();

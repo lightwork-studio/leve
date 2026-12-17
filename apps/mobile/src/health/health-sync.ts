@@ -257,7 +257,7 @@ async function saveReadings(
       await attempt(async () => {
         await health.remove([uuid]);
         known.delete(key);
-        removedReading(phone, id);
+        removedReading(phone, id, version);
       });
     else if (toGram(now.kg) !== toGram(kg) || Math.abs(now.at - at) >= 1000)
       await attempt(() => health.save({ key, version: version + 1, ...now }));
@@ -269,15 +269,15 @@ async function saveReadings(
       settledDeletion(phone, id, row(id) !== null);
   }
   const { pending = [], removed = [] } = current() ?? {};
-  for (const id of new Set([...pending, ...removed])) {
+  const versions = new Map(removed.map(({ id, version }) => [id, version]));
+  for (const id of new Set([...pending, ...versions.keys()])) {
     if (!current()) return;
     const key = `${prefix}${id}`;
     const now = reading(id);
     // Without a weight for now. It stays this phone's to save if it gets one.
     if (typeof now === "string") continue;
     await attempt(async () => {
-      // A version above any it had there before: the health store may still know a deleted one's.
-      const version = removed.includes(id) ? Math.floor(Date.now() / 1000) : 1;
+      const version = (versions.get(id) ?? 0) + 1;
       if (!known.has(key)) await health.save({ key, version, ...now });
       savedReading(phone, id);
     });

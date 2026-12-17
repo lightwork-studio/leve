@@ -39,11 +39,17 @@ export interface HealthState {
   agentsNoted: boolean;
   /**
    * Readings this phone saved and then took out of the health store, because they were deleted or
-   * lost their weight in Leve. One that gets its weight back goes there again.
+   * lost their weight in Leve. One that gets its weight back goes there again, with a version above
+   * the one kept here: the health store may still know that of a weight it deleted.
    */
-  removed: string[];
+  removed: Removed[];
   /** Readings saved as new in a conflict: a copy goes to the health store if its original did. */
   copies: Copy[];
+}
+
+interface Removed {
+  id: string;
+  version: number;
 }
 
 interface Copy {
@@ -72,7 +78,11 @@ function parse(value: unknown): HealthState | null {
       deleted: strings(state.deleted ?? state.pending),
       agents: strings(state.agents),
       agentsNoted: state.agentsNoted === true,
-      removed: strings(state.removed),
+      removed: Array.isArray(state.removed)
+        ? state.removed.filter(
+            (one) => typeof one?.id === "string" && typeof one?.version === "number",
+          )
+        : [],
       copies: Array.isArray(state.copies)
         ? state.copies.filter(
             (copy) => typeof copy?.from === "string" && typeof copy?.to === "string",
@@ -106,19 +116,20 @@ function change(phone: string, to: (state: HealthState) => Partial<Lists>): void
 }
 
 const without = (ids: readonly string[], id: string) => ids.filter((other) => other !== id);
+const except = (removed: readonly Removed[], id: string) => removed.filter((one) => one.id !== id);
 
 /** The health store has this reading now, so there is nothing left to save. */
 export const savedReading = (phone: string, id: string): void =>
   change(phone, ({ pending, removed }) => ({
     pending: without(pending, id),
-    removed: without(removed, id),
+    removed: except(removed, id),
   }));
 
 /** This phone took the reading out of the health store. It goes back if it returns in Leve. */
-export const removedReading = (phone: string, id: string): void =>
+export const removedReading = (phone: string, id: string, version: number): void =>
   change(phone, ({ pending, removed }) => ({
     pending: without(pending, id),
-    removed: [...without(removed, id), id],
+    removed: [...except(removed, id), { id, version }],
   }));
 
 /** Nothing this phone saved is left to remove for a deletion. `trace`: Leve still has its record. */
@@ -126,7 +137,7 @@ export const settledDeletion = (phone: string, id: string, trace: boolean): void
   change(phone, ({ pending, deleted, removed }) => ({
     deleted: without(deleted, id),
     // Without one, the reading can't return.
-    ...(trace ? {} : { pending: without(pending, id), removed: without(removed, id) }),
+    ...(trace ? {} : { pending: without(pending, id), removed: except(removed, id) }),
   }));
 
 /** Notes readings deleted in Leve. */
@@ -161,10 +172,9 @@ export function leaveAgentWeights(phone: string, ids: readonly string[], there: 
   const state = readHealthState();
   if (state?.phone !== phone) return;
   const theirs = new Set(ids);
-  const ours = (list: string[]) => list.filter((id) => !theirs.has(id));
   const agents = [...new Set([...state.agents, ...ids])];
-  const pending = ours(state.pending);
-  const removed = there ? ours(state.removed) : state.removed;
+  const pending = state.pending.filter((id) => !theirs.has(id));
+  const removed = there ? state.removed.filter(({ id }) => !theirs.has(id)) : state.removed;
   if (
     agents.length > state.agents.length ||
     pending.length < state.pending.length ||
@@ -184,7 +194,7 @@ export function placeCopies(phone: string, inStore: (id: string) => boolean): vo
   const deleted = new Set(state.deleted);
   // In order: a copy can itself have been copied.
   for (const { from, to } of state.copies)
-    if (inStore(from) || pending.has(from) || state.removed.includes(from)) {
+    if (inStore(from) || pending.has(from) || state.removed.some(({ id }) => id === from)) {
       pending.add(to);
       deleted.add(from);
     }
