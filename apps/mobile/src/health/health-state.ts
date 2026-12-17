@@ -32,6 +32,11 @@ export interface HealthState {
   agents: string[];
   /** Whether those here when this was turned on have been noted. */
   agentsNoted: boolean;
+  /**
+   * The readings this phone took out of the health store, or no longer had to save, because they
+   * were deleted or lost their weight in Leve. One that gets its weight back goes there again.
+   */
+  removed: string[];
   /** Readings saved as new in a conflict: a copy goes to the health store if its original did. */
   copies: Copy[];
 }
@@ -61,6 +66,9 @@ function parse(value: unknown): HealthState | null {
         ? state.agents.filter((id): id is string => typeof id === "string")
         : [],
       agentsNoted: state.agentsNoted === true,
+      removed: Array.isArray(state.removed)
+        ? state.removed.filter((id): id is string => typeof id === "string")
+        : [],
       copies: Array.isArray(state.copies)
         ? state.copies.filter(
             (copy) => typeof copy?.from === "string" && typeof copy?.to === "string",
@@ -86,18 +94,25 @@ export const wasOnElsewhere = (): boolean => !!stored()?.on && readHealthState()
 const save = (state: HealthState) => writeDevicePreference(KEY, JSON.stringify(state));
 
 /**
- * Forgets a reading the health store has heard about, unless the state was forgotten meanwhile. An
- * agent's that only lost its weight is `cleared`: it counts as new once it has one again.
+ * Forgets a reading the health store has heard about, unless the state was forgotten meanwhile.
+ * `removed`: it isn't there any more because of Leve (see `HealthState.removed`).
  */
-export function passedOn(phone: string, id: string, cleared = false): void {
+export function passedOn(phone: string, id: string, removed = false): void {
   const state = readHealthState();
   if (state?.phone !== phone) return;
   const others = (ids: string[]) => ids.filter((other) => other !== id);
   save({
     ...state,
     pending: others(state.pending),
-    agents: cleared ? others(state.agents) : state.agents,
+    removed: removed ? [...others(state.removed), id] : others(state.removed),
   });
+}
+
+/** Queues readings the health store is to hear about, unless the state was forgotten meanwhile. */
+export function queueReadings(phone: string, ids: readonly string[]): void {
+  const state = readHealthState();
+  if (state?.phone === phone && ids.length)
+    save({ ...state, pending: [...new Set([...state.pending, ...ids])] });
 }
 
 /**
@@ -118,13 +133,20 @@ export function queueAgentWeights(ids: readonly string[]): void {
   });
 }
 
-/** Leaves agents' weights to the phone that saved them, whether they have arrived here yet or not. */
-export function leaveAgentWeights(phone: string, ids: readonly string[]): void {
+/**
+ * Leaves agents' weights to the phone that saved them, whether they have arrived here yet or not.
+ * One not `live` stays queued: this phone may have saved it as well, and then removes its own.
+ */
+export function leaveAgentWeights(
+  phone: string,
+  ids: readonly string[],
+  live: (id: string) => boolean,
+): void {
   const state = readHealthState();
   if (state?.phone !== phone) return;
   const theirs = new Set(ids);
   const agents = [...new Set([...state.agents, ...theirs])];
-  const pending = state.pending.filter((id) => !theirs.has(id));
+  const pending = state.pending.filter((id) => !theirs.has(id) || !live(id));
   if (agents.length > state.agents.length || pending.length < state.pending.length)
     save({ ...state, agents, pending });
 }
@@ -168,6 +190,7 @@ export function turnOnHealth(): void {
     agents: state?.agents ?? [],
     // What came while this was off stays out, like weights typed then.
     agentsNoted: false,
+    removed: state?.removed ?? [],
     copies: state?.copies ?? [],
   });
 }

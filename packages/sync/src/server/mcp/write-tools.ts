@@ -18,11 +18,10 @@ import { allows, type Principal, SCOPES } from "../auth.ts";
 import { QuotaExceededError, type RateWindow } from "../limits.ts";
 import { LineageChangedError, type SyncService } from "../service.ts";
 
-const ID_LENGTH = 64;
 const id = z
   .string()
   .min(1)
-  .max(ID_LENGTH)
+  .max(64)
   .regex(/^[A-Za-z0-9._:-]+$/);
 const revision = z.number().int().min(1).max(MAX_REVISION);
 const writableKinds = [
@@ -81,9 +80,8 @@ function requestKey(clientId: string, requestId: string, purpose: "receipt" | "r
     .digest("hex");
 }
 
-/** A stable UUIDv8 for a create whose caller omitted the record ID. */
-function recordId(clientId: string, requestId: string) {
-  const key = requestKey(clientId, requestId, "record");
+/** The UUIDv8 for a hash. */
+function uuidOf(key: string) {
   const variant = ((Number.parseInt(key.charAt(16), 16) & 3) | 8).toString(16);
   return [
     key.slice(0, 8),
@@ -94,14 +92,21 @@ function recordId(clientId: string, requestId: string) {
   ].join("-");
 }
 
+/** A stable id for a create whose caller omitted the record ID. */
+const recordId = (clientId: string, requestId: string) =>
+  uuidOf(requestKey(clientId, requestId, "record"));
+
 /**
- * The id a new bodyweight reading gets in place of `id`, saying that an agent wrote it. That is how
- * a phone knows to save it to its health store (see AGENT_ID_PREFIX).
+ * The id a new bodyweight reading gets in place of the one asked for. It says that an agent wrote
+ * it, which is how a phone knows to save it to its health store (see AGENT_ID_PREFIX). And no two
+ * accounts share one, so a phone that changes accounts can't take one's reading for the other's.
  */
-function agentReadingId(clientId: string, id: string) {
-  const marked = `${AGENT_ID_PREFIX}${id}`;
-  return marked.length <= ID_LENGTH ? marked : `${AGENT_ID_PREFIX}${recordId(clientId, marked)}`;
-}
+const agentReadingId = (account: string, id: string) =>
+  `${AGENT_ID_PREFIX}${uuidOf(
+    createHash("sha256")
+      .update(JSON.stringify(["leve-mcp", "reading", account, id]))
+      .digest("hex"),
+  )}`;
 
 export function registerWriteTools(
   server: McpServer,
@@ -171,11 +176,10 @@ export function registerWriteTools(
       submission.op === "put" &&
       submission.baseRevision === null &&
       kind === "body_measurement" &&
-      !submission.id.startsWith(AGENT_ID_PREFIX) &&
-      // A reading agents recorded before ids were marked keeps its own, so sending it again finds it.
+      // One sent again under the id it has is found: the id from a reply, or from before this.
       !(await service.read(account, kind, submission.id, release))
     ) {
-      submission = { ...submission, id: agentReadingId(client.id, submission.id) };
+      submission = { ...submission, id: agentReadingId(account, submission.id) };
     }
     const { id } = submission;
     const taken = writeLimit?.take(account);
@@ -270,7 +274,7 @@ export function registerWriteTools(
     {
       title: "Create a record",
       description:
-        'Create a record with complete sync content. See get_record with includeSchema for its fields. Use add_note or add_comment for notes. Use the returned ID from then on: a body measurement\'s starts with "agent:" even if you chose another. Reuse the request ID and arguments if retrying.',
+        "Create a record with complete sync content. See get_record with includeSchema for its fields. Use add_note or add_comment for notes. Use the returned ID from then on: a body measurement gets another than the one you chose. Reuse the request ID and arguments if retrying.",
       inputSchema: z.strictObject({ ...newRecord, kind: writeKind, content: fields }),
       annotations: createAnnotations,
       scopeChallenge,

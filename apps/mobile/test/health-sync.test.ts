@@ -22,6 +22,7 @@ import {
   wasOnElsewhere,
 } from "../src/health/health-state.ts";
 import {
+  forgetAccount,
   healthReadingId,
   planHealthChanges,
   previewHealth,
@@ -44,7 +45,7 @@ const data = () => ({
   change: (write: (store: DeviceStore) => void) => write(store),
 });
 const sync = () => syncHealth(apple, data);
-const readings = () => progressData(store).measurements.map(({ kg }) => kg);
+const readings = (from = store) => progressData(from).measurements.map(({ kg }) => kg);
 const saved = () => healthKit.saved().map(({ kg }) => kg);
 /** Records a weight the way the screens do. */
 const record = (kg: string, at: string) => {
@@ -761,6 +762,59 @@ describe("a weight an agent recorded", () => {
     expect(saved().toSorted()).toEqual([80, 81]);
   });
 
+  it.each([true, false])(
+    "leaves Apple Health when it was deleted before the account was (on: %s)",
+    async (on) => {
+      const { phone, agent, pass, arrives, put } = await setup();
+      turnOnHealth();
+      await arrives();
+      put(79);
+      await arrives();
+      const typed = recordBodyweight(phone.store, "78", "kg", new Date("2026-11-02T07:00:00Z")).id;
+      bodyweightEdited({ recorded: typed });
+      await pass();
+      await phone.sync();
+      await agent.sync();
+      expect(saved().toSorted()).toEqual([78, 79]);
+      if (!on) turnOffHealth();
+      for (const gone of [id, typed]) agent.store.delete("body_measurement", gone);
+      await agent.sync();
+      await phone.sync();
+      // No pass heard of it yet, and the account takes the deletions along.
+      forgetAccount(phone.store);
+      expect(phone.store.get("body_measurement", id)).toBeNull();
+      if (!on) turnOnHealth();
+      await pass();
+      expect(saved()).toEqual([]);
+      expect(readHealthState()?.pending).toEqual([]);
+    },
+  );
+
+  it("goes back when the account's version is kept over a deletion on this phone", async () => {
+    const { phone, agent, pass, arrives, put } = await setup();
+    put(90, "agent:before");
+    await agent.sync();
+    await phone.sync();
+    turnOnHealth();
+    await arrives();
+    put(79);
+    await arrives();
+    for (const key of [id, "agent:before"]) {
+      deleteBodyweight(phone.store, key, phone.store.get("body_measurement", key)?.content ?? {});
+      bodyweightEdited({ deleted: key });
+    }
+    await pass();
+    expect(saved()).toEqual([]);
+    put(81);
+    put(91, "agent:before");
+    await arrives();
+    for (const conflict of conflicts(phone.store)) settleConflict(phone.store, conflict, "account");
+    await pass();
+    // Only the one that was there.
+    expect(readings(phone.store).toSorted()).toEqual([81, 91]);
+    expect(saved()).toEqual([81]);
+  });
+
   describe("with another phone on the same Apple Health", () => {
     /** The agent's 79 is on both phones, and the first saved it. Runs passes as either phone. */
     async function two({ arrivesLater = false } = {}) {
@@ -822,6 +876,28 @@ describe("a weight an agent recorded", () => {
       as("one");
       await arrives();
       expect(saved()).toEqual([]);
+    });
+
+    it("takes this phone's own copy away when both had saved it", async () => {
+      const { agent, pass, other, as, otherPass } = await two({ arrivesLater: true });
+      // Apple Health hasn't told the second phone yet.
+      const told = vi.spyOn(apple, "saved").mockResolvedValueOnce([]);
+      await other.sync();
+      await otherPass();
+      told.mockRestore();
+      expect(saved()).toEqual([79, 79]);
+      // Local from here on, so a deletion leaves no record of itself.
+      forgetAccount(other.store);
+      other.store.delete("body_measurement", id);
+      expect(other.store.get("body_measurement", id)).toBeNull();
+      bodyweightEdited({ deleted: id });
+      await otherPass();
+      expect(saved()).toEqual([79]);
+      as("one");
+      agent.store.delete("body_measurement", id);
+      await agent.sync();
+      await pass();
+      expect(saved()).toEqual([79]);
     });
 
     it("stays deleted when the person deleted it before it reached the other phone", async () => {

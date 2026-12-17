@@ -23,6 +23,7 @@ import { conflicts, type ReviewTarget } from "../data/conflicts.ts";
 import { subscribeDevicePreferences } from "../data/device-preference-store.ts";
 import { startNotingWorkoutHere, workoutHere } from "../data/workout-here.ts";
 import { bodyweightEdited } from "../health/health-state.ts";
+import { forgetAccount } from "../health/health-sync.ts";
 import { radius, space, type } from "../theme.ts";
 import { Button } from "../ui/buttons.tsx";
 import { Dialog } from "../ui/dialog.tsx";
@@ -425,7 +426,7 @@ function Sync({
     if (!isSignedIn && signedOutOnPurpose()) return;
     const data = store.syncState();
     if (data.server === server && data.account === asked) {
-      latest.current.change((current) => current.forgetAccount());
+      latest.current.change(forgetAccount);
       writeLastSynced(null);
     }
     setAccountBeingDeleted(null);

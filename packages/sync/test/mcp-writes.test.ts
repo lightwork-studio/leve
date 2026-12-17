@@ -275,43 +275,63 @@ describe("MCP writes through phone sync", () => {
     expect(alice.store.list("body_measurement")).toEqual([]);
   });
 
-  it("marks a bodyweight reading as an agent's in its ID, whichever ID the agent asked for", async () => {
+  it("marks a bodyweight reading as an agent's and the account's in its ID, whichever the agent asked for", async () => {
     const { alice, connect } = await setup();
     const { call, get } = await connect();
     const { lineage } = await get();
-    let kg = 80;
-    const create = (requestId: string, id?: string, kind = "body_measurement") =>
-      call("create_record", {
+    const bob = await connect(agent("bob"));
+    const bobs = (await bob.get("workout", "workout-b")).lineage;
+    const create = (
+      requestId: string,
+      {
+        id,
+        kg = 80,
+        by = call,
+        history = lineage,
+      }: Partial<{
+        id: string;
+        kg: number;
+        by: typeof call;
+        history: string;
+      }> = {},
+    ) =>
+      by("create_record", {
         requestId,
-        lineage,
-        kind,
+        lineage: history,
+        kind: "body_measurement",
         ...(id === undefined ? {} : { id }),
-        content:
-          kind === "body_measurement"
-            ? { takenAt: createdAt, bodyweightKg: ++kg, fatPercent: null }
-            : workout("Pull"),
+        content: { takenAt: createdAt, bodyweightKg: kg, fatPercent: null },
       });
+    const marked = expect.stringMatching(/^agent:[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-/);
     const written = await create("plain");
-    expect(written).toMatchObject({ status: "accepted", id: expect.stringMatching(/^agent:/) });
-    // A retry finds the same one.
-    kg = 80;
+    expect(written).toMatchObject({ status: "accepted", id: marked });
     expect(await create("plain")).toEqual(written);
-    expect(await create("named", "weigh-in")).toMatchObject({ id: "agent:weigh-in" });
-    expect(await create("returned", "agent:mine")).toMatchObject({ id: "agent:mine" });
-    // Another request can't take over a reading by its ID.
-    expect(await create("again", "weigh-in")).toMatchObject({ status: "conflict" });
-    // Too long to hold the mark as well: still marked, and still one ID per name.
-    const long = await create("long", "x".repeat(64));
-    expect(long).toMatchObject({ status: "accepted", id: expect.stringMatching(/^agent:/) });
-    expect(String(long?.id).length).toBeLessThanOrEqual(64);
-    expect(await create("long-again", "x".repeat(64))).toMatchObject({
-      status: "conflict",
-      id: long?.id,
-    });
-    expect(await create("other-kind", "workout-c", "workout")).toMatchObject({ id: "workout-c" });
+    for (const id of ["weigh-in", "agent:mine", "x".repeat(64)]) {
+      const named = await create(`named-${id.length}`, { id });
+      expect(named).toMatchObject({ status: "accepted", id: marked });
+      expect(await create(`named-${id.length}`, { id })).toEqual(named);
+      // Asking for the same one again finds it, as does its own ID.
+      for (const [index, again] of [id, String(named?.id)].entries())
+        expect(await create(`again-${id.length}-${index}`, { id: again, kg: 81 })).toMatchObject({
+          status: "conflict",
+          id: named?.id,
+        });
+      // Another account's agent choosing the same name gets another ID.
+      const other = await create(`named-${id.length}`, { id, by: bob.call, history: bobs });
+      expect(other).toMatchObject({ status: "accepted", id: marked });
+      expect(other?.id).not.toBe(named?.id);
+    }
+    expect(
+      await call("create_record", {
+        requestId: "other-kind",
+        lineage,
+        kind: "workout",
+        id: "workout-c",
+        content: workout("Pull"),
+      }),
+    ).toMatchObject({ id: "workout-c" });
 
     await alice.sync();
-    expect(alice.store.list("body_measurement").map(({ id }) => id)).toContain("agent:weigh-in");
     expect(alice.store.list("body_measurement")).toHaveLength(4);
   });
 
@@ -338,7 +358,7 @@ describe("MCP writes through phone sync", () => {
     // One the person deleted doesn't come back under a marked ID.
     expect(await create("removed", 80.2)).toMatchObject({ id: "removed" });
     await alice.sync();
-    expect(alice.store.list("body_measurement").map(({ id }) => id)).not.toContain("agent:removed");
+    expect(alice.store.list("body_measurement").map(({ id }) => id)).toEqual(["weigh-in"]);
   });
 
   it("uses the authenticated agent name and creates notes and comments idempotently", async () => {

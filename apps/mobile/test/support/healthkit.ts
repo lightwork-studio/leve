@@ -195,8 +195,16 @@ export async function saveQuantitySample(
   const same = samples().find(
     (sample) => own(sample) && sample.metadata.HKSyncIdentifier === metadata.HKSyncIdentifier,
   );
-  // A version no newer than the one saved is ignored.
-  if (same && Number(same.metadata.HKSyncVersion) >= Number(metadata.HKSyncVersion)) return same;
+  // A version no newer than the one saved is ignored. Apple doesn't say whether it still knows a
+  // deleted one's, so this does.
+  const newest = log.reduce(
+    (version, entry) =>
+      "added" in entry && entry.added.metadata.HKSyncIdentifier === metadata.HKSyncIdentifier
+        ? Math.max(version, Number(entry.added.metadata.HKSyncVersion))
+        : version,
+    Number.NEGATIVE_INFINITY,
+  );
+  if (newest >= Number(metadata.HKSyncVersion)) return same;
   if (same) log.push({ deleted: same.uuid });
   healthKit.add(kg, start.toISOString(), APP, metadata);
   return samples().at(-1);

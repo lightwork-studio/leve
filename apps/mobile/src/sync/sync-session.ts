@@ -15,6 +15,7 @@ import {
 
 import { fetch as expoFetch } from "expo/fetch";
 import { hasSampleData } from "../data/seed.ts";
+import { forgetAccount } from "../health/health-sync.ts";
 
 /** What the person has to decide or do before syncing can go on. */
 export type SyncPrompt =
@@ -605,7 +606,7 @@ export class SyncSession {
         return null;
       case "account_deleted":
         // Nothing of it is left on the server: keep this phone's data as its own, unsynced.
-        this.#options.store.forgetAccount();
+        forgetAccount(this.#options.store);
         this.#options.onStoreChanged();
         // A full account is gone too: nothing waits for room in it any more.
         if (this.#status.quotaExceeded) this.#setStatus({ quotaExceeded: null });
