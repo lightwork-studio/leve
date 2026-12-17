@@ -146,7 +146,10 @@ export const settledDeletion = (phone: string, id: string, trace: boolean): void
 export const noteDeletions = (phone: string, ids: readonly string[]): void =>
   change(phone, ({ deleted }) => ({ deleted: [...new Set([...deleted, ...ids])] }));
 
-/** Tells what an earlier version had queued apart: the readings Leve still `holds` are to be saved. */
+/**
+ * Tells what an earlier version had queued apart: the readings Leve still `holds` are to be saved.
+ * As in that version, one deleted while this was off that returned before it is on again is, too.
+ */
 export function sortEarlier(phone: string, holds: (id: string) => boolean): void {
   const state = readHealthState();
   if (state?.phone !== phone || !state.earlier.length) return;

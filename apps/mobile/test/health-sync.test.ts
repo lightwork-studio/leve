@@ -528,6 +528,26 @@ it("saves no more once it is turned off while a weight is being saved", async ()
   expect(saved()).toEqual([79, 78]);
 });
 
+it.each([true, false])(
+  "changes no more once it is turned off while a change is being saved (refused: %s)",
+  async (refused) => {
+    turnOnHealth();
+    const ids = [record("79", "2026-11-01T07:00:00Z"), record("78", "2026-11-02T07:00:00Z")];
+    await sync();
+    for (const id of ids) correctBodyweight(store, reading(id), "70", "kg");
+    const { save } = apple;
+    const saving = vi.spyOn(apple, "save").mockImplementationOnce(async (weight) => {
+      turnOffHealth();
+      if (refused) throw new Error("Locked");
+      await save(weight);
+    });
+    await sync().catch(() => {});
+    expect(saving).toHaveBeenCalledOnce();
+    saving.mockRestore();
+    expect(saved()).toContain(78);
+  },
+);
+
 it("runs passes one after another, so none adds or saves what another is on", async () => {
   healthKit.add(80, "2026-11-01T07:00:00Z");
   turnOnHealth();
