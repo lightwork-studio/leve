@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  AGENT_ID_PREFIX,
   HEALTH_ID_PREFIX,
   type JsonObject,
   MAX_DESCENDANTS,
@@ -79,9 +80,8 @@ function requestKey(clientId: string, requestId: string, purpose: "receipt" | "r
     .digest("hex");
 }
 
-/** A stable UUIDv8 for a create whose caller omitted the record ID. */
-function recordId(clientId: string, requestId: string) {
-  const key = requestKey(clientId, requestId, "record");
+/** The UUIDv8 for a hash. */
+function uuidOf(key: string) {
   const variant = ((Number.parseInt(key.charAt(16), 16) & 3) | 8).toString(16);
   return [
     key.slice(0, 8),
@@ -91,6 +91,22 @@ function recordId(clientId: string, requestId: string) {
     key.slice(20, 32),
   ].join("-");
 }
+
+/** A stable id for a create whose caller omitted the record ID. */
+const recordId = (clientId: string, requestId: string) =>
+  uuidOf(requestKey(clientId, requestId, "record"));
+
+/**
+ * The id a new bodyweight reading gets in place of the one asked for. It says that an agent wrote
+ * it, which is how a phone knows to save it to its health store (see AGENT_ID_PREFIX). And no two
+ * accounts share one, so a phone that changes accounts can't take one's reading for the other's.
+ */
+const agentReadingId = (account: string, id: string) =>
+  `${AGENT_ID_PREFIX}${uuidOf(
+    createHash("sha256")
+      .update(JSON.stringify(["leve-mcp", "reading", account, id]))
+      .digest("hex"),
+  )}`;
 
 export function registerWriteTools(
   server: McpServer,
@@ -120,7 +136,7 @@ export function registerWriteTools(
   const createAnnotations = { ...writeAnnotations, destructiveHint: false };
 
   async function submit(
-    submission: Submission,
+    asked: Submission,
     context: WriteContext,
     { patch = false, author }: { patch?: boolean; author?: string } = {},
   ) {
@@ -140,21 +156,32 @@ export function registerWriteTools(
         true,
       );
     }
-    const { kind, id } = submission;
+    let submission = asked;
+    const { kind } = submission;
     // A reading from the phone's health store mirrors its sample there, so only the store changes
     // it. Nor can an agent make up one: the phone would take it for a sample's. Deleting is fine.
-    if (submission.op === "put" && id.startsWith(HEALTH_ID_PREFIX)) {
+    if (submission.op === "put" && submission.id.startsWith(HEALTH_ID_PREFIX)) {
       return reply(
         {
           status: "read_only",
           message:
             "This reading comes from Apple Health and can only be changed there. It can be deleted here, or a separate measurement created under another ID.",
           kind,
-          id,
+          id: submission.id,
         },
         true,
       );
     }
+    if (
+      submission.op === "put" &&
+      submission.baseRevision === null &&
+      kind === "body_measurement" &&
+      // One sent again under the id it has is found: the id from a reply, or from before this.
+      !(await service.read(account, kind, submission.id, release))
+    ) {
+      submission = { ...submission, id: agentReadingId(account, submission.id) };
+    }
+    const { id } = submission;
     const taken = writeLimit?.take(account);
     if (taken && !taken.ok) {
       return reply(
@@ -247,7 +274,7 @@ export function registerWriteTools(
     {
       title: "Create a record",
       description:
-        "Create a record with complete sync content. See get_record with includeSchema for its fields. Use add_note or add_comment for notes. Reuse the request ID and arguments if retrying.",
+        "Create a record with complete sync content. See get_record with includeSchema for its fields. Use add_note or add_comment for notes. Use the returned ID from then on: a body measurement gets another than the one you chose. Reuse the request ID and arguments if retrying.",
       inputSchema: z.strictObject({ ...newRecord, kind: writeKind, content: fields }),
       annotations: createAnnotations,
       scopeChallenge,

@@ -54,7 +54,7 @@
         "@kingstinct/react-native-healthkit",
         {
           "NSHealthShareUsageDescription": "Leve adds the weights in Apple Health to your bodyweight history, and uses them for the volume of bodyweight exercises.",
-          "NSHealthUpdateUsageDescription": "Leve saves the bodyweight you record in Leve to Apple Health.",
+          "NSHealthUpdateUsageDescription": "Leve saves the bodyweight you, or an assistant you connect, record in Leve to Apple Health.",
           "background": false
         }
       ],

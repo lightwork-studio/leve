@@ -9,6 +9,7 @@ import {
 } from "../src/account/account-deletion.ts";
 import { AccountProvider } from "../src/account/account-provider.tsx";
 import { AccountSection, signInProblem } from "../src/account/account-section.tsx";
+import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 import {
   accountBeingDeleted,
   setAccountBeingDeleted,
@@ -18,6 +19,7 @@ import {
 import { ClerkAPIResponseError, clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
 
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 const platform = vi.hoisted(() => ({ OS: "ios" }));
 const key = vi.hoisted(() => ({ value: "pk_test_x" }));
 vi.mock("react-native", async () => {
@@ -54,6 +56,7 @@ const data = vi.hoisted(() => ({
 }));
 vi.mock("../src/data/app-data.tsx", () => {
   const store = {
+    db: { all: () => [{ id: "deleted-weight" }] },
     syncState: () => data.bound,
     forgetAccount: () => {
       data.forgotten += 1;
@@ -357,6 +360,7 @@ it("deletes the account after a clear warning and Apple, keeps the phone's data 
   syncing.on = true;
   clerk.signedIn = true;
   const sent = deletionServer(async () => Response.json({ deleted: true }));
+  turnOnHealth();
   await render();
   await tap("Delete account");
   // Nothing happens before the person confirms.
@@ -379,6 +383,9 @@ it("deletes the account after a clear warning and Apple, keeps the phone's data 
   expect(accountDeletionState("user_1")).toBe("deleted");
   expect(accountBeingDeleted()).toBeNull();
   expect(signedOutOnPurpose()).toBe(false);
+  // Apple Health still has to hear of what the account alone knew was deleted.
+  expect(readHealthState()?.deleted).toEqual(["deleted-weight"]);
+  forgetHealth();
   expect(dialog()).toBeNull();
   expect(text()).toContain("Your Leve account is deleted. Your workouts stay on this phone");
   expect(text()).toContain("Sign in with Apple");

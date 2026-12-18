@@ -275,7 +275,7 @@ export default function BodyweightHistory() {
           ) : reading && fromHealth ? (
             <View style={styles.source}>
               <Text style={styles.sourceText}>
-                {`${weightValue(reading.kg, editor.unit)} ${editor.unit}. Weights from Apple Health can’t be edited in Leve. Correct it there or in the app that recorded it.`}
+                {`${weightValue(reading.kg, editor.unit)} ${editor.unit}. Can only be changed in Apple Health.`}
               </Text>
               {openContent && (
                 <DestructiveButton

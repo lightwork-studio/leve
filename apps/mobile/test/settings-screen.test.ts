@@ -918,7 +918,7 @@ describe("Apple Health", () => {
     await press("Apple Health");
     expect(dialog()).toContain("Sharing › Apps");
     await press("Turn on");
-    expect(host.textContent).toContain("can't save weights there");
+    expect(host.textContent).toContain("Can't save weights");
   });
 
   it("stays off and says so when Apple Health can't be read", async () => {
@@ -926,7 +926,7 @@ describe("Apple Health", () => {
     await render();
     await press("Apple Health");
     expect(dialog()).toBe("");
-    expect(host.textContent).toContain("couldn't turn this on");
+    expect(host.textContent).toContain("Couldn't turn this on");
     expect(readHealthState()).toBeNull();
 
     // It fails once more, after the person turned it on: it is on, and says so.
@@ -934,6 +934,6 @@ describe("Apple Health", () => {
     healthKit.failNext = true;
     await press("Turn on");
     expect(healthSwitch()?.getAttribute("aria-checked")).toBe("true");
-    expect(host.textContent).toContain("It is on, but");
+    expect(host.textContent).toContain("Couldn't finish syncing");
   });
 });

@@ -9,7 +9,7 @@ import { health } from "./native";
 
 /**
  * Keeps bodyweight in step with the phone's health store while that is on: when Leve opens or comes
- * back to the screen, and after an edit in Leve.
+ * back to the screen, after an edit in Leve, and when sync brings changes while Leve is open.
  */
 export function HealthHost() {
   const on = useHealthOn();
@@ -27,7 +27,10 @@ function Running({ health }: { health: HealthWeights }) {
     // where it left off.
     const run = () => void syncHealth(health, () => data.current).catch(() => {});
     run();
-    const edits = onBodyweightEdit(run);
+    // Leaving Leve can set off one last sync. What it brings waits for the next time Leve opens.
+    const edits = onBodyweightEdit(() => {
+      if (AppState.currentState !== "background") run();
+    });
     const app = AppState.addEventListener("change", (state) => {
       if (state === "active") run();
     });

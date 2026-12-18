@@ -14,6 +14,7 @@ import {
   forgetDevicePreferences,
   writeDevicePreference,
 } from "../src/data/device-preference-store.ts";
+import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 import {
   chooseBuiltInServer,
   chooseOwnServer,
@@ -53,6 +54,7 @@ const sessions = vi.hoisted(() => ({
     report(status: Partial<SyncStatus>): void;
   }[],
 }));
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("../src/sync/sync-session.ts", () => ({
   unsyncedChanges: () => data.unsyncedCount,
   SyncSession: class {
@@ -143,7 +145,7 @@ const data = vi.hoisted(() => ({
     syncState: () => ({ account: data.account, server: data.server }),
     hasUnsyncedWork: () => data.unsynced,
     hasUnavailableRecords: () => data.unavailableRecords,
-    db: { get: () => ({ n: data.workouts }) },
+    db: { get: () => ({ n: data.workouts }), all: () => [{ id: "deleted-weight" }] },
   },
 }));
 vi.mock("../src/data/app-data.tsx", () => ({
@@ -616,9 +618,13 @@ it("keeps the data of a deletion it never heard back about once the sign-in is g
   data.server = "https://sync.test";
   setAccountBeingDeleted("user_1");
   clerk.signedIn = false;
+  turnOnHealth();
   await render();
   await render();
   expect(data.forgotten).toBe(1);
+  // Apple Health still has to hear of what the account alone knew was deleted.
+  expect(readHealthState()?.deleted).toEqual(["deleted-weight"]);
+  forgetHealth();
   expect(accountBeingDeleted()).toBeNull();
   // Nothing belongs to an account any more: no question to sign in again.
   expect(screen()).not.toContain("Your sign-in has run out.");

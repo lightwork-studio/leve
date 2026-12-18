@@ -2,6 +2,7 @@ import { useAuth } from "@clerk/expo";
 import { type ReactNode, type RefObject, useState } from "react";
 import { Text } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
+import { forgetAccount } from "../health/health-sync.ts";
 import { builtInServerConfigured, syncServerUrl } from "../sync/sync-config.ts";
 import { withLeveAccount } from "../sync/sync-destination.ts";
 import {
@@ -91,7 +92,7 @@ export function useAccountDeletion({
   const forgetDeletedAccount = (account: string, earlier: string | null) => {
     const bound = store.syncState();
     if (bound.server === syncServerUrl && bound.account === account) {
-      change((current) => current.forgetAccount());
+      change(forgetAccount);
       writeLastSynced(null);
     }
     setAccountBeingDeleted(earlier === account ? null : earlier);
