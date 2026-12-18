@@ -45,6 +45,10 @@ const appleHealth: HealthWeights = {
           String(sample.metadata.HKSyncIdentifier ?? "").startsWith(SAVED_PREFIX),
       })),
       deleted: page.deletedSamples.map((sample) => sample.uuid),
+      deletedKeys: page.deletedSamples.flatMap(({ metadata }) => {
+        const key = metadata?.HKSyncIdentifier;
+        return typeof key === "string" ? [key] : [];
+      }),
       anchor: page.newAnchor,
       more: page.samples.length + page.deletedSamples.length > 0 && page.newAnchor !== anchor,
     };

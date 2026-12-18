@@ -8,8 +8,9 @@ import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { type Transport, TransportError } from "@leve/sync";
 import { SyncService, serviceTransport } from "@leve/sync/server";
 import initSqlJs from "sql.js";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { entry, set, workout } from "../../../packages/sync/test/support/content.ts";
+import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 import {
   SyncSession,
   type SyncStatus,
@@ -20,6 +21,7 @@ import {
 /* The app's sync session against a real sync service, reached through a stand-in for the Worker's
    sign-in check: a token names the account, an unknown token is refused with 401. */
 
+vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 const SERVER = "https://sync.test";
 let directory: string;
 let storage: ServerStorage;
@@ -981,9 +983,18 @@ it("keeps the phone's data as its own once its account was deleted, and asks not
   });
   const store = await phone();
   folder(store, "f-synced", "Synced");
+  turnOnHealth();
+  store.put("body_measurement", "weight", {
+    takenAt: "2026-11-01T07:00:00.000Z",
+    bodyweightKg: 79,
+    fatPercent: null,
+  });
   const { session, events } = start(store, "alice");
   await until(() => session.status.lastSynced !== null);
   expect(store.syncState().account).toBe("alice");
+  store.delete("body_measurement", "weight");
+  session.nudge();
+  await until(() => !store.hasUnsyncedWork());
 
   await service.deleteAccount("alice");
   // An edit made meanwhile: the next sync hears that the account is gone.
@@ -997,6 +1008,10 @@ it("keeps the phone's data as its own once its account was deleted, and asks not
     ["f-synced", "pending"],
   ]);
   expect(events.storeChanges).toBeGreaterThan(0);
+  // Apple Health still has to hear of what the account alone knew was deleted.
+  expect(store.get("body_measurement", "weight")).toBeNull();
+  expect(readHealthState()?.deleted).toEqual(["weight"]);
+  forgetHealth();
 
   // Nothing more goes out for the deleted account.
   const sent = requests.length;
