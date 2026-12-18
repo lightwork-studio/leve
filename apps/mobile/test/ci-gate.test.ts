@@ -12,6 +12,7 @@ function check(results: Record<string, string>) {
   if (!script) throw new Error("ci.yml has no such step.");
   const passed = {
     PREFLIGHT_RESULT: "success",
+    CHECKED: "false",
     VERIFY_RESULT: "success",
     IOS_REQUIRED: "true",
     IOS_REUSED: "false",
@@ -23,6 +24,9 @@ function check(results: Record<string, string>) {
 
 it("passes when every applicable check passed", () => {
   expect(check({})).toBe(true);
+  // On main, after a pull request's CI passed on the same files.
+  const merged = { IOS_REQUIRED: "false", IOS_RESULT: "skipped" };
+  expect(check({ ...merged, CHECKED: "true", VERIFY_RESULT: "skipped" })).toBe(true);
   expect(check({ IOS_REUSED: "true", IOS_RESULT: "skipped" })).toBe(true);
   expect(check({ IOS_REQUIRED: "false", IOS_RESULT: "skipped" })).toBe(true);
 });
@@ -33,6 +37,7 @@ it("fails when one failed, was cancelled, or was skipped without a reason", () =
     expect(check({ VERIFY_RESULT: result })).toBe(false);
     expect(check({ IOS_RESULT: result })).toBe(false);
   }
+  expect(check({ CHECKED: "true", VERIFY_RESULT: "failure" })).toBe(false);
   expect(check({ IOS_REUSED: "true", IOS_RESULT: "failure" })).toBe(false);
   expect(check({ IOS_REQUIRED: "", IOS_RESULT: "skipped" })).toBe(false);
 });

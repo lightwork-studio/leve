@@ -56,7 +56,6 @@ jobs:
         if: steps.saved.outputs.cache-hit != 'true'
         with:
           node-version-file: .node-version
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
         if: steps.saved.outputs.cache-hit != 'true'
       - name: Recover native taps across process launches

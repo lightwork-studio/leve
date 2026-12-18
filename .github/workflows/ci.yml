@@ -16,7 +16,11 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      checked: ${{ steps.checked.outputs.checked }}
       base: ${{ steps.scope.outputs.base }}
       ios_required: ${{ steps.scope.outputs.ios_required }}
       ios_inputs: ${{ steps.scope.outputs.ios_inputs }}
@@ -26,7 +30,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: github.event_name == 'pull_request'
         with:
           # The trusted base check runs before using the PR's toolchain settings.
           node-version: 24
@@ -44,8 +47,6 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             base="${PR_BASE:?A pull request requires its base commit}"
             git cat-file -e "$base^{commit}"
-            git show "$base:packages/contract/scripts/check-frozen.ts" > "$RUNNER_TEMP/check-frozen.ts"
-            FROZEN_BASE_REF="$base" node "$RUNNER_TEMP/check-frozen.ts"
 
             git show "$base:.github/scripts/requires-ios-check.sh" > "$RUNNER_TEMP/requires-ios-check.sh"
             ios_required="$(bash "$RUNNER_TEMP/requires-ios-check.sh" "$base")"
@@ -60,16 +61,44 @@ jobs:
             base="$PUSH_BEFORE"
           fi
 
+          # Compares with the base, so it also runs on a push whose files a pull request checked.
+          git show "$base:packages/contract/scripts/check-frozen.ts" > "$RUNNER_TEMP/check-frozen.ts"
+          FROZEN_BASE_REF="$base" node "$RUNNER_TEMP/check-frozen.ts"
+
           printf 'base=%s\nios_required=%s\nios_inputs=%s\n' \
             "$base" "$ios_required" "$ios_inputs" >> "$GITHUB_OUTPUT"
+      # A merge usually leaves main with the files its pull request's CI tested. Then they aren't
+      # tested again before the deploys.
+      - id: checked
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # A failed lookup means a new check, not a failed one.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: TREE="$(git rev-parse 'HEAD^{tree}')" node .github/scripts/find-checked-tree.ts >> "$GITHUB_OUTPUT"
 
+  # `pnpm check` and `pnpm check:builds` in parallel. ci-verify.test.ts fails if a part is missing.
   verify:
+    name: verify (${{ matrix.part }})
     needs: preflight
+    if: needs.preflight.outputs.checked != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: static, run: "pnpm lint && pnpm typecheck && pnpm check:frozen" }
+          - { part: tests 1, run: "pnpm test --shard=1/3" }
+          - { part: tests 2, run: "pnpm test --shard=2/3" }
+          - { part: tests 3, run: "pnpm test --shard=3/3" }
+          - { part: site, run: "pnpm build:site" }
+          - { part: web bundle, run: "pnpm check:web-bundle" }
+          - { part: iOS bundle, run: "pnpm check:ios-bundle" }
+          - { part: Android bundle, run: "pnpm check:android-bundle" }
     concurrency:
-      group: ci-verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      group: ci-verify-${{ matrix.part }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -79,12 +108,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm check
+      - run: ${{ matrix.run }}
         env:
           FROZEN_BASE_REF: ${{ needs.preflight.outputs.base }}
-      - run: pnpm check:builds
 
   # Looks for an iOS check of the same native inputs in earlier runs of the branch, and waits for one
   # that is still running. Without native changes it only ends an earlier run's lookup.
@@ -190,14 +217,19 @@ jobs:
         env:
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           VERIFY_RESULT: ${{ needs.verify.result }}
+          CHECKED: ${{ needs.preflight.outputs.checked == 'true' }}
           IOS_REQUIRED: ${{ needs.preflight.outputs.ios_required }}
           IOS_REUSED: ${{ needs.ios-reuse.outputs.reused == 'true' }}
           IOS_RESULT: ${{ needs.ios-native.result }}
         run: |
-          if [ "$PREFLIGHT_RESULT" = success ] && [ "$VERIFY_RESULT" = success ]; then
+          case "$PREFLIGHT_RESULT:$CHECKED:$VERIFY_RESULT" in
+            success:false:success|success:true:skipped) passed=true ;;
+            *) passed=false ;;
+          esac
+          if [ "$passed" = true ]; then
             case "$IOS_REQUIRED:$IOS_REUSED:$IOS_RESULT" in
               true:false:success|true:true:skipped|false:false:skipped) exit 0 ;;
             esac
           fi
-          echo "Preflight: $PREFLIGHT_RESULT. Verify: $VERIFY_RESULT. iOS required: $IOS_REQUIRED. iOS reused: $IOS_REUSED. iOS result: $IOS_RESULT."
+          echo "Preflight: $PREFLIGHT_RESULT. Verify: $VERIFY_RESULT. Checked before: $CHECKED. iOS required: $IOS_REQUIRED. iOS reused: $IOS_REUSED. iOS result: $IOS_RESULT."
           exit 1

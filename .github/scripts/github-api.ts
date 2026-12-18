@@ -4,12 +4,14 @@ export type Api = <T>(path: string, method?: "GET" | "POST") => Promise<T>;
 export type Run = {
   id: number;
   event: string;
+  conclusion: string | null;
   run_attempt: number;
   run_number: number;
   head_branch: string;
   head_sha: string;
   head_repository: { full_name: string; owner: { login: string } } | null;
   repository: { full_name: string };
+  referenced_workflows?: { path: string; ref?: string; sha: string }[] | null;
 };
 
 export type Job = {
