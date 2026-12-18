@@ -28,6 +28,13 @@ const samples = () => {
     "added" in entry && !gone.has(entry.added.uuid) ? [entry.added] : [],
   );
 };
+/** What HealthKit keeps of a deleted sample's metadata. */
+const syncMetadata = (uuid: string) => {
+  const { HKSyncIdentifier, HKSyncVersion } =
+    log.flatMap((entry) => ("added" in entry && entry.added.uuid === uuid ? [entry.added] : []))[0]
+      ?.metadata ?? {};
+  return HKSyncIdentifier === undefined ? {} : { HKSyncIdentifier, HKSyncVersion };
+};
 const own = (sample: Sample) => sample.sourceRevision.source.bundleIdentifier === APP;
 const readable = (sample: Sample) =>
   own(sample) || (healthKit.mayRead && sample.startDate.getTime() >= healthKit.readFrom);
@@ -132,7 +139,9 @@ export async function queryQuantitySamplesWithAnchor(
     ),
     // Apple doesn't say whether reading from the start reports earlier deletions, so this doesn't.
     deletedSamples: page.flatMap((entry) =>
-      "deleted" in entry && from > 0 ? [{ uuid: entry.deleted }] : [],
+      "deleted" in entry && from > 0
+        ? [{ uuid: entry.deleted, metadata: syncMetadata(entry.deleted) }]
+        : [],
     ),
     newAnchor: String(from + page.length),
   };
@@ -186,8 +195,16 @@ export async function saveQuantitySample(
   const same = samples().find(
     (sample) => own(sample) && sample.metadata.HKSyncIdentifier === metadata.HKSyncIdentifier,
   );
-  // A version no newer than the one saved is ignored.
-  if (same && Number(same.metadata.HKSyncVersion) >= Number(metadata.HKSyncVersion)) return same;
+  // A version no newer than the one saved is ignored. Apple doesn't say whether it still knows a
+  // deleted one's, so this does.
+  const newest = log.reduce(
+    (version, entry) =>
+      "added" in entry && entry.added.metadata.HKSyncIdentifier === metadata.HKSyncIdentifier
+        ? Math.max(version, Number(entry.added.metadata.HKSyncVersion))
+        : version,
+    Number.NEGATIVE_INFINITY,
+  );
+  if (newest >= Number(metadata.HKSyncVersion)) return same;
   if (same) log.push({ deleted: same.uuid });
   healthKit.add(kg, start.toISOString(), APP, metadata);
   return samples().at(-1);

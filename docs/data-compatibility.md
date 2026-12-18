@@ -558,7 +558,17 @@ to them are released.
   - In the other direction, the phone saves weights recorded on it while this is on, and passes on
     their later edits and deletions, never deleting one there only because the phone lacks its
     record, nor while its record is in conflict. A weight Leve saved is never read back, and one
-    deleted in Apple Health stays in Leve.
+    deleted in Apple Health stays in Leve and isn't saved there again. One Leve took out there goes
+    back if it returns in Leve, such as when the person keeps the account's version over a deletion.
+    Deletions still to be passed on outlive the account's.
+  - It does the same for weights agents record over MCP that reach it while this is on, in a version
+    that knows them. The server makes their ids: `agent:` plus a hash of the account and the id
+    the agent asked for. The prefix tells a phone that no other phone typed it and saves it itself,
+    and the hash keeps two accounts' weights apart. Agents' weights from before the prefix stay in
+    Leve alone. The first phone to save one looks after it, and others that share its Apple Health
+    leave it alone once they see it there, or that it was deleted there. Until Apple Health has told
+    them, they can save it as well. If two did and both took it out again, one can put it back once
+    more after the other did and the person deleted it there.
   - Whether it is on, how far it has read and which weights it has still to pass on stay on the
     phone. They are forgotten whenever its data is deleted or replaced, and it is then off. They
     count only on the phone they were made on, which a keychain item bound to that phone shows: on

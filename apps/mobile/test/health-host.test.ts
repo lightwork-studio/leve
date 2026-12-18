@@ -10,10 +10,14 @@ import { HealthHost } from "../src/health/health-host.tsx";
 import { bodyweightEdited, turnOffHealth, turnOnHealth } from "../src/health/health-state.ts";
 import { healthKit } from "./support/healthkit.ts";
 
+const appState = vi.hoisted(() => ({ current: "active" }));
 const appStates = vi.hoisted(() => new Set<(state: string) => void>());
 vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("react-native", () => ({
   AppState: {
+    get currentState() {
+      return appState.current;
+    },
     addEventListener: (_: string, listener: (state: string) => void) => {
       appStates.add(listener);
       return { remove: () => appStates.delete(listener) };
@@ -65,6 +69,16 @@ it("syncs when it is turned on, when Leve comes back, and after an edit, until i
     bodyweightEdited({ recorded: id });
     await settle();
     expect(healthKit.saved().map(({ kg }) => kg)).toEqual([82]);
+
+    // The last sync on leaving Leve can bring something: it waits until Leve is open again.
+    appState.current = "background";
+    const later = recordBodyweight(store, "83", "kg", new Date("2026-11-04T07:00:00Z"));
+    bodyweightEdited({ recorded: later.id });
+    await settle();
+    expect(healthKit.saved().map(({ kg }) => kg)).toEqual([82]);
+    appState.current = "active";
+    await comesBack();
+    expect(healthKit.saved().map(({ kg }) => kg)).toEqual([82, 83]);
 
     await act(() => turnOffHealth());
     expect(appStates.size).toBe(0);
