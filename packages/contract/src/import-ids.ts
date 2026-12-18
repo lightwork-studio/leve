@@ -19,6 +19,13 @@ export const HEVY_ROUTINE_ID_PREFIX = `${HEVY_ID_PREFIX}routine:`;
  */
 export const HEALTH_ID_PREFIX = "health:";
 
+/**
+ * Bodyweight readings an agent records over MCP have ids starting with this, so phones can tell them
+ * from the ones typed on another phone, which that phone saves to its health store itself. Not an
+ * import: nothing else creates the same record again.
+ */
+export const AGENT_ID_PREFIX = "agent:";
+
 /** Every prefix of an id an import derived from its source rather than made up. */
 export const IMPORT_ID_PREFIXES = [HEVY_ID_PREFIX, HEALTH_ID_PREFIX] as const;
 

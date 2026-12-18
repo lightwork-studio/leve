@@ -63,7 +63,8 @@ headers.
 ## Apple Health
 
 Settings offers **Apple Health** on iPhones, off until turned on. It reads and saves bodyweight, when
-Leve opens and after an edit, never in the background. `src/health/health-sync.ts` holds the rules,
+Leve opens, after an edit and when sync brings changes while Leve is open, never in the background.
+Weights an agent records over MCP are saved as well. `src/health/health-sync.ts` holds the rules,
 which [the data standard](../../docs/data-compatibility.md#accounts-local-mode-backups-and-import)
 describes, and `apple-health.ts` the calls to HealthKit. Another platform's health store needs its own
 `HealthWeights`. Expo Go and browsers don't offer it.
