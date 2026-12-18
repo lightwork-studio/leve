@@ -27,7 +27,8 @@ checks below. Merge only when that head includes the current base
   reports `MERGEABLE`; `UNKNOWN` means wait).
 - If the pull request changes an input of the iOS simulator check (the paths in
   `.github/scripts/requires-ios-check.sh` on either the head or `origin/main`), the base's new
-  commits change none of those inputs. The run on `main` doesn't repeat the iOS check.
+  commits change none of those inputs. The root `package.json` is also an input, except for scripts
+  that don't run on install. The run on `main` doesn't repeat the iOS check.
 - Neither side changes `frozen-paths.json` or any file under the paths it lists.
 
 Otherwise, bring the head up to date and wait for `check` again.

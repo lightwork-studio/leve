@@ -6,17 +6,20 @@ on:
     branches: ["integration/*"]
 permissions:
   contents: read
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# A push to a pull request cancels its earlier runs job by job rather than as a whole. An iOS build
+# keeps running until a push needs a different one, because macOS runners are scarce.
 jobs:
   preflight:
+    concurrency:
+      group: ci-preflight-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       base: ${{ steps.scope.outputs.base }}
       ios_required: ${{ steps.scope.outputs.ios_required }}
+      ios_inputs: ${{ steps.scope.outputs.ios_inputs }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -32,9 +35,11 @@ jobs:
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           base="$(git rev-parse HEAD)"
           ios_required=false
+          ios_inputs=
 
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             base="${PR_BASE:?A pull request requires its base commit}"
@@ -42,12 +47,12 @@ jobs:
             git show "$base:packages/contract/scripts/check-frozen.ts" > "$RUNNER_TEMP/check-frozen.ts"
             FROZEN_BASE_REF="$base" node "$RUNNER_TEMP/check-frozen.ts"
 
-            # While the first version of this planner is being introduced, run the native check.
-            if git cat-file -e "$base:.github/scripts/requires-ios-check.sh" 2>/dev/null; then
-              git show "$base:.github/scripts/requires-ios-check.sh" > "$RUNNER_TEMP/requires-ios-check.sh"
-              ios_required="$(bash "$RUNNER_TEMP/requires-ios-check.sh" "$base")"
-            else
-              ios_required=true
+            git show "$base:.github/scripts/requires-ios-check.sh" > "$RUNNER_TEMP/requires-ios-check.sh"
+            ios_required="$(bash "$RUNNER_TEMP/requires-ios-check.sh" "$base")"
+            # Forks always build, so an outside change can't pass on a result it faked.
+            if [ "$ios_required" = true ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ]; then
+              # A base from before `--inputs` can't name the inputs. Then they are always built.
+              ios_inputs="$(bash "$RUNNER_TEMP/requires-ios-check.sh" --inputs)" || ios_inputs=
             fi
           elif [ "$GITHUB_EVENT_NAME" = push ] && [ -n "$PUSH_BEFORE" ] &&
             [ "$PUSH_BEFORE" != 0000000000000000000000000000000000000000 ]; then
@@ -55,10 +60,14 @@ jobs:
             base="$PUSH_BEFORE"
           fi
 
-          printf 'base=%s\nios_required=%s\n' "$base" "$ios_required" >> "$GITHUB_OUTPUT"
+          printf 'base=%s\nios_required=%s\nios_inputs=%s\n' \
+            "$base" "$ios_required" "$ios_inputs" >> "$GITHUB_OUTPUT"
 
   verify:
     needs: preflight
+    concurrency:
+      group: ci-verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -77,30 +86,118 @@ jobs:
           FROZEN_BASE_REF: ${{ needs.preflight.outputs.base }}
       - run: pnpm check:builds
 
-  ios-native:
+  # Looks for an iOS check of the same native inputs in earlier runs of the branch, and waits for one
+  # that is still running. Without native changes it only ends an earlier run's lookup.
+  ios-reuse:
     needs: preflight
-    if: needs.preflight.outputs.ios_required == 'true'
+    if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-ios-reuse-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      reused: ${{ steps.find.outputs.reused }}
+    steps:
+      # Like the planner, this runs from the base rather than from the pull request.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        if: needs.preflight.outputs.ios_inputs != ''
+        with:
+          ref: ${{ needs.preflight.outputs.base }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: needs.preflight.outputs.ios_inputs != ''
+        with:
+          node-version: 24
+      - id: find
+        if: needs.preflight.outputs.ios_inputs != ''
+        # A failed lookup means a new build, not a failed check.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          IOS_INPUTS: ${{ needs.preflight.outputs.ios_inputs }}
+        run: node .github/scripts/find-ios-check.ts >> "$GITHUB_OUTPUT"
+
+  ios-native:
+    needs: [preflight, ios-reuse]
+    if: >-
+      !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.ios_required == 'true' &&
+      needs.ios-reuse.result != 'cancelled' && needs.ios-reuse.outputs.reused != 'true'
+    # A build starts only when the pull request's running one, if any, has other native inputs.
+    concurrency:
+      group: ci-ios-native-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
     # Restores the compilation cache saved from main (ios-build-cache.yml) but cannot save one.
     cache-mode: read
     uses: ./.github/workflows/workout-activity.yml
+    with:
+      native-inputs: ${{ needs.preflight.outputs.ios_inputs }}
+
+  # A push that takes the native changes back, or returns to ones that passed, needs no build. It
+  # ends the one an earlier run may still have going.
+  ios-cancel:
+    needs: [preflight, ios-reuse]
+    if: >-
+      github.event_name == 'pull_request' &&
+      (needs.preflight.outputs.ios_required == 'false' || needs.ios-reuse.outputs.reused == 'true')
+    concurrency:
+      group: ci-ios-native-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "No iOS build needed."
 
   check:
-    needs: [preflight, verify, ios-native]
+    needs: [preflight, verify, ios-reuse, ios-native]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
+      # An earlier run can outlast a newer one for the same commit, for example after the pull
+      # request was reopened on another base. It must not replace the newer result.
+      - name: Require the newest run of this commit
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: repos/${{ github.repository }}/actions/workflows/ci.yml/runs?event=pull_request&per_page=100&head_sha=${{ github.event.pull_request.head.sha }}
+          # Anyone can open a pull request with the same commit from a fork. That one doesn't count.
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+          NEWER: >-
+            [.workflow_runs[] | select(.head_repository.full_name == env.HEAD_REPOSITORY and
+            .head_branch == env.GITHUB_HEAD_REF and .run_number > (env.GITHUB_RUN_NUMBER | tonumber))] | length
+        run: |
+          for wait in 5 15 0; do
+            if newer="$(gh api "$RUNS" --jq "$NEWER")"; then
+              break
+            fi
+            newer=unknown
+            sleep "$wait"
+          done
+          if [ "$newer" != 0 ]; then
+            echo "Newer CI runs for this commit: $newer." >&2
+            exit 1
+          fi
       - name: Require all applicable checks
         env:
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           VERIFY_RESULT: ${{ needs.verify.result }}
           IOS_REQUIRED: ${{ needs.preflight.outputs.ios_required }}
+          IOS_REUSED: ${{ needs.ios-reuse.outputs.reused == 'true' }}
           IOS_RESULT: ${{ needs.ios-native.result }}
         run: |
           if [ "$PREFLIGHT_RESULT" = success ] && [ "$VERIFY_RESULT" = success ]; then
-            case "$IOS_REQUIRED:$IOS_RESULT" in
-              true:success|false:skipped) exit 0 ;;
+            case "$IOS_REQUIRED:$IOS_REUSED:$IOS_RESULT" in
+              true:false:success|true:true:skipped|false:false:skipped) exit 0 ;;
             esac
           fi
-          echo "Preflight: $PREFLIGHT_RESULT. Verify: $VERIFY_RESULT. iOS required: $IOS_REQUIRED. iOS result: $IOS_RESULT."
+          echo "Preflight: $PREFLIGHT_RESULT. Verify: $VERIFY_RESULT. iOS required: $IOS_REQUIRED. iOS reused: $IOS_REUSED. iOS result: $IOS_RESULT."
           exit 1

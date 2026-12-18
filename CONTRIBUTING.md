@@ -28,7 +28,8 @@ does. You can run a focused test file with `pnpm exec vitest run <path-to-test>`
 ## Continuous integration
 
 Every pull request gets a `check` result covering lint, types, tests, contract compatibility,
-and the app and site builds. Changes to native inputs also require the iOS simulator check.
+and the app and site builds. Changes to native inputs also require the iOS simulator check,
+which runs once for each version of those inputs. Later pushes that leave them alone reuse its result.
 Fork workflows run with read-only access and require maintainer approval for outside contributors.
 TestFlight and site deployments run separately from contributor CI.
 
