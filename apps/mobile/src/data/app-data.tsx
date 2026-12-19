@@ -15,12 +15,10 @@ import { mayEverSync, syncConfigured } from "../sync/sync-server.ts";
 import { exportStoredRecovery, type OpenedEngine, openEngine } from "./engine";
 import { newId } from "./ids.ts";
 import { forgetNoteDrafts } from "./note-drafts.ts";
-import { PREVIEW_STORAGE } from "./preview-storage.ts";
+import { DATABASE_PATH } from "./preview-storage.ts";
 import { applyAppChange } from "./read.ts";
 import { seedSyntheticData, wantsSampleData } from "./seed.ts";
 import { noteWorkoutHere } from "./workout-here.ts";
-
-const DATABASE_PATH = `/${PREVIEW_STORAGE}/device.db`;
 
 export interface AppData {
   store: DeviceStore;

@@ -275,18 +275,18 @@ export async function openStorage(options: OpenStorageOptions): Promise<OpenedSt
     new StorageTooOldError(
       `${path} uses storage version ${found}; this build upgrades from ${definition.oldestUpgradable}`,
     );
-  if (marker && marker.to !== definition.version && marker.from < definition.oldestUpgradable) {
-    throw tooOld(marker.from);
-  }
   if (marker) {
     // A previous run committed an upgrade but did not finish verifying it.
     if (marker.to === definition.version) {
       await finishUpgrade(options, marker);
       upgradedFrom = marker.from;
-    } else {
+    } else if (engine.exists(snapshotPath(path, marker.from))) {
       // Written by another build; verify by restoring and upgrading again with this build.
+      if (marker.from < definition.oldestUpgradable) throw tooOld(marker.from);
       await restoreSnapshot(options, snapshotPath(options.path, marker.from));
       version = marker.from;
+    } else {
+      checkWithoutSnapshot(options, marker);
     }
   }
   if (version < definition.version) {
@@ -380,7 +380,8 @@ async function upgrade(options: OpenStorageOptions, from: number): Promise<void>
       }
       tx.exec(MARKER_TABLE_SQL);
       tx.run(
-        "INSERT INTO storage_upgrade (id, from_version, to_version, counts) VALUES (1, ?, ?, ?)",
+        // Replaces the marker that `checkWithoutSnapshot` left in place.
+        "INSERT OR REPLACE INTO storage_upgrade (id, from_version, to_version, counts) VALUES (1, ?, ?, ?)",
         [from, definition.version, JSON.stringify(counts)],
       );
       writeStorageMeta(tx, {
@@ -414,19 +415,49 @@ function readMarkerFrom(engine: SqlEngine, path: string): UpgradeMarker | null {
   }
 }
 
-function verify(db: SqlConnection, definition: StorageDefinition, marker: UpgradeMarker): string[] {
+/** Whether a committed upgrade left a sound file with every row, whatever build wrote it. */
+function verifyCommitted(db: SqlConnection, marker: UpgradeMarker): string[] {
   const problems = integrityProblems(db);
   if (problems.length > 0) return problems;
   const version = readStorageMeta(db)?.storageVersion;
   if (version !== marker.to) problems.push(`storage version is ${version}, expected ${marker.to}`);
-  const counts = countRows(db, definition.countedTables);
-  for (const table of definition.countedTables) {
-    if (counts[table] !== marker.counts[table]) {
-      problems.push(`${table} has ${counts[table]} rows, expected ${marker.counts[table]}`);
+  // The tables the upgrading build counted: this build may count others.
+  const counts = countRows(db, Object.keys(marker.counts));
+  for (const [table, expected] of Object.entries(marker.counts)) {
+    if (counts[table] !== expected) {
+      problems.push(`${table} has ${counts[table]} rows, expected ${expected}`);
     }
   }
-  problems.push(...definition.verify(db));
   return problems;
+}
+
+function verify(db: SqlConnection, definition: StorageDefinition, marker: UpgradeMarker): string[] {
+  const problems = verifyCommitted(db, marker);
+  // The stored content can't be decoded from a damaged file.
+  if (problems.length === 0) problems.push(...definition.verify(db));
+  return problems;
+}
+
+const unverified = (path: string, problems: string[]) =>
+  new StorageRecoveryError(
+    `cannot finish the upgrade of ${path} without its snapshot: ${problems.join("; ")}`,
+  );
+
+/**
+ * Checks an older build's committed upgrade that has no snapshot to go back to. Android's backup
+ * leaves snapshots out, so one made between the commit and its verification restores a database
+ * like this. It is the only copy of the data there, so nothing is written to it. The marker stays
+ * until the upgrade to this build commits: that one decodes every record, and if it fails, the
+ * database still counts as unverified for every build.
+ */
+function checkWithoutSnapshot(options: OpenStorageOptions, marker: UpgradeMarker): void {
+  const db = options.engine.open(options.path, { readOnly: true });
+  try {
+    const problems = verifyCommitted(db, marker);
+    if (problems.length > 0) throw unverified(options.path, problems);
+  } finally {
+    db.close();
+  }
 }
 
 async function finishUpgrade(options: OpenStorageOptions, marker: UpgradeMarker): Promise<void> {
@@ -437,8 +468,10 @@ async function finishUpgrade(options: OpenStorageOptions, marker: UpgradeMarker)
   try {
     try {
       problems = verify(db, definition, marker);
-      if (problems.length === 0 && definition.verifyPreserved) {
-        const snapshot = engine.open(snapshotPath(path, marker.from), { readOnly: true });
+      const before = snapshotPath(path, marker.from);
+      // Without the snapshot (see `checkWithoutSnapshot`) there is nothing to compare with.
+      if (problems.length === 0 && definition.verifyPreserved && engine.exists(before)) {
+        const snapshot = engine.open(before, { readOnly: true });
         try {
           problems.push(...definition.verifyPreserved(snapshot, db));
         } finally {
@@ -462,7 +495,9 @@ async function finishUpgrade(options: OpenStorageOptions, marker: UpgradeMarker)
     }
     return;
   }
-  await restoreSnapshot(options, snapshotPath(options.path, marker.from));
+  const snapshot = snapshotPath(path, marker.from);
+  if (!engine.exists(snapshot)) throw unverified(path, problems);
+  await restoreSnapshot(options, snapshot);
   throw new UpgradeFailedError(marker.from, marker.to, problems, true);
 }
 

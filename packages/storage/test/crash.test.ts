@@ -22,7 +22,9 @@ import {
   type Checkpoint,
   openStorage,
   type StorageDefinition,
+  StorageRecoveryError,
   StorageTooNewError,
+  StorageTooOldError,
   snapshotPath,
   UpgradeFailedError,
 } from "../src/upgrade.ts";
@@ -102,6 +104,94 @@ it.each(["snapshot:ready", "upgrade:write", "upgrade:committed", "verify:passed"
   },
   CRASH_TIMEOUT,
 );
+
+describe("an Android backup made before the upgrade was verified", {
+  timeout: CRASH_TIMEOUT,
+}, () => {
+  // It leaves upgrade snapshots out, so the restored phone gets only the database.
+  async function restoredBackup(mode = "device-v2"): Promise<string> {
+    const path = await deviceFixture();
+    await crashAt(path, mode, "upgrade:committed", 1);
+    engine.remove(snapshotPath(path, 1));
+    return path;
+  }
+
+  const newer: StorageDefinition = {
+    ...deviceV2,
+    version: 3,
+    countedTables: [...deviceV2.countedTables, "sync_state"],
+    steps: [
+      ...deviceV2.steps,
+      {
+        from: 2,
+        description: "test: a new table",
+        run: (db) => db.exec("CREATE TABLE added (id)"),
+      },
+    ],
+  };
+
+  it("opens in the same version with everything preserved", async () => {
+    const path = await restoredBackup();
+    await openWith(path, deviceV2, NEW_APP);
+    expectUpgradedFixture(path);
+  });
+
+  it("upgrades further in a newer version with everything preserved", async () => {
+    const path = await restoredBackup();
+    const restored = dumpFile(path);
+    await openWith(path, newer, NEW_APP);
+    const logical = readDeviceFile(path);
+    expect(logical.storageVersion).toBe(3);
+    expect(meaning(logical)).toEqual(EXPECTED_FIXTURE);
+    expect(dumpFile(snapshotPath(path, 2))).toEqual(restored);
+    const db = engine.open(path);
+    expect(db.all("SELECT * FROM storage_upgrade")).toEqual([]);
+    db.close();
+  });
+
+  it("is refused by every version when an upload can't be read", async () => {
+    const path = await restoredBackup("device-v2-corrupting");
+    const before = dumpFile(path);
+    expect(await failure(openWith(path, newer, NEW_APP))).toBeInstanceOf(UpgradeFailedError);
+    expect(dumpFile(path)).toEqual(before);
+    // Going back to the older version must not accept what the newer one refused.
+    const error = await failure(openWith(path, deviceV2, NEW_APP));
+    expect(error).toBeInstanceOf(StorageRecoveryError);
+    expect(String(error)).toContain("submission sub-");
+    expect(dumpFile(path)).toEqual(before);
+  });
+
+  it("goes by the version it holds when a newer version no longer upgrades from the old one", async () => {
+    const dropsV1 = { ...newer, oldestUpgradable: 2 };
+    const path = await restoredBackup();
+    await openWith(path, dropsV1, NEW_APP);
+    expect(readDeviceFile(path).storageVersion).toBe(3);
+
+    const dropsV2 = { ...newer, oldestUpgradable: 3 };
+    expect(await failure(openWith(await restoredBackup(), dropsV2, NEW_APP))).toBeInstanceOf(
+      StorageTooOldError,
+    );
+    // With its snapshot, the upgrade would start again from version 1.
+    const interrupted = await deviceFixture();
+    await crashAt(interrupted, "device-v2", "upgrade:committed", 1);
+    expect(await failure(openWith(interrupted, dropsV1, NEW_APP))).toBeInstanceOf(
+      StorageTooOldError,
+    );
+  });
+
+  it.each([
+    ["the same", deviceV2],
+    ["a newer", newer],
+  ])("is left as it is by %s version when records are missing", async (_name, definition) => {
+    const path = await restoredBackup();
+    const db = engine.open(path);
+    db.run("DELETE FROM records WHERE rowid = (SELECT max(rowid) FROM records)");
+    db.close();
+    const before = dumpFile(path);
+    expect(await failure(openWith(path, definition, NEW_APP))).toBeInstanceOf(StorageRecoveryError);
+    expect(dumpFile(path)).toEqual(before);
+  });
+});
 
 describe("crash during a successful upgrade", () => {
   it("covers every checkpoint of the upgrade", () => {
