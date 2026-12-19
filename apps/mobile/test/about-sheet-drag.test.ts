@@ -94,6 +94,9 @@ function dragDown(view: ReactTestInstance, dy: number) {
   return takes;
 }
 
+/** Whether `node` is the mocked host component `name`, which React's types can't name. */
+const is = (node: ReactTestInstance, name: string) => (node.type as unknown) === name;
+
 const holdsText = (view: ReactTestInstance, text: string) =>
   view.findAll((node) => node.children.includes(text)).length > 0;
 
@@ -109,7 +112,7 @@ describe("info sheet drag", () => {
     // The body doesn't scroll, so iOS's bounce can't take the touch from the drag.
     expect(body.props.scrollEnabled).toBe(false);
     // Nor does a mouse drag on the web select the text, which would end the drag.
-    const text = root.find((node) => node.type === "Text" && node.children.includes(paragraph));
+    const text = root.find((node) => is(node, "Text") && node.children.includes(paragraph));
     expect(text.props.selectable).toBe(false);
     expect(dragDown(view, 200)).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -139,11 +142,13 @@ describe("info sheet drag", () => {
   it("leaves a sheet with fields to drag by its bar", () => {
     const field = h("TextInput", { accessibilityLabel: "Bodyweight" });
     act(() => {
-      screen = create(h(BottomSheet, { title: "Record bodyweight", onClose: () => {} }, field));
+      screen = create(
+        h(BottomSheet, { title: "Record bodyweight", onClose: () => {}, children: field }),
+      );
     });
     if (!screen) throw Error("Not rendered");
     const view = dragged(screen.root);
-    expect(view.findAll((node) => node.type === "TextInput")).toHaveLength(0);
+    expect(view.findAll((node) => is(node, "TextInput"))).toHaveLength(0);
     expect(holdsText(view, "Record bodyweight")).toBe(true);
   });
 });
