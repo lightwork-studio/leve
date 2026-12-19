@@ -227,8 +227,11 @@ it.each([
       store.applyPull([version(15, copy(30, 60))], 15, { cursor: 0, lineage: "lineage", release });
       store.put("routine", "r", routine(35, 60));
       store.applyPull([version(20, copy(30, 70))], 20, { cursor: 15, lineage: "lineage", release });
-      expect(store.routineConflictVersions("r")).toEqual(
-        combines ? { phone: routine(35, 70), account: routine(30, 70) } : null,
+      // Combined, the edit builds on the newer copy at once; otherwise the whole routine is reviewed.
+      expect(store.get("routine", "r")).toMatchObject(
+        combines
+          ? { status: "pending", baseRevision: 20, content: routine(35, 70) }
+          : { status: "conflict", baseRevision: 15, content: routine(35, 60) },
       );
     } finally {
       store.close();
