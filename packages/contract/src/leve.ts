@@ -30,8 +30,8 @@ import {
 
 /*
  * Leve's logical records. Field names carry their unit. Every field lists the protocol release that
- * introduced it. Release 1.0 has shipped, so its schema and meanings are fixed: optional additions
- * take a new minor release and breaking changes a new major release.
+ * introduced it. A frozen release's schema and meanings are fixed: optional additions take a new
+ * minor release and breaking changes a new major release.
  */
 
 const MAX_KG = 2000;
@@ -43,6 +43,8 @@ const MAX_REST_SECONDS = 3600;
 export const MAX_POSITION = 1e15;
 
 const v = "1.0" as const;
+/** Adds the planned exercise a workout entry replaced. */
+const v1_1 = "1.1" as const;
 const req = <T>(schema: import("./schema.ts").Schema<T>) => ({
   schema,
   since: v,
@@ -102,7 +104,7 @@ const routineExercise = object({
 });
 
 export const LEVE_CONTRACT_DEFINITION = {
-  releases: [v],
+  releases: [v, v1_1],
   kinds: {
     workout: {
       since: v,
@@ -245,6 +247,8 @@ export const LEVE_CONTRACT_DEFINITION = {
         supersetId: "Entries of one workout sharing this number form a superset; null if none",
         restSeconds: "Rest timer after a set in seconds; 0 means off",
         doubleDumbbellVolume: "Count the set weight twice in volume (one dumbbell per hand)",
+        replacedPlanExercise:
+          "Zero-based exercise index in the workout initial plan of the planned exercise this entry took the place of when its exercise was swapped, independent of row order; null if none or unknown",
       },
       parent: { kind: "workout", field: "workoutId" },
       fields: {
@@ -255,6 +259,10 @@ export const LEVE_CONTRACT_DEFINITION = {
         restSeconds: req(restSeconds),
         /** Count dumbbell weight twice in volume. */
         doubleDumbbellVolume: req(boolean()),
+        replacedPlanExercise: {
+          since: v1_1,
+          schema: nullable(integer(0, LIMITS.routineMaxExercises - 1)),
+        },
       },
     },
     workout_set: {

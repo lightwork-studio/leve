@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Change, JsonObject } from "@leve/contract";
 import { afterAll, expect, it } from "vitest";
+import { previewContract } from "../../contract/test/support/preview-contract.ts";
 import { openDeviceStore } from "../src/device-store.ts";
 import { engine, removeTempDirs, tempDir } from "../src/test-support/fixtures.ts";
 
@@ -202,3 +203,38 @@ it("uses whole-routine review after the account history changes", async () => {
     store.close();
   }
 });
+
+it.each([
+  { release: "1.2", combines: false },
+  { release: "2.0", combines: true },
+] as const)(
+  "combines routine edits on release $release only if it has every routine field: $combines",
+  async ({ release, combines }) => {
+    const store = await openDeviceStore({
+      engine,
+      path: join(tempDir(), "routine.db"),
+      appVersion: "test",
+      contract: previewContract,
+    });
+    try {
+      store.bindAccount("server", "account");
+      store.setNegotiated(release, [], "lineage");
+      // The preview's 1.2 has no routine effort scale, so its copies can't be starting copies.
+      const copy = (bench: number, squat: number) => {
+        const { effortScale, ...rest } = routine(bench, squat);
+        return release === "1.2" ? rest : { ...rest, effortScale };
+      };
+      store.applyPull([version(15, copy(30, 60))], 15, { cursor: 0, lineage: "lineage", release });
+      store.put("routine", "r", routine(35, 60));
+      store.applyPull([version(20, copy(30, 70))], 20, { cursor: 15, lineage: "lineage", release });
+      // Combined, the edit builds on the newer copy at once; otherwise the whole routine is reviewed.
+      expect(store.get("routine", "r")).toMatchObject(
+        combines
+          ? { status: "pending", baseRevision: 20, content: routine(35, 70) }
+          : { status: "conflict", baseRevision: 15, content: routine(35, 60) },
+      );
+    } finally {
+      store.close();
+    }
+  },
+);

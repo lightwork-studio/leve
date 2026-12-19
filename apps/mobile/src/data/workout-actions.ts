@@ -660,6 +660,22 @@ const SET_VALUES = [
 ] as const satisfies readonly (keyof WorkoutSet)[];
 
 /**
+ * Whether a swap may record the planned exercise it replaced: always without an account, and once
+ * sync settles on a release that has the field, so a signed-in swap never leaves the entry
+ * partially synced on a server without it.
+ */
+function canLinkReplacement(store: DeviceStore): boolean {
+  const { account, release, refreshFrom, restoring } = store.syncState();
+  return (
+    account === null ||
+    (!refreshFrom &&
+      !restoring &&
+      release !== null &&
+      store.contract.fieldNames("workout_exercise", release).includes("replacedPlanExercise"))
+  );
+}
+
+/**
  * Swap the exercise of an entry nothing has been logged for yet, keeping its place, rest and
  * its sets with their types. The sets' values and routine targets are cleared, even when the new
  * exercise is measured the same way: they were for the exercise replaced. `shownExerciseId` is the
@@ -689,6 +705,12 @@ export function replaceWorkoutExercise(
     throw new WorkoutActionError(
       "A set of this exercise is logged. Undo it to replace the exercise.",
     );
+  // The planned exercise the entry stands in for, so the routine update can list the swap as one
+  // replaced exercise wherever the entry has moved. Swapping it again keeps that link.
+  const planned =
+    sets
+      .map((set) => (set.content as unknown as WorkoutSet | null)?.planSlot)
+      .find((slot) => slot != null)?.exercise ?? entry.replacedPlanExercise;
   const writes: WorkoutWrite[] = [
     {
       kind: "workout_exercise",
@@ -700,6 +722,8 @@ export function replaceWorkoutExercise(
         exerciseType: exercise.type,
         // Counting dumbbells twice was a choice for the exercise replaced.
         doubleDumbbellVolume: false,
+        ...(typeof planned === "number" &&
+          canLinkReplacement(store) && { replacedPlanExercise: planned }),
       }),
     },
   ];

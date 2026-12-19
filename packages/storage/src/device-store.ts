@@ -613,6 +613,21 @@ export class DeviceStore {
     );
   }
 
+  /**
+   * Whether a routine copy in `release` is whole: the release has every routine field this build
+   * knows. Only a whole copy can be a starting copy for combining routine edits, so a release that
+   * changes nothing about routines keeps combining them.
+   */
+  #wholeRoutine(release: ReleaseId | null): boolean {
+    return (
+      release !== null &&
+      jsonEqual(
+        this.contract.fieldNames("routine", release),
+        this.contract.fieldNames("routine", this.contract.latest),
+      )
+    );
+  }
+
   #routineServerBase(row: RecordRow): RecordRow["routineBase"] {
     return this.#tracksRoutineBase &&
       row.kind === "routine" &&
@@ -741,7 +756,7 @@ export class DeviceStore {
           : null
         : row.localBase,
       routineBase: startsEdit
-        ? (row.observedRelease ?? this.contract.releases[0]) === this.contract.latest
+        ? this.#wholeRoutine(row.observedRelease ?? this.contract.releases[0] ?? null)
           ? this.#routineServerBase(row)
           : null
         : row.routineBase,
@@ -988,7 +1003,7 @@ export class DeviceStore {
     )
       return null;
     const sync = this.syncState();
-    if (sync.restoring || sync.refreshFrom || sync.release !== this.contract.latest) return null;
+    if (sync.restoring || sync.refreshFrom || !this.#wholeRoutine(sync.release)) return null;
     const versions = mergeRoutine(row.routineBase.content, row.localContent, row.serverContent);
     return versions &&
       !this.contract.validateContent("routine", versions.phone, row.id).length &&
@@ -2114,7 +2129,7 @@ export class DeviceStore {
         submission.baseRevision === row.localBase &&
         !submission.choiceAfterDispatch &&
         withheld.length === 0 &&
-        submission.release === this.contract.latest
+        this.#wholeRoutine(submission.release)
           ? { revision, content: this.contract.normalize(row.kind, wire) }
           : row.routineBase;
       this.#write({

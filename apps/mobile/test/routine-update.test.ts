@@ -2,6 +2,7 @@ import { type DeviceStore, openDeviceStore } from "@leve/storage";
 import { createSqlJsEngine } from "@leve/storage/sqljs";
 import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { expectSynced, World } from "../../../packages/sync/test/support/harness.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
 import { readSettings, readWorkoutTree } from "../src/data/read.ts";
 import { createRoutine, type StoredPlan } from "../src/data/routine-actions.ts";
@@ -408,6 +409,55 @@ it("pairs only removed and added exercises that sit in the same place", () => {
   ]);
 });
 
+it("lists an exercise moved and then replaced as one replaced exercise, in its new place", () => {
+  const id = push();
+  const planned = routine(id).exercises;
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  // The row goes to the end first, and is then swapped for a face pull.
+  moveWorkoutExercise(store, workout, row.id, 1);
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  for (const set of bench.sets) logSet(store, set, { weightKg: 62.5, reps: 8 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+
+  const update = routineUpdate(store, workout);
+  expect(described(update)).toEqual([
+    ["Bench Press", "changed", "60 kg × 8 → 62.5 kg × 8"],
+    ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
+  ]);
+  if (!update) throw new Error("No update");
+  // Leaving the replacement out leaves its move out too: the row goes back after the bench press.
+  expect(pickedPlan(update, new Set([keyOf(update, "Barbell Row")]))?.map(({ id }) => id)).toEqual([
+    planned[0]?.id,
+    planned[1]?.id,
+    planned[2]?.id,
+  ]);
+  finishWorkout(store, workout, { countForRoutine: true, routineUpdate: update });
+  expect(routine(id).exercises.map(({ exerciseId }) => exerciseId)).toEqual([
+    EXERCISES.bench.id,
+    EXERCISES.lateral.id,
+    EXERCISES.facepull.id,
+  ]);
+});
+
+it("keeps the link to the routine's exercise when the replacement is replaced again, or moved after", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.facepull.id, EXERCISES.curl);
+  moveWorkoutExercise(store, workout, row.id, -1);
+  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  logSet(store, at(row.sets, 0), { weightKg: 14, reps: 10 });
+  expect(described(routineUpdate(store, workout))).toEqual([
+    ["Barbell Row → Biceps Curl", "replaced", "1 set · 14 kg × 10 · moved"],
+  ]);
+});
+
 it("saves only the changes picked: a change left out keeps the routine's exercise as planned", () => {
   const id = push();
   const planned = routine(id).exercises;
@@ -624,4 +674,145 @@ it("lists an exercise replaced and never logged as removed, as before", () => {
   expect(described(routineUpdate(store, workout))).toEqual([
     ["Barbell Row", "removed", "Removed in this workout · leaves the routine"],
   ]);
+});
+
+it("links a swap only where the server's release keeps the link, and pairs by place without it", async () => {
+  const world = new World();
+  try {
+    const server = world.server({ releases: ["1.0"] });
+    const phone = await world.phone("phone", {
+      server: "s",
+      account: "lifter",
+      transport: server.transport("lifter"),
+    });
+    const previous = store;
+    store = phone.store;
+    try {
+      const id = push();
+      expectSynced(await phone.sync());
+      expect(phone.store.syncState().release).toBe("1.0");
+      const workout = beginWorkout(store, id);
+      const [bench, row, lateral] = entries(workout);
+      if (!bench || !row || !lateral) throw new Error("Missing entries");
+      moveWorkoutExercise(store, workout, row.id, 1);
+      replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+      for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+      for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+      logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+      expect(
+        store.get("workout_exercise", row.id)?.content?.replacedPlanExercise ?? null,
+      ).toBeNull();
+      expectSynced(await phone.sync());
+      expect(store.get("workout_exercise", row.id)?.partialFields).toEqual([]);
+      expect(described(routineUpdate(store, workout))).toEqual([
+        ["Barbell Row", "removed", "Removed in this workout · leaves the routine"],
+        ["Face Pull", "added", "1 set · 20 kg × 15"],
+      ]);
+    } finally {
+      store = previous;
+    }
+  } finally {
+    await world.dispose();
+  }
+});
+
+it("marks replacements that trade places as moved, and puts both back when left out", () => {
+  const id = push();
+  const planned = routine(id).exercises;
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  replaceWorkoutExercise(store, workout, bench.id, EXERCISES.bench.id, EXERCISES.curl);
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  moveWorkoutExercise(store, workout, row.id, -1);
+  logSet(store, at(bench.sets, 0), { weightKg: 14, reps: 10 });
+  logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 9, reps: 12 });
+  const update = routineUpdate(store, workout);
+  if (!update) throw new Error("No update");
+  expect(described(update)).toEqual([
+    ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
+    ["Bench Press → Biceps Curl", "replaced", "1 set · 14 kg × 10"],
+    ["Lateral Raise", "changed", "8 kg × 10–15 → 9 kg × 10–15"],
+  ]);
+  const left = new Set([keyOf(update, "Bench Press"), keyOf(update, "Barbell Row")]);
+  expect(pickedPlan(update, left)?.map(({ id }) => id)).toEqual([
+    planned[0]?.id,
+    planned[1]?.id,
+    planned[2]?.id,
+  ]);
+  // Leaving out only the row puts it back after the curl, which holds the bench press's place.
+  expect(
+    pickedPlan(update, new Set([keyOf(update, "Barbell Row")]))?.map(
+      ({ exerciseId }) => exerciseId,
+    ),
+  ).toEqual([EXERCISES.curl.id, EXERCISES.row.id, EXERCISES.lateral.id]);
+});
+
+it("doesn't mark a replacement that kept its place when another exercise moved past it", () => {
+  // d moves to the front and b is replaced by x where it was.
+  const update = updateOf(
+    [planned("a"), planned("b"), planned("c"), planned("d")],
+    [planned("d"), planned("a"), planned("x"), planned("c")],
+  );
+  expect(
+    update.exercises.map((change) => [change.key, change.kind, "moved" in change && change.moved]),
+  ).toEqual([
+    ["d", "changed", true],
+    ["b", "replaced", false],
+  ]);
+});
+
+it("puts a removal left out after the replacement in the place of the exercise it followed", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  replaceWorkoutExercise(store, workout, bench.id, EXERCISES.bench.id, EXERCISES.curl);
+  removeWorkoutExercise(store, workout, row.id);
+  logSet(store, at(bench.sets, 0), { weightKg: 14, reps: 10 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  const update = routineUpdate(store, workout);
+  if (!update) throw new Error("No update");
+  expect(
+    pickedPlan(update, new Set([keyOf(update, "Barbell Row")]))?.map(
+      ({ exerciseId }) => exerciseId,
+    ),
+  ).toEqual([EXERCISES.curl.id, EXERCISES.row.id, EXERCISES.lateral.id]);
+});
+
+it("links a swap signed in to a server on 1.1, and syncs the link", async () => {
+  const world = new World();
+  try {
+    const server = world.server({ releases: ["1.0", "1.1"] });
+    const phone = await world.phone("phone", {
+      server: "s",
+      account: "lifter",
+      transport: server.transport("lifter"),
+    });
+    const previous = store;
+    store = phone.store;
+    try {
+      const id = push();
+      expectSynced(await phone.sync());
+      expect(phone.store.syncState().release).toBe("1.1");
+      const workout = beginWorkout(store, id);
+      const [bench, row, lateral] = entries(workout);
+      if (!bench || !row || !lateral) throw new Error("Missing entries");
+      moveWorkoutExercise(store, workout, row.id, 1);
+      replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+      logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+      expectSynced(await phone.sync());
+      expect(await server.row("lifter", "workout_exercise", row.id)).toMatchObject({
+        content: { replacedPlanExercise: 1 },
+      });
+      expect(described(routineUpdate(store, workout))).toEqual([
+        ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
+      ]);
+    } finally {
+      store = previous;
+    }
+  } finally {
+    await world.dispose();
+  }
 });
