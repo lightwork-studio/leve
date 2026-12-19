@@ -44,7 +44,7 @@ export function rankedMuscles(amounts: MuscleAmounts): [MuscleGroup, number][] {
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 
-/** The muscle card lists this many muscles; its figure shows the rest. */
+/** The muscle card lists this many muscles until it is opened; its figure shows the rest. */
 export const MUSCLES_LISTED = 5;
 
 /**

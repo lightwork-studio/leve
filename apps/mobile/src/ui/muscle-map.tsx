@@ -4,9 +4,11 @@ import { useMemo, useState } from "react";
 import { type ImageSourcePropType, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { choiceLabel } from "../data/custom-exercises.ts";
+import { saveMuscleCardOpen, useMuscleCardOpen } from "../data/muscle-card-setting.ts";
 import {
   listedMuscles,
   MUSCLE_PERIODS,
+  MUSCLES_LISTED,
   type MuscleAmounts,
   type MuscleContribution,
   type MuscleMeasure,
@@ -25,6 +27,7 @@ import { ChartTabs, Segmented } from "./chart-controls.tsx";
 import { ExercisePlate, PLATE_PRIMARY, PLATE_SECONDARY } from "./exercise-image.tsx";
 import { readoutWeight, wholeWeight } from "./format.ts";
 import { CheckIcon, ChevronIcon } from "./icons.tsx";
+import { ListFold } from "./list-fold.tsx";
 import { MuscleFigure } from "./muscle-figure.tsx";
 import { FIGURE_MUSCLES } from "./muscle-geometry.ts";
 import { amountLabel, spokenMuscles } from "./muscle-strip.tsx";
@@ -246,8 +249,9 @@ const MEASURES: { value: MuscleMeasure; label: string }[] = [
 
 /**
  * Progress's muscle card: sets or volume per muscle over a period, as a figure and a list that pick
- * out a muscle together. A picked muscle's exercises open from the readout. A tick below the period
- * chooses whether secondary muscles get their half credit or only primary muscles count.
+ * out a muscle together. The list shows the top five until opened; whether it is open is kept on
+ * this phone. A picked muscle's exercises open from the readout. A tick below the period chooses
+ * whether secondary muscles get their half credit or only primary muscles count.
  */
 export function MuscleCard({
   exercises,
@@ -272,6 +276,7 @@ export function MuscleCard({
   const [period, setPeriod] = useState<MusclePeriod>("30d");
   const [selected, setSelected] = useState<string | null>(null);
   const [sources, setSources] = useState(false);
+  const open = useMuscleCardOpen();
   const bounds = useMemo(() => musclePeriodBounds(period, today), [period, today]);
   const activity = useMemo(
     () => periodMuscleActivity(exercises, bounds.start, bounds.end, lookup, measure, secondaries),
@@ -295,8 +300,12 @@ export function MuscleCard({
   const periodName = MUSCLE_PERIODS.find((p) => p.value === period)?.label ?? "";
   const max = rows[0]?.[1] ?? 0;
   const value = selected ? (activity.amounts[selected as keyof MuscleAmounts] ?? 0) : 0;
-  // The top five, and a muscle picked on the figure further down; the figure shows the rest.
-  const listed = listedMuscles(rows, selected, activity.amounts, DRAWN);
+  // The top five, and a muscle picked on the figure further down; the figure shows the rest, and
+  // opening the list adds them.
+  const top = listedMuscles(rows, selected, activity.amounts, DRAWN);
+  const all = listedMuscles(rows, selected, activity.amounts, DRAWN, rows.length);
+  const hidden = all.length - top.length;
+  const listed = open ? all : top;
   const contributions = selected ? activity.byGroup.get(selected) : undefined;
   const toggle = (group: string) => setSelected((was) => (was === group ? null : group));
 
@@ -404,6 +413,16 @@ export function MuscleCard({
             onSelect={toggle}
             format={format}
           />
+          {hidden > 0 && (
+            <ListFold
+              open={open}
+              total={rows.length}
+              hidden={hidden}
+              top={MUSCLES_LISTED}
+              noun="muscles"
+              onToggle={() => saveMuscleCardOpen(!open)}
+            />
+          )}
         </View>
       )}
       {sources && selected && contributions && (
