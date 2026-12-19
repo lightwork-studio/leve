@@ -66,6 +66,7 @@ import {
   discardReviewedActiveWorkout,
   workoutDeletionSnapshot,
 } from "../../src/data/workout-review.ts";
+import { padTrace } from "../../src/diagnostics/pad-trace.ts";
 import {
   effortCaption,
   effortField,
@@ -1139,14 +1140,19 @@ export default function ActiveWorkoutScreen() {
   const press = (key: PadKey) => {
     const typed = now();
     const at = typed.editing;
-    if (!at) return;
+    if (!at) return padTrace.outcome("no field");
     const found = findNow(at.setId);
-    if (!found) return setEditing(null);
+    if (!found) {
+      padTrace.outcome("no set");
+      return setEditing(null);
+    }
     const { entry, set } = found;
     const running = readSetStopwatch(store, tree.workout.id, set.id)?.startedAt !== undefined;
-    if (at.metric === "duration" && running && !at.correction) return;
+    if (at.metric === "duration" && running && !at.correction)
+      return padTrace.outcome("timer running");
     const next = typeKey(at.metric, textOf(entry, set, at.metric, typed), key, at.fresh);
-    if (next === null) return;
+    if (next === null) return padTrace.outcome("refused");
+    padTrace.outcome("typed");
     if (at.correction) {
       typedInto(set.id, at.metric, next);
       setEditing({ ...at, fresh: false, correction: { ...at.correction, text: next } });
@@ -1502,13 +1508,15 @@ export default function ActiveWorkoutScreen() {
   };
   const pressRir = (key: PadKey) => {
     const rirTyping = rirTypingNow.current;
-    if (!rirTyping) return;
+    if (!rirTyping) return padTrace.outcome("no field");
     const type = rirTyping.scale === "rpe" ? typeRpe : typeRir;
     const next = type(rirTyping.text, key, rirTyping.fresh);
     if (next === null) {
+      padTrace.outcome("refused");
       haptic.warning();
       return;
     }
+    padTrace.outcome("typed");
     setRirTyping({ ...rirTyping, text: next, fresh: false });
   };
   /** − or + on the effort pad. */
@@ -1686,6 +1694,7 @@ export default function ActiveWorkoutScreen() {
           <Keypad
             tall
             metric="reps"
+            trace="effort"
             decimal={rpe}
             step={rpe ? "0.5" : "1"}
             next={{ to: null }}

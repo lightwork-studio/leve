@@ -46,6 +46,7 @@ import {
   removeWorkoutExercise,
   updateSet,
 } from "../src/data/workout-actions.ts";
+import { type PadTraceProperties, setPadTraceSink } from "../src/diagnostics/pad-trace.ts";
 import { currentEntryIndex } from "../src/model/live.ts";
 import type { WorkoutTree } from "../src/model/past-workouts.ts";
 import type { WorkoutRecord } from "../src/model/progress.ts";
@@ -1645,6 +1646,64 @@ describe("a quick burst of keys", () => {
     await ui.press("kg for set 2");
     await ui.pressTogether("Next: reps", "Step up 2.5", "Done typing");
     expect(sets()[1]).toMatchObject({ weightKg: 60, reps: 9 });
+  });
+
+  it("traces which key each touch pressed and what it typed, in a build with diagnostics", async () => {
+    benchWorkout(2);
+    const sent: PadTraceProperties[] = [];
+    let now = 0;
+    setPadTraceSink({
+      start: () => {},
+      stop: () => Promise.resolve(null),
+      send: (properties) => sent.push(properties),
+      now: () => now,
+    });
+    try {
+      const ui = await mount();
+      await ui.press("kg for set 1");
+      const pad = () => ui.root.find((node) => node.props["aria-label"] === "Number pad");
+      // On an iPhone a key presses as the finger lands, then the same event reaches the pad.
+      let finger = 0;
+      const land = (label: string | null) => {
+        finger += 1;
+        const touch = { identifier: finger, timestamp: finger * 100, pageX: finger, pageY: 0 };
+        const event = { nativeEvent: { changedTouches: [touch], targetTouches: [touch] } };
+        now = touch.timestamp + 40;
+        return act(() => {
+          if (label) ui.control(label).props.onPress(event);
+          pad().props.onTouchStart(event);
+        });
+      };
+      await land("1");
+      await land("Decimal point");
+      // A second decimal point types nothing.
+      await land("Decimal point");
+      await land(null);
+      await land("5");
+      expect(cell(ui, "kg for set 1")).toBe("1.5");
+      await ui.press("Done typing");
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toMatchObject({
+        pad: "set",
+        metric: "weight",
+        native: false,
+        touches_js: 5,
+        on_key: 4,
+        in_gap: 1,
+        typed: 3,
+        refused: 1,
+        lag_max_ms: 40,
+      });
+      expect(sent[0]?.touches.map((touch) => touch.key ?? touch.reached)).toEqual([
+        "1",
+        ".",
+        ".",
+        "gap",
+        "5",
+      ]);
+    } finally {
+      setPadTraceSink(null);
+    }
   });
 
   it("keeps Delete and − in a burst", async () => {

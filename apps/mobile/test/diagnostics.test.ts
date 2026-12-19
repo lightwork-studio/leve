@@ -139,6 +139,25 @@ it("loads PostHog only behind the build-time key, so App Store bundles leave it 
   expect(loader).not.toMatch(/^import .*posthog\.ios/m);
 });
 
+it("traces the number pad only in builds with the key, so App Store builds record no touches", () => {
+  // Every padTrace call does nothing until a sink is set, and the touch recorder records nothing
+  // until it is started: both only behind the PostHog client, which App Store builds never get.
+  const setters = sources().filter((file) =>
+    /\bsetPadTraceSink\(/.test(readFileSync(join(app, file), "utf8")),
+  );
+  expect(setters).toEqual(["src/diagnostics/diagnostics.ios.tsx", "src/diagnostics/pad-trace.ts"]);
+  const recorders = sources().filter((file) =>
+    readFileSync(join(app, file), "utf8").includes('"LeveTouchTrace"'),
+  );
+  expect(recorders).toEqual(["src/diagnostics/diagnostics.ios.tsx"]);
+  const loader = readFileSync(join(app, "src/diagnostics/diagnostics.ios.tsx"), "utf8");
+  expect(loader).toMatch(
+    /const recorder = client \? requireOptionalNativeModule<\w+>\("LeveTouchTrace"\) : null;/,
+  );
+  expect(loader).toMatch(/\nif \(client\)\n\s+setPadTraceSink\(/);
+  expect(loader.match(/setPadTraceSink\(/g)).toHaveLength(1);
+});
+
 it("routes every text field through the one that hides typed text from session replays", () => {
   // src/ui/text-input.tsx marks its fields ph-no-capture. A field taken straight from React Native
   // would show what is typed, since the replay no longer masks all text.

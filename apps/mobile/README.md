@@ -76,8 +76,12 @@ add weights in, but no scale or other apps that write to it.
 ## Diagnostics
 
 Leve Preview, the TestFlight build, sends PostHog (EU Cloud) a session replay, screen views,
-errors and the Lock Screen tap timings, so a bug can be looked up by when it happened
-(`src/diagnostics`, and "Test builds on TestFlight" in the privacy policy). It does so because its
+errors, the Lock Screen tap timings and a trace of each time the live workout's number pad
+shows, so a bug can be looked up by when it happened (`src/diagnostics`, and "Test builds on
+TestFlight" in the privacy policy). The trace (`src/diagnostics/pad-trace.ts`) follows each
+finger on the pad from iOS (`modules/leve-touch-trace`, which every build carries but which
+records only when that code starts it, and only touches on the pad) to the key it pressed, to find
+keys typed but lost. It does so because its
 profile in `eas.json` sets the project's public key, `EXPO_PUBLIC_POSTHOG_KEY`. Leve Dev loads its
 JavaScript from your development server, so set the key in your shell or `.env` to try it there.
 App Store builds never get it: `app.config.js` refuses the key for the production variant, so keep
