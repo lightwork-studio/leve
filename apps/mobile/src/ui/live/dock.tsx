@@ -1,5 +1,5 @@
 import type { SetMetric } from "@leve/core";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   PanResponder,
   Platform,
@@ -18,6 +18,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Line } from "react-native-svg";
 import { type Rest, restProgress } from "../../data/rest-timer.ts";
+import { padTrace } from "../../diagnostics/pad-trace.ts";
 import { type PadKey, takesDecimal } from "../../model/inline-edit.ts";
 import { font, numeral, radius, touch, type } from "../../theme.ts";
 import {
@@ -61,6 +62,7 @@ export function Keypad({
   next,
   tall = false,
   decimal = takesDecimal(metric),
+  trace = "set",
   onKey,
   onStep,
   onNext,
@@ -72,31 +74,56 @@ export function Keypad({
   tall?: boolean;
   /** Offers the decimal point; the metric decides unless this is given. */
   decimal?: boolean;
+  /** What the diagnostics trace calls this pad. */
+  trace?: string;
   onKey: (key: PadKey) => void;
   onStep: (direction: -1 | 1) => void;
   onNext: () => void;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
+  const pad = useRef<ComponentRef<typeof View>>(null);
+  // Builds that send diagnostics follow every touch on the pad while it is open
+  // (src/diagnostics/pad-trace.ts); elsewhere these calls do nothing.
+  const measure = () => {
+    const view = pad.current;
+    // Test renderers stand in for views without it.
+    if (padTrace.on && typeof view?.measureInWindow === "function")
+      view.measureInWindow((x, y, width, height) => padTrace.frame(x, y, width, height));
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: one trace for as long as the pad shows; the field it types into is followed below.
+  useEffect(() => {
+    padTrace.open(trace, metric);
+    measure();
+    return () => padTrace.close();
+  }, [trace]);
+  useEffect(() => padTrace.field(metric), [metric]);
+  /** Tells the trace which key the touch pressed, before the key does anything. */
+  const traced =
+    (name: string, press: () => void) =>
+    (event?: unknown): void => {
+      padTrace.key(name, event);
+      press();
+    };
   const digit = (key: PadKey) => (
     <Tap
       pressOnTouch
       key={key}
       accessibilityRole="button"
       accessibilityLabel={key}
-      onPress={() => onKey(key)}
+      onPress={traced(key, () => onKey(key))}
       scaleTo={0.95}
       style={[styles.key, tall && styles.keyTall]}
     >
       <Text style={styles.digit}>{key}</Text>
     </Tap>
   );
-  const fn = (label: string, content: ReactNode, onPress: () => void) => (
+  const fn = (label: string, name: string, content: ReactNode, onPress: () => void) => (
     <Tap
       pressOnTouch
       accessibilityRole="button"
       accessibilityLabel={label}
-      onPress={onPress}
+      onPress={traced(name, onPress)}
       scaleTo={0.95}
       style={[styles.key, styles.fnKey, tall && styles.keyTall]}
     >
@@ -105,24 +132,33 @@ export function Keypad({
   );
   const stepText = (sign: string) => <Text style={styles.fnText}>{`${sign}${step}`}</Text>;
   return (
-    <View role="group" aria-label="Number pad" style={styles.pad}>
+    <View
+      ref={pad}
+      role="group"
+      aria-label="Number pad"
+      style={styles.pad}
+      // Its own native view, so a touch between keys reaches it too.
+      collapsable={false}
+      onTouchStart={padTrace.touch}
+      onLayout={measure}
+    >
       <View style={styles.padRow}>
         {digit("1")}
         {digit("2")}
         {digit("3")}
-        {fn(`Step down ${step}`, stepText("−"), () => onStep(-1))}
+        {fn(`Step down ${step}`, "−", stepText("−"), () => onStep(-1))}
       </View>
       <View style={styles.padRow}>
         {digit("4")}
         {digit("5")}
         {digit("6")}
-        {fn(`Step up ${step}`, stepText("+"), () => onStep(1))}
+        {fn(`Step up ${step}`, "+", stepText("+"), () => onStep(1))}
       </View>
       <View style={styles.padRow}>
         {digit("7")}
         {digit("8")}
         {digit("9")}
-        {fn("Delete", <DeleteIcon color={c.fg2} size={20} />, () => onKey("delete"))}
+        {fn("Delete", "delete", <DeleteIcon color={c.fg2} size={20} />, () => onKey("delete"))}
       </View>
       <View style={styles.padRow}>
         {decimal ? (
@@ -130,7 +166,7 @@ export function Keypad({
             pressOnTouch
             accessibilityRole="button"
             accessibilityLabel="Decimal point"
-            onPress={() => onKey(".")}
+            onPress={traced(".", () => onKey("."))}
             scaleTo={0.95}
             style={[styles.key, tall && styles.keyTall]}
           >
@@ -144,7 +180,7 @@ export function Keypad({
           pressOnTouch
           accessibilityRole="button"
           accessibilityLabel={next.to ? `Next: ${next.to}` : "Done"}
-          onPress={onNext}
+          onPress={traced("next", onNext)}
           scaleTo={0.97}
           style={[styles.key, styles.goKey, tall && styles.keyTall]}
         >

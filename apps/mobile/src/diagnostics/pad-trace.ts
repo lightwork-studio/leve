@@ -1,0 +1,343 @@
+/**
+ * Where the live workout's number pad loses a key. A trace follows each finger that lands while
+ * the pad is open through three stages: iOS saw it (a native recorder on the window), the pad
+ * received it in JavaScript (on a key, or between keys), and what the key then did. One event goes
+ * to PostHog when the pad closes. Only builds that send diagnostics turn it on
+ * (diagnostics.ios.tsx); everywhere else every call returns at once.
+ *
+ * It carries which key each touch pressed and where on the pad it landed, never the exercise, the
+ * set or the value the keys made.
+ */
+
+/** The event name in PostHog. */
+export const padTraceEvent = "number pad trace";
+
+/** What a key did with a press. */
+export type KeyOutcome = "typed" | "refused" | "no field" | "no set" | "timer running";
+
+/** A touch as iOS recorded it: window points, and milliseconds on the touches' clock. */
+export interface NativeTouch {
+  t: number;
+  x: number;
+  y: number;
+  up?: number;
+  cancelled?: boolean;
+}
+
+export interface PadTraceSink {
+  /** Starts the native recorder from nothing. */
+  start(): void;
+  /** Stops it and hands back what it recorded. */
+  stop(): Promise<unknown>;
+  send(properties: PadTraceProperties): void;
+  /** The clock event timestamps use, to tell how late a touch reached JavaScript. */
+  now(): number;
+}
+
+interface Frame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** A touch the pad received in JavaScript. */
+interface PadTouch {
+  id: number;
+  /** When the touch landed, by the event's timestamp. */
+  ts: number;
+  x: number;
+  y: number;
+  /** How long after landing it reached JavaScript. */
+  lag: number;
+  key: string | null;
+  outcome: KeyOutcome | null;
+}
+
+interface Session {
+  pad: string;
+  /** Every field the pad typed into while open (Next moves it on). */
+  metrics: string[];
+  openedAt: number;
+  frame: Frame | null;
+  touches: PadTouch[];
+  /** The key pressed by the event being dispatched now, until the event reaches the pad. */
+  pressed: { event: object; key: string; ids: number[] | null; outcome: KeyOutcome | null } | null;
+}
+
+/** What one finger came to, in the order the fingers landed. */
+export type TracedTouch = {
+  /** Milliseconds after the first touch of the trace. */
+  t: number;
+  /** "key": reached a key; "gap": reached the pad between keys; "lost": iOS saw it, JS never did. */
+  reached: "key" | "gap" | "lost";
+  key?: string;
+  outcome?: KeyOutcome;
+  /** How long it took to reach JavaScript. */
+  lag?: number;
+  /** How long the finger stayed down. */
+  held?: number;
+  cancelled?: true;
+  /** Where it landed, in points from the pad's top left corner. */
+  x: number;
+  y: number;
+};
+
+export type PadTraceProperties = {
+  pad: string;
+  metric: string;
+  open_ms: number;
+  /** Whether the native recorder ran; without it, lost touches can't be told. */
+  native: boolean;
+  touches_ios: number;
+  touches_js: number;
+  on_key: number;
+  in_gap: number;
+  lost: number;
+  typed: number;
+  refused: number;
+  /** A key press that found nothing to type into, or a field it couldn't type. */
+  ignored: number;
+  lag_max_ms: number | null;
+  touches: TracedTouch[];
+};
+
+/** Bounds one event, for a pad left open. */
+const MAX_TOUCHES = 120;
+
+let sink: PadTraceSink | null = null;
+let session: Session | null = null;
+
+/** Turns the trace on (diagnostics builds) or off. */
+export function setPadTraceSink(next: PadTraceSink | null) {
+  sink = next;
+  session = null;
+}
+
+export const padTrace = {
+  /** Whether a pad's touches are being followed now. */
+  get on() {
+    return session !== null;
+  },
+
+  /** The pad appeared. */
+  open(pad: string, metric: string) {
+    if (!sink) return;
+    if (session) padTrace.close();
+    session = {
+      pad,
+      metrics: [metric],
+      openedAt: Date.now(),
+      frame: null,
+      touches: [],
+      pressed: null,
+    };
+    sink.start();
+  },
+
+  /** Where the pad is in the window, as measured. */
+  frame(x: number, y: number, width: number, height: number) {
+    if (session) session.frame = { x, y, width, height };
+  },
+
+  /** The pad now types into another kind of field (Next moved it on). */
+  field(metric: string) {
+    if (session && !session.metrics.includes(metric)) session.metrics.push(metric);
+  },
+
+  /** A key was pressed by this touch event, before its handler runs. */
+  key(key: string, event: unknown) {
+    if (!session) return;
+    const target = event && typeof event === "object" ? event : null;
+    session.pressed = target
+      ? { event: target, key, ids: pressedIds(target), outcome: null }
+      : // No event (VoiceOver, or a test): the next touch to reach the pad gets nothing from it.
+        null;
+  },
+
+  /** What the key just pressed did. */
+  outcome(outcome: KeyOutcome) {
+    if (session?.pressed && session.pressed.outcome === null) session.pressed.outcome = outcome;
+  },
+
+  /** A touch event reached the pad (on a key, which runs first, or between keys). */
+  touch(event: unknown) {
+    const current = session;
+    if (!current || !sink) return;
+    const native = nativeOf(event);
+    if (!native) return;
+    const pressed = current.pressed?.event === event ? current.pressed : null;
+    current.pressed = null;
+    const now = sink.now();
+    for (const touch of native.changedTouches ?? []) {
+      const id = Number(touch.identifier);
+      const ts = Number(touch.timestamp);
+      const mine =
+        pressed && (pressed.ids ? pressed.ids.includes(id) : native.changedTouches?.length === 1)
+          ? pressed
+          : null;
+      // A touch landing on two keys at once reaches the pad once per key.
+      const seen = current.touches.find((one) => one.id === id && one.ts === ts);
+      if (seen) {
+        if (mine && seen.key === null) {
+          seen.key = mine.key;
+          seen.outcome = mine.outcome;
+        }
+        continue;
+      }
+      if (current.touches.length >= MAX_TOUCHES) continue;
+      current.touches.push({
+        id,
+        ts,
+        x: Number(touch.pageX),
+        y: Number(touch.pageY),
+        lag: Math.max(0, now - ts),
+        key: mine ? mine.key : null,
+        outcome: mine ? mine.outcome : null,
+      });
+    }
+  },
+
+  /** The pad went away: send what it saw. */
+  close() {
+    const current = session;
+    const out = sink;
+    session = null;
+    if (!current || !out) return;
+    const openMs = Date.now() - current.openedAt;
+    void out
+      .stop()
+      .catch(() => null)
+      .then((raw) => {
+        const recorded = raw === null ? null : readNative(raw);
+        out.send(traceProperties(current, recorded, openMs));
+      });
+  },
+};
+
+interface TouchLike {
+  identifier?: unknown;
+  timestamp?: unknown;
+  pageX?: unknown;
+  pageY?: unknown;
+}
+
+function nativeOf(event: unknown) {
+  if (!event || typeof event !== "object") return null;
+  const native = (event as { nativeEvent?: unknown }).nativeEvent;
+  if (!native || typeof native !== "object") return null;
+  return native as { changedTouches?: TouchLike[]; targetTouches?: TouchLike[] };
+}
+
+/** The fingers that just landed on the key itself (iOS sends each key its own targetTouches). */
+function pressedIds(event: object): number[] | null {
+  const native = nativeOf(event);
+  if (!native?.targetTouches || !native.changedTouches) return null;
+  const onKey = new Set(native.targetTouches.map((touch) => Number(touch.identifier)));
+  return native.changedTouches
+    .map((touch) => Number(touch.identifier))
+    .filter((id) => onKey.has(id));
+}
+
+/** Keeps the well-formed records from what the native recorder returned. */
+export function readNative(raw: unknown): NativeTouch[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const { t, x, y, up, cancelled } = item as Record<string, unknown>;
+    if (![t, x, y].every((n) => typeof n === "number" && Number.isFinite(n))) return [];
+    return [
+      {
+        t: t as number,
+        x: x as number,
+        y: y as number,
+        ...(typeof up === "number" && Number.isFinite(up) ? { up } : {}),
+        ...(cancelled === true ? { cancelled: true } : {}),
+      },
+    ];
+  });
+}
+
+/** Points a touch may differ by between iOS and React Native (rounding). */
+const SAME_PLACE = 2;
+
+/**
+ * Pairs each touch iOS recorded on the pad with the one JavaScript received there, by place and
+ * order, and says what became of each finger.
+ */
+export function traceProperties(
+  current: Pick<Session, "pad" | "metrics" | "frame" | "touches">,
+  recorded: NativeTouch[] | null,
+  openMs: number,
+): PadTraceProperties {
+  const frame = current.frame;
+  const onPad = (x: number, y: number) =>
+    !frame ||
+    (x >= frame.x - SAME_PLACE &&
+      x <= frame.x + frame.width + SAME_PLACE &&
+      y >= frame.y - SAME_PLACE &&
+      y <= frame.y + frame.height + SAME_PLACE);
+  const ios = (recorded ?? []).filter((touch) => onPad(touch.x, touch.y)).sort((a, b) => a.t - b.t);
+  const js = [...current.touches].sort((a, b) => a.ts - b.ts);
+  const paired = new Set<PadTouch>();
+  const rows: (TracedTouch & { at: number })[] = [];
+  const relative = (x: number, y: number) => ({
+    x: Math.round(x - (frame?.x ?? 0)),
+    y: Math.round(y - (frame?.y ?? 0)),
+  });
+  const fromJs = (touch: PadTouch) => ({
+    reached: touch.key === null ? ("gap" as const) : ("key" as const),
+    ...(touch.key !== null ? { key: touch.key } : {}),
+    ...(touch.outcome !== null ? { outcome: touch.outcome } : {}),
+    lag: Math.round(touch.lag),
+  });
+  for (const native of ios) {
+    const match = js.find(
+      (touch) =>
+        !paired.has(touch) &&
+        Math.abs(touch.x - native.x) <= SAME_PLACE &&
+        Math.abs(touch.y - native.y) <= SAME_PLACE,
+    );
+    if (match) paired.add(match);
+    rows.push({
+      at: native.t,
+      t: 0,
+      ...(match ? fromJs(match) : { reached: "lost" as const }),
+      ...(native.up !== undefined ? { held: Math.round(native.up - native.t) } : {}),
+      ...(native.cancelled ? { cancelled: true as const } : {}),
+      ...relative(native.x, native.y),
+    });
+  }
+  // Without the recorder, or for a touch it missed, what JavaScript received still counts.
+  for (const touch of js) {
+    if (paired.has(touch)) continue;
+    rows.push({ at: touch.ts, t: 0, ...fromJs(touch), ...relative(touch.x, touch.y) });
+  }
+  rows.sort((a, b) => a.at - b.at);
+  const first = rows[0]?.at ?? 0;
+  const touches = rows.slice(0, MAX_TOUCHES).map(({ at, ...row }) => ({
+    ...row,
+    t: Math.round(at - first),
+  }));
+  const count = (test: (row: TracedTouch) => boolean) => rows.filter(test).length;
+  const lags = js.map((touch) => touch.lag);
+  return {
+    pad: current.pad,
+    metric: current.metrics.join(","),
+    open_ms: openMs,
+    native: recorded !== null,
+    touches_ios: ios.length,
+    touches_js: js.length,
+    on_key: count((row) => row.reached === "key"),
+    in_gap: count((row) => row.reached === "gap"),
+    lost: count((row) => row.reached === "lost"),
+    typed: count((row) => row.outcome === "typed"),
+    refused: count((row) => row.outcome === "refused"),
+    ignored: count(
+      (row) =>
+        row.outcome === "no field" || row.outcome === "no set" || row.outcome === "timer running",
+    ),
+    lag_max_ms: lags.length ? Math.round(Math.max(...lags)) : null,
+    touches,
+  };
+}
