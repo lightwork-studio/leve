@@ -312,15 +312,24 @@ export function exerciseChanges(
     .map(({ id }) => id);
   const keptAfter = next.filter(({ id }) => before.has(id)).map(({ id }) => id);
   const stayed = inOrder(keptAfter.map((id) => keptBefore.indexOf(id)));
-  // The kept exercises that didn't move, and the last of them before an exercise in a plan.
   const steady = new Set(keptAfter.filter((_, i) => stayed.has(i)));
-  const anchor = (plan: StoredPlan, id: string) =>
+  // A replacement stays in place when as many steady exercises come before it as came before the
+  // exercise it replaced, and it keeps its order among the replacements that do.
+  const steadyBefore = (plan: StoredPlan, id: string) =>
     plan
       .slice(
         0,
         plan.findIndex((exercise) => exercise.id === id),
       )
-      .findLast((exercise) => steady.has(exercise.id))?.id ?? null;
+      .filter((e) => steady.has(e.id)).length;
+  const swaps = slots
+    .flatMap(({ before: was, after }) =>
+      was && after && was.id !== after.id ? [{ was, after }] : [],
+    )
+    .filter(({ was, after }) => steadyBefore(opened, was.id) === steadyBefore(next, after.id))
+    .sort((a, b) => next.indexOf(a.after) - next.indexOf(b.after));
+  const swapsStayed = inOrder(swaps.map(({ was }) => opened.indexOf(was)));
+  const placed = new Set(swaps.filter((_, i) => swapsStayed.has(i)).map(({ was }) => was.id));
 
   const result: ExerciseChange[] = [];
   for (const { key, before: was, after } of slots) {
@@ -333,8 +342,7 @@ export function exerciseChanges(
       continue;
     }
     if (was.id !== after.id) {
-      const moved = anchor(opened, was.id) !== anchor(next, after.id);
-      result.push({ key, kind: "replaced", before: was, after, moved });
+      result.push({ key, kind: "replaced", before: was, after, moved: !placed.has(was.id) });
       continue;
     }
     const wasSets = new Map(was.sets.map((set) => [set.id, set]));
@@ -365,8 +373,8 @@ export function exerciseChanges(
           : !partnersAfter
             ? "left"
             : "new";
-    const moved = !stayed.has(keptAfter.indexOf(after.id));
-    if (setsAdded || setsRemoved || targets || rest || superset || moved)
+    const placeMoved = !stayed.has(keptAfter.indexOf(after.id));
+    if (setsAdded || setsRemoved || targets || rest || superset || placeMoved)
       result.push({
         key,
         kind: "changed",
@@ -377,7 +385,7 @@ export function exerciseChanges(
         targets,
         rest,
         superset,
-        moved,
+        moved: placeMoved,
         skipped: skipped.has(after.id),
       });
   }

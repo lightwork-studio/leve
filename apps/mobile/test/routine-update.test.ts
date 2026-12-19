@@ -715,3 +715,44 @@ it("links a swap only where the server's release keeps the link, and pairs by pl
     await world.dispose();
   }
 });
+
+it("marks replacements that trade places as moved, and puts both back when left out", () => {
+  const id = push();
+  const planned = routine(id).exercises;
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  replaceWorkoutExercise(store, workout, bench.id, EXERCISES.bench.id, EXERCISES.curl);
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  moveWorkoutExercise(store, workout, row.id, -1);
+  logSet(store, at(bench.sets, 0), { weightKg: 14, reps: 10 });
+  logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 9, reps: 12 });
+  const update = routineUpdate(store, workout);
+  if (!update) throw new Error("No update");
+  expect(described(update)).toEqual([
+    ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
+    ["Bench Press → Biceps Curl", "replaced", "1 set · 14 kg × 10"],
+    ["Lateral Raise", "changed", "8 kg × 10–15 → 9 kg × 10–15"],
+  ]);
+  const left = new Set([keyOf(update, "Bench Press"), keyOf(update, "Barbell Row")]);
+  expect(pickedPlan(update, left)?.map(({ id }) => id)).toEqual([
+    planned[0]?.id,
+    planned[1]?.id,
+    planned[2]?.id,
+  ]);
+});
+
+it("doesn't mark a replacement that kept its place when another exercise moved past it", () => {
+  // d moves to the front and b is replaced by x where it was.
+  const update = updateOf(
+    [planned("a"), planned("b"), planned("c"), planned("d")],
+    [planned("d"), planned("a"), planned("x"), planned("c")],
+  );
+  expect(
+    update.exercises.map((change) => [change.key, change.kind, "moved" in change && change.moved]),
+  ).toEqual([
+    ["d", "changed", true],
+    ["b", "replaced", false],
+  ]);
+});
