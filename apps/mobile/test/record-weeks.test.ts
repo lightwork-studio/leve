@@ -201,6 +201,10 @@ describe("RecordRhythm", () => {
     expect(bars(root).at(-1)?.props.accessibilityLabel).toBe("This week: 3 records");
     expect(bars(root).at(-2)?.props.accessibilityLabel).toBe("7–13 Dec: no records");
     expect(texts(root).slice(0, 2)).toEqual(["3", "this week · most in a week yet"]);
+    expect(
+      root.findAll((n) => n.props.accessible === true && n.props.accessibilityLabel)[0]?.props
+        .accessibilityLabel,
+    ).toBe("3 records, this week · most in a week yet");
     expect(link(root)?.props.href).toEqual({
       pathname: "/records",
       params: { week: String(day(11, 14)) },

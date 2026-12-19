@@ -16,6 +16,7 @@ import { progressData } from "../src/data/read.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
 import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
+import { startOfWeek } from "../src/model/train.ts";
 import { AboutSheet } from "../src/ui/about-sheet.tsx";
 import { BodyweightEditor } from "../src/ui/bodyweight-editor.tsx";
 import { dayLabel } from "../src/ui/format.ts";
@@ -351,8 +352,8 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
     const records = group("Records").findAllByType(Link);
     expect(records).toHaveLength(1);
     expect(records[0]?.props.href.pathname).toBe("/records");
-    expect(Number(records[0]?.props.href.params.week)).toBeLessThanOrEqual(
-      Date.parse("2026-11-10T12:00:00Z"),
+    expect(records[0]?.props.href.params.week).toBe(
+      String(startOfWeek(card.today, progressData(store).settings.firstWeekday)),
     );
     expect(records[0]?.props.children.props.accessibilityLabel).toBe(
       "This week's 5 records in 1 lift: Bench Press",

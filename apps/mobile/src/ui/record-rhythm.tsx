@@ -80,14 +80,19 @@ export function RecordRhythm({
   const count = week.records.length;
   const lifts = week.exerciseIds.map(names);
   const first = weeks[0];
+  const line = recordWeekLine(week, current, records, firstWeekday, today);
 
   return (
     <Group label="Records" aside={`Last ${RECORD_WEEKS} weeks`} style={style}>
       <View style={styles.chart}>
-        <View style={styles.head}>
+        <View
+          accessible
+          accessibilityLabel={`${count ? plural(count, "record") : "No records"}, ${line}`}
+          style={styles.head}
+        >
           <Text style={styles.count}>{count}</Text>
           <Text style={styles.line} numberOfLines={1}>
-            {recordWeekLine(week, current, records, firstWeekday, today)}
+            {line}
           </Text>
         </View>
         <View style={styles.bars}>
@@ -113,7 +118,7 @@ export function RecordRhythm({
                     styles.bar,
                     {
                       height: n ? Math.max(STUB * 2, (n / most) * PLOT) : STUB,
-                      backgroundColor: selected ? c.record : n ? c.s3 : c.line,
+                      backgroundColor: selected ? c.record : n ? c.bar : c.line,
                     },
                   ]}
                 />
