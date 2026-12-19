@@ -686,61 +686,70 @@ describe.each(cases)("server $server × archived peer $peer", (matrixCase) => {
   });
 });
 
-it("round-trips the consolidated workout fields and records on a fresh 1.0 account", async () => {
-  const server = world.server({ releases: ["1.0"] });
-  const opts = { server: "s", account: "alice", transport: server.transport("alice") };
-  const writer = await world.phone("writer", opts);
-  const reader = await world.phone("reader", opts);
-  const plan = { title: "Strength", exercises: [] };
-  const note = { workoutId: "w", pinned: true, text: "Check grip", createdAt: ENDED, agent: null };
-  const reply = { noteId: "n", text: "Keep the same setup", createdAt: ENDED, agent: "Coach" };
-  // Written in no workout, so deleting one never takes it along.
-  const exerciseNote = {
-    exerciseId: "squat",
-    workoutId: null,
-    pinned: true,
-    text: "Belt on the top set",
-    createdAt: ENDED,
-    agent: null,
-  };
-  const exerciseReply = {
-    noteId: "x",
-    text: "And for the back-off",
-    createdAt: ENDED,
-    agent: null,
-  };
-  writer.store.put("workout", "w", workout("Squats", { initialPlan: plan }));
-  writer.store.put("workout_exercise", "e", entry("w", "Squat"));
-  writer.store.put(
-    "workout_set",
-    "s",
-    set("e", { repsInReserve: 0, planSlot: { exercise: 0, set: 0 } }),
-  );
-  writer.store.put("workout_note", "n", note);
-  writer.store.put("workout_note_comment", "c", reply);
-  writer.store.put("exercise_note", "x", exerciseNote);
-  writer.store.put("exercise_note_comment", "xc", exerciseReply);
-  writer.store.put("workout_rest", "w", { workoutId: "w", seconds: 0 });
+it.each(["1.0", "1.1"] as const)(
+  "round-trips the consolidated workout fields and records on a fresh %s account",
+  async (release) => {
+    const server = world.server({ releases: [release] });
+    const opts = { server: "s", account: "alice", transport: server.transport("alice") };
+    const writer = await world.phone("writer", opts);
+    const reader = await world.phone("reader", opts);
+    const plan = { title: "Strength", exercises: [] };
+    const note = {
+      workoutId: "w",
+      pinned: true,
+      text: "Check grip",
+      createdAt: ENDED,
+      agent: null,
+    };
+    const reply = { noteId: "n", text: "Keep the same setup", createdAt: ENDED, agent: "Coach" };
+    // Written in no workout, so deleting one never takes it along.
+    const exerciseNote = {
+      exerciseId: "squat",
+      workoutId: null,
+      pinned: true,
+      text: "Belt on the top set",
+      createdAt: ENDED,
+      agent: null,
+    };
+    const exerciseReply = {
+      noteId: "x",
+      text: "And for the back-off",
+      createdAt: ENDED,
+      agent: null,
+    };
+    writer.store.put("workout", "w", workout("Squats", { initialPlan: plan }));
+    writer.store.put("workout_exercise", "e", entry("w", "Squat"));
+    writer.store.put(
+      "workout_set",
+      "s",
+      set("e", { repsInReserve: 0, planSlot: { exercise: 0, set: 0 } }),
+    );
+    writer.store.put("workout_note", "n", note);
+    writer.store.put("workout_note_comment", "c", reply);
+    writer.store.put("exercise_note", "x", exerciseNote);
+    writer.store.put("exercise_note_comment", "xc", exerciseReply);
+    writer.store.put("workout_rest", "w", { workoutId: "w", seconds: 0 });
 
-  expect(await writer.sync()).toMatchObject({ state: "synced", pushed: 8 });
-  expectSynced(await reader.sync());
-  await reader.restart();
+    expect(await writer.sync()).toMatchObject({ state: "synced", pushed: 8 });
+    expectSynced(await reader.sync());
+    await reader.restart();
 
-  expect(reader.store.syncState()).toMatchObject({
-    release: "1.0",
-    features: EXPECTED_FEATURES["1.0"],
-  });
-  expect(reader.store.get("workout", "w")?.content?.initialPlan).toEqual(plan);
-  expect(reader.store.get("workout_set", "s")?.content).toMatchObject({
-    repsInReserve: 0,
-    planSlot: { exercise: 0, set: 0 },
-  });
-  expect(reader.store.get("workout_note", "n")?.content).toEqual(note);
-  expect(reader.store.get("workout_note_comment", "c")?.content).toEqual(reply);
-  expect(reader.store.get("exercise_note", "x")?.content).toEqual(exerciseNote);
-  expect(reader.store.get("exercise_note_comment", "xc")?.content).toEqual(exerciseReply);
-  expect(reader.store.get("workout_rest", "w")?.content).toEqual({ workoutId: "w", seconds: 0 });
-});
+    expect(reader.store.syncState()).toMatchObject({
+      release,
+      features: EXPECTED_FEATURES[release],
+    });
+    expect(reader.store.get("workout", "w")?.content?.initialPlan).toEqual(plan);
+    expect(reader.store.get("workout_set", "s")?.content).toMatchObject({
+      repsInReserve: 0,
+      planSlot: { exercise: 0, set: 0 },
+    });
+    expect(reader.store.get("workout_note", "n")?.content).toEqual(note);
+    expect(reader.store.get("workout_note_comment", "c")?.content).toEqual(reply);
+    expect(reader.store.get("exercise_note", "x")?.content).toEqual(exerciseNote);
+    expect(reader.store.get("exercise_note_comment", "xc")?.content).toEqual(exerciseReply);
+    expect(reader.store.get("workout_rest", "w")?.content).toEqual({ workoutId: "w", seconds: 0 });
+  },
+);
 
 it("keeps the planned exercise a swap replaced through a 1.0 client's edit, which never sees it", async () => {
   const server = world.server();

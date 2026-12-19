@@ -661,8 +661,8 @@ const SET_VALUES = [
 
 /**
  * Whether a swap may record the planned exercise it replaced: always without an account, and once
- * sync settles on a release that has the field, so a server without it never holds the entry
- * partially synced.
+ * sync settles on a release that has the field, so a signed-in swap never leaves the entry
+ * partially synced on a server without it.
  */
 function canLinkReplacement(store: DeviceStore): boolean {
   const { account, release, refreshFrom, restoring } = store.syncState();

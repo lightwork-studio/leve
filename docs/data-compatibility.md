@@ -429,10 +429,11 @@ automatically. A device runs at most one workout at a time.
 
 Swapping a planned exercise for another records, on the workout entry, which exercise of the
 workout's initial plan it took the place of (`replacedPlanExercise`, release 1.1). The routine
-update then lists the swap as one replaced exercise wherever the entry has moved. A phone writes it
-only without an account or once sync has settled on a release that has the field, so a server
-without it never holds the entry partially synced; without it, the update pairs a removed and an
-added exercise only by place.
+update then lists the swap as one replaced exercise wherever the entry has moved; without it, the
+update pairs a removed and an added exercise only by place. A signed-in phone writes it only once
+sync has settled on a release that has the field. One written without an account, or before the
+phone moves to a server without the field, follows the rule for partially synced records: the
+entry is sent without it and again in full once the server supports it.
 
 ## Storage upgrades
 

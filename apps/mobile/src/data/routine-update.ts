@@ -48,8 +48,11 @@ type PlanExercise = StoredPlan[number];
 export type ExerciseChange = { key: string } & (
   | { kind: "added"; after: PlanExercise }
   | { kind: "removed"; before: PlanExercise }
-  /** Removed where an exercise was added in its place, as replacing one in a workout does. */
-  | { kind: "replaced"; before: PlanExercise; after: PlanExercise }
+  /**
+   * Removed where an exercise was added in its place, as replacing one in a workout does. `moved`:
+   * the place itself moved among the exercises the routine keeps.
+   */
+  | { kind: "replaced"; before: PlanExercise; after: PlanExercise; moved: boolean }
   | {
       kind: "changed";
       before: PlanExercise;
@@ -309,6 +312,15 @@ export function exerciseChanges(
     .map(({ id }) => id);
   const keptAfter = next.filter(({ id }) => before.has(id)).map(({ id }) => id);
   const stayed = inOrder(keptAfter.map((id) => keptBefore.indexOf(id)));
+  // The kept exercises that didn't move, and the last of them before an exercise in a plan.
+  const steady = new Set(keptAfter.filter((_, i) => stayed.has(i)));
+  const anchor = (plan: StoredPlan, id: string) =>
+    plan
+      .slice(
+        0,
+        plan.findIndex((exercise) => exercise.id === id),
+      )
+      .findLast((exercise) => steady.has(exercise.id))?.id ?? null;
 
   const result: ExerciseChange[] = [];
   for (const { key, before: was, after } of slots) {
@@ -321,7 +333,8 @@ export function exerciseChanges(
       continue;
     }
     if (was.id !== after.id) {
-      result.push({ key, kind: "replaced", before: was, after });
+      const moved = anchor(opened, was.id) !== anchor(next, after.id);
+      result.push({ key, kind: "replaced", before: was, after, moved });
       continue;
     }
     const wasSets = new Map(was.sets.map((set) => [set.id, set]));
@@ -419,8 +432,8 @@ function linked(update: RoutineUpdate): Map<string, string[]> {
  * leaves the routine as it is. A change left out also leaves out its superset partners' (see
  * partnerKeys), and keeps each exercise as the routine plans it: an added exercise isn't added, a
  * replaced one stays in its replacement's place, a changed one keeps its plan, and a removed one,
- * or one whose move is left out, goes back after the exercise it followed in the routine (past that
- * exercise's superset, unless it belongs to it).
+ * or one whose move is left out (a replaced one's too, when its place moved), goes back after the
+ * exercise it followed in the routine (past that exercise's superset, unless it belongs to it).
  *
  * So each superset comes whole from one plan. A routine superset's members are gathered after its
  * first one, should a change taken from the workout sit between them. Supersets keep their numbers, the workout's first; a routine superset whose number
@@ -445,7 +458,8 @@ export function pickedPlan(update: RoutineUpdate, left: ReadonlySet<string>): St
     if (!before) continue;
     const change = changes.get(key);
     const pick: Pick = { exercise: before, from: "before" };
-    if (after && !(change?.kind === "changed" && change.moved)) picked.push(pick);
+    const moved = (change?.kind === "changed" || change?.kind === "replaced") && change.moved;
+    if (after && !moved) picked.push(pick);
     else restored.push(pick);
   }
   const together = (a: Pick | undefined, b: Pick | undefined) =>

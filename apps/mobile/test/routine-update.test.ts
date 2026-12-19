@@ -418,20 +418,21 @@ it("lists an exercise moved and then replaced as one replaced exercise, in its n
   // The row goes to the end first, and is then swapped for a face pull.
   moveWorkoutExercise(store, workout, row.id, 1);
   replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
-  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  for (const set of bench.sets) logSet(store, set, { weightKg: 62.5, reps: 8 });
   for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
   logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
 
   const update = routineUpdate(store, workout);
   expect(described(update)).toEqual([
-    ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15"],
+    ["Bench Press", "changed", "60 kg × 8 → 62.5 kg × 8"],
+    ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
   ]);
   if (!update) throw new Error("No update");
-  // Leaving the replacement out keeps the row, in the place the workout gave it.
+  // Leaving the replacement out leaves its move out too: the row goes back after the bench press.
   expect(pickedPlan(update, new Set([keyOf(update, "Barbell Row")]))?.map(({ id }) => id)).toEqual([
     planned[0]?.id,
-    planned[2]?.id,
     planned[1]?.id,
+    planned[2]?.id,
   ]);
   finishWorkout(store, workout, { countForRoutine: true, routineUpdate: update });
   expect(routine(id).exercises.map(({ exerciseId }) => exerciseId)).toEqual([
@@ -453,7 +454,7 @@ it("keeps the link to the routine's exercise when the replacement is replaced ag
   for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
   logSet(store, at(row.sets, 0), { weightKg: 14, reps: 10 });
   expect(described(routineUpdate(store, workout))).toEqual([
-    ["Barbell Row → Biceps Curl", "replaced", "1 set · 14 kg × 10"],
+    ["Barbell Row → Biceps Curl", "replaced", "1 set · 14 kg × 10 · moved"],
   ]);
 });
 
