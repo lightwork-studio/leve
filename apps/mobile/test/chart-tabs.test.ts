@@ -50,22 +50,22 @@ async function tabs(quiet: boolean) {
   if (!root) throw Error("Did not mount");
   const list = root.find((n) => n.props.accessibilityRole === "tablist");
   const tab = (label: string) =>
-    root.find(
-      (n: ReactTestInstance) =>
-        n.type === "Tap" && n.findAll((child) => child.props.label === label).length > 0,
-    );
+    root
+      .findAllByType("Tap" as never)
+      .find((n: ReactTestInstance) => n.findAll((child) => child.props.label === label).length);
+  if (!tab("Month") || !tab("Year")) throw Error("Missing a tab");
   return { root, list, tab, picked };
 }
 
 it("holds a card heading's tabs still in a row, where a drag can't scroll them", async () => {
   const { root, list, tab, picked } = await tabs(true);
   expect(list.type).toBe("View");
-  expect(root.findAll((n) => n.type === "ScrollView")).toHaveLength(0);
+  expect(root.findAllByType("ScrollView" as never)).toHaveLength(0);
   expect(list.props.style).toMatchObject({ flexDirection: "row" });
   expect(list.findAll((n) => n.props.accessibilityRole === "tab")).toHaveLength(2);
 
-  await act(() => tab("Year").props.onPress());
-  await act(() => tab("Month").props.onPress());
+  await act(() => tab("Year")?.props.onPress());
+  await act(() => tab("Month")?.props.onPress());
   expect(picked).toEqual(["year"]);
 });
 
