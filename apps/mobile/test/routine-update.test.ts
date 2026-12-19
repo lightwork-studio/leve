@@ -408,6 +408,52 @@ it("pairs only removed and added exercises that sit in the same place", () => {
   ]);
 });
 
+it("lists an exercise moved and then replaced as one replaced exercise, in its new place", () => {
+  const id = push();
+  const planned = routine(id).exercises;
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  // The row goes to the end first, and is then swapped for a face pull.
+  moveWorkoutExercise(store, workout, row.id, 1);
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+
+  const update = routineUpdate(store, workout);
+  expect(described(update)).toEqual([
+    ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15"],
+  ]);
+  if (!update) throw new Error("No update");
+  // Leaving the replacement out keeps the row, in the place the workout gave it.
+  expect(pickedPlan(update, new Set([keyOf(update, "Barbell Row")]))?.map(({ id }) => id)).toEqual(
+    [planned[0]?.id, planned[2]?.id, planned[1]?.id],
+  );
+  finishWorkout(store, workout, { countForRoutine: true, routineUpdate: update });
+  expect(routine(id).exercises.map(({ exerciseId }) => exerciseId)).toEqual([
+    EXERCISES.bench.id,
+    EXERCISES.lateral.id,
+    EXERCISES.facepull.id,
+  ]);
+});
+
+it("keeps the link to the routine's exercise when the replacement is replaced again, or moved after", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+  replaceWorkoutExercise(store, workout, row.id, EXERCISES.facepull.id, EXERCISES.curl);
+  moveWorkoutExercise(store, workout, row.id, -1);
+  for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  logSet(store, at(row.sets, 0), { weightKg: 14, reps: 10 });
+  expect(described(routineUpdate(store, workout))).toEqual([
+    ["Barbell Row → Biceps Curl", "replaced", "1 set · 14 kg × 10"],
+  ]);
+});
+
 it("saves only the changes picked: a change left out keeps the routine's exercise as planned", () => {
   const id = push();
   const planned = routine(id).exercises;
