@@ -38,13 +38,17 @@ export function AboutSheet({
                 <View style={styles.markCell}>
                   <KeyMark mark={item.mark} />
                 </View>
-                <Text style={styles.keyText}>{item.text}</Text>
+                <Text selectable={false} style={styles.keyText}>
+                  {item.text}
+                </Text>
               </View>
             ))}
           </View>
         )}
+        {/* Not selectable: on the web a mouse drag on selectable text selects it, which ends the
+            drag that closes the sheet. */}
         {paragraphs.map((text) => (
-          <Text key={text} style={styles.paragraph}>
+          <Text key={text} selectable={false} style={styles.paragraph}>
             {text}
           </Text>
         ))}
@@ -58,7 +62,7 @@ function KeyMark({ mark }: { mark: AboutMark }) {
   const styles = useStyles(sheet);
   if (typeof mark === "object") {
     return (
-      <Text style={styles.figure} aria-hidden>
+      <Text selectable={false} style={styles.figure} aria-hidden>
         {mark.figure}
       </Text>
     );

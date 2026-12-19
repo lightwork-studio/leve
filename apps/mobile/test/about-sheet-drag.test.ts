@@ -108,6 +108,9 @@ describe("info sheet drag", () => {
     expect(holdsText(view, "About weekly sets")).toBe(true);
     // The body doesn't scroll, so iOS's bounce can't take the touch from the drag.
     expect(body.props.scrollEnabled).toBe(false);
+    // Nor does a mouse drag on the web select the text, which would end the drag.
+    const text = root.find((node) => node.type === "Text" && node.children.includes(paragraph));
+    expect(text.props.selectable).toBe(false);
     expect(dragDown(view, 200)).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
