@@ -2,7 +2,13 @@ import { requireOptionalNativeModule } from "expo";
 import { useSegments } from "expo-router";
 import { useEffect } from "react";
 import { AppState } from "react-native";
+import { padTraceEvent, setPadTraceSink } from "./pad-trace.ts";
 import { screenName, sendTimings } from "./timings.ts";
+
+interface TouchRecorder {
+  start(padTag: number): Promise<void>;
+  stop(): Promise<unknown>;
+}
 
 interface TimingStore {
   setLeveActivityTimingsRecorded?(on: boolean): void;
@@ -19,6 +25,18 @@ const client = process.env.EXPO_PUBLIC_POSTHOG_KEY
   : null;
 // Expo Go lacks the widgets module, like any binary without Leve's Live Activity.
 const timings = requireOptionalNativeModule<TimingStore>("ExpoWidgets");
+// Where fingers land on the live workout's number pad (src/diagnostics/pad-trace.ts). A binary
+// without the recorder still sends what JavaScript received.
+const recorder = client ? requireOptionalNativeModule<TouchRecorder>("LeveTouchTrace") : null;
+if (client)
+  setPadTraceSink({
+    start: (padTag) => {
+      if (padTag !== undefined) void recorder?.start(padTag).catch(() => {});
+    },
+    stop: () => (recorder ? recorder.stop() : Promise.resolve(null)),
+    send: (properties) => void client.capture(padTraceEvent, { ...properties }),
+    now: () => performance.now(),
+  });
 
 /** Names each screen for PostHog and sends the Lock Screen timings iOS kept meanwhile. */
 export function DiagnosticsHost() {
