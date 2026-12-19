@@ -153,24 +153,23 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
     ),
     history("mystery", "Mystery", [session(1, 1, null)]),
   ];
-  const screen = await mount(
-    createElement(MuscleCard, {
-      exercises: many,
-      workouts: workouts as WorkoutPoint[],
-      today: TODAY,
-      lookup: (id: string) =>
-        id === "mystery"
-          ? undefined
-          : ({ primaryMuscles: [id], secondaryMuscles: [] } as MuscleTargets),
-      unit: "kg",
-      secondaries: true,
-      onSecondariesChange: () => {},
-    }),
-  );
+  const element = createElement(MuscleCard, {
+    exercises: many,
+    workouts: workouts as WorkoutPoint[],
+    today: TODAY,
+    lookup: (id: string) =>
+      id === "mystery"
+        ? undefined
+        : ({ primaryMuscles: [id], secondaryMuscles: [] } as MuscleTargets),
+    unit: "kg",
+    secondaries: true,
+    onSecondariesChange: () => {},
+  });
+  const screen = await mount(element);
   try {
     const root = screen.root;
-    const listed = () =>
-      root
+    const listedIn = (on: ReactTestInstance) =>
+      on
         .findAll(
           (n) =>
             n.type === "button" &&
@@ -178,6 +177,7 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
             /, (\d.* sets?|not trained)$/.test(n.props.accessibilityLabel ?? ""),
         )
         .map((n) => [n.props.accessibilityLabel, n.props.accessibilityState?.selected]);
+    const listed = () => listedIn(root);
     expect(listed()).toEqual([
       ["Chest, 7 sets", false],
       ["Lats, 6 sets", false],
@@ -236,14 +236,26 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
     expect(JSON.parse(files.get("document/leve-device-preferences.json") ?? "{}")).toMatchObject({
       muscleCardOpen: true,
     });
+    // Picking a muscle further down leaves the fold as it is, open or closed.
+    await act(() => bigFigure(root).onSelect("calves"));
+    expect(listed()).toHaveLength(7);
+    expect(fold().props.accessibilityLabel).toBe("Show the top 5 muscles only");
+    await act(() => bigFigure(root).onSelect("calves"));
     // An untrained muscle picked there still gets its row, last.
     await act(() => bigFigure(root).onSelect("glutes"));
     expect(listed().at(-1)).toEqual(["Glutes, not trained", true]);
     expect(listed()).toHaveLength(8);
-    // Closed again, it is back to the top five and what the figure can't draw.
     await act(() => bigFigure(root).onSelect("glutes"));
+    // Shown again after a restart, the card starts open.
+    forgetDevicePreferences();
+    const again = await mount(element);
+    expect(listedIn(again.root)).toHaveLength(7);
+    await act(() => again.unmount());
+    // Closed again, it is back to the top five and what the figure can't draw.
     await act(() => fold().props.onPress());
     expect(listed()).toHaveLength(6);
+    await act(() => bigFigure(root).onSelect("calves"));
+    expect(texts(fold())).toEqual(["All 7 muscles", "+1"]);
   } finally {
     await act(() => screen.unmount());
     vi.unstubAllGlobals();

@@ -301,11 +301,16 @@ export function MuscleCard({
   const max = rows[0]?.[1] ?? 0;
   const value = selected ? (activity.amounts[selected as keyof MuscleAmounts] ?? 0) : 0;
   // The top five, and a muscle picked on the figure further down; the figure shows the rest, and
-  // opening the list adds them.
-  const top = listedMuscles(rows, selected, activity.amounts, DRAWN);
-  const all = listedMuscles(rows, selected, activity.amounts, DRAWN, rows.length);
-  const hidden = all.length - top.length;
-  const listed = open ? all : top;
+  // opening the list adds them. The fold's count leaves the pick out, so picking a muscle further
+  // down doesn't change it.
+  const listed = listedMuscles(
+    rows,
+    selected,
+    activity.amounts,
+    DRAWN,
+    open ? rows.length : MUSCLES_LISTED,
+  );
+  const hidden = rows.length - listedMuscles(rows, null, activity.amounts, DRAWN).length;
   const contributions = selected ? activity.byGroup.get(selected) : undefined;
   const toggle = (group: string) => setSelected((was) => (was === group ? null : group));
 
