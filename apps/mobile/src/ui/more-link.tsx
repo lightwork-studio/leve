@@ -6,7 +6,7 @@ import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 /**
- * The last row of a group that shows only the first few of something: "All records 214 ›",
+ * The last row of a group that shows only the first few of something: "All exercises 48 ›",
  * opening the page with all of them. It reads like Weekly sets' fold, but points on instead of
  * down.
  */

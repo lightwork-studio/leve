@@ -346,12 +346,17 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
       pathname: "/exercise/[id]",
       params: { id: EXERCISES.bench.id },
     });
-    // Records shows the latest five and ends in the page with all of them: each exercise's first
-    // session set its heaviest, 1RM, best set, volume and reps; the second bench matched the first.
+    // Records charts records per week and opens this week's: the second bench session set its
+    // heaviest, 1RM, best set, volume and reps; the third matched it.
     const records = group("Records").findAllByType(Link);
-    expect(records).toHaveLength(6);
-    expect(records.at(-1)?.props.href).toBe("/records");
-    expect(records.at(-1)?.props.children.props.accessibilityLabel).toBe("All 10 records");
+    expect(records).toHaveLength(1);
+    expect(records[0]?.props.href.pathname).toBe("/records");
+    expect(Number(records[0]?.props.href.params.week)).toBeLessThanOrEqual(
+      Date.parse("2026-11-10T12:00:00Z"),
+    );
+    expect(records[0]?.props.children.props.accessibilityLabel).toBe(
+      "This week's 5 records in 1 lift: Bench Press",
+    );
     // Most trained ends in every exercise; the bottom group keeps only bodyweight.
     expect(group("Most trained").findAllByType(Link).at(-1)?.props.href).toBe("/exercises");
     expect(links.slice(-1)).toEqual(["/bodyweight"]);

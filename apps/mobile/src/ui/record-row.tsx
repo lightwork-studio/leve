@@ -11,7 +11,7 @@ import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
 /**
- * A record as Progress and All records list it: the brass mark, the exercise, which record and
+ * A record as the Records page lists it: the brass mark, the exercise, which record and
  * the day, then the figure. It opens the exercise's page.
  */
 export function RecordRow({

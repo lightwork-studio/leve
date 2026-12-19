@@ -1,6 +1,6 @@
 import type { WeightUnit } from "@leve/core";
 import { Link } from "expo-router";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { recordBodyweight } from "../../src/data/bodyweight.ts";
@@ -19,7 +19,7 @@ import { Group, InfoAside } from "../../src/ui/group.tsx";
 import { ChevronIcon, PlusIcon } from "../../src/ui/icons.tsx";
 import { MoreLink } from "../../src/ui/more-link.tsx";
 import { MuscleCard } from "../../src/ui/muscle-map.tsx";
-import { RecordRow } from "../../src/ui/record-row.tsx";
+import { RecordRhythm } from "../../src/ui/record-rhythm.tsx";
 import { TabScreen } from "../../src/ui/screen.tsx";
 import { Sparkline } from "../../src/ui/sparkline.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
@@ -27,7 +27,6 @@ import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useToday } from "../../src/ui/use-now.ts";
 import { WeeklySets } from "../../src/ui/weekly-sets.tsx";
 
-const RECORDS_SHOWN = 5;
 const LIFTS_SHOWN = 5;
 
 /** What the ⓘ by Muscles says, with or without secondary muscles' half credit. */
@@ -42,9 +41,8 @@ export function musclesAbout(secondaries: boolean): string[] {
 }
 
 /**
- * Progress: the muscles trained, the weekly sets, the latest records and the most trained lifts'
- * trends, each list ending in a way to see the rest, then bodyweight. The week itself is in the
- * bar over the tabs.
+ * Progress: the muscles trained, the weekly sets, the records each week brought and the most
+ * trained lifts' trends, then bodyweight. The week itself is in the bar over the tabs.
  */
 export default function ProgressScreen() {
   const { settings, index, muscleTargets, measurements, catalog } = useProgress();
@@ -52,11 +50,14 @@ export default function ProgressScreen() {
   const unit = settings.weightUnit;
   // Muscles and lifts change with the day, not the minute: this renders again only when it turns.
   const today = useToday();
-  const allRecords = useMemo(
+  const records = useMemo(
     () => recentRecords(index).filter((record) => index.byExercise.has(record.exerciseId)),
     [index],
   );
-  const records = allRecords.slice(0, RECORDS_SHOWN);
+  const recordName = useCallback(
+    (exerciseId: string) => index.byExercise.get(exerciseId)?.name ?? "",
+    [index],
+  );
   const lifts = useMemo(() => mainLifts(index, today, LIFTS_SHOWN), [index, today]);
   // The user's own exercises still in use: archived ones are left out of the count.
   const own = useMemo(
@@ -106,30 +107,13 @@ export default function ProgressScreen() {
       <WeeklySets data={weekly} secondaries={secondaries} today={today} />
 
       {records.length > 0 && (
-        <Group label="Records" aside="Recent" style={styles.group}>
-          {records.map((record, i) => {
-            const history = index.byExercise.get(record.exerciseId);
-            if (!history) return null;
-            return (
-              <RecordRow
-                key={`${record.workoutId}-${record.exerciseId}-${record.metric}`}
-                record={record}
-                history={history}
-                unit={unit}
-                settings={settings}
-                divider={i > 0}
-              />
-            );
-          })}
-          {allRecords.length > records.length && (
-            <MoreLink
-              href="/records"
-              label="All records"
-              count={allRecords.length}
-              accessibilityLabel={`All ${allRecords.length} records`}
-            />
-          )}
-        </Group>
+        <RecordRhythm
+          records={records}
+          names={recordName}
+          today={today}
+          firstWeekday={settings.firstWeekday}
+          style={styles.group}
+        />
       )}
 
       {lifts.length > 0 && (
