@@ -93,7 +93,8 @@ export function Keypad({
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: one trace for as long as the pad shows; the field it types into is followed below.
   useEffect(() => {
-    padTrace.open(trace, metric);
+    // The recorder keeps the touches on this view (React Native's elements carry their tag).
+    padTrace.open(trace, metric, (pad.current as { __nativeTag?: number } | null)?.__nativeTag);
     measure();
     return () => padTrace.close();
   }, [trace]);

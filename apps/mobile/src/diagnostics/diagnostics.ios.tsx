@@ -6,7 +6,7 @@ import { padTraceEvent, setPadTraceSink } from "./pad-trace.ts";
 import { screenName, sendTimings } from "./timings.ts";
 
 interface TouchRecorder {
-  start(): Promise<void>;
+  start(padTag: number): Promise<void>;
   stop(): Promise<unknown>;
 }
 
@@ -30,7 +30,9 @@ const timings = requireOptionalNativeModule<TimingStore>("ExpoWidgets");
 const recorder = client ? requireOptionalNativeModule<TouchRecorder>("LeveTouchTrace") : null;
 if (client)
   setPadTraceSink({
-    start: () => void recorder?.start().catch(() => {}),
+    start: (padTag) => {
+      if (padTag !== undefined) void recorder?.start(padTag).catch(() => {});
+    },
     stop: () => (recorder ? recorder.stop() : Promise.resolve(null)),
     send: (properties) => void client.capture(padTraceEvent, { ...properties }),
     now: () => performance.now(),

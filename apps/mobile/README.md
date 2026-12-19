@@ -79,8 +79,9 @@ Leve Preview, the TestFlight build, sends PostHog (EU Cloud) a session replay, s
 errors, the Lock Screen tap timings and a trace of each time the live workout's number pad
 shows, so a bug can be looked up by when it happened (`src/diagnostics`, and "Test builds on
 TestFlight" in the privacy policy). The trace (`src/diagnostics/pad-trace.ts`) follows each
-finger from iOS (`modules/leve-touch-trace`, which every build carries but which records only
-when that code starts it) to the pad and the key it pressed, to find keys typed but lost. It does so because its
+finger on the pad from iOS (`modules/leve-touch-trace`, which every build carries but which
+records only when that code starts it, and only touches on the pad) to the key it pressed, to find
+keys typed but lost. It does so because its
 profile in `eas.json` sets the project's public key, `EXPO_PUBLIC_POSTHOG_KEY`. Leve Dev loads its
 JavaScript from your development server, so set the key in your shell or `.env` to try it there.
 App Store builds never get it: `app.config.js` refuses the key for the production variant, so keep
