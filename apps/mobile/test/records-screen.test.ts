@@ -44,7 +44,8 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
-vi.mock("expo-router", () => ({ Link: "Link" }));
+const params = vi.hoisted(() => ({ week: undefined as string | undefined }));
+vi.mock("expo-router", () => ({ Link: "Link", useLocalSearchParams: () => params }));
 vi.mock("../src/ui/back-link.tsx", () => ({ BackLink: "Back" }));
 vi.mock("../src/ui/screen.tsx", () => ({ TabTitle: "Title" }));
 vi.mock("../src/ui/empty-state.tsx", () => ({ EmptyState: "Empty" }));
@@ -61,6 +62,7 @@ afterEach(async () => {
   store?.close();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  params.week = undefined;
 });
 
 async function open() {
@@ -143,4 +145,45 @@ it("says there are no records yet before a workout is finished", async () => {
   expect(root.findAllByType("Link" as never)).toHaveLength(0);
   expect(root.findByType("Title" as never).props.eyebrow).toBeUndefined();
   expect(root.findByType("Empty" as never).props.title).toBe("No records yet.");
+});
+
+it("lists one week's records when Progress opens a week", async () => {
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/week-records.db",
+    appVersion: "test",
+  });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  train("2026-11-05", EXERCISES.bench, 60);
+  // Sunday the 8th closes the week before.
+  train("2026-11-08", EXERCISES.bench, 70);
+  train("2026-11-10", EXERCISES.pushdown, 20);
+  params.week = String(new Date(2026, 10, 9).getTime());
+  const root = await open();
+  const labels = root
+    .findAllByType("Link" as never)
+    .map((row) => row.props.children.props.accessibilityLabel as string);
+  expect(labels).toHaveLength(5);
+  expect(labels.every((label) => label.startsWith("Record: Triceps Pushdown,"))).toBe(true);
+  expect(root.findByType("Title" as never).props.eyebrow).toBe("9–15 Nov · 5 records");
+});
+
+it("says a week opened from Progress has no records, and ignores a week it can't read", async () => {
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/empty-week.db",
+    appVersion: "test",
+  });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  train("2026-11-05", EXERCISES.bench, 60);
+  params.week = String(new Date(2026, 10, 9).getTime());
+  let root = await open();
+  expect(root.findAllByType("Link" as never)).toHaveLength(0);
+  expect(root.findByType("Title" as never).props.eyebrow).toBe("9–15 Nov");
+  expect(root.findByType("Empty" as never).props.title).toBe("No records that week.");
+  await act(() => screen?.unmount());
+  params.week = "soon";
+  root = await open();
+  expect(root.findAllByType("Link" as never)).toHaveLength(5);
+  expect(root.findByType("Title" as never).props.eyebrow).toBe("5 records");
 });
