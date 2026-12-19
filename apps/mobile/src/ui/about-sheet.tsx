@@ -13,7 +13,8 @@ export interface AboutKeyItem {
 
 /**
  * What a Progress group shows and how it counts, opened from the ⓘ on its label line: an optional
- * key that draws each mark beside what it means, then a few short paragraphs.
+ * key that draws each mark beside what it means, then a few short paragraphs. It drags down to
+ * close from anywhere on it, as it holds nothing to press.
  */
 export function AboutSheet({
   title,
@@ -28,7 +29,7 @@ export function AboutSheet({
 }) {
   const styles = useStyles(sheet);
   return (
-    <BottomSheet title={title} close="x" onClose={onClose}>
+    <BottomSheet title={title} close="x" onClose={onClose} dragAnywhere>
       <View style={styles.body}>
         {marks.length > 0 && (
           <View style={styles.key} accessibilityRole="list">
