@@ -8,6 +8,15 @@
         "history/1.0/peer.ts": "fa008b467cdb1827a4560af451c80722c921f5ab072436bbb1a6e998521548b2",
         "history/1.0/contract.json": "708cf85827f036387a1d5704cfd468465c77cca33ad967eb1a8ba16083766734"
       }
+    },
+    {
+      "release": "1.1",
+      "files": {
+        "frozen/1.1/contract.json": "c611db70212ca9210de2d4a1925080c6c15975e10a1f25d5eefa4620fa9103a9",
+        "frozen/1.1/examples.json": "8742500de92ecd82cf1148979c29e8fa78ae03962445ed0b9cba6b56f8263b38",
+        "history/1.1/peer.ts": "fa008b467cdb1827a4560af451c80722c921f5ab072436bbb1a6e998521548b2",
+        "history/1.1/contract.json": "c611db70212ca9210de2d4a1925080c6c15975e10a1f25d5eefa4620fa9103a9"
+      }
     }
   ]
 }

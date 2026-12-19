@@ -4,7 +4,7 @@ import { CLIENT_RELEASES, type ReleaseId, SERVER_RELEASES } from "@leve/contract
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type * as PeerModule from "../../contract/history/1.0/peer.ts";
 import { previewFrozen } from "../../contract/test/support/preview-contract.ts";
-import { bodyMeasurement, ENDED, entry, HISTORY, set, workout } from "./support/content.ts";
+import { bodyMeasurement, ENDED, entry, HISTORY, Peer1, set, workout } from "./support/content.ts";
 import { expectSynced, type ServerHarness, World } from "./support/harness.ts";
 
 /*
@@ -45,7 +45,26 @@ const EXPECTED_FEATURES: Record<string, string[]> = {
     "workout_rest",
     "workouts",
   ],
+  "1.1": [
+    "body_measurements",
+    "custom_exercises",
+    "exercise_notes",
+    "reps_in_reserve",
+    "routines",
+    "rpe",
+    "track_reps_in_reserve",
+    "workout_journal",
+    "workout_rest",
+    "workouts",
+  ],
 };
+
+/**
+ * Unarchived peers from the preview profiles (see preview-contract.ts), which stand in for releases
+ * this build doesn't speak. A profile that shares its number with an archived release is left out:
+ * the archived peer is the real one.
+ */
+const PREVIEW_PEERS = ["1.1", "1.2", "2.0"];
 
 const serverConfigs: (readonly ReleaseId[])[] = [
   SERVER_RELEASES,
@@ -58,7 +77,7 @@ interface MatrixCase {
   expect: "works" | "update_required";
 }
 const cases: MatrixCase[] = serverConfigs.flatMap((server) =>
-  [...archived, "1.1", "1.2", "2.0"].map((peer) => ({
+  [...archived, ...PREVIEW_PEERS.filter((release) => !archived.includes(release))].map((peer) => ({
     server,
     peer,
     expect: server.includes(peer as ReleaseId) ? "works" : "update_required",
@@ -85,9 +104,9 @@ afterEach(async () => {
 describe("registry coverage", () => {
   it("has an archived peer and matrix coverage for every advertised release", () => {
     const advertised = [...new Set([...SERVER_RELEASES, ...CLIENT_RELEASES])];
-    expect(advertised).toEqual(["1.0"]);
-    expect(archived).toEqual(["1.0"]);
-    expect(registry.releases.map(({ release }) => release)).toEqual(["1.0"]);
+    expect(advertised).toEqual(["1.0", "1.1"]);
+    expect(archived).toEqual(["1.0", "1.1"]);
+    expect(registry.releases.map(({ release }) => release)).toEqual(["1.0", "1.1"]);
     for (const release of advertised) {
       expect(archived, `archived peer for ${release}`).toContain(release);
       expect(
@@ -668,7 +687,7 @@ describe.each(cases)("server $server × archived peer $peer", (matrixCase) => {
 });
 
 it("round-trips the consolidated workout fields and records on a fresh 1.0 account", async () => {
-  const server = world.server();
+  const server = world.server({ releases: ["1.0"] });
   const opts = { server: "s", account: "alice", transport: server.transport("alice") };
   const writer = await world.phone("writer", opts);
   const reader = await world.phone("reader", opts);
@@ -721,4 +740,34 @@ it("round-trips the consolidated workout fields and records on a fresh 1.0 accou
   expect(reader.store.get("exercise_note", "x")?.content).toEqual(exerciseNote);
   expect(reader.store.get("exercise_note_comment", "xc")?.content).toEqual(exerciseReply);
   expect(reader.store.get("workout_rest", "w")?.content).toEqual({ workoutId: "w", seconds: 0 });
+});
+
+it("keeps the planned exercise a swap replaced through a 1.0 client's edit, which never sees it", async () => {
+  const server = world.server();
+  const phone = await world.phone("phone", {
+    server: "s",
+    account: "alice",
+    transport: server.transport("alice"),
+  });
+  phone.store.put(
+    "workout",
+    "w",
+    workout("Push", { initialPlan: { title: "Push", exercises: [] } }),
+  );
+  phone.store.put("workout_exercise", "e", entry("w", "Face Pull", { replacedPlanExercise: 1 }));
+  expect(await phone.sync()).toMatchObject({ state: "synced", pushed: 2 });
+  expect(phone.store.syncState().release).toBe("1.1");
+
+  const old = new Peer1(server.transport("alice"), "old");
+  await old.hello();
+  const seen = (await old.pull()).find((change) => change.id === "e")?.content as Json;
+  expect(seen).toEqual(entry("w", "Face Pull"));
+  // The 1.0 client's edit leaves the field out, so the server keeps it.
+  expect(
+    await old.push([old.put("workout_exercise", "e", { ...seen, restSeconds: 60 })]),
+  ).toMatchObject({ results: [{ status: "accepted" }] });
+  expectSynced(await phone.sync());
+  expect(phone.store.get("workout_exercise", "e")?.content).toEqual(
+    entry("w", "Face Pull", { restSeconds: 60, replacedPlanExercise: 1 }),
+  );
 });

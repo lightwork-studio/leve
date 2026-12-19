@@ -427,6 +427,13 @@ A workout syncs from the moment it starts, so other devices and MCP can see and 
 towards history, statistics, records and exports only once finished, and is never discarded
 automatically. A device runs at most one workout at a time.
 
+Swapping a planned exercise for another records, on the workout entry, which exercise of the
+workout's initial plan it took the place of (`replacedPlanExercise`, release 1.1). The routine
+update then lists the swap as one replaced exercise wherever the entry has moved. A phone writes it
+only without an account or once sync has settled on a release that has the field, so a server
+without it never holds the entry partially synced; without it, the update pairs a removed and an
+added exercise only by place.
+
 ## Storage upgrades
 
 Before an upgrade, the database is snapshotted with SQLite's backup mechanism (`VACUUM INTO` or the

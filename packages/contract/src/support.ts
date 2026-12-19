@@ -8,10 +8,10 @@ import { contractThrough, leveContract } from "./leve.ts";
  */
 
 /** Releases the server accepts, oldest first. */
-export const SERVER_RELEASES: readonly ReleaseId[] = ["1.0"];
+export const SERVER_RELEASES: readonly ReleaseId[] = ["1.0", "1.1"];
 
 /** Releases the client can speak, oldest first. */
-export const CLIENT_RELEASES: readonly ReleaseId[] = ["1.0"];
+export const CLIENT_RELEASES: readonly ReleaseId[] = ["1.0", "1.1"];
 
 /** An installed phone can save only the records understood by its own storage release. */
 const latestClient = CLIENT_RELEASES[CLIENT_RELEASES.length - 1] as ReleaseId;

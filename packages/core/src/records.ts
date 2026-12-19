@@ -27,6 +27,8 @@ export interface WorkoutEntryContent {
   supersetId: number | null;
   restSeconds: number;
   doubleDumbbellVolume: boolean;
+  /** The initial-plan exercise this entry took the place of when its exercise was swapped (1.1). */
+  replacedPlanExercise?: number | null;
 }
 
 export interface WorkoutSetContent {

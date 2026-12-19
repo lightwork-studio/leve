@@ -134,11 +134,23 @@ export function routineUpdateOutcome(
       used.add(slot);
     }
   }
+  // An exercise swapped in for a planned one no other entry took: the two are one replaced exercise.
+  const stoodIn = new Map<string, number>();
+  for (const { entry } of tree.entries) {
+    const slot = entry.content.replacedPlanExercise;
+    if (slots.has(entry.id) || typeof slot !== "number" || used.has(slot) || !opened[slot])
+      continue;
+    if (fits(slot, entry)) continue;
+    stoodIn.set(entry.id, slot);
+    used.add(slot);
+  }
 
   const next: StoredPlan = [];
   const skipped = new Set<string>();
   // A new exercise gets a new id each time this runs: it is known by its workout entry instead.
   const keys = new Map<string, string>();
+  // Each new exercise swapped in for a planned one, with the plan id of the one it replaced.
+  const replaced = new Map<string, string>();
   for (const { entry, sets } of tree.entries) {
     const { exerciseId, exerciseName, supersetId, restSeconds } = entry.content;
     const exerciseType = entry.content.exerciseType as ExerciseType;
@@ -181,6 +193,8 @@ export function routineUpdateOutcome(
       skipped.add(planned.id);
     const id = planned?.id ?? newId();
     if (!planned) keys.set(id, `entry:${entry.id}`);
+    const stoodFor = opened[stoodIn.get(entry.id) ?? -1];
+    if (stoodFor) replaced.set(id, stoodFor.id);
     next.push({
       ...(planned ?? {
         id,
@@ -204,7 +218,7 @@ export function routineUpdateOutcome(
     if (exercise.supersetId != null && members.get(exercise.supersetId) === 1)
       next[index] = { ...exercise, supersetId: null };
   if (!next.length || jsonEqual(planShape(opened), planShape(next))) return "unchanged";
-  const places = planSlots(opened, next, keys);
+  const places = planSlots(opened, next, keys, replaced);
   const exercises = exerciseChanges(opened, next, skipped, places);
   // Only what the summary can show counts, so the list always matches the offer.
   if (!exercises.length) return "unchanged";
@@ -222,20 +236,34 @@ export function routineUpdateOutcome(
  * The routine's exercises before and after, in the routine's new order with each removed exercise
  * listed after the kept one it followed. A run of removed exercises followed straight away by a run
  * of added ones is paired up in order, first with first: replacing an exercise in a workout leaves
- * the new one where the old one was. `keys` names the new exercises (by plan id); without one, a
- * new exercise is known by its plan id.
+ * the new one where the old one was. `replaced` pairs a new exercise (by plan id) with the removed
+ * one it was swapped in for, wherever either sits, in the new one's place. `keys` names the new
+ * exercises (by plan id); without one, a new exercise is known by its plan id.
  */
 export function planSlots(
   opened: StoredPlan,
   next: StoredPlan,
   keys: ReadonlyMap<string, string> = new Map(),
+  replaced: ReadonlyMap<string, string> = new Map(),
 ): Slot[] {
   const before = new Map(opened.map((exercise) => [exercise.id, exercise]));
   const nextIds = new Set(next.map(({ id }) => id));
+  // Each new exercise's replaced one, and the other way round.
+  const swappedFor = new Map<string, PlanExercise>();
+  const swappedOut = new Map<string, string>();
+  for (const [id, old] of replaced) {
+    const was = before.get(old);
+    if (!was || !nextIds.has(id) || before.has(id) || nextIds.has(old) || swappedOut.has(old))
+      continue;
+    swappedFor.set(id, was);
+    swappedOut.set(old, id);
+  }
+  // A removed exercise follows the replacement of one it followed, as it would follow that one.
   const removedAfter = new Map<string | null, PlanExercise[]>();
   let last: string | null = null;
   for (const exercise of opened) {
     if (nextIds.has(exercise.id)) last = exercise.id;
+    else if (swappedOut.has(exercise.id)) last = swappedOut.get(exercise.id) ?? last;
     else removedAfter.set(last, [...(removedAfter.get(last) ?? []), exercise]);
   }
   const listed: Slot[] = [];
@@ -245,7 +273,7 @@ export function planSlots(
   };
   removed(null);
   for (const after of next) {
-    const was = before.get(after.id);
+    const was = before.get(after.id) ?? swappedFor.get(after.id);
     listed.push(
       was ? { key: was.id, before: was, after } : { key: keys.get(after.id) ?? after.id, after },
     );
