@@ -454,12 +454,15 @@ export function pickedPlan(update: RoutineUpdate, left: ReadonlySet<string>): St
   for (const key of left)
     if (changes.has(key)) for (const other of groups.get(key) ?? [key]) out.add(other);
   if (!out.size) return update.next;
-  type Pick = { exercise: PlanExercise; from: "before" | "after" };
+  /** `holds`: for a replacement that kept its place, the routine exercise it replaced. */
+  type Pick = { exercise: PlanExercise; from: "before" | "after"; holds?: string };
   const picked: Pick[] = [];
   const restored: Pick[] = [];
   for (const { key, before, after } of update.slots) {
     if (!out.has(key)) {
-      if (after) picked.push({ exercise: after, from: "after" });
+      const change = changes.get(key);
+      const holds = before && change?.kind === "replaced" && !change.moved ? before.id : undefined;
+      if (after) picked.push({ exercise: after, from: "after", ...(holds && { holds }) });
       continue;
     }
     // An added exercise left out isn't saved.
@@ -476,6 +479,8 @@ export function pickedPlan(update: RoutineUpdate, left: ReadonlySet<string>): St
     a.from === b.from &&
     a.exercise.supersetId != null &&
     a.exercise.supersetId === b.exercise.supersetId;
+  // A pick stands for a routine exercise when it is that exercise or a replacement in its place.
+  const is = (pick: Pick, id: string) => pick.exercise.id === id || pick.holds === id;
   // Back in the routine's order, each after the exercise it followed there.
   const place = (id: string) => update.opened.findIndex((exercise) => exercise.id === id);
   restored.sort((a, b) => place(a.exercise.id) - place(b.exercise.id));
@@ -483,8 +488,8 @@ export function pickedPlan(update: RoutineUpdate, left: ReadonlySet<string>): St
     const previous = update.opened
       .slice(0, place(pick.exercise.id))
       .reverse()
-      .find(({ id }) => picked.some((other) => other.exercise.id === id));
-    let index = previous ? picked.findIndex((other) => other.exercise.id === previous.id) + 1 : 0;
+      .find(({ id }) => picked.some((other) => is(other, id)));
+    let index = previous ? picked.findIndex((other) => is(other, previous.id)) + 1 : 0;
     if (!together(picked[index - 1], pick))
       while (index > 0 && index < picked.length && together(picked[index - 1], picked[index]))
         index++;

@@ -741,6 +741,12 @@ it("marks replacements that trade places as moved, and puts both back when left 
     planned[1]?.id,
     planned[2]?.id,
   ]);
+  // Leaving out only the row puts it back after the curl, which holds the bench press's place.
+  expect(
+    pickedPlan(update, new Set([keyOf(update, "Barbell Row")]))?.map(
+      ({ exerciseId }) => exerciseId,
+    ),
+  ).toEqual([EXERCISES.curl.id, EXERCISES.row.id, EXERCISES.lateral.id]);
 });
 
 it("doesn't mark a replacement that kept its place when another exercise moved past it", () => {
@@ -755,4 +761,58 @@ it("doesn't mark a replacement that kept its place when another exercise moved p
     ["d", "changed", true],
     ["b", "replaced", false],
   ]);
+});
+
+it("puts a removal left out after the replacement in the place of the exercise it followed", () => {
+  const id = push();
+  const workout = beginWorkout(store, id);
+  const [bench, row, lateral] = entries(workout);
+  if (!bench || !row || !lateral) throw new Error("Missing entries");
+  replaceWorkoutExercise(store, workout, bench.id, EXERCISES.bench.id, EXERCISES.curl);
+  removeWorkoutExercise(store, workout, row.id);
+  logSet(store, at(bench.sets, 0), { weightKg: 14, reps: 10 });
+  for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+  const update = routineUpdate(store, workout);
+  if (!update) throw new Error("No update");
+  expect(
+    pickedPlan(update, new Set([keyOf(update, "Barbell Row")]))?.map(
+      ({ exerciseId }) => exerciseId,
+    ),
+  ).toEqual([EXERCISES.curl.id, EXERCISES.row.id, EXERCISES.lateral.id]);
+});
+
+it("links a swap signed in to a server on 1.1, and syncs the link", async () => {
+  const world = new World();
+  try {
+    const server = world.server({ releases: ["1.0", "1.1"] });
+    const phone = await world.phone("phone", {
+      server: "s",
+      account: "lifter",
+      transport: server.transport("lifter"),
+    });
+    const previous = store;
+    store = phone.store;
+    try {
+      const id = push();
+      expectSynced(await phone.sync());
+      expect(phone.store.syncState().release).toBe("1.1");
+      const workout = beginWorkout(store, id);
+      const [bench, row, lateral] = entries(workout);
+      if (!bench || !row || !lateral) throw new Error("Missing entries");
+      moveWorkoutExercise(store, workout, row.id, 1);
+      replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+      logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+      expectSynced(await phone.sync());
+      expect(await server.row("lifter", "workout_exercise", row.id)).toMatchObject({
+        content: { replacedPlanExercise: 1 },
+      });
+      expect(described(routineUpdate(store, workout))).toEqual([
+        ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
+      ]);
+    } finally {
+      store = previous;
+    }
+  } finally {
+    await world.dispose();
+  }
 });
