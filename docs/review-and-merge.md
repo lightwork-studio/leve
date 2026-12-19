@@ -27,17 +27,19 @@ checks below. Merge only when that head includes the current base
   reports `MERGEABLE`; `UNKNOWN` means wait).
 - If the pull request changes an input of the iOS simulator check (the paths in
   `.github/scripts/requires-ios-check.sh` on either the head or `origin/main`), the base's new
-  commits change none of those inputs. The run on `main` doesn't repeat the iOS check.
+  commits change none of those inputs. The root `package.json` is also an input, except for scripts
+  that don't run on install. The run on `main` doesn't repeat the iOS check.
 - Neither side changes `frozen-paths.json` or any file under the paths it lists.
 
 Otherwise, bring the head up to date and wait for `check` again.
 
 Each push to `main` runs the Release workflow's `check` (shown as `check / check`) on the merged
-commit, and deploys wait for it. Before merging, find the newest commit on `main` whose `check`
-has finished; it must have succeeded, and a cancelled run counts as unfinished. If it failed,
-merge only the fix or revert for that failure. The author of the change that broke it owns that
-fix. Tag App Store releases, dispatch updates and deploy the sync Worker only from a `main`
-commit whose `check` passed.
+commit, and deploys wait for it. When the CI of a pull request from this repository's own branch
+passed on exactly the merged files, `check` takes that result instead of testing them again. Before
+merging, find the newest commit on `main` whose `check` has finished; it must have succeeded, and a
+cancelled run counts as unfinished. If it failed, merge only the fix or revert for that failure. The
+author of the change that broke it owns that fix. Tag App Store releases, dispatch updates and
+deploy the sync Worker only from a `main` commit whose `check` passed.
 
 Re-review substantive changes made after approval. Changes to the review gates and merge
 automation require explicit maintainer approval of the final change. Keep protected branches

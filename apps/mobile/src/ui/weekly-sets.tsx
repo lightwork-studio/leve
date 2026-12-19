@@ -24,6 +24,7 @@ import { type AboutKeyItem, AboutSheet } from "./about-sheet.tsx";
 import { Segmented } from "./chart-controls.tsx";
 import { Group, InfoAside } from "./group.tsx";
 import { ChevronIcon } from "./icons.tsx";
+import { ListFold } from "./list-fold.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -255,24 +256,14 @@ export function WeeklySets({
         })}
       </View>
       {hidden > 0 && (
-        <Tap
-          accessibilityRole="button"
-          accessibilityLabel={
-            open ? `Show the top ${SHOWN} muscles only` : `Show all ${rows.length} muscles`
-          }
-          accessibilityState={{ expanded: open }}
-          onPress={() => saveWeeklyOpen(!open)}
-          scaleTo={0.98}
-          style={StyleSheet.flatten([styles.more, styles.divider])}
-        >
-          <Text style={styles.moreText}>
-            {open ? `Top ${SHOWN} only` : `All ${rows.length} muscles`}
-          </Text>
-          {open ? null : <Text style={styles.moreCount}>+{hidden}</Text>}
-          <View style={open ? styles.flip : null}>
-            <ChevronIcon direction="down" color={c.fg3} size={12} strokeWidth={2} />
-          </View>
-        </Tap>
+        <ListFold
+          open={open}
+          total={rows.length}
+          hidden={hidden}
+          top={SHOWN}
+          noun="muscles"
+          onToggle={() => saveWeeklyOpen(!open)}
+        />
       )}
       {about && (
         <AboutSheet
@@ -313,14 +304,4 @@ const sheet = themedStyles((c) => ({
     backgroundColor: c.s1,
   },
   tickMark: { width: 2, height: 14, borderRadius: 1, backgroundColor: c.fg2 },
-  more: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: space.sm,
-    minHeight: touch,
-  },
-  moreText: { ...type.action, color: c.fg2 },
-  moreCount: { ...type.action, color: c.fg3 },
-  flip: { transform: [{ rotate: "180deg" }] },
 }));

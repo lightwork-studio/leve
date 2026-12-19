@@ -1,7 +1,15 @@
-import { type ComponentRef, type ReactNode, type Ref, type RefObject, useEffect } from "react";
+import {
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useEffect,
+  useState,
+} from "react";
 import {
   type HostInstance,
   KeyboardAvoidingView,
+  type LayoutChangeEvent,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -25,7 +33,8 @@ import { themedStyles, useColors, useStyles } from "./themed.ts";
  * with the way out on the left (Cancel, or ✕ when nothing is lost by leaving), the title in the
  * middle and an optional action on the right, then a scrolling body and a footer for the bone
  * confirm. Dragging the bar down, tapping the scrim, Escape and Android's back button all close
- * it. It covers the screen, so nothing behind it can be reached while it is open.
+ * it. A sheet that only shows something can be dragged down by its body too (`dragAnywhere`). It
+ * covers the screen, so nothing behind it can be reached while it is open.
  */
 export function BottomSheet({
   title,
@@ -42,6 +51,7 @@ export function BottomSheet({
   scrollRef,
   visible = true,
   onDismiss,
+  dragAnywhere = false,
 }: {
   title: string;
   /** A small caps line above the title: what the sheet is about. */
@@ -64,6 +74,11 @@ export function BottomSheet({
   scrollRef?: RefObject<ComponentRef<typeof ScrollView> | null>;
   visible?: boolean;
   onDismiss?: () => void;
+  /**
+   * For a sheet with nothing to press or type in its body: the whole sheet drags down to close,
+   * not just its bar. Only while the body fits, as a body that scrolls needs the drag to scroll.
+   */
+  dragAnywhere?: boolean;
 }) {
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
@@ -73,6 +88,12 @@ export function BottomSheet({
   const { reset } = drag;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the title is what signals the page.
   useEffect(() => reset(), [title, reset]);
+  // The body's height on screen and its content's, to tell whether it has anything to scroll.
+  const [viewport, setViewport] = useState(0);
+  const [content, setContent] = useState(0);
+  // A body that doesn't scroll gives the drag to the whole sheet, and stops scrolling too, so the
+  // scroll view's bounce on iOS doesn't take the touch away from the drag.
+  const wholeSheet = dragAnywhere && scroll && content <= viewport + 1;
   return (
     <SheetModal
       visible={visible}
@@ -100,8 +121,11 @@ export function BottomSheet({
           accessibilityViewIsModal
           style={[styles.sheet, size === "large" && styles.fill, { marginTop: insets.top + 12 }]}
         >
-          <Animated.View style={[size === "fit" ? styles.fit : styles.fill, drag.style]}>
-            <View {...drag.handlers} style={styles.head}>
+          <Animated.View
+            {...(wholeSheet ? drag.handlers : {})}
+            style={[size === "fit" ? styles.fit : styles.fill, drag.style]}
+          >
+            <View {...(wholeSheet ? {} : drag.handlers)} style={styles.head}>
               <View style={styles.grabber} />
               <SheetBar
                 title={title}
@@ -118,6 +142,14 @@ export function BottomSheet({
                 style={size === "fit" ? styles.fitBody : styles.fill}
                 contentContainerStyle={styles.body}
                 keyboardShouldPersistTaps="handled"
+                {...(dragAnywhere
+                  ? {
+                      scrollEnabled: !wholeSheet,
+                      onLayout: (event: LayoutChangeEvent) =>
+                        setViewport(event.nativeEvent.layout.height),
+                      onContentSizeChange: (_: number, height: number) => setContent(height),
+                    }
+                  : {})}
               >
                 {children}
               </ScrollView>
