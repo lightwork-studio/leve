@@ -17,7 +17,8 @@ jobs:
     name: simulator${{ inputs.native-inputs && format(' (native inputs {0})', inputs.native-inputs) }}
     # One variant only, because macOS runners are scarce. The preview variant compiles the same
     # sources, and the Release workflow builds it on main.
-    runs-on: macos-26
+    # Xcode 27 (iOS 27 SDK) only comes on this image. App Store Connect requires it from April 2027.
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
