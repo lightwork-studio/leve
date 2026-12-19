@@ -141,10 +141,9 @@ describe("info sheet drag", () => {
 
   it("leaves a sheet with fields to drag by its bar", () => {
     const field = h("TextInput", { accessibilityLabel: "Bodyweight" });
+    const props = { title: "Record bodyweight", onClose: () => {}, children: field };
     act(() => {
-      screen = create(
-        h(BottomSheet, { title: "Record bodyweight", onClose: () => {}, children: field }),
-      );
+      screen = create(h(BottomSheet, props));
     });
     if (!screen) throw Error("Not rendered");
     const view = dragged(screen.root);
