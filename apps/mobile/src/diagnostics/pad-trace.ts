@@ -82,6 +82,10 @@ interface Session {
   touches: PadTouch[];
   /** The key pressed by the event being dispatched now, until the event reaches the pad. */
   pressed: Pressed | null;
+  /** When the first touch past the limit landed: later ones went unkept on both sides. */
+  cutAt: number | null;
+  /** When the pad closed, on the touches' clock: later touches belong to no pad. */
+  closedAt: number | null;
 }
 
 /** What one finger came to, in the order the fingers landed. */
@@ -108,7 +112,7 @@ export type PadTraceProperties = {
   open_ms: number;
   /** Whether the native recorder ran; without it, lost touches can't be told. */
   native: boolean;
-  /** The recorder hit its limit, so later lost touches went unseen. */
+  /** A limit cut the trace short: later touches are left out. */
   truncated: boolean;
   touches_ios: number;
   touches_js: number;
@@ -123,7 +127,7 @@ export type PadTraceProperties = {
   touches: TracedTouch[];
 };
 
-/** Bounds one event, for a pad left open. */
+/** Bounds one event, for a pad left open through a whole workout. */
 const MAX_TOUCHES = 120;
 
 let sink: PadTraceSink | null = null;
@@ -152,6 +156,8 @@ export const padTrace = {
       frame: null,
       touches: [],
       pressed: null,
+      cutAt: null,
+      closedAt: null,
     };
     sink.start(padTag);
   },
@@ -190,9 +196,15 @@ export const padTrace = {
     const pressed = current.pressed?.event === event ? current.pressed : null;
     current.pressed = null;
     const now = sink.now();
+    // Only the fingers on the view that received the event: a finger landing elsewhere at the same
+    // moment comes along in changedTouches.
+    const here = native.targetTouches
+      ? new Set(native.targetTouches.map((touch) => Number(touch.identifier)))
+      : null;
     for (const touch of native.changedTouches ?? []) {
       const id = Number(touch.identifier);
       const ts = Number(touch.timestamp);
+      if (here && !here.has(id)) continue;
       const mine =
         pressed && (pressed.ids ? pressed.ids.includes(id) : native.changedTouches?.length === 1)
           ? pressed
@@ -207,7 +219,11 @@ export const padTrace = {
         }
         continue;
       }
-      if (current.touches.length >= MAX_TOUCHES) continue;
+      if (current.cutAt !== null && ts >= current.cutAt) continue;
+      if (current.touches.length >= MAX_TOUCHES) {
+        current.cutAt = ts;
+        continue;
+      }
       current.touches.push({
         id,
         ts,
@@ -227,6 +243,7 @@ export const padTrace = {
     const out = sink;
     session = null;
     if (!current || !out) return;
+    current.closedAt = out.now();
     const openMs = Date.now() - current.openedAt;
     void out
       .stop()
@@ -294,7 +311,7 @@ const SAME_TIME = 1;
  * both give it, and says what became of each finger.
  */
 export function traceProperties(
-  current: Pick<Session, "pad" | "metrics" | "frame" | "touches">,
+  current: Pick<Session, "pad" | "metrics" | "frame" | "touches" | "cutAt" | "closedAt">,
   recorded: NativeRecording | null,
   openMs: number,
 ): PadTraceProperties {
@@ -305,8 +322,11 @@ export function traceProperties(
       x <= frame.x + frame.width + SAME_PLACE &&
       y >= frame.y - SAME_PLACE &&
       y <= frame.y + frame.height + SAME_PLACE);
+  // Past JavaScript's limit, or after the pad closed (its touches then reach no pad), iOS touches
+  // have nothing to pair with and would read as lost.
+  const until = Math.min(current.cutAt ?? Infinity, current.closedAt ?? Infinity);
   const ios = (recorded?.touches ?? [])
-    .filter((touch) => onPad(touch.x, touch.y))
+    .filter((touch) => onPad(touch.x, touch.y) && touch.t < until)
     .sort((a, b) => a.t - b.t);
   // A finger landing elsewhere in the same moment as one on the pad comes with its event.
   const js = current.touches.filter((touch) => onPad(touch.x, touch.y)).sort((a, b) => a.ts - b.ts);
@@ -369,7 +389,7 @@ export function traceProperties(
     metric: current.metrics.join(","),
     open_ms: openMs,
     native: recorded !== null,
-    truncated: recorded?.truncated ?? false,
+    truncated: (recorded?.truncated ?? false) || current.cutAt !== null,
     touches_ios: ios.length,
     touches_js: js.length,
     on_key: count((row) => row.reached === "key"),

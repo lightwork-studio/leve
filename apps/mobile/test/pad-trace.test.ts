@@ -146,12 +146,41 @@ describe("the number pad trace", () => {
   it("leaves out a finger that landed off the pad in the same moment", async () => {
     const { close } = traced([{ t: 1000, x: 50, y: 520 }]);
     padTrace.open("set", "weight");
-    padTrace.frame(...FRAME);
+    // Even before the pad's place is known.
     const onPad = touch(1, 1000, 50, 520);
     // The other thumb, on Done typing above the pad, changed in the same event.
     press("1", event([onPad, touch(2, 1000, 300, 460)], [onPad]));
     const trace = await close();
     expect(trace).toMatchObject({ touches_js: 1, on_key: 1, in_gap: 0, lost: 0 });
+  });
+
+  it("counts nothing as lost past its limit, and says it stopped there", async () => {
+    // A pad left open through a long workout: 130 taps, every one received.
+    const taps = Array.from({ length: 130 }, (_, i) => touch(i, 1000 + i * 10, 20 + (i % 9), 520));
+    const { close } = traced(
+      taps.map(({ timestamp, pageX, pageY }) => ({ t: timestamp, x: pageX, y: pageY })),
+      { now: 5000 },
+    );
+    padTrace.open("set", "weight");
+    padTrace.frame(...FRAME);
+    for (const tap of taps) press("1", event([tap]));
+    const trace = await close();
+    expect(trace).toMatchObject({ truncated: true, touches_js: 120, lost: 0, on_key: 120 });
+  });
+
+  it("leaves out touches that landed after the pad closed", async () => {
+    // A tap on the pad as it goes, which no pad was left to receive.
+    const { close } = traced(
+      [
+        { t: 1000, x: 50, y: 520 },
+        { t: 1400, x: 50, y: 520 },
+      ],
+      { now: 1300 },
+    );
+    padTrace.open("set", "weight");
+    padTrace.frame(...FRAME);
+    press("1", event([touch(1, 1000, 50, 520)]));
+    expect(await close()).toMatchObject({ touches_ios: 1, lost: 0, on_key: 1 });
   });
 
   it("says when the recorder stopped keeping touches", async () => {
