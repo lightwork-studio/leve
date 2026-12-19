@@ -133,14 +133,8 @@ export function ChartTabs<T extends string>({
   const c = useColors();
   const index = options.findIndex((option) => option.value === value);
   const slider = useSlider(index);
-  return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      accessibilityRole="tablist"
-      style={quiet ? styles.tabsQuiet : styles.tabsScroll}
-      contentContainerStyle={quiet ? styles.tabsQuietRow : styles.tabs}
-    >
+  const content = (
+    <>
       {slider.placed && (
         <Animated.View
           pointerEvents="none"
@@ -182,6 +176,25 @@ export function ChartTabs<T extends string>({
           </Tap>
         );
       })}
+    </>
+  );
+  // A card's heading leaves room for its few short labels, so they hold still rather than scroll.
+  if (quiet) {
+    return (
+      <View accessibilityRole="tablist" style={styles.tabsQuiet}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      accessibilityRole="tablist"
+      style={styles.tabsScroll}
+      contentContainerStyle={styles.tabs}
+    >
+      {content}
     </ScrollView>
   );
 }
@@ -363,9 +376,8 @@ const sheet = themedStyles((c) => ({
     backgroundColor: c.fg,
   },
   tabLabel: { ...type.action },
-  tabsQuiet: { flexGrow: 0, flexShrink: 0 },
   // Padded rather than spaced apart, so the short labels take a 44 pt tap.
-  tabsQuietRow: { marginHorizontal: -QUIET_PADDING },
+  tabsQuiet: { flexDirection: "row", flexGrow: 0, flexShrink: 0, marginHorizontal: -QUIET_PADDING },
   tabQuiet: { borderBottomWidth: 0, paddingHorizontal: QUIET_PADDING },
   underlineQuiet: {
     bottom: 10,
