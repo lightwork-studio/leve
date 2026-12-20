@@ -590,8 +590,14 @@ it("tries a refused sign-in again on its own while the app is in use, however of
   }, 20);
   try {
     await until(() => requests.length > refused);
+    const firstCheck = Date.now();
+    const checked = requests.length;
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(session.status.prompt).toEqual({ kind: "sign_in" });
+    // Refused again: the next check comes after the longer step.
+    await until(() => requests.length > checked);
+    expect(Date.now() - firstCheck).toBeGreaterThanOrEqual(350);
+    expect(requests.slice(refused)).toEqual(["? /sync/hello", "? /sync/hello"]);
     // The question never went away in between.
     expect(events.statuses.slice(asked).every((status) => status.prompt !== null)).toBe(true);
 
