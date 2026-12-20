@@ -546,7 +546,7 @@ it("says it is signed out during a workout logged here, and asks to sign in once
   await report({ prompt: { kind: "sign_in" } });
   expect(screen()).not.toContain("Your sign-in has run out. Until you sign in again");
   expect(screen()).not.toContain("Sync waits");
-  expect(screen()).toContain("Signed out · sign in after this workout");
+  expect(screen()).toContain("Sign-in needed · sign in after this workout");
   expect(screen()).toContain(
     "Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. Leve asks you to sign in when this workout ends.",
   );
@@ -555,8 +555,22 @@ it("says it is signed out during a workout logged here, and asks to sign in once
   // Clerk ended the session altogether (no session runs): the same note.
   clerk.signedIn = false;
   await render();
-  expect(screen()).toContain("Signed out · sign in after this workout");
+  expect(screen()).toContain("Sign-in needed · sign in after this workout");
   expect(document.querySelector("output")?.dataset.tone).toBe("problem");
+
+  // The tabs' week bar tags it too.
+  route.path = "/";
+  await renderWithTag();
+  expect(header()).toBe("Sign-in needed");
+  expect(tone()).toBe("problem");
+
+  // Finished, still on the finish screen: the question comes up on leaving it.
+  data.workout = false;
+  writeDevicePreference("sync.workoutHere", "");
+  route.path = "/workout/finish";
+  await render();
+  expect(screen()).toContain("Sign-in needed · sign in after this screen");
+  expect(screen()).toContain("Leve asks you to sign in when you leave this screen.");
 
   // Ended: the sign-in question comes up straight away.
   data.workout = false;
@@ -564,7 +578,7 @@ it("says it is signed out during a workout logged here, and asks to sign in once
   route.path = "/";
   await render();
   expect(screen()).toContain("Your sign-in has run out. Until you sign in again");
-  expect(screen()).not.toContain("Signed out · sign in after this workout");
+  expect(screen()).not.toContain("Sign-in needed · sign in after this workout");
 });
 
 it("still says only that a question waits for other questions during a workout", async () => {
@@ -574,7 +588,7 @@ it("still says only that a question waits for other questions during a workout",
   await render();
   await report({ prompt: { kind: "update" } });
   expect(screen()).toContain("Sync waits · 1 question after this workout");
-  expect(screen()).not.toContain("Signed out");
+  expect(screen()).not.toContain("Sign-in needed");
 });
 
 it("doesn't ask a phone that never synced to sign in", async () => {
