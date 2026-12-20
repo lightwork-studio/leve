@@ -161,9 +161,14 @@ function SyncDetails({
   );
 }
 
-/** Red and filled when Leve can't sync; a grey ring when it was chosen or only waits. */
-function Dot({ tone }: { tone: SyncNote["tone"] }) {
+/**
+ * Red and filled when Leve can't sync; a grey ring when it was chosen or only waits. `veil` on the
+ * scrim's colour, above the live workout.
+ */
+function Dot({ tone, veil = false }: { tone: SyncNote["tone"]; veil?: boolean }) {
   const styles = useStyles(sheet);
+  if (veil)
+    return <View style={[styles.dot, styles.dotVeil, tone === "quiet" && styles.dotVeilQuiet]} />;
   return <View style={[styles.dot, tone === "quiet" && styles.dotQuiet]} />;
 }
 
@@ -243,14 +248,16 @@ export function SyncLine({
         {...(caption ? { hitSlop: CAPTION_SLOP } : {})}
         style={caption ? styles.captionText : styles.lineText}
       >
-        <Dot tone={note.tone} />
+        <Dot tone={note.tone} veil={caption} />
         <Text style={caption ? styles.captionLabel : styles.lineLabel} numberOfLines={1}>
           <Text
             style={
-              note.tone === "problem"
-                ? styles.problemText
-                : caption
-                  ? styles.captionQuiet
+              caption
+                ? note.tone === "problem"
+                  ? styles.captionProblem
+                  : styles.captionQuiet
+                : note.tone === "problem"
+                  ? styles.problemText
                   : styles.quietText
             }
           >
@@ -368,7 +375,8 @@ function WithSyncLine({ children, overModal }: { children: ReactElement; overMod
 
 const sheet = themedStyles((c) => ({
   screen: { flex: 1 },
-  band: { backgroundColor: c.bg },
+  // The scrim's own colour, so the band and the scrim around the sheet's corners read as one.
+  band: { backgroundColor: c.veil.ground },
   dock: {
     position: "absolute",
     top: 0,
@@ -379,6 +387,8 @@ const sheet = themedStyles((c) => ({
   },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.alert },
   dotQuiet: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: c.fg3 },
+  dotVeil: { backgroundColor: c.veil.alert },
+  dotVeilQuiet: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: c.veil.ink2 },
   problemText: { color: c.alert },
   quietText: { color: c.fg },
   tag: {
@@ -424,7 +434,6 @@ const sheet = themedStyles((c) => ({
     minHeight: touch,
     paddingTop: CAPTION_REACH,
     paddingHorizontal: gutter.group,
-    backgroundColor: c.bg,
   },
   captionText: {
     flexShrink: 1,
@@ -435,8 +444,9 @@ const sheet = themedStyles((c) => ({
     gap: 7,
   },
   captionLabel: { ...type.caption, flexShrink: 1 },
-  captionQuiet: { color: c.fg2 },
-  captionShort: { color: c.fg3 },
+  captionQuiet: { color: c.veil.ink },
+  captionProblem: { color: c.veil.alert },
+  captionShort: { color: c.veil.ink2 },
   pill: {
     minHeight: 28,
     paddingHorizontal: 11,

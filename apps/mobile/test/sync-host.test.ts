@@ -40,6 +40,7 @@ import {
   writeLastSynced,
 } from "../src/sync/sync-preferences.ts";
 import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts";
+import { paper } from "../src/theme.ts";
 import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
@@ -1675,6 +1676,8 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
   expect(styles.marginTop).toBe("-47px");
   expect(styles.paddingTop).toBe("33px");
+  // The scrim's own colour, opaque, so it matches the scrim around the sheet's corners.
+  expect(styles.backgroundColor).toMatch(css(paper.veil.ground));
   // A quiet caption, centred, with no hairline: the sheet's own edge sets it apart.
   const line = shown.querySelector("[role=button]")?.parentElement;
   if (!line) throw Error("Missing sync line");
@@ -1690,6 +1693,10 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   await render();
   await report({ prompt: { kind: "update" } });
   expect(band()?.textContent).toBe("Sync waits · 1 question after this workout");
+  // In ink that reads on the scrim's colour, not the ground's.
+  const [label, reason] = [...(band()?.querySelectorAll("span") ?? [])];
+  expect(label && getComputedStyle(label).color).toMatch(css(paper.veil.ink));
+  expect(reason && getComputedStyle(reason).color).toMatch(css(paper.veil.ink2));
   const caption = band()?.querySelector<HTMLElement>("[role=button]");
   if (!caption) throw Error("Missing sync caption");
   const closes = () => document.querySelectorAll("[aria-label=Close]").length;
@@ -1703,6 +1710,12 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   await act(async () => modal.unmount());
   above.remove();
 });
+
+/** Matches `hex` (#RRGGBB) as a computed, opaque CSS colour. */
+function css(hex: string) {
+  const rgb = hex.match(/[0-9A-F]{2}/gi)?.map((part) => Number.parseInt(part, 16));
+  return new RegExp(`^rgba?\\(${rgb?.join(", ")}(?:, 1(?:\\.0+)?)?\\)$`);
+}
 
 /** The tag the week bar shows on the tabs, drawn on its own beside SyncHost. */
 async function renderWithTag() {
