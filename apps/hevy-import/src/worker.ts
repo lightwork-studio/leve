@@ -8,9 +8,9 @@ import { runHevyCanary } from "./canary.ts";
 /*
  * Reads routines people share from Hevy for the app to import: `GET /routine/<short id>` answers
  * Leve's copy of the routine. Anyone may ask, signed in or not, with any sync server or none: a
- * shared routine is already public on hevy.com. What this guards is Hevy's key and Hevy itself,
- * so each address gets a few imports a minute, only Hevy's one endpoint is ever asked, and
- * nothing is kept.
+ * shared routine is already public on hevy.com. What this guards is the Hevy API key and Hevy
+ * itself, so each address gets a few imports a minute, only Hevy's one endpoint is ever asked,
+ * and nothing is kept.
  */
 
 /** What the Worker needs from its environment (see env.d.ts). */
