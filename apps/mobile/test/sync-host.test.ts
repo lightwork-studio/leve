@@ -1670,15 +1670,18 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   if (!shown) throw Error("Missing sync line band");
   expect(shown.textContent).toBe("Sync pausedResume");
   const styles = getComputedStyle(shown);
-  // Opaque, and up over the status bar the screen pads for.
+  // Opaque, and up over the status bar the screen pads for. The caption's row takes the bottom
+  // 14 pt of that padding, so its targets are 44 pt tall where it looks 30 pt under the status bar.
   expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
   expect(styles.marginTop).toBe("-47px");
-  expect(styles.paddingTop).toBe("47px");
+  expect(styles.paddingTop).toBe("33px");
   // A quiet caption, centred, with no hairline: the sheet's own edge sets it apart.
   const line = shown.querySelector("[role=button]")?.parentElement;
   if (!line) throw Error("Missing sync line");
   expect(getComputedStyle(line).justifyContent).toBe("center");
   expect(getComputedStyle(line).borderBottomWidth).not.toBe("1px");
+  expect(getComputedStyle(line).minHeight).toBe("44px");
+  expect(getComputedStyle(line).paddingTop).toBe("14px");
   await act(async () => setSyncPaused(false));
   expect(band()).toBeNull();
   // A question waiting for the workout says so, and opens the details on tap.
@@ -1689,10 +1692,12 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   expect(band()?.textContent).toBe("Sync waits · 1 question after this workout");
   const caption = band()?.querySelector<HTMLElement>("[role=button]");
   if (!caption) throw Error("Missing sync caption");
+  const closes = () => document.querySelectorAll("[aria-label=Close]").length;
+  expect(closes()).toBe(0);
   await act(async () => caption.click());
-  expect(document.body.textContent).toContain(
-    "Sync has a question for you. It comes up once this workout ends.",
-  );
+  expect(closes()).toBeGreaterThan(0);
+  await act(async () => document.querySelector<HTMLElement>("[aria-label=Close]")?.click());
+  expect(closes()).toBe(0);
   data.workout = false;
   await render();
   await act(async () => modal.unmount());

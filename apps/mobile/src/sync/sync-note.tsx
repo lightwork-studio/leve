@@ -270,7 +270,7 @@ export function SyncLine({
           accessibilityHint={action.hint}
           onPress={action.onPress}
           scaleTo={0.94}
-          hitSlop={8}
+          hitSlop={caption ? PILL_CAPTION_SLOP : 8}
           style={styles.pill}
         >
           <Text style={styles.pillText}>{action.label}</Text>
@@ -283,8 +283,17 @@ export function SyncLine({
   );
 }
 
-/** Reaches the caption's 30 pt height out to a 44 pt target. */
-const CAPTION_SLOP = { top: 7, bottom: 7, left: 8, right: 8 };
+/** How tall the caption looks, under the status bar. */
+const CAPTION_HEIGHT = 30;
+/**
+ * How far the caption's row reaches up into the status bar's padding, so its targets are a full
+ * touch tall. A touch only reaches a child inside its parent's bounds, and below the row is the sheet.
+ */
+const CAPTION_REACH = touch - CAPTION_HEIGHT;
+/** The caption's 30 pt text, reaching up over the row's padding to a 44 pt target. */
+const CAPTION_SLOP = { top: CAPTION_REACH, bottom: 0, left: 8, right: 8 };
+/** The pill's 28 pt, centred in the caption, reaching the same way to 44 pt. */
+const PILL_CAPTION_SLOP = { top: CAPTION_REACH + 1, bottom: 1, left: 8, right: 8 };
 
 /**
  * The line above a sheet drawn over a scrim, such as the live workout's: a quiet caption, with the
@@ -296,7 +305,11 @@ export function SyncLineOverSheet({ top }: { top: number }) {
   const note = useSyncNote();
   if (!note) return null;
   return (
-    <View testID="sync-line-band" style={[styles.band, { marginTop: -top, paddingTop: top }]}>
+    // The caption's row takes the bottom of the status bar's padding for its touch targets.
+    <View
+      testID="sync-line-band"
+      style={[styles.band, { marginTop: -top, paddingTop: Math.max(top - CAPTION_REACH, 0) }]}
+    >
       <SyncLine note={note} caption />
     </View>
   );
@@ -408,14 +421,15 @@ const sheet = themedStyles((c) => ({
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    minHeight: 30,
+    minHeight: touch,
+    paddingTop: CAPTION_REACH,
     paddingHorizontal: gutter.group,
     backgroundColor: c.bg,
   },
   captionText: {
     flexShrink: 1,
     minWidth: 0,
-    minHeight: 30,
+    minHeight: CAPTION_HEIGHT,
     flexDirection: "row",
     alignItems: "center",
     gap: 7,
