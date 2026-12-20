@@ -1,8 +1,16 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { EXERCISE_CATALOG as catalog } from "@leve/core";
 import { expect, it } from "vitest";
-import { exerciseImage, exerciseThumb } from "../src/data/exercise-images.ts";
+import { exerciseImage, exerciseThumb, usesRedHighlights } from "../src/data/exercise-images.ts";
 import { exerciseVideo } from "../src/data/exercise-videos.ts";
+
+it("identifies red highlights independently of playback", () => {
+  expect(usesRedHighlights("builtin:hammer-curls")).toBe(true);
+  expect(exerciseVideo("builtin:hammer-curls")).toBeNull();
+  expect(usesRedHighlights("builtin:deadlift")).toBe(true);
+  expect(usesRedHighlights("builtin:incline-hammer-curls")).toBe(false);
+  expect(usesRedHighlights("custom:hammer-curls")).toBe(false);
+});
 
 const folder = new URL("../media/exercises/", import.meta.url);
 const thumbFolder = new URL("thumbs/", folder);
@@ -83,7 +91,7 @@ it("pairs bundled exercise demos with the same built-in exercise and poster", ()
   }
   expect(linked.sort()).toEqual(files);
   expect(linked).toContain("barbell-bench-press.mp4");
-  expect(exerciseVideo("builtin:ab-roller")).toBeNull();
+  expect(exerciseVideo("builtin:incline-hammer-curls")).toBeNull();
   expect(exerciseVideo("custom:barbell-bench-press")).toBeNull();
   expect(exerciseVideo("toString")).toBeNull();
 });

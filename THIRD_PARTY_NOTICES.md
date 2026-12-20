@@ -10,7 +10,7 @@
   Copyright Â© 2022 ELABBASSI Hicham. The
   [asset JSON](apps/mobile/src/ui/muscle-paths.json) contains the complete MIT license notice.
 - [Redistribution rights are under review](LICENSES/LicenseRef-Leve-Exercise-Demos.txt)
-  for the [exercise videos](apps/mobile/media/exercise-videos/), matching stills and thumbnails.
+  for the [exercise videos](apps/mobile/media/exercise-videos/), red-highlight stills and their thumbnails.
 - The remaining [exercise images](apps/mobile/media/exercises/) are renders of
   "Anatomy male ecorche" by Dmitry Fedorov, used under the
   [Fab Standard License](https://www.fab.com/eula). The model itself
