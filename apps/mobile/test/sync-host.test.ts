@@ -1677,7 +1677,7 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   expect(styles.marginTop).toBe("-47px");
   expect(styles.paddingTop).toBe("33px");
   // The scrim's own colour, opaque, so it matches the scrim around the sheet's corners.
-  const rgb = paper.scrimGround.match(/[0-9A-F]{2}/g)?.map((hex) => Number.parseInt(hex, 16));
+  const rgb = paper.veil.ground.match(/[0-9A-F]{2}/g)?.map((hex) => Number.parseInt(hex, 16));
   expect(styles.backgroundColor).toMatch(
     new RegExp(`^rgba?\\(${rgb?.join(", ")}(?:, 1(?:\\.0+)?)?\\)$`),
   );

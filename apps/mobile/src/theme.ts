@@ -42,10 +42,10 @@ export interface Palette {
   /** Behind a sheet or dialog. */
   scrim: string;
   /**
-   * The scrim over the plain ground, opaque: for something drawn beside a sheet that has to hide
-   * what is behind the scrim and still match it.
+   * The scrim over the plain ground, opaque, with ink that reads on it: for a line drawn above a
+   * sheet, which hides what is behind the scrim and still matches the scrim around the sheet.
    */
-  scrimGround: string;
+  veil: { ground: string; ink: string; ink2: string; alert: string };
   /** Floating things (the main action, sheets): a soft drop shadow. */
   shadow: string;
   rest: RestColors;
@@ -90,6 +90,16 @@ export function mix(a: string, b: string, amount: number): string {
   return `#${out.join("").toUpperCase()}`;
 }
 
+/** `hex` (#RRGGBB) at `alpha`, as a CSS colour. */
+function rgba(hex: string, alpha: number): string {
+  const [r, g, b] = [0, 1, 2].map((i) => Number.parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16));
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/** Each scrim's ink and opacity, so the scrim and its opaque veil come from the same values. */
+const darkScrim = { ink: "#000000", alpha: 0.6 } as const;
+const paperScrim = { ink: "#141418", alpha: 0.34 } as const;
+
 /** Graphite surfaces with bone ink: the dark appearance. */
 export const dark: Palette = {
   ...graphite,
@@ -99,8 +109,13 @@ export const dark: Palette = {
   danger: "#FF5C7A",
   dangerInk: "#1A0509",
   bar: "#4C525E",
-  scrim: "rgba(0, 0, 0, 0.6)",
-  scrimGround: mix("#000000", graphite.bg, 0.6),
+  scrim: rgba(darkScrim.ink, darkScrim.alpha),
+  veil: {
+    ground: mix(darkScrim.ink, graphite.bg, darkScrim.alpha),
+    ink: graphite.fg2,
+    ink2: graphite.fg3,
+    alert: graphite.commit,
+  },
   shadow: "0px 16px 36px -8px rgba(0, 0, 0, 0.7)",
   rest: {
     bg: mix(graphite.fg, graphite.bg, 0.7),
@@ -154,8 +169,14 @@ export const paper: Palette = {
   danger: "#B8204A",
   dangerInk: "#FFFFFF",
   bar: "#BDB8AE",
-  scrim: "rgba(20, 20, 24, 0.34)",
-  scrimGround: mix("#141418", sheet.bg, 0.34),
+  scrim: rgba(paperScrim.ink, paperScrim.alpha),
+  // The veil is a mid grey, so its ink is a step darker than the ground's.
+  veil: {
+    ground: mix(paperScrim.ink, sheet.bg, paperScrim.alpha),
+    ink: sheet.fg,
+    ink2: mix(sheet.fg, sheet.fg2, 0.5),
+    alert: mix("#000000", "#BF3B14", 0.5),
+  },
   shadow: "0px 16px 34px -10px rgba(50, 40, 20, 0.28)",
   rest: {
     // Inverted: graphite ink as the ground, paper as the type.

@@ -82,11 +82,23 @@ it.each(Object.entries(palettes))("%s keeps every text pairing readable", (_, c)
     ["the quieter rest countdown", c.restGraphite.ink, c.restGraphite.bg],
     ["the quieter rest timer's labels", c.restGraphite.ink2, c.restGraphite.bg],
     ["the quieter rest timer's skip", c.restGraphite.skipInk, c.restGraphite.skip],
+    // The sync line above the live workout, on the scrim's colour.
+    ["text on the veil", c.veil.ink, c.veil.ground],
+    ["quieter text and the ring on the veil", c.veil.ink2, c.veil.ground],
+    ["warnings on the veil", c.veil.alert, c.veil.ground],
   ];
   for (const [what, foreground, background] of pairs) {
     const ratio = Math.floor(contrast(foreground, background) * 100) / 100;
     expect({ what, aa: ratio >= 4.5 }).toEqual({ what, aa: true });
   }
+});
+
+it.each(Object.entries(palettes))("%s draws the veil as its scrim over the ground", (_, c) => {
+  const scrim = c.scrim.match(/^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/);
+  if (!scrim) throw Error(`Unexpected scrim ${c.scrim}`);
+  const [r, g, b, alpha] = scrim.slice(1).map(Number);
+  const ink = `#${[r, g, b].map((v) => (v ?? 0).toString(16).padStart(2, "0")).join("")}`;
+  expect(c.veil.ground).toBe(mix(ink, c.bg, alpha ?? 0));
 });
 
 it.each(Object.entries(palettes))(
