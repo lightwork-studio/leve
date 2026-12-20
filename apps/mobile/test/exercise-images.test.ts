@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { EXERCISE_CATALOG as catalog } from "@leve/core";
 import { expect, it } from "vitest";
 import { exerciseImage, exerciseThumb } from "../src/data/exercise-images.ts";
+import { exerciseVideo } from "../src/data/exercise-videos.ts";
 
 const folder = new URL("../media/exercises/", import.meta.url);
 const thumbFolder = new URL("thumbs/", folder);
@@ -65,4 +66,24 @@ it("shows each image and thumbnail for its own exercise and none for the rest", 
     expect(lookup("custom:barbell-bench-press")).toBeNull();
     expect(lookup("toString")).toBeNull();
   }
+});
+
+it("pairs bundled exercise demos with the same built-in exercise and poster", () => {
+  const videos = new URL("../media/exercise-videos/", import.meta.url);
+  const files = readdirSync(videos).filter(visible).sort();
+  const linked = [];
+  for (const { id } of catalog) {
+    const source = exerciseVideo(id);
+    if (source == null) continue;
+    const file = `${id.slice("builtin:".length)}.mp4`;
+    expect(String(source).endsWith(`/exercise-videos/${file}`), id).toBe(true);
+    expect(exerciseImage(id)).not.toBeNull();
+    expect(readFileSync(new URL(file, videos)).toString("ascii", 4, 8)).toBe("ftyp");
+    linked.push(file);
+  }
+  expect(linked.sort()).toEqual(files);
+  expect(linked).toContain("barbell-bench-press.mp4");
+  expect(exerciseVideo("builtin:ab-roller")).toBeNull();
+  expect(exerciseVideo("custom:barbell-bench-press")).toBeNull();
+  expect(exerciseVideo("toString")).toBeNull();
 });

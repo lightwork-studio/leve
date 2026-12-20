@@ -24,6 +24,7 @@ import {
 import type { ExerciseHistory, WorkoutPoint } from "../model/progress.ts";
 import { numeral, radius, space, touch, type } from "../theme.ts";
 import { ChartTabs, Segmented } from "./chart-controls.tsx";
+import { ExerciseDemo } from "./exercise-demo.tsx";
 import { ExercisePlate, PLATE_PRIMARY, PLATE_SECONDARY } from "./exercise-image.tsx";
 import { readoutWeight, wholeWeight } from "./format.ts";
 import { CheckIcon, ChevronIcon } from "./icons.tsx";
@@ -451,11 +452,13 @@ export function MuscleCard({
 export function ExerciseMuscles({
   targets,
   image,
+  video,
   name,
 }: {
   targets: MuscleTargets | undefined;
   /** The exercise's image, when it has one. */
   image?: ImageSourcePropType | null;
+  video?: number | string | null;
   /** The exercise's name, for the image's description. */
   name?: string;
 }) {
@@ -463,18 +466,15 @@ export function ExerciseMuscles({
   const c = useColors();
   const amounts = useMemo(() => targetAmounts(targets), [targets]);
   if (!targets) return <Text style={styles.empty}>Muscle information unavailable.</Text>;
+  const label = `${name ?? "The exercise"}, with the muscles it works highlighted`;
   const primary = targets.primaryMuscles.map(choiceLabel);
   const secondary = targets.secondaryMuscles.map(choiceLabel);
   return (
     <View style={image ? undefined : styles.exercise}>
-      {image ? (
-        <ExercisePlate
-          source={image}
-          height={290}
-          radius={0}
-          zoom={1.17}
-          label={`${name ?? "The exercise"}, with the muscles it works highlighted`}
-        />
+      {image && video != null ? (
+        <ExerciseDemo source={video} poster={image} label={label} />
+      ) : image ? (
+        <ExercisePlate source={image} height={290} radius={0} zoom={1.17} label={label} />
       ) : (
         <MuscleFigure
           amounts={amounts}
@@ -487,7 +487,13 @@ export function ExerciseMuscles({
           <Text style={styles.label}>Primary</Text>
           <View style={styles.exerciseName}>
             <View
-              style={[styles.dot, { backgroundColor: image ? PLATE_PRIMARY : c.muscle.ramp[4] }]}
+              style={[
+                styles.dot,
+                {
+                  backgroundColor:
+                    video != null ? "#FF594D" : image ? PLATE_PRIMARY : c.muscle.ramp[4],
+                },
+              ]}
             />
             <Text style={styles.primary}>{primary.join(" · ")}</Text>
           </View>
@@ -499,7 +505,10 @@ export function ExerciseMuscles({
               <View
                 style={[
                   styles.dot,
-                  { backgroundColor: image ? PLATE_SECONDARY : c.muscle.ramp[2] },
+                  {
+                    backgroundColor:
+                      video != null ? "#EFAEA9" : image ? PLATE_SECONDARY : c.muscle.ramp[2],
+                  },
                 ]}
               />
             )}

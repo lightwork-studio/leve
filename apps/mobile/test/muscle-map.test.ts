@@ -35,9 +35,33 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "button" }));
-vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "chevron", CheckIcon: "check" }));
+vi.mock("../src/ui/icons.tsx", () => ({
+  ChevronIcon: "chevron",
+  CheckIcon: "check",
+  PlayIcon: "play",
+  PauseIcon: "pause",
+}));
 vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "tabs", Segmented: "segmented" }));
-vi.mock("expo-router", () => ({ Link: "link-row" }));
+let focused = true;
+vi.mock("expo-router", () => ({ Link: "link-row", useIsFocused: () => focused }));
+const player = {
+  status: "readyToPlay",
+  loop: false,
+  muted: false,
+  play: vi.fn(),
+  pause: vi.fn(),
+  addListener: vi.fn((_event: string, _listener: (event: { status: string }) => void) => ({
+    remove: vi.fn(),
+  })),
+};
+vi.mock("expo-video", () => ({
+  VideoView: "video",
+  useVideoPlayer: (source: number, setup: (value: typeof player) => void) => {
+    expect(source).toBe(27);
+    setup(player);
+    return player;
+  },
+}));
 vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
 
 const TODAY = new Date(2026, 10, 22, 12).getTime();
@@ -425,6 +449,46 @@ it("opens the current workout's muscles on demand and dismisses it", async () =>
     await act(() => root.findByProps({ children: "Close" }).parent?.props.onPress());
     expect(root.findAllByType(Modal)).toHaveLength(0);
   } finally {
+    await act(() => screen.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("plays a silent demo on request, pauses and releases it on blur, and falls back on error", async () => {
+  const card = () =>
+    createElement(ExerciseMuscles, {
+      targets: { primaryMuscles: ["chest"], secondaryMuscles: [] },
+      image: 7,
+      name: "Bench Press",
+      video: 27,
+    });
+  const screen = await mount(card());
+  try {
+    const root = screen.root;
+    const tap = async (action: string) =>
+      act(() =>
+        row(root, `${action} Bench Press, with the muscles it works highlighted`).props.onPress(),
+      );
+    expect(root.findAllByType("video")).toHaveLength(0);
+    await tap("Play");
+    expect(root.findByType("video").props.player).toBe(player);
+    expect(player.loop && player.muted).toBe(true);
+    expect(player.play).toHaveBeenCalledTimes(1);
+    await tap("Pause");
+    expect(player.pause).toHaveBeenCalledOnce();
+    await tap("Play");
+    expect(player.play).toHaveBeenCalledTimes(2);
+    focused = false;
+    await act(() => screen.update(card()));
+    expect(root.findAllByType("video")).toHaveLength(0);
+    focused = true;
+    await act(() => screen.update(card()));
+    await tap("Play");
+    await act(() => player.addListener.mock.calls.at(-1)?.[1]({ status: "error" }));
+    expect(root.findAllByType("video")).toHaveLength(0);
+    expect(root.findByType("img").props.source).toBe(7);
+  } finally {
+    focused = true;
     await act(() => screen.unmount());
     vi.unstubAllGlobals();
   }

@@ -34,6 +34,54 @@ SPDX-FileCopyrightText = ["Dmitry Fedorov (anatomy model)", "Leve contributors"]
 SPDX-License-Identifier = "LicenseRef-Leve-Exercise-Images"
 
 [[annotations]]
+path = [
+  "apps/mobile/media/exercise-videos/*.mp4",
+  "apps/mobile/media/exercises/back-squat.webp",
+  "apps/mobile/media/exercises/thumbs/back-squat.webp",
+  "apps/mobile/media/exercises/barbell-bench-press.webp",
+  "apps/mobile/media/exercises/thumbs/barbell-bench-press.webp",
+  "apps/mobile/media/exercises/barbell-curl.webp",
+  "apps/mobile/media/exercises/thumbs/barbell-curl.webp",
+  "apps/mobile/media/exercises/barbell-row.webp",
+  "apps/mobile/media/exercises/thumbs/barbell-row.webp",
+  "apps/mobile/media/exercises/biceps-curl.webp",
+  "apps/mobile/media/exercises/thumbs/biceps-curl.webp",
+  "apps/mobile/media/exercises/deadlift.webp",
+  "apps/mobile/media/exercises/thumbs/deadlift.webp",
+  "apps/mobile/media/exercises/dumbbell-shoulder-press.webp",
+  "apps/mobile/media/exercises/thumbs/dumbbell-shoulder-press.webp",
+  "apps/mobile/media/exercises/incline-dumbbell-press.webp",
+  "apps/mobile/media/exercises/thumbs/incline-dumbbell-press.webp",
+  "apps/mobile/media/exercises/lateral-raise.webp",
+  "apps/mobile/media/exercises/thumbs/lateral-raise.webp",
+  "apps/mobile/media/exercises/leg-curl.webp",
+  "apps/mobile/media/exercises/thumbs/leg-curl.webp",
+  "apps/mobile/media/exercises/leg-extensions.webp",
+  "apps/mobile/media/exercises/thumbs/leg-extensions.webp",
+  "apps/mobile/media/exercises/leg-press.webp",
+  "apps/mobile/media/exercises/thumbs/leg-press.webp",
+  "apps/mobile/media/exercises/one-arm-dumbbell-row.webp",
+  "apps/mobile/media/exercises/thumbs/one-arm-dumbbell-row.webp",
+  "apps/mobile/media/exercises/overhead-press.webp",
+  "apps/mobile/media/exercises/thumbs/overhead-press.webp",
+  "apps/mobile/media/exercises/pull-up.webp",
+  "apps/mobile/media/exercises/thumbs/pull-up.webp",
+  "apps/mobile/media/exercises/romanian-deadlift.webp",
+  "apps/mobile/media/exercises/thumbs/romanian-deadlift.webp",
+  "apps/mobile/media/exercises/seated-cable-rows.webp",
+  "apps/mobile/media/exercises/thumbs/seated-cable-rows.webp",
+  "apps/mobile/media/exercises/triceps-pushdown-rope-attachment.webp",
+  "apps/mobile/media/exercises/thumbs/triceps-pushdown-rope-attachment.webp",
+  "apps/mobile/media/exercises/triceps-pushdown.webp",
+  "apps/mobile/media/exercises/thumbs/triceps-pushdown.webp",
+  "apps/mobile/media/exercises/wide-grip-lat-pulldown.webp",
+  "apps/mobile/media/exercises/thumbs/wide-grip-lat-pulldown.webp",
+]
+precedence = "closest"
+SPDX-FileCopyrightText = ["Leve contributors", "Third-party anatomy model rights holders"]
+SPDX-License-Identifier = "LicenseRef-Leve-Exercise-Demos"
+
+[[annotations]]
 path = "packages/core/src/exercise-catalog.ts"
 precedence = "closest"
 SPDX-FileCopyrightText = ["free-exercise-db contributors", "Leve contributors"]

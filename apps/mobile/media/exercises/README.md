@@ -7,6 +7,11 @@ at the top of its screen and of its sheet in the current workout, and a small sq
 routine editor. Exercises without one keep the body figure, or their number in the workout and
 routine editor.
 
+For 20 exercises, tapping the poster on the detail screen plays or pauses a silent loop.
+The [video lookup](../../src/data/exercise-videos.ts) pairs each 1024 ? 1024 MP4 in
+`../exercise-videos/` with the same basename here. These posters and thumbnails use red
+and pink highlights. The original stills follow the palette below.
+
 - **Names:** each file is named after the built-in exercise it shows, without the `builtin:`
   prefix: `barbell-bench-press.webp` is `builtin:barbell-bench-press`. A new image also needs its
   line in [`src/data/exercise-images.ts`](../../src/data/exercise-images.ts), which the app
@@ -36,6 +41,6 @@ routine editor.
   from the maintainers.
 
 [`apps/mobile/test/exercise-images.test.ts`](../../test/exercise-images.test.ts) checks the names,
-the thumbnails and that list against the catalog. The images use the
+the thumbnails and that list against the catalog. Videos and their matching images are [pending rights review](../../../../LICENSES/LicenseRef-Leve-Exercise-Demos.txt). The other images use the
 [Leve exercise image terms](../../../../LICENSES/LicenseRef-Leve-Exercise-Images.txt); see the
 [third-party notices](../../../../THIRD_PARTY_NOTICES.md) for the figure's credit.

@@ -5,3 +5,8 @@ declare module "*.webp" {
   const source: ImageSourcePropType;
   export default source;
 }
+
+declare module "*.mp4" {
+  const assetId: number | string;
+  export default assetId;
+}
