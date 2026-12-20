@@ -453,11 +453,13 @@ export function ExerciseMuscles({
   targets,
   image,
   video,
+  redHighlights = video != null,
   name,
 }: {
   targets: MuscleTargets | undefined;
   /** The exercise's image, when it has one. */
   image?: ImageSourcePropType | null;
+  redHighlights?: boolean;
   video?: number | string | null;
   /** The exercise's name, for the image's description. */
   name?: string;
@@ -474,7 +476,13 @@ export function ExerciseMuscles({
       {image && video != null ? (
         <ExerciseDemo source={video} poster={image} label={label} />
       ) : image ? (
-        <ExercisePlate source={image} height={290} radius={0} zoom={1.17} label={label} />
+        <ExercisePlate
+          source={image}
+          height={290}
+          radius={0}
+          zoom={redHighlights ? 1 : 1.17}
+          label={label}
+        />
       ) : (
         <MuscleFigure
           amounts={amounts}
@@ -490,8 +498,11 @@ export function ExerciseMuscles({
               style={[
                 styles.dot,
                 {
-                  backgroundColor:
-                    video != null ? "#FF594D" : image ? PLATE_PRIMARY : c.muscle.ramp[4],
+                  backgroundColor: redHighlights
+                    ? "#FF594D"
+                    : image
+                      ? PLATE_PRIMARY
+                      : c.muscle.ramp[4],
                 },
               ]}
             />
@@ -506,8 +517,11 @@ export function ExerciseMuscles({
                 style={[
                   styles.dot,
                   {
-                    backgroundColor:
-                      video != null ? "#EFAEA9" : image ? PLATE_SECONDARY : c.muscle.ramp[2],
+                    backgroundColor: redHighlights
+                      ? "#EFAEA9"
+                      : image
+                        ? PLATE_SECONDARY
+                        : c.muscle.ramp[2],
                   },
                 ]}
               />

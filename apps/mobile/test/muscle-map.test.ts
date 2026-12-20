@@ -395,12 +395,13 @@ it("shows an exercise's primary muscles darkest and its secondary ones at the mi
   );
 });
 
-it("shows an exercise's image in place of the figure, keyed in the image's colours", async () => {
+it.each([false, true])("keys a still to its palette (red highlights %s)", async (redHighlights) => {
   const screen = await mount(
     createElement(ExerciseMuscles, {
       targets: { primaryMuscles: ["chest"], secondaryMuscles: ["triceps", "shoulders"] },
       // Metro hands an imported image to the app as a number.
       image: 7,
+      redHighlights,
       name: "Bench Press",
     }),
   );
@@ -416,7 +417,11 @@ it("shows an exercise's image in place of the figure, keyed in the image's colou
       .flatMap((n) => [n.props.style].flat(2))
       .map((style) => (style as { backgroundColor?: string } | undefined)?.backgroundColor)
       .filter(Boolean);
-    expect(fills).toEqual(expect.arrayContaining([PLATE_PRIMARY, PLATE_SECONDARY]));
+    expect(fills).toEqual(
+      expect.arrayContaining(
+        redHighlights ? ["#FF594D", "#EFAEA9"] : [PLATE_PRIMARY, PLATE_SECONDARY],
+      ),
+    );
     expect(fills).not.toContain(dark.muscle.ramp[4]);
     expect(texts(root)).toContain("Triceps · Shoulders");
   } finally {
