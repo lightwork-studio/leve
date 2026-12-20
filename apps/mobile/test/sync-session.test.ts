@@ -510,6 +510,63 @@ it("tries a fresh token once before asking to sign in again, and resumes after",
   expect(session.status.prompt).toBeNull();
 });
 
+it("keeps a workout logged after the sign-in was revoked, and uploads all of it after signing in again", async () => {
+  const store = await phone();
+  store.put("workout", "w-live", workout("Full body"));
+  store.put("workout_exercise", "e1", entry("w-live", "Squat"));
+  store.put("workout_set", "s1", set("e1", { completedAt: "2026-11-10T18:05:00.000Z" }));
+  let token = "alice-token";
+  const first = start(store, "alice", { token: async () => token });
+  await until(() => store.get("workout_set", "s1")?.status === "synced");
+
+  // Mid-workout the server stops accepting the sign-in, fresh token or not.
+  tokens.delete("alice-token");
+  store.put(
+    "workout_set",
+    "s2",
+    set("e1", { position: 2, completedAt: "2026-11-10T18:08:00.000Z" }),
+  );
+  first.session.nudge();
+  await until(() => first.session.status.prompt !== null);
+  expect(first.session.status.prompt).toEqual({ kind: "sign_in" });
+  store.put("exercise_note", "n1", {
+    exerciseId: "bench-press-barbell",
+    workoutId: "w-live",
+    pinned: false,
+    text: "Knees out",
+    createdAt: "2026-11-10T18:09:00.000Z",
+  });
+  store.put("workout", "w-live", workout("Full body", { endedAt: "2026-11-10T19:05:00.000Z" }));
+  first.session.nudge();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  // Nothing went up, and nothing was lost: the session keeps asking instead of retrying quietly.
+  expect(first.session.status.prompt).toEqual({ kind: "sign_in" });
+  expect(await serverState("workout_set", "s2")).toBeUndefined();
+  for (const [kind, id] of [
+    ["workout_set", "s2"],
+    ["exercise_note", "n1"],
+    ["workout", "w-live"],
+  ] as const) {
+    expect(store.get(kind, id)?.status).toBe("pending");
+  }
+
+  // Signing in again starts a new session for the same account, with a new token.
+  first.session.stop();
+  tokens.set("alice-token-2", "alice");
+  token = "alice-token-2";
+  const second = start(store, "alice", { token: async () => token });
+  await until(() => second.session.status.lastSynced !== null);
+  expect(second.session.status.prompt).toBeNull();
+  expect(second.events.startedOver).toBe(0);
+  expect(await serverState("workout_set", "s2")).toBe("live");
+  expect(await serverState("exercise_note", "n1")).toBe("live");
+  const server = (await storage.account("alice")).db.get(
+    "SELECT content FROM records WHERE kind = 'workout' AND id = 'w-live'",
+  );
+  expect(JSON.parse(String(server?.content)).endedAt).toBe("2026-11-10T19:05:00.000Z");
+  expect(store.hasUnsyncedWork()).toBe(false);
+});
+
 it("tries a refused sign-in again on return to the app, keeping the question up until it works", async () => {
   const store = await phone();
   tokens.delete("alice-token");

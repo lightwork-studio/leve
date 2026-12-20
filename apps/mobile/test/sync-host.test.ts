@@ -536,6 +536,47 @@ it("asks to sign in again whenever the sign-in ran out, with pausing as the way 
   expect(screen()).toContain("Your sign-in has run out.");
 });
 
+it("says it is signed out during a workout logged here, and asks to sign in once it ends", async () => {
+  data.account = "user_1";
+  data.workout = true;
+  writeDevicePreference("sync.workoutHere", "w");
+  route.path = "/workout/active";
+  await render();
+  // The server refused the sign-in mid-workout: named as a problem, not a question for later.
+  await report({ prompt: { kind: "sign_in" } });
+  expect(screen()).not.toContain("Your sign-in has run out. Until you sign in again");
+  expect(screen()).not.toContain("Sync waits");
+  expect(screen()).toContain("Signed out · sign in after this workout");
+  expect(screen()).toContain(
+    "Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. Leve asks you to sign in when this workout ends.",
+  );
+  expect(document.querySelector("output")?.dataset.tone).toBe("problem");
+
+  // Clerk ended the session altogether (no session runs): the same note.
+  clerk.signedIn = false;
+  await render();
+  expect(screen()).toContain("Signed out · sign in after this workout");
+  expect(document.querySelector("output")?.dataset.tone).toBe("problem");
+
+  // Ended: the sign-in question comes up straight away.
+  data.workout = false;
+  writeDevicePreference("sync.workoutHere", "");
+  route.path = "/";
+  await render();
+  expect(screen()).toContain("Your sign-in has run out. Until you sign in again");
+  expect(screen()).not.toContain("Signed out · sign in after this workout");
+});
+
+it("still says only that a question waits for other questions during a workout", async () => {
+  data.account = "user_1";
+  data.workout = true;
+  writeDevicePreference("sync.workoutHere", "w");
+  await render();
+  await report({ prompt: { kind: "update" } });
+  expect(screen()).toContain("Sync waits · 1 question after this workout");
+  expect(screen()).not.toContain("Signed out");
+});
+
 it("doesn't ask a phone that never synced to sign in", async () => {
   clerk.signedIn = false;
   await render();
@@ -1055,6 +1096,20 @@ describe("a server the person paired", () => {
     await report({ prompt: { kind: "combine" } });
     expect(screen()).toContain("Your account already has data");
     expect(screen()).toContain("Pausing sync keeps them on this phone only.");
+  });
+
+  it("says it isn't syncing during a workout when the server no longer accepts the phone", async () => {
+    chooseOwnServer(home);
+    data.workout = true;
+    writeDevicePreference("sync.workoutHere", "w");
+    await render();
+    await report({ prompt: { kind: "sign_in" } });
+    expect(screen()).not.toContain("Sync waits");
+    expect(screen()).toContain("Not syncing · connect again after this workout");
+    expect(screen()).toContain(
+      "sync.home.example no longer accepts this phone, so changes aren't syncing.",
+    );
+    expect(document.querySelector("output")?.dataset.tone).toBe("problem");
   });
 
   it("can't put off connecting again: leaving Settings unconnected asks again, or sync pauses", async () => {

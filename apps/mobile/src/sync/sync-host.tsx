@@ -708,6 +708,34 @@ function Sync({
         },
       };
     const question = ask();
+    // The question is to sign in (or, on a paired server, to connect) again: nothing syncs until
+    // then, so it is named while it waits, not left as a question that comes up later.
+    const signInWaiting =
+      question !== null &&
+      !askConsent &&
+      (prompt?.kind === "sign_in" ||
+        (prompt === null && !own && isLoaded && !isSignedIn && accountData));
+    // The live or finish screen can be open with no workout left on it.
+    const after = store.activeWorkout() ? "when this workout ends" : "when you leave this screen";
+    if (logging && signInWaiting)
+      return {
+        question: null,
+        note: own
+          ? {
+              label: "Not syncing",
+              tone: "problem",
+              tag: "Not syncing",
+              short: "connect again after this workout",
+              message: `${serverLabel(server)} no longer accepts this phone, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you connect again in Settings, ${after}.`,
+            }
+          : {
+              label: "Signed out",
+              tone: "problem",
+              tag: "Signed out",
+              short: "sign in after this workout",
+              message: `Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. Leve asks you to sign in ${after}.`,
+            },
+      };
     // Nothing covers a workout being logged here: the question waits until it ends, and says so.
     // So does replacing this phone's data for another account, which waits for the same workout.
     if (logging && (question || status.heldForWorkout))
