@@ -11,10 +11,9 @@ import {
 } from "./routine.ts";
 
 /*
- * Reads a routine someone shared from Hevy (a `hevy.com/routine/<short id>` link). Hevy's website
- * loads shared routines from this endpoint with its own web key; the import Worker holds that key
- * so it never ships in the app. Nothing is kept: the result is a Leve-owned copy of the routine
- * without Hevy's account details, and Hevy only learns the short id.
+ * Reads a routine someone shared from Hevy (a `hevy.com/routine/<short id>` link). The import
+ * Worker holds the Hevy API key so it never ships in the app. Nothing is kept: the result is a
+ * Leve-owned copy of the routine without Hevy's account details, and Hevy only learns the short id.
  */
 
 const HEVY_API = "https://api.hevyapp.com/routine_with_short_id/";
@@ -29,7 +28,7 @@ export type HevyRoutineResult =
   | { ok: false; code: HevyRoutineErrorCode; message: string };
 
 export interface HevyRoutineOptions {
-  /** Hevy's web key. */
+  /** The Hevy API key. */
   apiKey: string;
   fetch?: typeof fetch;
   timeoutMs?: number;
