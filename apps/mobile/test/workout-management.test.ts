@@ -275,8 +275,13 @@ vi.mock("react-native-svg", () => ({
 }));
 vi.mock("../src/ui/muscle-map.tsx", () => ({
   // Says which version of the muscles card a screen chose, so its placement can be checked.
-  ExerciseMuscles: ({ image }: { image?: unknown }) =>
-    h("div", null, image ? "[muscles with image]" : "[muscles with figure]"),
+  ExerciseMuscles: ({ image, video }: { image?: unknown; video?: unknown }) =>
+    h(
+      "div",
+      null,
+      image ? "[muscles with image]" : "[muscles with figure]",
+      video ? `[video ${video}]` : "",
+    ),
   WorkoutMuscleSummary: () => null,
 }));
 vi.mock("../src/ui/haptics.ts", () => ({
@@ -4805,12 +4810,14 @@ it("shows an exercise's image at the top of its screen, before its notes", async
   detailId = EXERCISES.bench.id;
   await act(() => root.render(h(ExerciseScreen)));
   expect(host.textContent).toContain("[muscles with image]");
+  expect(host.textContent).toContain("barbell-bench-press.mp4");
   expect(order()).toBe("muscles first");
   expect(host.textContent).not.toContain("This exercise");
   await act(() => root.render(h("div")));
   detailId = EXERCISES.plank.id;
   await act(() => root.render(h(ExerciseScreen)));
   expect(host.textContent).toContain("[muscles with figure]");
+  expect(host.textContent).not.toContain("[video ");
   expect(order()).toBe("notes first");
   expect(host.textContent).toContain("This exercise");
 });

@@ -7,9 +7,11 @@
   covered by [MPL-2.0](LICENSES/MPL-2.0.txt).
 - The body diagram is adapted from
   [react-native-body-highlighter 3.2.0](https://github.com/HichamELBSI/react-native-body-highlighter).
-  Copyright © 2022 ELABBASSI Hicham. The
+  Copyright Â© 2022 ELABBASSI Hicham. The
   [asset JSON](apps/mobile/src/ui/muscle-paths.json) contains the complete MIT license notice.
-- The [exercise images](apps/mobile/media/exercises/) are renders of
+- [Redistribution rights are under review](LICENSES/LicenseRef-Leve-Exercise-Demos.txt)
+  for the [exercise videos](apps/mobile/media/exercise-videos/), matching stills and thumbnails.
+- The remaining [exercise images](apps/mobile/media/exercises/) are renders of
   "Anatomy male ecorche" by Dmitry Fedorov, used under the
   [Fab Standard License](https://www.fab.com/eula). The model itself
   is not part of this repository. The equipment, rig, poses and lighting are Leve's own work. The
@@ -20,7 +22,7 @@
   The repository includes the artwork and its generator.
 - The [patch to Expo Widgets](patches/expo-widgets@58.0.29.patch) includes upstream context
   from code licensed under the [MIT License](LICENSES/MIT.txt).
-  Copyright © 2015-present 650 Industries, Inc. (aka Expo). Leve's original changes are
+  Copyright Â© 2015-present 650 Industries, Inc. (aka Expo). Leve's original changes are
   covered by [MPL-2.0](LICENSES/MPL-2.0.txt).
 - The source packages required by this project are listed in [pnpm-lock.yaml](pnpm-lock.yaml).
   Their respective licenses apply to those packages.

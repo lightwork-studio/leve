@@ -41,6 +41,7 @@ vi.mock("react-native-reanimated", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
+vi.mock("expo-video", () => ({}));
 vi.mock("expo-router", () => ({
   useIsFocused: () => true,
   router: {},
