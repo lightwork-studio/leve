@@ -40,6 +40,7 @@ import {
   writeLastSynced,
 } from "../src/sync/sync-preferences.ts";
 import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts";
+import { paper } from "../src/theme.ts";
 import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { clerk } from "./support/clerk-expo.ts";
 import { files } from "./support/expo-file-system.ts";
@@ -1675,6 +1676,11 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
   expect(styles.marginTop).toBe("-47px");
   expect(styles.paddingTop).toBe("33px");
+  // The scrim's own colour, opaque, so it matches the scrim around the sheet's corners.
+  const rgb = paper.scrimGround.match(/[0-9A-F]{2}/g)?.map((hex) => Number.parseInt(hex, 16));
+  expect(styles.backgroundColor).toMatch(
+    new RegExp(`^rgba?\\(${rgb?.join(", ")}(?:, 1(?:\\.0+)?)?\\)$`),
+  );
   // A quiet caption, centred, with no hairline: the sheet's own edge sets it apart.
   const line = shown.querySelector("[role=button]")?.parentElement;
   if (!line) throw Error("Missing sync line");

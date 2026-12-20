@@ -368,7 +368,8 @@ function WithSyncLine({ children, overModal }: { children: ReactElement; overMod
 
 const sheet = themedStyles((c) => ({
   screen: { flex: 1 },
-  band: { backgroundColor: c.bg },
+  // The scrim's own colour, so the band and the scrim around the sheet's corners read as one.
+  band: { backgroundColor: c.scrimGround },
   dock: {
     position: "absolute",
     top: 0,
@@ -424,7 +425,6 @@ const sheet = themedStyles((c) => ({
     minHeight: touch,
     paddingTop: CAPTION_REACH,
     paddingHorizontal: gutter.group,
-    backgroundColor: c.bg,
   },
   captionText: {
     flexShrink: 1,

@@ -41,6 +41,11 @@ export interface Palette {
   bar: string;
   /** Behind a sheet or dialog. */
   scrim: string;
+  /**
+   * The scrim over the plain ground, opaque: for something drawn beside a sheet that has to hide
+   * what is behind the scrim and still match it.
+   */
+  scrimGround: string;
   /** Floating things (the main action, sheets): a soft drop shadow. */
   shadow: string;
   rest: RestColors;
@@ -95,6 +100,7 @@ export const dark: Palette = {
   dangerInk: "#1A0509",
   bar: "#4C525E",
   scrim: "rgba(0, 0, 0, 0.6)",
+  scrimGround: mix("#000000", graphite.bg, 0.6),
   shadow: "0px 16px 36px -8px rgba(0, 0, 0, 0.7)",
   rest: {
     bg: mix(graphite.fg, graphite.bg, 0.7),
@@ -149,6 +155,7 @@ export const paper: Palette = {
   dangerInk: "#FFFFFF",
   bar: "#BDB8AE",
   scrim: "rgba(20, 20, 24, 0.34)",
+  scrimGround: mix("#141418", sheet.bg, 0.34),
   shadow: "0px 16px 34px -10px rgba(50, 40, 20, 0.28)",
   rest: {
     // Inverted: graphite ink as the ground, paper as the type.
