@@ -567,6 +567,61 @@ it("keeps a workout logged after the sign-in was revoked, and uploads all of it 
   expect(store.hasUnsyncedWork()).toBe(false);
 });
 
+it("tries a refused sign-in again on its own while the app is in use, however often edits come", async () => {
+  const store = await phone();
+  folder(store, "f-phone", "On the phone");
+  const { session, events } = start(store, "alice", { timing: { signIn: [150, 400] } });
+  await until(() => store.get("routine_folder", "f-phone")?.status === "synced");
+
+  // Refused mid-workout, with the app in front the whole time.
+  tokens.delete("alice-token");
+  folder(store, "f-phone", "Set 1");
+  session.nudge();
+  await until(() => session.status.prompt !== null);
+  expect(session.status.prompt).toEqual({ kind: "sign_in" });
+  const asked = events.statuses.length;
+  const refused = requests.length;
+
+  // Still refused: checked again on its own, keeping the question up, and edits every few
+  // milliseconds (sets being logged) don't put it off.
+  const logging = setInterval(() => {
+    folder(store, "f-phone", `Set ${Date.now()}`);
+    session.nudge();
+  }, 20);
+  try {
+    await until(() => requests.length > refused);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(session.status.prompt).toEqual({ kind: "sign_in" });
+    // The question never went away in between.
+    expect(events.statuses.slice(asked).every((status) => status.prompt !== null)).toBe(true);
+
+    // The refusal passes: the next check syncs everything, with no sign-in or return to the app.
+    tokens.set("alice-token", "alice");
+    await until(() => session.status.prompt === null, 3_000);
+  } finally {
+    clearInterval(logging);
+  }
+  await until(() => store.get("routine_folder", "f-phone")?.status === "synced");
+});
+
+it("doesn't try a refused sign-in on its own while the app is in the back", async () => {
+  const store = await phone();
+  tokens.delete("alice-token");
+  const { session } = start(store, "alice", { timing: { signIn: [20] } });
+  await until(() => session.status.prompt !== null);
+  session.setForeground(false);
+  const sent = requests.length;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(requests.length).toBe(sent);
+
+  // Back in front: checked straight away, and on its own after that.
+  session.setForeground(true);
+  await until(() => requests.length > sent);
+  const checked = requests.length;
+  await until(() => requests.length > checked);
+  expect(session.status.prompt).toEqual({ kind: "sign_in" });
+});
+
 it("tries a refused sign-in again on return to the app, keeping the question up until it works", async () => {
   const store = await phone();
   tokens.delete("alice-token");
