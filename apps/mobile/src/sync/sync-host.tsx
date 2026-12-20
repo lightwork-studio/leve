@@ -714,10 +714,10 @@ function Sync({
       return {
         question: null,
         note: {
-          label: "Sync",
+          label: "Sync waits",
           tone: "quiet",
           tag: "Sync waits",
-          short: question ? "question after this workout" : "waits for this workout",
+          short: question ? "1 question after this workout" : "until this workout ends",
           ...(askConsent ? { reason: "consent" as const } : {}),
           // The live or finish screen can be open with no workout left on it.
           message: question

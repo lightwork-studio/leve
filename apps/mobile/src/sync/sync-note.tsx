@@ -213,13 +213,16 @@ const TAG_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
  * The note as one line, for every screen without the week bar: a dot, the label and why, with the
  * action beside it. Tapping the line opens the details. `note` defaults to the published one.
  * `overModal` when the screen is presented above a modal, where Settings is out of reach.
+ * `caption` draws it as a quiet centred caption instead, for the line above the live workout.
  */
 export function SyncLine({
   note: given,
   overModal = false,
+  caption = false,
 }: {
   note?: SyncNote | null;
   overModal?: boolean;
+  caption?: boolean;
 }) {
   const styles = useStyles(sheet);
   const published = useSyncNote();
@@ -230,21 +233,34 @@ export function SyncLine({
   if (!note) return null;
   const action = reachableAction(note, settingsOutOfReach(pathname, overModal));
   return (
-    <View style={styles.line}>
+    <View style={caption ? styles.caption : styles.line}>
       <Tap
         accessibilityRole="button"
         accessibilityLabel={spoken(note)}
         accessibilityHint={action?.opensPrompt ? action.hint : DETAILS_HINT}
         onPress={action?.opensPrompt ? action.onPress : () => setOpen(true)}
         scaleTo={0.98}
-        style={styles.lineText}
+        {...(caption ? { hitSlop: CAPTION_SLOP } : {})}
+        style={caption ? styles.captionText : styles.lineText}
       >
         <Dot tone={note.tone} />
-        <Text style={styles.lineLabel} numberOfLines={1}>
-          <Text style={note.tone === "problem" ? styles.problemText : styles.quietText}>
+        <Text style={caption ? styles.captionLabel : styles.lineLabel} numberOfLines={1}>
+          <Text
+            style={
+              note.tone === "problem"
+                ? styles.problemText
+                : caption
+                  ? styles.captionQuiet
+                  : styles.quietText
+            }
+          >
             {note.label}
           </Text>
-          {note.short ? <Text style={styles.lineShort}>{` · ${note.short}`}</Text> : null}
+          {note.short ? (
+            <Text style={caption ? styles.captionShort : styles.lineShort}>
+              {` · ${note.short}`}
+            </Text>
+          ) : null}
         </Text>
       </Tap>
       {action ? (
@@ -267,10 +283,13 @@ export function SyncLine({
   );
 }
 
+/** Reaches the caption's 30 pt height out to a 44 pt target. */
+const CAPTION_SLOP = { top: 7, bottom: 7, left: 8, right: 8 };
+
 /**
- * The line above a sheet drawn over a scrim, such as the live workout's: the line and the status
- * bar above it as one solid band, so nothing behind the scrim shows around the line. `top` is
- * what the screen pads for the status bar; the band reaches up over it.
+ * The line above a sheet drawn over a scrim, such as the live workout's: a quiet caption, with the
+ * status bar above it as one solid band, so nothing behind the scrim shows around the line. `top`
+ * is what the screen pads for the status bar; the band reaches up over it.
  */
 export function SyncLineOverSheet({ top }: { top: number }) {
   const styles = useStyles(sheet);
@@ -278,7 +297,7 @@ export function SyncLineOverSheet({ top }: { top: number }) {
   if (!note) return null;
   return (
     <View testID="sync-line-band" style={[styles.band, { marginTop: -top, paddingTop: top }]}>
-      <SyncLine note={note} />
+      <SyncLine note={note} caption />
     </View>
   );
 }
@@ -384,6 +403,26 @@ const sheet = themedStyles((c) => ({
   },
   lineLabel: { ...type.action, flexShrink: 1 },
   lineShort: { ...font.mono, color: c.fg3 },
+  caption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    minHeight: 30,
+    paddingHorizontal: gutter.group,
+    backgroundColor: c.bg,
+  },
+  captionText: {
+    flexShrink: 1,
+    minWidth: 0,
+    minHeight: 30,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  captionLabel: { ...type.caption, flexShrink: 1 },
+  captionQuiet: { color: c.fg2 },
+  captionShort: { color: c.fg3 },
   pill: {
     minHeight: 28,
     paddingHorizontal: 11,

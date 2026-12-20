@@ -1643,7 +1643,7 @@ it("shows the same note on screens drawn above the app, such as the live workout
   writeDevicePreference("sync.workoutHere", "w");
   await render();
   await report({ prompt: { kind: "update" } });
-  expect(above.textContent).toBe("Sync · question after this workout");
+  expect(above.textContent).toBe("Sync waits · 1 question after this workout");
   const line = above.querySelector("[role=button]")?.parentElement;
   if (!line) throw Error("Missing sync line");
   const styles = getComputedStyle(line);
@@ -1674,8 +1674,27 @@ it("draws the line over the live workout's scrim as one solid band with the stat
   expect(styles.backgroundColor).toMatch(/^rgba?\(\d+, \d+, \d+(?:, 1(?:\.0+)?)?\)$/);
   expect(styles.marginTop).toBe("-47px");
   expect(styles.paddingTop).toBe("47px");
+  // A quiet caption, centred, with no hairline: the sheet's own edge sets it apart.
+  const line = shown.querySelector("[role=button]")?.parentElement;
+  if (!line) throw Error("Missing sync line");
+  expect(getComputedStyle(line).justifyContent).toBe("center");
+  expect(getComputedStyle(line).borderBottomWidth).not.toBe("1px");
   await act(async () => setSyncPaused(false));
   expect(band()).toBeNull();
+  // A question waiting for the workout says so, and opens the details on tap.
+  data.workout = true;
+  writeDevicePreference("sync.workoutHere", "w");
+  await render();
+  await report({ prompt: { kind: "update" } });
+  expect(band()?.textContent).toBe("Sync waits · 1 question after this workout");
+  const caption = band()?.querySelector<HTMLElement>("[role=button]");
+  if (!caption) throw Error("Missing sync caption");
+  await act(async () => caption.click());
+  expect(document.body.textContent).toContain(
+    "Sync has a question for you. It comes up once this workout ends.",
+  );
+  data.workout = false;
+  await render();
   await act(async () => modal.unmount());
   above.remove();
 });
