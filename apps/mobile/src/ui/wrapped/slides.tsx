@@ -544,7 +544,7 @@ function number1(w: YearWrapped): Slide {
     key: "number1",
     ground,
     duration: 9000,
-    spoken: `Your number one exercise: ${top.name}, ${plural(top.sets, "set", "sets")}. Then ${rest.map((e) => e.name).join(", ")}.`,
+    spoken: `Your number one exercise: ${top.name}, ${plural(top.sets, "set", "sets")}.${rest.length ? ` Then ${rest.map((e) => e.name).join(", ")}.` : ""}`,
     render: () => (
       <View style={[s.page, { backgroundColor: ground.bg }]}>
         <ExerciseBackdrop exerciseId={top.exerciseId} />
@@ -962,9 +962,11 @@ function summary(w: YearWrapped, ctx: SlideContext): Slide {
         </Rise>
         <Rise delay={1700} style={s.gapTop}>
           <Text style={[s.body, s.middle, { color: NIGHT.fg2 }]}>
-            {w.ongoing
-              ? `A few days of ${w.year} left. Make them count.`
-              : `See you in ${w.year + 1}.`}
+            {!w.ongoing
+              ? `See you in ${w.year + 1}.`
+              : w.daysInYear - w.daysSoFar <= 10
+                ? `A few days of ${w.year} left. Make them count.`
+                : `${w.daysInYear - w.daysSoFar} days of ${w.year} left. Make them count.`}
           </Text>
         </Rise>
       </Page>

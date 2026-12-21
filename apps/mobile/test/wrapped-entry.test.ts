@@ -9,10 +9,12 @@ const state = vi.hoisted(() => ({
   push: vi.fn(),
 }));
 const prefs = vi.hoisted(() => new Map<string, unknown>());
+const platform = vi.hoisted(() => ({ OS: "android" }));
 vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
   View: "View",
   Text: "Text",
+  Platform: platform,
   StyleSheet: { create: (s: object) => s },
 }));
 vi.mock("expo-router", () => ({
@@ -55,6 +57,7 @@ beforeEach(() => {
   prefs.clear();
   forgetDevicePreferences();
   Object.assign(state, { now: at(11, 26), focused: true, trained: true });
+  platform.OS = "android";
   state.push.mockClear();
 });
 afterEach(() => {
@@ -99,6 +102,28 @@ it("reminds in the last week of the year, a moment after the tabs show", () => {
   const [play] = root.root.findAllByType("Button" as never);
   act(() => play?.props.onPress());
   expect(state.push).toHaveBeenCalledWith({ pathname: "/wrapped", params: { year: "2026" } });
+});
+
+it("on iOS, lets the reminder leave before opening the year over it", () => {
+  platform.OS = "ios";
+  render(h(WrappedHint));
+  act(() => vi.advanceTimersByTime(1200));
+  const [play] = root.root.findAllByType("Button" as never);
+  act(() => play?.props.onPress());
+  expect(state.push).not.toHaveBeenCalled();
+  expect(dialog()?.props.visible).toBe(false);
+  act(() => dialog()?.props.onDismiss());
+  expect(state.push).toHaveBeenCalledWith({ pathname: "/wrapped", params: { year: "2026" } });
+});
+
+it("doesn't open the year when the reminder goes for Later", () => {
+  platform.OS = "ios";
+  render(h(WrappedHint));
+  act(() => vi.advanceTimersByTime(1200));
+  const onDismiss = dialog()?.props.onDismiss;
+  act(() => dialog()?.props.onClose());
+  act(() => onDismiss?.());
+  expect(state.push).not.toHaveBeenCalled();
 });
 
 it("puts the reminder off until tomorrow with Later", () => {

@@ -81,7 +81,8 @@ afterEach(() => {
 it("moves on by itself after each slide's time, and stays on the last", async () => {
   await render();
   expect(shown()).toBe("a");
-  expect(stage().props.accessibilityLabel).toBe("1 of 3. Slide a");
+  expect(stage().props.accessibilityLabel).toBe("Year in review, 1 of 3");
+  expect(stage().props.accessibilityValue).toEqual({ text: "Slide a" });
   await wait(4999);
   expect(shown()).toBe("a");
   await wait(1);
@@ -140,6 +141,7 @@ it("waits for a screen reader, which steps with swipes up and down", async () =>
     act(() => stage().props.onAccessibilityAction({ nativeEvent: { actionName } }));
   await action("increment");
   expect(shown()).toBe("b");
+  expect(stage().props.accessibilityValue).toEqual({ text: "Slide b" });
   await action("decrement");
   expect(shown()).toBe("a");
 });

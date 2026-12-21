@@ -179,7 +179,7 @@ export interface YearWrapped {
   /** Workouts by when they started. */
   times: Readonly<Record<TimeOfDay, number>>;
   topTime: TimeOfDay;
-  /** The earliest time of day a workout started, as minutes after midnight (ignoring 00–04). */
+  /** The earliest time of day a workout started, as minutes after midnight (ignoring 00–05). */
   earliestStart: number | null;
   /** The most weeks in a row with a workout. */
   weekStreak: number;
@@ -232,7 +232,9 @@ export function yearWrapped(input: WrappedInput): YearWrapped | null {
   const { year, now, firstWeekday } = input;
   const start = new Date(year, 0, 1).getTime();
   const end = new Date(year + 1, 0, 1).getTime();
-  const workouts = input.workouts.filter((w) => w.time >= start && w.time < end && w.time <= now);
+  // Nothing dated after now counts (another device's clock, an edited start), workouts or sets.
+  const last = Math.min(end, now + 1);
+  const workouts = input.workouts.filter((w) => w.time >= start && w.time < last);
   if (!workouts.length) return null;
 
   const daysInYear = calendarDaysBetween(start, end);
@@ -269,7 +271,7 @@ export function yearWrapped(input: WrappedInput): YearWrapped | null {
     sets += workout.sets;
     reps += workout.reps;
     const clock = date.getHours() * 60 + date.getMinutes();
-    if (date.getHours() >= 4 && (earliestStart === null || clock < earliestStart))
+    if (date.getHours() >= 5 && (earliestStart === null || clock < earliestStart))
       earliestStart = clock;
     if (!longest || workout.minutes > longest.minutes) longest = workout;
     const title = input.titles.get(workout.id)?.trim();
@@ -293,7 +295,7 @@ export function yearWrapped(input: WrappedInput): YearWrapped | null {
   let climb: YearWrapped["climb"] = null;
   let heaviest: YearWrapped["heaviest"] = null;
   for (const exercise of input.exercises) {
-    const sessions = exercise.sessions.filter((s) => s.time >= start && s.time < end);
+    const sessions = exercise.sessions.filter((s) => s.time >= start && s.time < last);
     if (!sessions.length) continue;
     const counted = sessions.reduce((sum, s) => sum + s.counted, 0);
     if (counted > 0)
@@ -340,7 +342,7 @@ export function yearWrapped(input: WrappedInput): YearWrapped | null {
     if (!recordExercise || count > recordExercise.count)
       recordExercise = { name: names.get(id) ?? "", count };
 
-  const muscles = periodMuscleActivity([...input.exercises], start, end, input.lookup).amounts;
+  const muscles = periodMuscleActivity([...input.exercises], start, last, input.lookup).amounts;
   const topMuscle = rankedMuscles(muscles).find(
     ([group]) => group !== "cardio" && group !== "full_body" && group !== "other",
   );

@@ -94,8 +94,22 @@ describe("the year's figures", () => {
       point(at(11, 30, 18, 0, 2025)),
       point(at(11, 22, 18)),
     ];
-    const year = yearWrapped(input({ workouts }));
+    const future = workouts.at(-1) as WorkoutPoint;
+    const past = workouts[0] as WorkoutPoint;
+    // The future workout's sets don't count either.
+    const exercises = [
+      exercise("squat", "Back Squat", [
+        session(future.id, future.time, 50, 500),
+        session(past.id, past.time, 2, 100),
+      ]),
+    ];
+    const year = yearWrapped(input({ workouts, exercises }));
     expect(year?.workouts).toBe(4);
+    expect(year?.topExercises).toEqual([
+      { exerciseId: "squat", name: "Back Squat", sets: 2, sessions: 1 },
+    ]);
+    expect(year?.heaviest?.kg).toBe(85);
+    expect(year?.muscles.quadriceps).toBe(2);
     expect(year?.ongoing).toBe(true);
     // 1 January to 21 December, both counted.
     expect(year?.daysSoFar).toBe(355);
@@ -122,8 +136,22 @@ describe("the year's figures", () => {
   });
 
   it("finds the longest runs of weeks and days, across a change of the clocks", () => {
-    // Monday weeks. Four weeks in a row over the end of March (summer time starts on the 29th),
-    // a gap, then two. Three days in a row in the second run.
+    // Monday weeks in Berlin. Four weeks in a row over the end of March (summer time starts on the
+    // 29th), a gap, then two. Three days in a row in the second run.
+    const previous = process.env.TZ;
+    process.env.TZ = "Europe/Berlin";
+    try {
+      expect(new Date(2026, 2, 28).getTimezoneOffset()).not.toBe(
+        new Date(2026, 2, 30).getTimezoneOffset(),
+      );
+      runs();
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
+  function runs() {
     const workouts = [
       point(at(2, 17)),
       point(at(2, 24)),
@@ -137,7 +165,7 @@ describe("the year's figures", () => {
     const year = yearWrapped(input({ workouts }));
     expect(year?.weekStreak).toBe(4);
     expect(year?.dayStreak).toBe(3);
-  });
+  }
 
   it("finds the busiest month and weekday, when workouts start and the longest one", () => {
     const long = point(at(4, 7, 6, 15), { minutes: 140 });

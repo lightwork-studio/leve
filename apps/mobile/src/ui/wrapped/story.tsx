@@ -120,6 +120,12 @@ export function Story({
     };
   }, [index, held, reader, slide.duration, last, go]);
 
+  // TalkBack doesn't read an adjusted value again, so Android says the new slide itself.
+  useEffect(() => {
+    if (reader && Platform.OS === "android")
+      AccessibilityInfo.announceForAccessibility(slide.spoken);
+  }, [reader, slide.spoken]);
+
   // Keys in a browser: arrows and space step, Escape closes.
   useEffect(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
@@ -149,8 +155,14 @@ export function Story({
       <Pressable
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel={`${index + 1} of ${slides.length}. ${slide.spoken}`}
-        accessibilityHint="Swipe up or down for the next or previous one."
+        accessibilityLabel={`Year in review, ${index + 1} of ${slides.length}`}
+        // The slide itself is the value, which VoiceOver reads again after each swipe.
+        accessibilityValue={{ text: slide.spoken }}
+        accessibilityHint={
+          Platform.OS === "ios"
+            ? "Swipe up or down for the next or previous one."
+            : "Use the adjust actions for the next or previous one."
+        }
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }, { name: "activate" }]}
         onAccessibilityAction={(event) => {
           const action = event.nativeEvent.actionName;

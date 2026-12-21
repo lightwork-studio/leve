@@ -1,6 +1,6 @@
 import { router, useIsFocused } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Platform, Text, View } from "react-native";
 import { useAppData } from "../../data/app-data.tsx";
 import { trainedIn } from "../../data/read.ts";
 import { snoozeWrapped, useWrappedSeen, useWrappedSnoozed } from "../../data/wrapped-seen.ts";
@@ -40,7 +40,8 @@ function useTrainedYear(year: number | null, now: number): number | null {
 export function WrappedCard({ today }: { today: number }) {
   const styles = useStyles(sheet);
   const c = useColors();
-  const year = useTrainedYear(wrappedYear(today), today);
+  // Today's own workouts count too, so the clock, not the day's start, bounds the year.
+  const year = useTrainedYear(wrappedYear(today), Date.now());
   const seen = useWrappedSeen(year);
   if (year === null) return null;
   return (
@@ -88,13 +89,28 @@ export function WrappedHint() {
   const year = useTrainedYear(focused ? wrappedHintDue(now, seen, snoozed) : null, now);
   const due = year !== null;
   const [ready, setReady] = useState(false);
+  // Play takes the dialog away first: iOS can't present the year in review over a leaving modal.
+  const [leaving, setLeaving] = useState(false);
+  // Only a dismissal Play asked for opens it, never the one after Later.
+  const playing = useRef(false);
   useEffect(() => {
-    if (!due) return setReady(false);
+    if (!due) {
+      setLeaving(false);
+      playing.current = false;
+      return setReady(false);
+    }
     const timer = setTimeout(() => setReady(true), HINT_DELAY_MS);
     return () => clearTimeout(timer);
   }, [due]);
   if (!due || !ready || year === null) return null;
   const later = () => snoozeWrapped(Date.now());
+  const play = () => {
+    // Opening it marks it seen, which ends the reminder.
+    if (Platform.OS === "ios") {
+      playing.current = true;
+      setLeaving(true);
+    } else openWrapped(year);
+  };
   return (
     <Dialog
       eyebrow="Year in review"
@@ -102,6 +118,10 @@ export function WrappedHint() {
       onClose={later}
       closeLabel="Later"
       bottom
+      visible={!leaving}
+      onDismiss={() => {
+        if (playing.current) openWrapped(year);
+      }}
     >
       <View style={styles.hint}>
         <Text style={styles.hintYear}>{year}</Text>
@@ -114,10 +134,7 @@ export function WrappedHint() {
         rank="primary"
         label="Play"
         icon={<PlayIcon color={c.bg} size={16} />}
-        onPress={() => {
-          // Opening it marks it seen, which closes this.
-          openWrapped(year);
-        }}
+        onPress={play}
       />
       <Button rank="text" label="Later" onPress={later} style={styles.later} />
     </Dialog>
