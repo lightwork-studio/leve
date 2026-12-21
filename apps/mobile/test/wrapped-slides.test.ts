@@ -152,6 +152,58 @@ it("tells the year in slides, each drawing without trouble", () => {
   }
 });
 
+// iOS and Android draw a gradient stop's colour as solid, whatever alpha it carries, which
+// floods a slide with its glows. Transparency has to go through stopOpacity.
+it("gives every gradient stop an opaque colour, with the glows faint through their opacity", () => {
+  let glowing = 0;
+  for (const slide of wrappedSlides(year(true), context)) {
+    const root = rendered(h("View", null, slide.render({ width: 390, height: 844 })));
+    for (const stop of root.root.findAllByType("Stop" as never)) {
+      expect(stop.props.stopColor, slide.key).not.toMatch(/rgba|^#[0-9a-f]{8}$/i);
+    }
+    const glows = root.root
+      .findAllByType("RadialGradient" as never)
+      .map((g) => g.findAllByType("Stop" as never)[0]?.props.stopOpacity as number);
+    glowing += glows.length;
+    for (const opacity of glows) expect(opacity, slide.key).toBeLessThan(0.7);
+    act(() => root.unmount());
+  }
+  expect(glowing).toBeGreaterThan(20);
+});
+
+it("names days and months in English on a phone set to another language", () => {
+  const original = Date.prototype.toLocaleDateString;
+  // A German phone: the default locale is de-DE.
+  const spy = vi.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+    this: Date,
+    locale,
+    options,
+  ) {
+    return original.call(this, locale ?? "de-DE", options);
+  });
+  try {
+    const slides = wrappedSlides(year(true), context);
+    const rhythm = slides.find((s) => s.key === "rhythm");
+    expect(rhythm?.spoken).toMatch(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days were your day\./);
+    const root = rendered(h("View", null, rhythm?.render({ width: 390, height: 844 })));
+    expect(text(root.root)).toContain("M T W T F S S");
+    act(() => root.unmount());
+    // Dates in sentences too: "Legs on 9 October", not "9. Oktober".
+    const workouts = slides.find((s) => s.key === "workouts");
+    const page = rendered(h("View", null, workouts?.render({ width: 390, height: 844 })));
+    expect(text(page.root)).toMatch(
+      /\b\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December)\b/,
+    );
+    act(() => page.unmount());
+    const months = slides.find((s) => s.key === "months");
+    expect(months?.spoken).toMatch(
+      /^(January|February|March|April|May|June|July|August|September|October|November|December) /,
+    );
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it("says what share of the year's days had a workout", () => {
   const days = wrappedSlides(year(true), context).find((s) => s.key === "days");
   expect(days?.spoken).toBe("3% of the days in 2026 so far had a workout: 10 of 355.");

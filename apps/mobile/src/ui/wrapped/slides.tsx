@@ -10,7 +10,7 @@ import { heavyComparison, type TimeOfDay, type YearWrapped } from "../../model/y
 import { type Appearance, font, numeral } from "../../theme.ts";
 import { MuscleFigure } from "../muscle-figure.tsx";
 import { Tap } from "../tap.tsx";
-import { Backdrop, GrowBar, Pop, Rise, Spin, Sweep, Tween, Words } from "./motion.tsx";
+import { Backdrop, type Glow, GrowBar, Pop, Rise, Spin, Sweep, Tween, Words } from "./motion.tsx";
 import type { Ground, Slide } from "./story.tsx";
 
 // The year in review keeps Leve's inks but turns them up: graphite, bone, vermilion and brass grounds
@@ -63,22 +63,25 @@ export function yearLeft(w: YearWrapped): string {
 }
 const whole = (value: number) => Math.round(value).toLocaleString();
 const plural = (n: number, one: string, many: string) => `${whole(n)} ${n === 1 ? one : many}`;
+// Names of days and months sit in English sentences ("Sundays were your day"), so they are
+// English whatever the phone's language. Numbers and the clock follow the phone, as elsewhere.
+const WORDS = "en-GB";
 const monthName = (month: number) =>
-  new Date(2026, month, 1).toLocaleDateString(undefined, { month: "long" });
+  new Date(2026, month, 1).toLocaleDateString(WORDS, { month: "long" });
 const monthShort = (month: number) =>
-  new Date(2026, month, 1).toLocaleDateString(undefined, { month: "narrow" });
+  new Date(2026, month, 1).toLocaleDateString(WORDS, { month: "narrow" });
 // 4 January 2026 was a Sunday, so day d of the week falls on 4 + d.
 const weekdayName = (day: number) =>
-  new Date(2026, 0, 4 + day).toLocaleDateString(undefined, { weekday: "long" });
+  new Date(2026, 0, 4 + day).toLocaleDateString(WORDS, { weekday: "long" });
 const weekdayShort = (day: number) =>
-  new Date(2026, 0, 4 + day).toLocaleDateString(undefined, { weekday: "narrow" });
+  new Date(2026, 0, 4 + day).toLocaleDateString(WORDS, { weekday: "narrow" });
 const clock = (minutes: number) =>
   new Date(2026, 0, 1, Math.floor(minutes / 60), minutes % 60).toLocaleTimeString(undefined, {
     hour: "numeric",
     minute: "2-digit",
   });
 const dateName = (time: number) =>
-  new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+  new Date(time).toLocaleDateString(WORDS, { day: "numeric", month: "long" });
 
 /** A big total, short enough for a numeral: whole up to a million, then "1.24M". */
 export function bigNumber(value: number): string {
@@ -141,14 +144,14 @@ function Page({
   width: number;
   height: number;
   seed: number;
-  orbs?: readonly string[];
+  orbs?: readonly Glow[];
   children: ReactNode;
   center?: boolean;
 }) {
   return (
     <View style={[s.page, { backgroundColor: ground.bg }]}>
       <Backdrop
-        colors={orbs ?? [withAlpha(ground.accent, 0.36), withAlpha(ground.fg, 0.12)]}
+        colors={orbs ?? [glow(ground.accent, 0.36), glow(ground.fg, 0.12)]}
         width={width}
         height={height}
         seed={seed}
@@ -157,6 +160,9 @@ function Page({
     </View>
   );
 }
+
+/** A backdrop glow: an opaque colour and its strength (see `Glow`). */
+const glow = (color: string, alpha: number): Glow => ({ color, alpha });
 
 function withAlpha(hex: string, alpha: number) {
   const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
@@ -179,7 +185,7 @@ function intro(w: YearWrapped): Slide {
         width={width}
         height={height}
         seed={1}
-        orbs={[withAlpha(VERMILION, 0.6), withAlpha(BRASS, 0.36), withAlpha(BONE, 0.1)]}
+        orbs={[glow(VERMILION, 0.6), glow(BRASS, 0.36), glow(BONE, 0.1)]}
       >
         <Label text="Leve · Year in review" ground={ground} />
         <View style={s.yearRow}>
@@ -234,7 +240,9 @@ function workouts(w: YearWrapped): Slide {
         <Rise delay={1700} style={s.gapTop}>
           <Text style={[s.body, { color: ground.fg }]}>
             <Text style={s.strong}>{whole(hours)} hours</Text> of training.
-            {hours >= 24 ? ` That's ${(hours / 24).toFixed(1)} full days.` : ""}
+            {hours >= 24
+              ? ` That's ${(Math.round((hours / 24) * 10) / 10).toLocaleString()} full days.`
+              : ""}
           </Text>
         </Rise>
         {longest && longest.minutes >= 30 ? (
@@ -400,7 +408,7 @@ function streak(w: YearWrapped): Slide {
           width={width}
           height={height}
           seed={5}
-          orbs={[withAlpha(VERMILION, 0.42), withAlpha(BONE, 0.1)]}
+          orbs={[glow(VERMILION, 0.42), glow(BONE, 0.1)]}
         >
           <Label text="Longest streak" ground={ground} />
           <Tween
@@ -690,7 +698,7 @@ function records(w: YearWrapped): Slide {
         width={width}
         height={height}
         seed={8}
-        orbs={[withAlpha(BRASS, 0.4), withAlpha(BRASS, 0.16)]}
+        orbs={[glow(BRASS, 0.4), glow(BRASS, 0.16)]}
       >
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           {SPARKS.map(([x, y], i) => (
@@ -867,7 +875,7 @@ function lifter(w: YearWrapped): Slide {
         height={height}
         seed={12}
         center
-        orbs={[withAlpha(VERMILION, 0.55), withAlpha(BRASS, 0.35)]}
+        orbs={[glow(VERMILION, 0.55), glow(BRASS, 0.35)]}
       >
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.raysBox]}>
           <Spin>
@@ -942,7 +950,7 @@ function summary(w: YearWrapped, ctx: SlideContext): Slide {
         width={width}
         height={height}
         seed={13}
-        orbs={[withAlpha(VERMILION, 0.4), withAlpha(BRASS, 0.24)]}
+        orbs={[glow(VERMILION, 0.4), glow(BRASS, 0.24)]}
       >
         <Rise>
           <View style={[s.summary, { borderColor: withAlpha(BONE, 0.14) }]}>

@@ -210,10 +210,20 @@ export function Words({
   );
 }
 
+/**
+ * A glow's colour, opaque, and how strongly it shows. Kept apart because iOS and Android draw a
+ * gradient stop's colour as solid whatever alpha it carries: strength goes into the stops' opacity.
+ */
+export interface Glow {
+  color: string;
+  alpha: number;
+}
+
 /** One soft disc of the backdrop, drifting and breathing on its own loop. */
 function Orb({
   id,
   color,
+  alpha,
   size,
   x,
   y,
@@ -222,6 +232,7 @@ function Orb({
 }: {
   id: string;
   color: string;
+  alpha: number;
   size: number;
   x: number;
   y: number;
@@ -259,8 +270,8 @@ function Orb({
       <Svg width={size} height={size}>
         <Defs>
           <RadialGradient id={id} cx="50%" cy="50%" r="50%">
-            <Stop offset="0" stopColor={color} stopOpacity={1} />
-            <Stop offset="0.55" stopColor={color} stopOpacity={0.55} />
+            <Stop offset="0" stopColor={color} stopOpacity={alpha} />
+            <Stop offset="0.55" stopColor={color} stopOpacity={0.55 * alpha} />
             <Stop offset="1" stopColor={color} stopOpacity={0} />
           </RadialGradient>
         </Defs>
@@ -280,20 +291,20 @@ export function Backdrop({
   height,
   seed = 0,
 }: {
-  colors: readonly string[];
+  colors: readonly Glow[];
   width: number;
   height: number;
   seed?: number;
 }) {
   // Fixed per seed, so a slide's discs don't jump when it renders again.
   const placed = useRef(
-    colors.map((color, i) => {
+    colors.map((glow, i) => {
       const r = (n: number) => {
         const v = Math.sin((seed + 1) * 12.9898 + (i + 1) * 78.233 + n * 37.719) * 43758.5453;
         return v - Math.floor(v);
       };
       return {
-        color,
+        ...glow,
         size: Math.max(width, height) * (0.85 + 0.45 * r(1)),
         x: width * (0.1 + 0.8 * r(2)),
         y: height * (0.1 + 0.8 * r(3)),
