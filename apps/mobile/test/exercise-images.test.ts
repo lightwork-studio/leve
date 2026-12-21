@@ -7,6 +7,7 @@ import { exerciseVideo } from "../src/data/exercise-videos.ts";
 it("identifies red highlights independently of playback", () => {
   expect(usesRedHighlights("builtin:hammer-curls")).toBe(true);
   expect(exerciseVideo("builtin:hammer-curls")).toBeNull();
+  expect(usesRedHighlights("builtin:standing-palms-in-dumbbell-press")).toBe(true);
   expect(usesRedHighlights("builtin:deadlift")).toBe(true);
   expect(usesRedHighlights("builtin:incline-hammer-curls")).toBe(false);
   expect(usesRedHighlights("custom:hammer-curls")).toBe(false);
