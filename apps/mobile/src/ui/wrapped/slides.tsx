@@ -877,9 +877,9 @@ export function Rays({ reach, color }: { reach: number; color: string }) {
     <Svg width={reach * 2} height={reach * 2}>
       {Array.from({ length: RAYS }, (_, i) => {
         const angle = (i / RAYS) * Math.PI * 2;
-        // Long and short in turn, each a wedge that widens outwards.
-        const r = i % 2 === 0 ? reach : reach * 0.8;
-        const half = Math.PI / RAYS / 2.6;
+        // Every ray runs past the corners; wide and narrow in turn, each widening outwards.
+        const r = reach;
+        const half = (Math.PI / RAYS) * (i % 2 === 0 ? 0.42 : 0.24);
         return (
           <Polygon
             // biome-ignore lint/suspicious/noArrayIndexKey: the rays are fixed.

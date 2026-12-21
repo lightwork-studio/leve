@@ -217,15 +217,19 @@ it("draws the lifter type's rays past every corner of the screen", () => {
   const rays = svg?.findAllByType("Polygon" as never) ?? [];
   expect(rays).toHaveLength(16);
   const centre = svg?.props.width / 2;
-  const longest = Math.max(
-    ...String(rays[0]?.props.points ?? "")
+  // Each ray ends in a flat edge between its two outer points; its middle must clear the corners.
+  for (const ray of rays) {
+    const [, outerA, outerB] = String(ray.props.points)
       .split(" ")
-      .map((p: string) => {
-        const [x, y] = p.split(",").map(Number);
-        return Math.hypot((x ?? 0) - centre, (y ?? 0) - centre);
-      }),
-  );
-  expect(longest).toBeGreaterThan(Math.hypot(390, 844) / 2);
+      .map((p) => p.split(",").map(Number) as [number, number]);
+    const mid = [
+      ((outerA?.[0] ?? 0) + (outerB?.[0] ?? 0)) / 2,
+      ((outerA?.[1] ?? 0) + (outerB?.[1] ?? 0)) / 2,
+    ];
+    expect(Math.hypot((mid[0] ?? 0) - centre, (mid[1] ?? 0) - centre)).toBeGreaterThan(
+      Math.hypot(390, 844) / 2,
+    );
+  }
 });
 
 it("reads the body by the appearance it is drawn in", () => {
