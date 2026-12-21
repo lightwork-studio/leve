@@ -9,7 +9,7 @@ routine editor.
 
 For 20 exercises, tapping the poster on the detail screen plays or pauses a silent loop.
 The [video lookup](../../src/data/exercise-videos.ts) pairs each 1024 × 1024 MP4 in
-`../exercise-videos/` with the same basename here. The 20 posters and 137 additional stills use red
+`../exercise-videos/` with the same basename here. The 20 posters and 187 additional stills use red
 and pink highlights, as do their thumbnails. The original stills follow the palette below.
 
 - **Names:** each file is named after the built-in exercise it shows, without the `builtin:`
@@ -41,6 +41,6 @@ and pink highlights, as do their thumbnails. The original stills follow the pale
   from the maintainers.
 
 [`apps/mobile/test/exercise-images.test.ts`](../../test/exercise-images.test.ts) checks the names,
-the thumbnails and that list against the catalog. Videos and all 157 red-highlight images and thumbnails are [pending rights review](../../../../LICENSES/LicenseRef-Leve-Exercise-Demos.txt). The other images use the
+the thumbnails and that list against the catalog. Videos and all 207 red-highlight images and thumbnails are [pending rights review](../../../../LICENSES/LicenseRef-Leve-Exercise-Demos.txt). The other images use the
 [Leve exercise image terms](../../../../LICENSES/LicenseRef-Leve-Exercise-Images.txt); see the
 [third-party notices](../../../../THIRD_PARTY_NOTICES.md) for the figure's credit.

@@ -9,8 +9,10 @@ it("identifies red highlights independently of playback", () => {
   expect(exerciseVideo("builtin:hammer-curls")).toBeNull();
   expect(usesRedHighlights("builtin:standing-palms-in-dumbbell-press")).toBe(true);
   expect(usesRedHighlights("builtin:machine-triceps-extension")).toBe(true);
+  expect(usesRedHighlights("builtin:one-arm-dumbbell-preacher-curl")).toBe(true);
   expect(usesRedHighlights("builtin:deadlift")).toBe(true);
-  expect(usesRedHighlights("builtin:incline-hammer-curls")).toBe(false);
+  expect(usesRedHighlights("builtin:incline-hammer-curls")).toBe(true);
+  expect(usesRedHighlights("builtin:barbell-step-ups")).toBe(false);
   expect(usesRedHighlights("custom:hammer-curls")).toBe(false);
 });
 
