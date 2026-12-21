@@ -26,6 +26,7 @@ import { Tap } from "../../src/ui/tap.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useToday } from "../../src/ui/use-now.ts";
 import { WeeklySets } from "../../src/ui/weekly-sets.tsx";
+import { WrappedCard } from "../../src/ui/wrapped/wrapped-entry.tsx";
 
 const LIFTS_SHOWN = 5;
 
@@ -82,6 +83,7 @@ export default function ProgressScreen() {
 
   return (
     <TabScreen hasTextInput>
+      <WrappedCard today={today} />
       <Group
         label="Muscles"
         action={

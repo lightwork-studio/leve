@@ -31,6 +31,7 @@ import type {
 import { weekBarWeeks } from "../model/week-bar.ts";
 import { bestSet, loggedExercises, recordPlaces } from "../model/workout-done.ts";
 import { carriedWorkoutNotes, journalSessionNumbers } from "../model/workout-notes.ts";
+import { yearWrapped } from "../model/year-wrapped.ts";
 import { customExerciseNames } from "./custom-exercises.ts";
 import { commentsByNote } from "./exercise-notes.ts";
 import { builtInExercise, builtInTargets, exerciseCatalog } from "./exercises.ts";
@@ -549,4 +550,30 @@ export function finishPreview(store: DeviceStore, countForRoutine: boolean, now 
     exercises: loggedExercises(tree),
     places: recordPlaces(tree, held),
   };
+}
+
+/** Whether a finished workout started in `year`, by `now`: a cheap look, before reading history. */
+export function trainedIn(store: DeviceStore, year: number, now: number): boolean {
+  const start = new Date(year, 0, 1).getTime();
+  const end = Math.min(new Date(year + 1, 0, 1).getTime(), now + 1);
+  return records<Workout>(store, "workout").some(({ content }) => {
+    if (content.endedAt === null) return false;
+    const time = Date.parse(content.startedAt);
+    return time >= start && time < end;
+  });
+}
+
+/** The year in review (see `yearWrapped`), from an already-read progress index. */
+export function wrappedData(store: DeviceStore, progress: ProgressData, year: number, now: number) {
+  const titles = new Map(records<Workout>(store, "workout").map((w) => [w.id, w.content.title]));
+  return yearWrapped({
+    year,
+    now,
+    workouts: progress.index.workouts,
+    exercises: progress.index.exercises,
+    records: recordsByWorkout(progress.index),
+    titles,
+    lookup: progress.muscleTargets,
+    firstWeekday: progress.settings.firstWeekday,
+  });
 }

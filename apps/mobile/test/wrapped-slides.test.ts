@@ -1,0 +1,197 @@
+import { act, createElement as h, type ReactElement } from "react";
+import { create, type ReactTestInstance } from "react-test-renderer";
+import { expect, it, vi } from "vitest";
+import type { ExerciseHistory, WorkoutPoint, WorkoutRecord } from "../src/model/progress.ts";
+import { type YearWrapped, yearWrapped } from "../src/model/year-wrapped.ts";
+
+vi.mock("react-native", () => ({
+  useColorScheme: () => "dark",
+  View: "View",
+  Text: "Text",
+  Image: "Image",
+  StyleSheet: { create: (s: object) => s, absoluteFill: {}, hairlineWidth: 0.5 },
+}));
+// Every move lands at once, as with reduced motion.
+vi.mock("react-native-reanimated", () => ({
+  default: { View: "AnimatedView" },
+  Easing: { linear: null, out: () => null, quad: null, inOut: () => null, sin: null },
+  useAnimatedStyle: (style: () => object) => style(),
+  useReducedMotion: () => true,
+  useSharedValue: (value: number) => ({ value }),
+  withDelay: (_: number, value: number) => value,
+  withRepeat: (value: number) => value,
+  withSequence: (value: number) => value,
+  withSpring: (value: number) => value,
+  withTiming: (value: number) => value,
+}));
+vi.mock("../src/ui/motion.ts", () => ({ easeOut: null }));
+vi.mock("react-native-svg", () => ({
+  default: "Svg",
+  Circle: "Circle",
+  Defs: "Defs",
+  LinearGradient: "LinearGradient",
+  RadialGradient: "RadialGradient",
+  Rect: "Rect",
+  Stop: "Stop",
+}));
+const player = vi.hoisted(() => ({
+  loop: false,
+  muted: false,
+  play: vi.fn(),
+  addListener: () => ({ remove: () => {} }),
+}));
+vi.mock("expo-video", () => ({
+  useVideoPlayer: (_: unknown, setup: (p: typeof player) => void) => {
+    setup(player);
+    return player;
+  },
+  VideoView: "VideoView",
+}));
+vi.mock("../src/data/exercise-videos.ts", () => ({
+  exerciseVideo: (id: string) => (id === "builtin:back-squat" ? 7 : null),
+}));
+vi.mock("../src/data/exercise-images.ts", () => ({ exerciseImage: () => 3 }));
+vi.mock("../src/ui/muscle-figure.tsx", () => ({ MuscleFigure: "MuscleFigure" }));
+vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
+
+const { wrappedSlides, bigNumber } = await import("../src/ui/wrapped/slides.tsx");
+
+const at = (month: number, day: number, hour = 18) => new Date(2026, month, day, hour).getTime();
+const point = (id: string, time: number): WorkoutPoint => ({
+  id,
+  time,
+  minutes: 75,
+  volumeKg: 6_000,
+  reps: 120,
+  sets: 18,
+});
+const session = (workoutId: string, time: number, oneRepMaxKg: number) =>
+  ({
+    workoutId,
+    time,
+    counted: 5,
+    best: { oneRepMaxKg, heaviestKg: oneRepMaxKg - 10 },
+  }) as unknown as ExerciseHistory["sessions"][number];
+
+/** Ten weekly workouts through the autumn, squats getting stronger. */
+function year(records: boolean): YearWrapped {
+  const workouts = Array.from({ length: 10 }, (_, i) => point(`w${i}`, at(8, 7 + i * 7)));
+  const squat = {
+    exerciseId: "builtin:back-squat",
+    name: "Back Squat",
+    sessions: [...workouts].reverse().map((w, i) => session(w.id, w.time, 140 - i * 3)),
+  } as unknown as ExerciseHistory;
+  const held = new Map<string, WorkoutRecord[]>(
+    records
+      ? workouts.map((w) => [
+          w.id,
+          [{ exerciseId: squat.exerciseId, metric: "oneRepMax", value: 1, before: 0, setId: null }],
+        ])
+      : [],
+  );
+  const result = yearWrapped({
+    year: 2026,
+    now: at(11, 21, 12),
+    workouts,
+    exercises: [squat],
+    records: held,
+    titles: new Map(workouts.map((w) => [w.id, "Legs"])),
+    lookup: () => ({ primaryMuscles: ["quadriceps"], secondaryMuscles: ["glutes"] }),
+    firstWeekday: 1,
+  });
+  if (!result) throw new Error("No year");
+  return result;
+}
+
+const context = {
+  unit: "kg" as const,
+  appearance: "dark" as const,
+  close: vi.fn(),
+  restart: vi.fn(),
+};
+
+function text(node: ReactTestInstance): string {
+  return node
+    .findAllByType("Text" as never)
+    .flatMap((t) => t.children.filter((c): c is string => typeof c === "string"))
+    .join(" ");
+}
+
+function rendered(element: ReactElement) {
+  let root!: ReturnType<typeof create>;
+  act(() => {
+    root = create(element);
+  });
+  return root;
+}
+
+it("tells the year in slides, each drawing without trouble", () => {
+  const slides = wrappedSlides(year(true), context);
+  expect(slides.map((s) => s.key)).toEqual([
+    "intro",
+    "workouts",
+    "days",
+    "rhythm",
+    "streak",
+    "volume",
+    "number1",
+    "climb",
+    "records",
+    "months",
+    "muscles",
+    "repeat",
+    "lifter",
+    "summary",
+  ]);
+  for (const slide of slides) {
+    const root = rendered(h("View", null, slide.render({ width: 390, height: 844 })));
+    expect(text(root.root).length).toBeGreaterThan(0);
+    act(() => root.unmount());
+  }
+});
+
+it("says what share of the year's days had a workout", () => {
+  const days = wrappedSlides(year(true), context).find((s) => s.key === "days");
+  expect(days?.spoken).toBe("3% of the days in 2026 so far had a workout: 10 of 355.");
+  const root = rendered(h("View", null, days?.render({ width: 390, height: 844 })));
+  // One dot for every day of the year, the days trained lit.
+  const dots = root.root.findAll(
+    (node) => node.type === ("View" as never) && typeof node.props.style?.borderRadius === "number",
+  );
+  expect(dots.filter((d) => d.props.style.width === d.props.style.height)).toHaveLength(365);
+  expect(dots.filter((d) => d.props.style.backgroundColor === "#FF5A2C")).toHaveLength(10);
+});
+
+it("plays the top exercise's demonstration behind its slide", () => {
+  const slide = wrappedSlides(year(true), context).find((s) => s.key === "number1");
+  const root = rendered(h("View", null, slide?.render({ width: 390, height: 844 })));
+  expect(root.root.findAllByType("VideoView" as never)).toHaveLength(1);
+  expect(player.muted).toBe(true);
+  expect(player.loop).toBe(true);
+  expect(player.play).toHaveBeenCalled();
+});
+
+it("leaves out what the year has nothing for, and weighs in the lifter's unit", () => {
+  const slides = wrappedSlides(year(false), { ...context, unit: "lbs" });
+  expect(slides.some((s) => s.key === "records")).toBe(false);
+  // 60,000 kg is 132,277 lb.
+  expect(slides.find((s) => s.key === "volume")?.spoken).toBe(
+    "You lifted 132,277 lbs in total. That's about 5 city buses.",
+  );
+});
+
+it("ends on a summary with Done and Watch again", () => {
+  const summary = wrappedSlides(year(true), context).at(-1);
+  const root = rendered(h("View", null, summary?.footer));
+  const buttons = root.root.findAllByType("Tap" as never);
+  expect(buttons.map((b) => b.props.accessibilityLabel)).toEqual(["Done", "Watch again"]);
+  act(() => buttons[0]?.props.onPress());
+  act(() => buttons[1]?.props.onPress());
+  expect(context.close).toHaveBeenCalledTimes(1);
+  expect(context.restart).toHaveBeenCalledTimes(1);
+});
+
+it("shortens totals past a million", () => {
+  expect(bigNumber(999_999.4)).toBe("999,999");
+  expect(bigNumber(1_234_567)).toBe("1.23M");
+});

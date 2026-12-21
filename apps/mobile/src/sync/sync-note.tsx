@@ -323,7 +323,8 @@ export function SyncLineOverSheet({ top }: { top: number }) {
 }
 
 /** Routes that show the note themselves: the tabs, and the live workout and its summary. */
-const OWN_NOTE = new Set(["(tabs)", "workout/active", "workout/finish"]);
+// The year in review is a full-screen story, with no room for the line: it waits until it closes.
+const OWN_NOTE = new Set(["(tabs)", "workout/active", "workout/finish", "wrapped"]);
 
 /**
  * Every other screen, with the note as a line at its top while there is one, so it moves with the
