@@ -1,5 +1,6 @@
 import { type ComponentProps, createContext, useEffect, useRef, useState } from "react";
-import { AppState, Modal, Platform } from "react-native";
+import { AppState, Platform } from "react-native";
+import { Modal } from "./modal.tsx";
 
 /** Whether the modal around a field can show the keyboard yet. Null outside a modal. */
 export const ModalReady = createContext<boolean | null>(null);

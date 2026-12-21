@@ -1,7 +1,7 @@
 import type { WeightUnit } from "@leve/core";
 import { Link } from "expo-router";
 import { useMemo, useState } from "react";
-import { type ImageSourcePropType, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { type ImageSourcePropType, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { choiceLabel } from "../data/custom-exercises.ts";
 import { saveMuscleCardOpen, useMuscleCardOpen } from "../data/muscle-card-setting.ts";
@@ -29,6 +29,7 @@ import { ExercisePlate, PLATE_PRIMARY, PLATE_SECONDARY } from "./exercise-image.
 import { readoutWeight, wholeWeight } from "./format.ts";
 import { CheckIcon, ChevronIcon } from "./icons.tsx";
 import { ListFold } from "./list-fold.tsx";
+import { Modal } from "./modal.tsx";
 import { MuscleFigure } from "./muscle-figure.tsx";
 import { FIGURE_MUSCLES } from "./muscle-geometry.ts";
 import { amountLabel, spokenMuscles } from "./muscle-strip.tsx";

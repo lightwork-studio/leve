@@ -1,4 +1,4 @@
-import { act, createElement as h } from "react";
+import { act, Fragment, createElement as h, type ReactNode } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -14,6 +14,7 @@ vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
   View: "View",
   Text: "Text",
+  Modal: "Modal",
   Platform: platform,
   StyleSheet: { create: (s: object) => s },
 }));
@@ -40,13 +41,23 @@ vi.mock("../src/data/device-preferences", () => ({
   },
 }));
 vi.mock("../src/ui/use-now.ts", () => ({ useNow: () => state.now }));
-vi.mock("../src/ui/dialog.tsx", () => ({ Dialog: "Dialog" }));
+// The reminder's dialog is a counted modal, as the real one is.
+vi.mock("../src/ui/dialog.tsx", async () => {
+  const react = await import("react");
+  const { Modal } = await import("../src/ui/modal.tsx");
+  return {
+    Dialog: (props: { visible?: boolean; children?: ReactNode }) =>
+      react.createElement(Modal, { visible: props.visible !== false }, props.children),
+  };
+});
 vi.mock("../src/ui/buttons.tsx", () => ({ Button: "Button" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "ChevronIcon", PlayIcon: "PlayIcon" }));
 vi.mock("../src/ui/haptics.ts", () => ({ haptic: { tap: vi.fn() } }));
 
 const { WrappedCard, WrappedHint } = await import("../src/ui/wrapped/wrapped-entry.tsx");
+const { Dialog } = await import("../src/ui/dialog.tsx");
+const { Modal } = await import("../src/ui/modal.tsx");
 const { forgetDevicePreferences } = await import("../src/data/device-preference-store.ts");
 
 const at = (month: number, day: number, hour = 12, year = 2026) =>
@@ -72,7 +83,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const dialog = () => root.root.findAllByType("Dialog" as never)[0];
+const dialog = () => root.root.findAllByType(Dialog)[0];
 
 it("offers the year on Progress from December, marked new until opened", () => {
   vi.setSystemTime(at(11, 1, 9));
@@ -169,4 +180,31 @@ it("stays quiet before the last week, once seen, and over other screens", () => 
   });
   act(() => vi.advanceTimersByTime(5000));
   expect(dialog()).toBeUndefined();
+});
+
+it("waits for an open sheet or menu to close, then stays up over its own dialog", () => {
+  const tabs = (sheet: boolean) => h(Fragment, null, h(Modal, { visible: sheet }), h(WrappedHint));
+  render(tabs(true));
+  act(() => vi.advanceTimersByTime(5000));
+  expect(dialog()).toBeUndefined();
+  // Closing the sheet starts the usual moment's wait.
+  act(() => root.update(tabs(false)));
+  act(() => vi.advanceTimersByTime(1199));
+  expect(dialog()).toBeUndefined();
+  act(() => vi.advanceTimersByTime(1));
+  expect(dialog()?.props.label).toBe("Your 2026 in Leve");
+  act(() => vi.advanceTimersByTime(5000));
+  expect(dialog()).toBeDefined();
+});
+
+it("starts the wait again when a sheet opens during it", () => {
+  const tabs = (sheet: boolean) => h(Fragment, null, h(Modal, { visible: sheet }), h(WrappedHint));
+  render(tabs(false));
+  act(() => vi.advanceTimersByTime(1000));
+  act(() => root.update(tabs(true)));
+  act(() => vi.advanceTimersByTime(5000));
+  expect(dialog()).toBeUndefined();
+  act(() => root.update(tabs(false)));
+  act(() => vi.advanceTimersByTime(1200));
+  expect(dialog()).toBeDefined();
 });
