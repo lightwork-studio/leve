@@ -30,6 +30,7 @@ vi.mock("react-native-svg", () => ({
   Circle: "Circle",
   Defs: "Defs",
   LinearGradient: "LinearGradient",
+  Polygon: "Polygon",
   RadialGradient: "RadialGradient",
   Rect: "Rect",
   Stop: "Stop",
@@ -202,6 +203,46 @@ it("names days and months in English on a phone set to another language", () => 
   } finally {
     spy.mockRestore();
   }
+});
+
+it("draws the lifter type's rays past every corner of the screen", () => {
+  const slide = wrappedSlides(year(true), context).find((s) => s.key === "lifter");
+  const root = rendered(h("View", null, slide?.render({ width: 390, height: 844 })));
+  expect(text(root.root)).not.toContain("✺");
+  const svg = root.root.findAll(
+    (n) => n.type === ("Svg" as never) && n.findAllByType("Polygon" as never).length > 0,
+  )[0];
+  // Turning about the screen's centre, the rays reach its corners at any angle.
+  expect(svg?.props.width / 2).toBeGreaterThan(Math.hypot(390, 844) / 2);
+  const rays = svg?.findAllByType("Polygon" as never) ?? [];
+  expect(rays).toHaveLength(16);
+  const centre = svg?.props.width / 2;
+  // Each ray ends in a flat edge between its two outer points; its middle must clear the corners.
+  for (const ray of rays) {
+    const [, outerA, outerB] = String(ray.props.points)
+      .split(" ")
+      .map((p) => p.split(",").map(Number) as [number, number]);
+    const mid = [
+      ((outerA?.[0] ?? 0) + (outerB?.[0] ?? 0)) / 2,
+      ((outerA?.[1] ?? 0) + (outerB?.[1] ?? 0)) / 2,
+    ];
+    expect(Math.hypot((mid[0] ?? 0) - centre, (mid[1] ?? 0) - centre)).toBeGreaterThan(
+      Math.hypot(390, 844) / 2,
+    );
+  }
+});
+
+it("reads the body by the appearance it is drawn in", () => {
+  const body = (appearance: "dark" | "paper") => {
+    const slide = wrappedSlides(year(true), { ...context, appearance }).find(
+      (s) => s.key === "muscles",
+    );
+    const root = rendered(h("View", null, slide?.render({ width: 390, height: 844 })));
+    return text(root.root);
+  };
+  // The dark ramp runs from the card's grey up to bone, the light one down to ink.
+  expect(body("dark")).toContain("The brighter, the more.");
+  expect(body("paper")).toContain("The darker, the more.");
 });
 
 it("says what share of the year's days had a workout", () => {

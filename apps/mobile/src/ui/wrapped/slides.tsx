@@ -2,7 +2,7 @@ import { type WeightUnit, weightFromKg } from "@leve/core";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { type ReactNode, useEffect, useState } from "react";
 import { Image, StyleSheet, Text, View } from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import Svg, { Defs, LinearGradient, Polygon, Rect, Stop } from "react-native-svg";
 import { choiceLabel } from "../../data/custom-exercises.ts";
 import { exerciseImage } from "../../data/exercise-images.ts";
 import { exerciseVideo } from "../../data/exercise-videos.ts";
@@ -814,7 +814,8 @@ function muscles(w: YearWrapped, appearance: Appearance): Slide {
         </Rise>
         <Rise delay={1600} style={s.gapTop}>
           <Text style={[s.body, { color: ground.fg2 }]}>
-            Your whole year of sets on one body. The darker, the more.
+            Your whole year of sets on one body.{" "}
+            {appearance === "paper" ? "The darker, the more." : "The brighter, the more."}
           </Text>
         </Rise>
       </Page>
@@ -861,6 +862,38 @@ function onRepeat(w: YearWrapped): Slide {
   };
 }
 
+/** Rays that count as a figure in their own right. */
+const RAYS = 16;
+
+/**
+ * A starburst behind the lifter type, reaching past every corner of the screen at any turn, so
+ * the rays run off its edges instead of stopping short. Drawn, not a glyph: a glyph this large
+ * was cut to its line box on iOS.
+ */
+export function Rays({ reach, color }: { reach: number; color: string }) {
+  const point = (angle: number, r: number) =>
+    `${reach + r * Math.cos(angle)},${reach + r * Math.sin(angle)}`;
+  return (
+    <Svg width={reach * 2} height={reach * 2}>
+      {Array.from({ length: RAYS }, (_, i) => {
+        const angle = (i / RAYS) * Math.PI * 2;
+        // Every ray runs past the corners; wide and narrow in turn, each widening outwards.
+        const r = reach;
+        const half = (Math.PI / RAYS) * (i % 2 === 0 ? 0.42 : 0.24);
+        return (
+          <Polygon
+            // biome-ignore lint/suspicious/noArrayIndexKey: the rays are fixed.
+            key={i}
+            points={`${point(angle - half / 6, reach * 0.12)} ${point(angle - half, r)} ${point(angle + half, r)} ${point(angle + half / 6, reach * 0.12)}`}
+            fill={color}
+            fillOpacity={0.06}
+          />
+        );
+      })}
+    </Svg>
+  );
+}
+
 function lifter(w: YearWrapped): Slide {
   const ground = NIGHT;
   return {
@@ -879,7 +912,7 @@ function lifter(w: YearWrapped): Slide {
       >
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.raysBox]}>
           <Spin>
-            <Text style={[s.rays, { color: withAlpha(BONE, 0.06), fontSize: width * 1.6 }]}>✺</Text>
+            <Rays reach={Math.hypot(width, height) / 2 + 40} color={BONE} />
           </Spin>
         </View>
         <Label text="Your lifter type" ground={ground} />
@@ -1061,7 +1094,6 @@ const s = StyleSheet.create({
   diamond: { fontSize: 44, marginBottom: 34 },
   figure: { alignItems: "center" },
   raysBox: { alignItems: "center", justifyContent: "center" },
-  rays: { textAlign: "center" },
   card: {
     paddingHorizontal: 28,
     paddingVertical: 26,
