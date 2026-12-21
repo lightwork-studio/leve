@@ -38,6 +38,8 @@ export function Dialog({
   footer,
   bottom = false,
   scroll = false,
+  visible = true,
+  onDismiss,
   children,
 }: {
   /** Small caps at the top: "New folder", "Rest timer · Bench Press". */
@@ -57,6 +59,9 @@ export function Dialog({
   bottom?: boolean;
   /** Let longer content and its actions scroll together in the available safe area. */
   scroll?: boolean;
+  /** False takes it away, with `onDismiss` once it has gone (iOS only), before what comes next. */
+  visible?: boolean;
+  onDismiss?: () => void;
   children: ReactNode;
 }) {
   const styles = useStyles(sheet);
@@ -84,6 +89,8 @@ export function Dialog({
   return (
     <SheetModal
       transparent
+      visible={visible}
+      {...(onDismiss ? { onDismiss } : {})}
       animationType="fade"
       onRequestClose={onClose ?? (() => {})}
       aria-label={name}

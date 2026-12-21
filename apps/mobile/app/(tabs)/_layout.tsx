@@ -29,6 +29,7 @@ import {
   WeekBarFoldContext,
 } from "../../src/ui/week-bar-fold.ts";
 import { whenIdle } from "../../src/ui/when-idle.ts";
+import { WrappedHint } from "../../src/ui/wrapped/wrapped-entry.tsx";
 
 const TABS: {
   name: string;
@@ -132,6 +133,8 @@ export default function TabsLayout() {
                 <MainActionSlot render={(offered) => <MiniPlayer fallback={offered} />} />
               </View>
             )}
+            {/* At the end of the year, a reminder that the year in review waits. */}
+            <WrappedHint />
           </View>
         </WeekBarFoldContext.Provider>
       </MainActionHeight.Provider>
