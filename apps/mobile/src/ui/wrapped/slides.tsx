@@ -63,22 +63,25 @@ export function yearLeft(w: YearWrapped): string {
 }
 const whole = (value: number) => Math.round(value).toLocaleString();
 const plural = (n: number, one: string, many: string) => `${whole(n)} ${n === 1 ? one : many}`;
+// Names of days and months sit in English sentences ("Sundays were your day"), so they are
+// English whatever the phone's language. Numbers and the clock follow the phone, as elsewhere.
+const WORDS = "en-GB";
 const monthName = (month: number) =>
-  new Date(2026, month, 1).toLocaleDateString(undefined, { month: "long" });
+  new Date(2026, month, 1).toLocaleDateString(WORDS, { month: "long" });
 const monthShort = (month: number) =>
-  new Date(2026, month, 1).toLocaleDateString(undefined, { month: "narrow" });
+  new Date(2026, month, 1).toLocaleDateString(WORDS, { month: "narrow" });
 // 4 January 2026 was a Sunday, so day d of the week falls on 4 + d.
 const weekdayName = (day: number) =>
-  new Date(2026, 0, 4 + day).toLocaleDateString(undefined, { weekday: "long" });
+  new Date(2026, 0, 4 + day).toLocaleDateString(WORDS, { weekday: "long" });
 const weekdayShort = (day: number) =>
-  new Date(2026, 0, 4 + day).toLocaleDateString(undefined, { weekday: "narrow" });
+  new Date(2026, 0, 4 + day).toLocaleDateString(WORDS, { weekday: "narrow" });
 const clock = (minutes: number) =>
   new Date(2026, 0, 1, Math.floor(minutes / 60), minutes % 60).toLocaleTimeString(undefined, {
     hour: "numeric",
     minute: "2-digit",
   });
 const dateName = (time: number) =>
-  new Date(time).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+  new Date(time).toLocaleDateString(WORDS, { day: "numeric", month: "long" });
 
 /** A big total, short enough for a numeral: whole up to a million, then "1.24M". */
 export function bigNumber(value: number): string {
@@ -234,7 +237,9 @@ function workouts(w: YearWrapped): Slide {
         <Rise delay={1700} style={s.gapTop}>
           <Text style={[s.body, { color: ground.fg }]}>
             <Text style={s.strong}>{whole(hours)} hours</Text> of training.
-            {hours >= 24 ? ` That's ${(hours / 24).toFixed(1)} full days.` : ""}
+            {hours >= 24
+              ? ` That's ${(Math.round((hours / 24) * 10) / 10).toLocaleString()} full days.`
+              : ""}
           </Text>
         </Rise>
         {longest && longest.minutes >= 30 ? (

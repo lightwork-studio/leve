@@ -211,6 +211,15 @@ export function Words({
 }
 
 /** One soft disc of the backdrop, drifting and breathing on its own loop. */
+/** A CSS colour as its opaque part and its alpha: "rgba(255, 90, 44, 0.4)" → rgb(255, 90, 44), 0.4. */
+export function splitAlpha(color: string): { rgb: string; alpha: number } {
+  const rgba = /^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/.exec(color);
+  if (rgba) return { rgb: `rgb(${rgba[1]}, ${rgba[2]}, ${rgba[3]})`, alpha: Number(rgba[4]) };
+  const hex = /^#([0-9a-f]{6})([0-9a-f]{2})$/i.exec(color);
+  if (hex) return { rgb: `#${hex[1]}`, alpha: Number.parseInt(hex[2] ?? "ff", 16) / 255 };
+  return { rgb: color, alpha: 1 };
+}
+
 function Orb({
   id,
   color,
@@ -248,7 +257,9 @@ function Orb({
       { scale: 0.9 + 0.2 * t.value },
     ],
   }));
-  // A glow rather than a disc: the colour fades out to its edge.
+  // A glow rather than a disc: the colour fades out to its edge. Its alpha goes into the stops'
+  // opacity, because iOS and Android draw a stop colour's own alpha as solid.
+  const { rgb, alpha } = splitAlpha(color);
   return (
     <Animated.View
       style={[
@@ -259,9 +270,9 @@ function Orb({
       <Svg width={size} height={size}>
         <Defs>
           <RadialGradient id={id} cx="50%" cy="50%" r="50%">
-            <Stop offset="0" stopColor={color} stopOpacity={1} />
-            <Stop offset="0.55" stopColor={color} stopOpacity={0.55} />
-            <Stop offset="1" stopColor={color} stopOpacity={0} />
+            <Stop offset="0" stopColor={rgb} stopOpacity={alpha} />
+            <Stop offset="0.55" stopColor={rgb} stopOpacity={0.55 * alpha} />
+            <Stop offset="1" stopColor={rgb} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={`url(#${id})`} />

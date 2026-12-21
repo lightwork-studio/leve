@@ -57,6 +57,7 @@ vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 const { wrappedSlides, bigNumber, percent, yearLeft } = await import(
   "../src/ui/wrapped/slides.tsx"
 );
+const { splitAlpha } = await import("../src/ui/wrapped/motion.tsx");
 
 const at = (month: number, day: number, hour = 18) => new Date(2026, month, day, hour).getTime();
 const point = (id: string, time: number): WorkoutPoint => ({
@@ -149,6 +150,57 @@ it("tells the year in slides, each drawing without trouble", () => {
     const root = rendered(h("View", null, slide.render({ width: 390, height: 844 })));
     expect(text(root.root).length).toBeGreaterThan(0);
     act(() => root.unmount());
+  }
+});
+
+// iOS and Android draw a gradient stop's colour as solid, whatever alpha it carries, which
+// floods a slide with its glows. Transparency has to go through stopOpacity.
+it("gives every gradient stop an opaque colour, with the glows faint through their opacity", () => {
+  let glowing = 0;
+  for (const slide of wrappedSlides(year(true), context)) {
+    const root = rendered(h("View", null, slide.render({ width: 390, height: 844 })));
+    for (const stop of root.root.findAllByType("Stop" as never)) {
+      expect(stop.props.stopColor, slide.key).not.toMatch(/rgba|^#[0-9a-f]{8}$/i);
+    }
+    const glows = root.root
+      .findAllByType("RadialGradient" as never)
+      .map((g) => g.findAllByType("Stop" as never)[0]?.props.stopOpacity as number);
+    glowing += glows.length;
+    for (const opacity of glows) expect(opacity, slide.key).toBeLessThan(0.7);
+    act(() => root.unmount());
+  }
+  expect(glowing).toBeGreaterThan(20);
+});
+
+it("splits a colour into its opaque part and its alpha", () => {
+  expect(splitAlpha("rgba(255, 90, 44, 0.36)")).toEqual({ rgb: "rgb(255, 90, 44)", alpha: 0.36 });
+  expect(splitAlpha("#FF5A2C80")).toEqual({ rgb: "#FF5A2C", alpha: 128 / 255 });
+  expect(splitAlpha("#FF5A2C")).toEqual({ rgb: "#FF5A2C", alpha: 1 });
+});
+
+it("names days and months in English on a phone set to another language", () => {
+  const original = Date.prototype.toLocaleDateString;
+  // A German phone: the default locale is de-DE.
+  const spy = vi.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+    this: Date,
+    locale,
+    options,
+  ) {
+    return original.call(this, locale ?? "de-DE", options);
+  });
+  try {
+    const slides = wrappedSlides(year(true), context);
+    const rhythm = slides.find((s) => s.key === "rhythm");
+    expect(rhythm?.spoken).toMatch(/^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)days were your day\./);
+    const root = rendered(h("View", null, rhythm?.render({ width: 390, height: 844 })));
+    expect(text(root.root)).toContain("M T W T F S S");
+    act(() => root.unmount());
+    const months = slides.find((s) => s.key === "months");
+    expect(months?.spoken).toMatch(
+      /^(January|February|March|April|May|June|July|August|September|October|November|December) /,
+    );
+  } finally {
+    spy.mockRestore();
   }
 });
 
