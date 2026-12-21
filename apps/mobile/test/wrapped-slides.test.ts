@@ -54,7 +54,9 @@ vi.mock("../src/data/exercise-images.ts", () => ({ exerciseImage: () => 3 }));
 vi.mock("../src/ui/muscle-figure.tsx", () => ({ MuscleFigure: "MuscleFigure" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 
-const { wrappedSlides, bigNumber } = await import("../src/ui/wrapped/slides.tsx");
+const { wrappedSlides, bigNumber, percent, yearLeft } = await import(
+  "../src/ui/wrapped/slides.tsx"
+);
 
 const at = (month: number, day: number, hour = 18) => new Date(2026, month, day, hour).getTime();
 const point = (id: string, time: number): WorkoutPoint => ({
@@ -189,6 +191,30 @@ it("ends on a summary with Done and Watch again", () => {
   act(() => buttons[1]?.props.onPress());
   expect(context.close).toHaveBeenCalledTimes(1);
   expect(context.restart).toHaveBeenCalledTimes(1);
+});
+
+it("never rounds a day trained to 0% or a day missed to 100%", () => {
+  expect(percent(0)).toBe("0%");
+  expect(percent(1 / 355)).toBe("<1%");
+  expect(percent(37 / 355)).toBe("10%");
+  expect(percent(354 / 355)).toBe("99%");
+  expect(percent(1)).toBe("100%");
+});
+
+it("says how much of the year is left", () => {
+  const on = (daysSoFar: number, ongoing = true) =>
+    yearLeft({ year: 2026, daysInYear: 365, daysSoFar, ongoing } as YearWrapped);
+  expect(on(335)).toBe("30 days of 2026 left. Make them count.");
+  expect(on(355)).toBe("A few days of 2026 left. Make them count.");
+  expect(on(365)).toBe("The last day of 2026. Make it count.");
+  expect(on(365, false)).toBe("See you in 2027.");
+});
+
+it("names the rest of the top five only when there are any", () => {
+  const one = { ...year(true) };
+  one.topExercises = one.topExercises.slice(0, 1);
+  const slide = wrappedSlides(one, context).find((s) => s.key === "number1");
+  expect(slide?.spoken).toBe("Your number one exercise: Back Squat, 50 sets.");
 });
 
 it("shortens totals past a million", () => {

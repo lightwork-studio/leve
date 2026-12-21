@@ -46,7 +46,21 @@ export interface SlideContext {
   restart: () => void;
 }
 
-const percent = (share: number) => `${Math.round(share * 100)}%`;
+/** A share as a whole percentage that never rounds a day trained to 0%, or a day missed to 100%. */
+export function percent(share: number): string {
+  if (share > 0 && share < 0.005) return "<1%";
+  if (share < 1 && share >= 0.995) return "99%";
+  return `${Math.round(share * 100)}%`;
+}
+
+/** What the summary says about the rest of the year. */
+export function yearLeft(w: YearWrapped): string {
+  const left = w.daysInYear - w.daysSoFar;
+  if (!w.ongoing) return `See you in ${w.year + 1}.`;
+  if (left === 0) return `The last day of ${w.year}. Make it count.`;
+  if (left <= 10) return `A few days of ${w.year} left. Make them count.`;
+  return `${left} days of ${w.year} left. Make them count.`;
+}
 const whole = (value: number) => Math.round(value).toLocaleString();
 const plural = (n: number, one: string, many: string) => `${whole(n)} ${n === 1 ? one : many}`;
 const monthName = (month: number) =>
@@ -961,13 +975,7 @@ function summary(w: YearWrapped, ctx: SlideContext): Slide {
           </View>
         </Rise>
         <Rise delay={1700} style={s.gapTop}>
-          <Text style={[s.body, s.middle, { color: NIGHT.fg2 }]}>
-            {!w.ongoing
-              ? `See you in ${w.year + 1}.`
-              : w.daysInYear - w.daysSoFar <= 10
-                ? `A few days of ${w.year} left. Make them count.`
-                : `${w.daysInYear - w.daysSoFar} days of ${w.year} left. Make them count.`}
-          </Text>
+          <Text style={[s.body, s.middle, { color: NIGHT.fg2 }]}>{yearLeft(w)}</Text>
         </Rise>
       </Page>
     ),

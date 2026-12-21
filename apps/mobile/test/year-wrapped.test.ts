@@ -186,6 +186,11 @@ describe("the year's figures", () => {
     expect(year?.lifter.kind).toBe("early-bird");
   });
 
+  it("takes the earliest start from five in the morning, leaving out a night that ran late", () => {
+    const workouts = [point(at(3, 1, 4, 30)), point(at(3, 2, 5, 10)), point(at(3, 3, 7))];
+    expect(yearWrapped(input({ workouts }))?.earliestStart).toBe(5 * 60 + 10);
+  });
+
   it("adds up the year's training and weighs it against something heavy", () => {
     const workouts = [point(at(1, 1)), point(at(1, 2)), point(at(1, 3))];
     const year = yearWrapped(input({ workouts }));

@@ -3,7 +3,7 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // Whether a screen reader is on, as the story asks at mount.
-const reader = vi.hoisted(() => ({ on: false }));
+const reader = vi.hoisted(() => ({ on: false, announce: vi.fn() }));
 vi.mock("react-native", () => ({
   View: "View",
   Text: "Text",
@@ -14,6 +14,7 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: {
     isScreenReaderEnabled: () => Promise.resolve(reader.on),
     addEventListener: () => ({ remove: () => {} }),
+    announceForAccessibility: reader.announce,
   },
 }));
 vi.mock("react-native-reanimated", () => ({
@@ -71,6 +72,7 @@ const wait = (ms: number) =>
 beforeEach(() => {
   vi.useFakeTimers();
   reader.on = false;
+  reader.announce.mockClear();
   onClose.mockClear();
 });
 afterEach(() => {
@@ -81,8 +83,7 @@ afterEach(() => {
 it("moves on by itself after each slide's time, and stays on the last", async () => {
   await render();
   expect(shown()).toBe("a");
-  expect(stage().props.accessibilityLabel).toBe("Year in review, 1 of 3");
-  expect(stage().props.accessibilityValue).toEqual({ text: "Slide a" });
+  expect(stage().props.accessibilityLabel).toBe("Year in review, 1 of 3. Slide a");
   await wait(4999);
   expect(shown()).toBe("a");
   await wait(1);
@@ -141,7 +142,9 @@ it("waits for a screen reader, which steps with swipes up and down", async () =>
     act(() => stage().props.onAccessibilityAction({ nativeEvent: { actionName } }));
   await action("increment");
   expect(shown()).toBe("b");
-  expect(stage().props.accessibilityValue).toEqual({ text: "Slide b" });
+  // Said as it changes: a screen reader reads the adjusted element before it draws again.
+  expect(reader.announce).toHaveBeenLastCalledWith("Year in review, 2 of 3. Slide b");
+  expect(stage().props.accessibilityLabel).toBe("Year in review, 2 of 3. Slide b");
   await action("decrement");
   expect(shown()).toBe("a");
 });

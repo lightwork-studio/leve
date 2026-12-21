@@ -24,7 +24,14 @@ vi.mock("expo-router", () => ({
 vi.mock("../src/data/app-data.tsx", () => ({
   useAppData: () => ({ store: {}, historyVersion: 0 }),
 }));
-vi.mock("../src/data/read.ts", () => ({ trainedIn: () => state.trained }));
+// Records the moment it was asked up to, which must reach past the start of today.
+const asked = vi.hoisted(() => ({ now: 0 }));
+vi.mock("../src/data/read.ts", () => ({
+  trainedIn: (_store: unknown, _year: number, now: number) => {
+    asked.now = now;
+    return state.trained;
+  },
+}));
 vi.mock("../src/data/device-preferences", () => ({
   loadDevicePreference: (key: string) => prefs.get(key),
   saveDevicePreference: (key: string, value: unknown) => {
@@ -68,7 +75,10 @@ afterEach(() => {
 const dialog = () => root.root.findAllByType("Dialog" as never)[0];
 
 it("offers the year on Progress from December, marked new until opened", () => {
+  vi.setSystemTime(at(11, 1, 9));
   render(h(WrappedCard, { today: at(11, 1, 0) }));
+  // A workout this morning counts: the year is read up to now, not to the start of today.
+  expect(asked.now).toBe(at(11, 1, 9));
   const card = root.root.findByType("Tap" as never);
   expect(card.props.accessibilityLabel).toBe("Your 2026 in Leve. Year in review, new.");
   act(() => card.props.onPress());

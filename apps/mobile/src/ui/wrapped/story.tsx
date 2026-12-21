@@ -120,12 +120,6 @@ export function Story({
     };
   }, [index, held, reader, slide.duration, last, go]);
 
-  // TalkBack doesn't read an adjusted value again, so Android says the new slide itself.
-  useEffect(() => {
-    if (reader && Platform.OS === "android")
-      AccessibilityInfo.announceForAccessibility(slide.spoken);
-  }, [reader, slide.spoken]);
-
   // Keys in a browser: arrows and space step, Escape closes.
   useEffect(() => {
     if (Platform.OS !== "web" || typeof document === "undefined") return;
@@ -139,6 +133,9 @@ export function Story({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [next, go, index, onClose]);
+
+  const spokenAt = (at: number) =>
+    `Year in review, ${at + 1} of ${slides.length}. ${slides[at]?.spoken ?? ""}`;
 
   const onPress = (event: GestureResponderEvent) => {
     haptic.select();
@@ -155,9 +152,7 @@ export function Story({
       <Pressable
         accessible
         accessibilityRole="adjustable"
-        accessibilityLabel={`Year in review, ${index + 1} of ${slides.length}`}
-        // The slide itself is the value, which VoiceOver reads again after each swipe.
-        accessibilityValue={{ text: slide.spoken }}
+        accessibilityLabel={spokenAt(index)}
         accessibilityHint={
           Platform.OS === "ios"
             ? "Swipe up or down for the next or previous one."
@@ -166,8 +161,14 @@ export function Story({
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }, { name: "activate" }]}
         onAccessibilityAction={(event) => {
           const action = event.nativeEvent.actionName;
-          if (action === "decrement") go(index - 1);
+          const to = action === "decrement" ? index - 1 : index + 1;
+          if (action === "decrement") go(to);
           else if (action === "increment" || action === "activate") next();
+          else return;
+          // Screen readers read an adjusted element before it has drawn the new slide, so the new
+          // slide is said here rather than left to the label.
+          if (to >= 0 && to < slides.length)
+            AccessibilityInfo.announceForAccessibility(spokenAt(to));
         }}
         onPress={onPress}
         onLongPress={() => setHeld(true)}
