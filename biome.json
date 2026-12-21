@@ -38,7 +38,8 @@
                   "react-native": {
                     "importNames": ["Modal"],
                     "message": "Use Modal from src/ui/modal.tsx, which counts the modals showing."
-                  }
+                  },
+                  "react-native/Libraries/Modal/Modal": "Use Modal from src/ui/modal.tsx, which counts the modals showing."
                 }
               }
             }

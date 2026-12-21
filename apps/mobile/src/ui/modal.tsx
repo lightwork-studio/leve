@@ -1,4 +1,4 @@
-import { type ComponentProps, useEffect, useSyncExternalStore } from "react";
+import { type ComponentProps, useLayoutEffect, useSyncExternalStore } from "react";
 import { Modal as NativeModal } from "react-native";
 
 let open = 0;
@@ -24,7 +24,8 @@ const read = () => open;
  */
 export function Modal(props: ComponentProps<typeof NativeModal>) {
   const showing = props.visible !== false;
-  useEffect(() => {
+  // Counted in the same commit that shows it, so nothing can slip in between.
+  useLayoutEffect(() => {
     if (!showing) return;
     change(1);
     return () => change(-1);
