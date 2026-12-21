@@ -25,6 +25,28 @@
       "preset": "recommended"
     }
   },
+  "overrides": [
+    {
+      "includes": ["apps/mobile/src/**", "apps/mobile/app/**", "!apps/mobile/src/ui/modal.tsx"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "react-native": {
+                    "importNames": ["Modal"],
+                    "message": "Use Modal from src/ui/modal.tsx, which counts the modals showing."
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "assist": {
     "actions": {
       "source": {

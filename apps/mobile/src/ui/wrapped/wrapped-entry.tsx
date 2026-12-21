@@ -10,6 +10,7 @@ import { Button } from "../buttons.tsx";
 import { Dialog } from "../dialog.tsx";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, PlayIcon } from "../icons.tsx";
+import { useOpenModals } from "../modal.tsx";
 import { Tap } from "../tap.tsx";
 import { themedStyles, useColors, useStyles } from "../themed.ts";
 import { useNow } from "../use-now.ts";
@@ -88,6 +89,8 @@ export function WrappedHint() {
   // The history is looked at only once the date, seen and snoozed all call for the reminder.
   const year = useTrainedYear(focused ? wrappedHintDue(now, seen, snoozed) : null, now);
   const due = year !== null;
+  // It waits for any sheet, menu or dialog to close, and never comes up over one.
+  const quiet = useOpenModals() === 0;
   const [ready, setReady] = useState(false);
   // Play takes the dialog away first: iOS can't present the year in review over a leaving modal.
   const [leaving, setLeaving] = useState(false);
@@ -99,9 +102,11 @@ export function WrappedHint() {
       playing.current = false;
       return setReady(false);
     }
+    // Once up, its own dialog counts as open, so only the wait before it asks for quiet.
+    if (ready || !quiet) return;
     const timer = setTimeout(() => setReady(true), HINT_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [due]);
+  }, [due, quiet, ready]);
   if (!due || !ready || year === null) return null;
   const later = () => snoozeWrapped(Date.now());
   const play = () => {
