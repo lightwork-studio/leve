@@ -210,19 +210,20 @@ export function Words({
   );
 }
 
-/** One soft disc of the backdrop, drifting and breathing on its own loop. */
-/** A CSS colour as its opaque part and its alpha: "rgba(255, 90, 44, 0.4)" → rgb(255, 90, 44), 0.4. */
-export function splitAlpha(color: string): { rgb: string; alpha: number } {
-  const rgba = /^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/.exec(color);
-  if (rgba) return { rgb: `rgb(${rgba[1]}, ${rgba[2]}, ${rgba[3]})`, alpha: Number(rgba[4]) };
-  const hex = /^#([0-9a-f]{6})([0-9a-f]{2})$/i.exec(color);
-  if (hex) return { rgb: `#${hex[1]}`, alpha: Number.parseInt(hex[2] ?? "ff", 16) / 255 };
-  return { rgb: color, alpha: 1 };
+/**
+ * A glow's colour, opaque, and how strongly it shows. Kept apart because iOS and Android draw a
+ * gradient stop's colour as solid whatever alpha it carries: strength goes into the stops' opacity.
+ */
+export interface Glow {
+  color: string;
+  alpha: number;
 }
 
+/** One soft disc of the backdrop, drifting and breathing on its own loop. */
 function Orb({
   id,
   color,
+  alpha,
   size,
   x,
   y,
@@ -231,6 +232,7 @@ function Orb({
 }: {
   id: string;
   color: string;
+  alpha: number;
   size: number;
   x: number;
   y: number;
@@ -257,9 +259,7 @@ function Orb({
       { scale: 0.9 + 0.2 * t.value },
     ],
   }));
-  // A glow rather than a disc: the colour fades out to its edge. Its alpha goes into the stops'
-  // opacity, because iOS and Android draw a stop colour's own alpha as solid.
-  const { rgb, alpha } = splitAlpha(color);
+  // A glow rather than a disc: the colour fades out to its edge.
   return (
     <Animated.View
       style={[
@@ -270,9 +270,9 @@ function Orb({
       <Svg width={size} height={size}>
         <Defs>
           <RadialGradient id={id} cx="50%" cy="50%" r="50%">
-            <Stop offset="0" stopColor={rgb} stopOpacity={alpha} />
-            <Stop offset="0.55" stopColor={rgb} stopOpacity={0.55 * alpha} />
-            <Stop offset="1" stopColor={rgb} stopOpacity={0} />
+            <Stop offset="0" stopColor={color} stopOpacity={alpha} />
+            <Stop offset="0.55" stopColor={color} stopOpacity={0.55 * alpha} />
+            <Stop offset="1" stopColor={color} stopOpacity={0} />
           </RadialGradient>
         </Defs>
         <Circle cx={size / 2} cy={size / 2} r={size / 2} fill={`url(#${id})`} />
@@ -291,20 +291,20 @@ export function Backdrop({
   height,
   seed = 0,
 }: {
-  colors: readonly string[];
+  colors: readonly Glow[];
   width: number;
   height: number;
   seed?: number;
 }) {
   // Fixed per seed, so a slide's discs don't jump when it renders again.
   const placed = useRef(
-    colors.map((color, i) => {
+    colors.map((glow, i) => {
       const r = (n: number) => {
         const v = Math.sin((seed + 1) * 12.9898 + (i + 1) * 78.233 + n * 37.719) * 43758.5453;
         return v - Math.floor(v);
       };
       return {
-        color,
+        ...glow,
         size: Math.max(width, height) * (0.85 + 0.45 * r(1)),
         x: width * (0.1 + 0.8 * r(2)),
         y: height * (0.1 + 0.8 * r(3)),

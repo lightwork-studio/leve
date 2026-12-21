@@ -57,7 +57,6 @@ vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 const { wrappedSlides, bigNumber, percent, yearLeft } = await import(
   "../src/ui/wrapped/slides.tsx"
 );
-const { splitAlpha } = await import("../src/ui/wrapped/motion.tsx");
 
 const at = (month: number, day: number, hour = 18) => new Date(2026, month, day, hour).getTime();
 const point = (id: string, time: number): WorkoutPoint => ({
@@ -172,12 +171,6 @@ it("gives every gradient stop an opaque colour, with the glows faint through the
   expect(glowing).toBeGreaterThan(20);
 });
 
-it("splits a colour into its opaque part and its alpha", () => {
-  expect(splitAlpha("rgba(255, 90, 44, 0.36)")).toEqual({ rgb: "rgb(255, 90, 44)", alpha: 0.36 });
-  expect(splitAlpha("#FF5A2C80")).toEqual({ rgb: "#FF5A2C", alpha: 128 / 255 });
-  expect(splitAlpha("#FF5A2C")).toEqual({ rgb: "#FF5A2C", alpha: 1 });
-});
-
 it("names days and months in English on a phone set to another language", () => {
   const original = Date.prototype.toLocaleDateString;
   // A German phone: the default locale is de-DE.
@@ -195,6 +188,13 @@ it("names days and months in English on a phone set to another language", () => 
     const root = rendered(h("View", null, rhythm?.render({ width: 390, height: 844 })));
     expect(text(root.root)).toContain("M T W T F S S");
     act(() => root.unmount());
+    // Dates in sentences too: "Legs on 9 October", not "9. Oktober".
+    const workouts = slides.find((s) => s.key === "workouts");
+    const page = rendered(h("View", null, workouts?.render({ width: 390, height: 844 })));
+    expect(text(page.root)).toMatch(
+      /\b\d{1,2} (January|February|March|April|May|June|July|August|September|October|November|December)\b/,
+    );
+    act(() => page.unmount());
     const months = slides.find((s) => s.key === "months");
     expect(months?.spoken).toMatch(
       /^(January|February|March|April|May|June|July|August|September|October|November|December) /,
