@@ -4816,6 +4816,12 @@ it("shows an exercise's image at the top of its screen, before its notes", async
   await act(() => root.render(h("div")));
   detailId = EXERCISES.plank.id;
   await act(() => root.render(h(ExerciseScreen)));
+  expect(host.textContent).toContain("[muscles with image]");
+  expect(host.textContent).not.toContain("[video ");
+  expect(order()).toBe("muscles first");
+  await act(() => root.render(h("div")));
+  detailId = "builtin:plank-shoulder-tap";
+  await act(() => root.render(h(ExerciseScreen)));
   expect(host.textContent).toContain("[muscles with figure]");
   expect(host.textContent).not.toContain("[video ");
   expect(order()).toBe("notes first");
@@ -4841,7 +4847,7 @@ it("names an exercise of the user's own on its page before it is ever logged", a
 it("shows each card's thumbnail beside its name, or its number without one, with the rest time under the name", async () => {
   const workout = beginWorkout(store);
   addExercise(store, workout, EXERCISES.bench, 0);
-  addExercise(store, workout, EXERCISES.plank, 0);
+  addExercise(store, workout, { ...EXERCISES.plank, id: "custom-hold", name: "Ring hold" }, 0);
   await act(() => root.render(h(ActiveWorkoutScreen)));
   const heading = (name: string) =>
     host.querySelector<HTMLElement>(`button[role="link"][aria-label="${name}"]`);
@@ -4851,12 +4857,12 @@ it("shows each card's thumbnail beside its name, or its number without one, with
   expect(thumb("Bench Press")?.querySelector("img")?.getAttribute("src")).toMatch(
     /\/thumbs\/barbell-bench-press\.webp$/,
   );
-  expect(thumb("Plank")?.querySelector("img")).toBeNull();
-  expect(thumb("Plank")?.textContent).toMatch(/^0[12]$/);
+  expect(thumb("Ring hold")?.querySelector("img")).toBeNull();
+  expect(thumb("Ring hold")?.textContent).toMatch(/^0[12]$/);
   // Nothing is shaded over a picture until its exercise is done.
   expect(thumb("Bench Press")?.childElementCount).toBe(1);
-  expect(thumb("Plank")?.childElementCount).toBe(1);
-  for (const name of ["Bench Press", "Plank"]) {
+  expect(thumb("Ring hold")?.childElementCount).toBe(1);
+  for (const name of ["Bench Press", "Ring hold"]) {
     expect(
       title(name)?.querySelector(`[aria-label^="Rest "][aria-label$=" for ${name}. Change it"]`),
     ).not.toBeNull();
@@ -4866,7 +4872,7 @@ it("shows each card's thumbnail beside its name, or its number without one, with
 it("shades a finished card's thumbnail under a check, and drops the number of one without an image", async () => {
   const workout = beginWorkout(store);
   addExercise(store, workout, EXERCISES.bench, 0);
-  addExercise(store, workout, EXERCISES.plank, 0);
+  addExercise(store, workout, { ...EXERCISES.plank, id: "custom-hold", name: "Ring hold" }, 0);
   for (const entry of store.list("workout_exercise", { parentId: workout })) {
     for (const set of store.list("workout_set", { parentId: entry.id })) {
       logSet(store, set.id, { weightKg: 60, reps: 8, durationSeconds: 60 });
@@ -4879,8 +4885,8 @@ it("shades a finished card's thumbnail under a check, and drops the number of on
   // The picture stays, with the shade over it; the number gives way to the same shade.
   expect(thumb("Bench Press")?.querySelector("img")).not.toBeNull();
   expect(thumb("Bench Press")?.childElementCount).toBe(2);
-  expect(thumb("Plank")?.childElementCount).toBe(2);
-  expect(thumb("Plank")?.textContent).toBe("");
+  expect(thumb("Ring hold")?.childElementCount).toBe(2);
+  expect(thumb("Ring hold")?.textContent).toBe("");
 });
 
 it("identifies a custom exercise with no earlier sessions from the workout entry", async () => {
