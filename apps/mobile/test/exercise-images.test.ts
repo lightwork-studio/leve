@@ -12,7 +12,8 @@ it("identifies red highlights independently of playback", () => {
   expect(usesRedHighlights("builtin:one-arm-dumbbell-preacher-curl")).toBe(true);
   expect(usesRedHighlights("builtin:deadlift")).toBe(true);
   expect(usesRedHighlights("builtin:incline-hammer-curls")).toBe(true);
-  expect(usesRedHighlights("builtin:barbell-step-ups")).toBe(false);
+  expect(usesRedHighlights("builtin:barbell-step-ups")).toBe(true);
+  expect(usesRedHighlights("builtin:reverse-hyperextension")).toBe(true);
   expect(usesRedHighlights("custom:hammer-curls")).toBe(false);
 });
 
@@ -64,6 +65,7 @@ it("shows each image and thumbnail for its own exercise and none for the rest", 
   const files = new Set(images.map((file) => file.slice(0, -".webp".length)));
   for (const { id } of catalog) {
     const name = id.slice("builtin:".length);
+    expect(usesRedHighlights(id), id).toBe(files.has(name));
     const source = exerciseImage(id);
     const thumb = exerciseThumb(id);
     if (files.has(name)) {
