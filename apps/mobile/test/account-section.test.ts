@@ -174,6 +174,23 @@ it("signs in with Apple, then shows who is signed in and signs out again", async
   expect(text()).not.toContain("Signed in with Apple");
 });
 
+it("signs in again after a sign-out that was lost to the network", async () => {
+  clerk.signedIn = true;
+  clerk.signOutLost = true;
+  await render();
+  await tap("Sign out");
+  expect(text()).toContain("Sign in with Apple");
+
+  // Still offline: Clerk keeps the old session and takes no other sign-in.
+  await tap("Sign in with Apple");
+  expect(text()).toContain("already signed in");
+
+  clerk.signOutLost = false;
+  await tap("Sign in with Apple");
+  expect(clerk.calls.slice(-3)).toEqual(["signOut", "apple", "setActive sess_1"]);
+  expect(text()).toContain("Signed in with Apple");
+});
+
 it("in a build that syncs, warns before signing out with unsynced changes", async () => {
   syncing.on = true;
   await render();

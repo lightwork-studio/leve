@@ -111,6 +111,8 @@ export function useAuth() {
     getToken: async (_options?: { skipCache?: boolean }) =>
       clerk.signedIn && !clerk.noToken ? `token-${clerk.userId}` : null,
     signOut: async () => {
+      // With no session left to end, Clerk asks nothing and answers at once.
+      if (!clerk.signedIn && !clerk.sessionKept) return;
       clerk.calls.push("signOut");
       if (clerk.signOutFails) throw new TypeError("Network request failed");
       // As the real one: until the request is answered, nobody knows who is signed in.
@@ -201,6 +203,8 @@ export function useSignIn() {
     signIn: {
       create: async ({ strategy, token }: { strategy: string; token: string }) => {
         clerk.calls.push(`clerk sign-in ${strategy}`);
+        if (clerk.sessionKept)
+          throw new ClerkAPIResponseError([{ message: "You're already signed in." }]);
         if (token !== "apple-identity") throw new ClerkAPIResponseError([{ message: "bad token" }]);
         return clerk.appleAccount
           ? {

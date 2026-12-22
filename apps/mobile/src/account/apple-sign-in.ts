@@ -1,4 +1,4 @@
-import { isClerkAPIResponseError } from "@clerk/expo";
+import { isClerkAPIResponseError, useAuth } from "@clerk/expo";
 import { useSignInWithApple } from "@clerk/expo/apple";
 import { useSignIn } from "@clerk/expo/legacy";
 import { signInAsync } from "expo-apple-authentication";
@@ -26,17 +26,38 @@ export function signInProblem(error: unknown): string {
  * Whether signing out failed only because the session is gone at Clerk already (ended there, say,
  * while this phone still listed it).
  */
-export function alreadySignedOut(error: unknown): boolean {
+function alreadySignedOut(error: unknown): boolean {
   return isClerkAPIResponseError(error) && (error.status === 401 || error.status === 404);
 }
 
 /**
- * Signs in with Apple through Clerk. Resolves to whether someone signed in; false when the sheet was
- * dismissed. Throws when it didn't work (see signInProblem).
+ * Ends whatever session Clerk still holds, before a new sign-in. Even when it says nobody is signed
+ * in: it keeps a session whose sign-out was lost to the network, and takes no other sign-in until
+ * that is gone. Does nothing when there is none.
  */
-export function useAppleSignIn(): () => Promise<boolean> {
-  const { startAppleAuthenticationFlow } = useSignInWithApple();
+export function useEndSession(): () => Promise<void> {
+  const { signOut } = useAuth();
   return async () => {
+    try {
+      await signOut();
+    } catch (error) {
+      if (!alreadySignedOut(error)) throw error;
+    }
+  };
+}
+
+/**
+ * Signs in with Apple through Clerk, ending any session there was first. `wanted` is asked once that
+ * is done, which can take a while: Apple's sheet only comes up if the sign-in is still wanted.
+ * Resolves to whether someone signed in; false when the sheet was dismissed. Throws when it didn't
+ * work (see signInProblem).
+ */
+export function useAppleSignIn(): (wanted?: () => boolean) => Promise<boolean> {
+  const endSession = useEndSession();
+  const { startAppleAuthenticationFlow } = useSignInWithApple();
+  return async (wanted = () => true) => {
+    await endSession();
+    if (!wanted()) return false;
     const { createdSessionId, setActive, signUp } = await startAppleAuthenticationFlow();
     if (!createdSessionId || !setActive) {
       if (signUp?.status === "missing_requirements") throw new AccountProblem(INCOMPLETE);
@@ -54,9 +75,11 @@ export function useAppleSignIn(): () => Promise<boolean> {
  * and otherwise when it didn't work (see signInProblem).
  */
 export function useAppleSignInToExistingAccount(): () => Promise<boolean> {
+  const endSession = useEndSession();
   const { isLoaded, signIn, setActive } = useSignIn();
   return async () => {
     if (!isLoaded || !signIn || !setActive) throw new Error("the sign-in service hasn't loaded");
+    await endSession();
     let identityToken: string | null;
     try {
       ({ identityToken } = await signInAsync({ requestedScopes: [], nonce: randomUUID() }));

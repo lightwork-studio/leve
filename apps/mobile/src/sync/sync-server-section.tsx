@@ -10,6 +10,7 @@ import {
   signInProblem,
   useAppleSignIn,
   useAppleSignInToExistingAccount,
+  useEndSession,
 } from "../account/apple-sign-in.ts";
 import { AppleSignInButton } from "../account/apple-sign-in-button.tsx";
 import {
@@ -99,6 +100,7 @@ function ManagedSection({
   const clerk = useClerk();
   const signIn = useAppleSignIn();
   const signInToExisting = useAppleSignInToExistingAccount();
+  const endSession = useEndSession();
   return (
     <Section
       link={ownAvailable ? link : null}
@@ -119,7 +121,7 @@ function ManagedSection({
           }
           return account;
         },
-        signOut: () => signOut(),
+        signOut: endSession,
       }}
     />
   );
@@ -242,7 +244,9 @@ function Section({
   };
 
   const connectLeve = async () => {
-    if (!leve?.loaded) return;
+    // Also while Clerk can't say who is signed in, as after a sign-out the server failed: signing in
+    // ends whatever session is left first.
+    if (!leve) return;
     let saving = false;
     let signingOut = false;
     await run(

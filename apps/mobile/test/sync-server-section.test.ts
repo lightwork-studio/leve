@@ -393,6 +393,66 @@ it("requires Apple sign-in after a failed local sign-out even through a paired s
   expect(clerk.calls).toEqual(["signOut", "signOut", "signOut", "apple", "setActive sess_1"]);
 });
 
+it("signs in to Leve again after turning sync off lost the sign-out to the network", async () => {
+  clerk.signedIn = true;
+  clerk.signOutLost = true;
+  await render();
+  await tap("Change destination");
+  await tap("On this iPhone");
+  await tap("Turn sync off");
+  await render();
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(screen()).not.toContain("Retry Leve sign-out");
+
+  clerk.signOutLost = false;
+  await tap("Sync with Leve");
+  await tap("Sign in with Apple");
+  expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+  expect(readServerChoice()).toBe("leve");
+});
+
+/** A paired phone that still holds a Leve session it failed to sign out, asked to go back to Leve. */
+async function openLeveWithSessionToEnd() {
+  clerk.signedIn = true;
+  clerk.signOutFails = true;
+  await render();
+  await tap("Change destination");
+  await tap("On this iPhone");
+  await tap("Turn sync off");
+  await tap("Use your own server");
+  await type(`https://sync.home.example/connect#code=${CODE}`);
+  await tap("Review server");
+  await tap("Connect to sync.home.example");
+  clerk.signOutFails = false;
+  await render();
+  await tap("Change destination");
+  await tap("Leve");
+  clerk.calls.length = 0;
+}
+
+it("signs in to Leve when the session to end is already gone at Clerk", async () => {
+  await openLeveWithSessionToEnd();
+  clerk.signOutRefused = 401;
+  await tap("Sign in with Apple");
+  expect(screen()).not.toContain("Signing out didn't work");
+  expect(clerk.calls.slice(-2)).toEqual(["apple", "setActive sess_1"]);
+  expect(readServerChoice()).toBe("leve");
+});
+
+it("lets the person try again after the server failed to end the session", async () => {
+  await openLeveWithSessionToEnd();
+  clerk.signOutUnsure = true;
+  await tap("Sign in with Apple");
+  await render();
+  expect(screen()).toContain("Signing out didn't work");
+  expect(ownServer()?.server).toBe("https://sync.home.example");
+
+  clerk.signOutUnsure = false;
+  await tap("Sign in with Apple");
+  expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+  expect(readServerChoice()).toBe("leve");
+});
+
 it("shows consent is needed in Settings while a local workout defers the question", async () => {
   clerk.signedIn = true;
   clerk.metadata = {};
@@ -710,6 +770,19 @@ it("deletes the Leve account from On this iPhone, signing in only for that and u
   expect(screen()).toContain("Account deleted");
   expect(screen()).toContain("Your Leve account is deleted. Your workouts stay on this phone.");
   expect(screen()).not.toContain("Delete my Leve account");
+});
+
+it("signs in to delete after an earlier sign-out was lost to the network", async () => {
+  syncOffWithLeveData();
+  clerk.sessionKept = true;
+  answer = () => Response.json({ deleted: true });
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  await render();
+  expect(clerk.calls).toEqual(["signOut", ...SIGN_IN, "apple sheet", "signOut"]);
+  expect(requests).toEqual([DELETION_REQUEST]);
+  expect(accountDeletionState("user_1")).toBe("deleted");
 });
 
 it("saves sync as off before signing in to delete from the legacy default, so nothing syncs", async () => {

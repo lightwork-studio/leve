@@ -9,7 +9,7 @@ import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
 import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
-import { alreadySignedOut, signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
+import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import {
   ConsentNeedsUpdate,
   ConsentSlowDown,
@@ -538,25 +538,21 @@ function Sync({
 
   /**
    * Runs a sign-in from its question, one at a time: asked again meanwhile, say from the dialog
-   * closed and reopened, it waits for the same one. `signInAnew` resolves to whether someone signed
-   * in; it runs once the refused session is signed out, if a question that asked for it is still
-   * open (`isOpen`): Apple's sheet doesn't come up over whatever the person went back to.
+   * closed and reopened, it waits for the same one. `signInAnew` signs the refused session out and,
+   * if a question that asked for it is still open by then (`isOpen`), signs in: Apple's sheet
+   * doesn't come up over whatever the person went back to.
    */
   const renewSignIn = (
-    signInAnew: () => Promise<boolean>,
+    signInAnew: (wanted: () => boolean) => Promise<boolean>,
     isOpen: () => boolean,
   ): Promise<void> => {
     renewalAskers.current.push(isOpen);
     renewing.current ??= (async () => {
       setRenewalRuns(true);
       try {
-        // The server refused this sign-in: start a new one. Even when Clerk says nobody is signed in:
-        // it keeps a session whose sign-out never reached it, and does nothing when it has none.
+        // The server refused this sign-in: a new one signs it out first.
         setSigningInAgain(true);
-        await signOut().catch((error: unknown) => {
-          if (!alreadySignedOut(error)) throw error;
-        });
-        if (renewalAskers.current.some((open) => open()) && (await signInAnew())) {
+        if (await signInAnew(() => renewalAskers.current.some((open) => open()))) {
           setSignedOutOnPurpose(false);
           setSigningInAgain(false);
           session.current?.retry();
@@ -1341,8 +1337,11 @@ function SignInPrompt({
   ...way
 }: {
   message?: string;
-  /** Signs the refused session out, then runs the sign-in (see `renewSignIn`). */
-  onSignIn: (signInAnew: () => Promise<boolean>, isOpen: () => boolean) => Promise<void>;
+  /** Runs the sign-in, which signs the refused session out first (see `renewSignIn`). */
+  onSignIn: (
+    signInAnew: (wanted: () => boolean) => Promise<boolean>,
+    isOpen: () => boolean,
+  ) => Promise<void>;
 } & ({ onPause: () => void } | { onClose: () => void })) {
   const styles = useStyles(sheet);
   const appearance = useAppearance();
