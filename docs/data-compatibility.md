@@ -130,9 +130,10 @@ retired and replaced by a new number, never edited. Before it ships, nobody keep
 so the frozen-material check only warns about changes and `pnpm contract:freeze <release>
 --refreeze` writes it again. A release can only be listed as shipped once it is frozen, and freezing it
 again and shipping it are separate changes. Release `1.0` shipped with v1.0.0 (see
-[Data-preservation promise](#data-preservation-promise)). Each release's frozen description includes
-every field's meaning and the message rules: answer order, defaults, error codes and their HTTP
-statuses, and size limits.
+[Data-preservation promise](#data-preservation-promise)). Release `1.1` shipped on 2026-12-22, when it
+reached the TestFlight app and the development sync server. Each release's frozen description
+includes every field's meaning and the message rules: answer order, defaults, error codes and their
+HTTP statuses, and size limits.
 
 While a new release is in development, coordinated development builds use it as a draft with
 disposable data. Edit the contract and regenerate the draft with
