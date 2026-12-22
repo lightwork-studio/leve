@@ -4,11 +4,12 @@
 import { RATE_LIMITED_STATUS } from "@leve/contract";
 import { allows, authenticateBearer, bearerToken, errorReply, SCOPES } from "@leve/sync/server";
 import { clerkAgents } from "./access-token.ts";
-import { readSyncBody, syncResponse } from "./account-db.ts";
+import { parseBody, readBodyBytes, syncResponse } from "./account-db.ts";
 import { CONSENT_PATH } from "./consent.ts";
 import {
   addPhone,
   hashPhoneSecret,
+  type KeyCheck,
   listPhones,
   PHONE_ADD_PATH,
   PHONE_LIST_PATH,
@@ -17,6 +18,7 @@ import {
   type PhoneRegistry,
   parsePhoneKey,
   phoneKeysFrom,
+  refusal,
   signOutPhone,
 } from "./phones.ts";
 import { clerkSessions } from "./session-token.ts";
@@ -65,7 +67,8 @@ export interface GateEnv extends PhoneKeySettings {
   MCP_RESOURCE_URL?: string;
   /**
    * Requests per signed-in account: its phones' sync keyed on the account id, its MCP clients on
-   * `mcp:` and the id, so a looping agent can't hold back sync. Without the binding, accounts
+   * `mcp:` and the id, so a looping agent can't hold back sync, and what each phone asks about the
+   * list of phones on `phones:`, the id and the phone. Without the binding, accounts
    * aren't limited.
    */
   ACCOUNT_RATE_LIMIT?: RateLimiter;
@@ -78,6 +81,7 @@ export interface GateEnv extends PhoneKeySettings {
    * Other requests that reach no account (refused tokens, MCP without a token, OAuth discovery,
    * unknown endpoints),
    * keyed on the client's address, with a much higher limit: many clients can share an address.
+   * Requests with a phone's key count on `key:` and the address, before the key is checked.
    * Without the binding, they aren't limited.
    */
   PUBLIC_RATE_LIMIT?: RateLimiter;
@@ -100,9 +104,23 @@ interface Admitted {
   extra?: Record<string, string>;
   /** The limiter and key it counts under, or null for the operator's requests. */
   limit: { binding: "ACCOUNT_RATE_LIMIT" | "DELETE_RATE_LIMIT"; key: string } | null;
-  /** Answers here instead of in the account's object. */
-  answer?: () => Promise<Response>;
+  /** For a phone's request, once its body is here: see AdmittedPhone. */
+  phone?: AdmittedPhone;
 }
+
+/**
+ * What is left to do for a phone's request once it is within its allowance. Its body is read first,
+ * which can take as long as the client likes, so a phone signed out meanwhile is still turned away.
+ */
+interface AdmittedPhone {
+  /** Null when the phone is still signed in; `tookMs` is how long the body took. */
+  recheck(tookMs: number): Promise<Response | null>;
+  /** Answers here instead of in the account's object. */
+  answer?(body: unknown): Promise<Response>;
+}
+
+/** A key is checked again when the body took longer than this to arrive. */
+const SLOW_BODY_MS = 1_000;
 
 /** Where the signed-in person deletes their own account (see account-object.ts). */
 export const ACCOUNT_DELETE_PATH = "/account/delete";
@@ -138,7 +156,8 @@ function sameSecret(given: string, expected: string): boolean {
  *
  * A request for an account counts against that account's rate limit. A phone's request (sync,
  * deletion, consent) without a readable token counts against the client's address (30 a minute),
- * before any signature is checked. Other requests that reach no account (a refused token, MCP
+ * before any signature is checked, and one with a key against the address too (600 a minute), before
+ * the key is. Other requests that reach no account (a refused token, MCP
  * without a token, OAuth discovery, a wrong path) count against the address too, but under a much
  * higher limit: hosted MCP clients and phones behind carrier NAT share addresses, and their 401
  * must stay a 401 so they sign in again. Over any limit, the
@@ -155,6 +174,15 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   const unreadable =
     isPhonePath(path) && !parsePhoneKey(bearerToken(authorization)) && !readableJwt(authorization);
   if (unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
+  // Checking a key asks the account's marker object, so an address's keys are counted before that:
+  // made-up ones can't wake objects, or hold up an account's phones, without end.
+  if (
+    isPhonePath(path) &&
+    parsePhoneKey(bearerToken(authorization)) &&
+    !(await allowed(env.PUBLIC_RATE_LIMIT, `key:${address}`))
+  ) {
+    return tooManyRequests();
+  }
   const admitted = await admit(request, env);
   if (admitted instanceof Response) {
     if (!unreadable && !(await allowed(env.PUBLIC_RATE_LIMIT, address))) return tooManyRequests();
@@ -164,8 +192,18 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   if (limit && !(await allowed(env[limit.binding], limit.key))) {
     return tooManyRequests();
   }
-  if (admitted.answer) return admitted.answer();
-  return forward(request, env, admitted.account, admitted.extra);
+  if (!admitted.phone) return forward(request, env, admitted.account, admitted.extra);
+  const started = Date.now();
+  const read = await readBodyBytes(request);
+  if ("refused" in read) return syncResponse(read.refused);
+  const { recheck, answer } = admitted.phone;
+  const refused = await recheck(Date.now() - started);
+  if (refused) return refused;
+  if (answer) {
+    const parsed = parseBody(read.bytes);
+    return "refused" in parsed ? syncResponse(parsed.refused) : answer(parsed.body);
+  }
+  return forward(new Request(request, { body: read.bytes }), env, admitted.account, admitted.extra);
 }
 
 /** What only an account's own phones ask for. */
@@ -242,14 +280,6 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
   return { account, limit: null };
 }
 
-/** Who a phone's request comes from: `phone` when it signed in with its key. */
-interface SignedInPhone {
-  account: string;
-  /** The Clerk session of the token, or the one the phone traded for its key. */
-  session: string;
-  phone: string | null;
-}
-
 const markerOf = (env: GateEnv, account: string) =>
   env.RESTORES.get(env.RESTORES.idFromName(account));
 
@@ -264,33 +294,122 @@ function clerkConfigured(
   return false;
 }
 
-/** The phone a key signs in, or the answer to a key that doesn't. */
-async function phoneByKey(token: string, env: GateEnv): Promise<SignedInPhone | Response> {
+/** Asks an account's marker object. One that can't be asked is no way in, and no reason to sign in. */
+async function asked<T extends Response | null>(ask: () => Promise<T>): Promise<T | Response> {
+  try {
+    return await ask();
+  } catch (error) {
+    console.error("the account's phones can't be read", error);
+    return syncUnavailable();
+  }
+}
+
+const answered = ({ status, body }: { status: number; body: unknown }) => {
+  const response = reply(status, body);
+  response.headers.set("cache-control", "no-store");
+  return response;
+};
+
+/**
+ * Admits a phone's request with what its endpoint asks for: a key, a Clerk session, or either. A key
+ * is for syncing and for the list of phones: it can't delete the account or make another key.
+ */
+async function admitPhone(
+  request: Request,
+  env: GateEnv,
+  path: string,
+  authorization: string | null,
+): Promise<Admitted | Response> {
+  const token = bearerToken(authorization);
+  const byKey = parsePhoneKey(token) !== null;
+  const needsSession = path === ACCOUNT_DELETE_PATH || path === PHONE_ADD_PATH;
+  const needsKey = path === PHONE_LIST_PATH || path === PHONE_SIGN_OUT_PATH;
+  if (byKey ? needsSession : needsKey) return unauthorized();
+  // Taking Clerk's settings away stops all sync, also with keys.
+  if (!clerkConfigured(env)) return syncUnavailable();
+  const admitted = await (byKey
+    ? admitKey(env, path, token)
+    : admitSession(env, path, authorization));
+  if (admitted instanceof Response) return admitted;
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    return reply(400, errorReply("invalid_request", "send application/json").body);
+  }
+  return admitted;
+}
+
+/**
+ * Which allowance a phone's request counts under, and what the account's object is told. Consent is
+ * recorded with the Clerk session it came from, which Clerk keeps the details of. `caller` names the
+ * phone or session asking.
+ */
+function phoneRequest(path: string, account: string, session: string, caller: string) {
+  // Deleting the account and recording consent reach Clerk (and Apple) with the Worker's keys:
+  // they have their own small allowance, which a busy phone or agent can't use up.
+  if (path === ACCOUNT_DELETE_PATH) {
+    return { account, limit: { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` } } as const;
+  }
+  if (path === CONSENT_PATH) {
+    return {
+      account,
+      extra: { [CLIENT_HEADER]: encodeURIComponent(session) },
+      limit: { binding: "DELETE_RATE_LIMIT", key: `consent:${account}` },
+    } as const;
+  }
+  // The list of phones counts per caller: a stolen phone that syncs without end can't use up what
+  // the owner needs to sign it out.
+  const key = path.startsWith("/sync/") ? account : `phones:${account}:${caller}`;
+  return { account, limit: { binding: "ACCOUNT_RATE_LIMIT", key } } as const;
+}
+
+/** Admits a request signed in with a phone's own key. */
+async function admitKey(env: GateEnv, path: string, token: string): Promise<Admitted | Response> {
   const key = parsePhoneKey(token);
   if (!key) return unauthorized();
-  // Taking Clerk's settings away stops all sync, as it did before phones had keys.
-  if (!clerkConfigured(env)) return syncUnavailable();
   // Paused, or a switch that can't be read: phones wait and keep their keys.
   const notBefore = phoneKeysFrom(env);
   if (notBefore === null) return syncUnavailable();
   const { account, phone, secret } = key;
-  const used = await markerOf(env, account).usePhone(
-    phone,
-    await hashPhoneSecret(secret),
-    notBefore,
-  );
-  if (used === "deleted") {
-    return reply(410, errorReply("account_deleted", "This account was deleted").body);
-  }
-  return used === "refused" ? unauthorized() : { account, session: used.session, phone };
+  const own: KeyCheck = { id: phone, keyHash: await hashPhoneSecret(secret), notBefore };
+  let session = "";
+  const check = () =>
+    asked(async () => {
+      const used = await markerOf(env, account).usePhone(own);
+      if (typeof used === "string") return answered(refusal(used));
+      session = used.session;
+      return null;
+    });
+  const refused = await check();
+  if (refused) return refused;
+  const listing = path === PHONE_LIST_PATH || path === PHONE_SIGN_OUT_PATH;
+  return {
+    ...phoneRequest(path, account, session, phone),
+    phone: {
+      // Listing and signing out check the key themselves, in the same step.
+      recheck: async (tookMs) => (listing || tookMs < SLOW_BODY_MS ? null : check()),
+      ...(listing
+        ? {
+            answer: (body) =>
+              asked(async () => {
+                const registry = markerOf(env, account);
+                return answered(
+                  await (path === PHONE_LIST_PATH
+                    ? listPhones(registry, own)
+                    : signOutPhone(registry, own, body)),
+                );
+              }),
+          }
+        : {}),
+    },
+  };
 }
 
-/** The phone a Clerk session token signs in, or the answer to a token that doesn't. */
-async function phoneBySession(
+/** Admits a request signed in with a Clerk session token. */
+async function admitSession(
+  env: GateEnv & { CLERK_ISSUER: string; CLERK_JWT_KEY: string },
+  path: string,
   authorization: string | null,
-  env: GateEnv,
-): Promise<SignedInPhone | Response> {
-  if (!clerkConfigured(env)) return syncUnavailable();
+): Promise<Admitted | Response> {
   const sessions = clerkSessions({
     issuer: env.CLERK_ISSUER,
     publicKeyPem: env.CLERK_JWT_KEY,
@@ -307,83 +426,28 @@ async function phoneBySession(
   // Only the lifter's own devices sync; agents get their own, scoped endpoints.
   if ("refused" in outcome || outcome.principal.client.kind !== "device") return unauthorized();
   const { account, client } = outcome.principal;
-  // A phone that was signed out can't come back with the session it once traded for its key.
-  if (await markerOf(env, account).sessionEnded(client.id)) return unauthorized();
-  return { account, session: client.id, phone: null };
-}
-
-/** Admits a phone's request with what its endpoint asks for: a key, a Clerk session, or either. */
-async function admitPhone(
-  request: Request,
-  env: GateEnv,
-  path: string,
-  authorization: string | null,
-): Promise<Admitted | Response> {
-  const token = bearerToken(authorization);
-  const byKey = parsePhoneKey(token) !== null;
-  // A key is for syncing and for the list of phones: it can't delete the account or make a key.
-  const needsSession = path === ACCOUNT_DELETE_PATH || path === PHONE_ADD_PATH;
-  const needsKey = path === PHONE_LIST_PATH || path === PHONE_SIGN_OUT_PATH;
-  if (byKey ? needsSession : needsKey) return unauthorized();
-  let from: SignedInPhone | Response;
-  try {
-    from = await (byKey ? phoneByKey(token, env) : phoneBySession(authorization, env));
-  } catch (error) {
-    // The marker can't be asked: never a way in, and no reason to sign in again.
-    console.error("the account's phones can't be read", error);
-    return syncUnavailable();
-  }
-  if (from instanceof Response) return from;
-  const { account, session } = from;
-  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-  if (type !== "application/json") {
-    return reply(400, errorReply("invalid_request", "send application/json").body);
-  }
-  const limit: Admitted["limit"] = { binding: "ACCOUNT_RATE_LIMIT", key: account };
-  // Deleting the account and recording consent reach Clerk (and Apple) with the Worker's keys:
-  // they have their own small allowance, which a busy phone or agent can't use up.
-  if (path === ACCOUNT_DELETE_PATH) {
-    return { account, limit: { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` } };
-  }
-  if (path === CONSENT_PATH) {
-    return {
-      account,
-      // Consent is recorded with the session it came from, which Clerk keeps the details of.
-      extra: { [CLIENT_HEADER]: encodeURIComponent(session) },
-      limit: { binding: "DELETE_RATE_LIMIT", key: `consent:${account}` },
-    };
-  }
-  if (!path.startsWith("/sync/")) {
-    return { account, limit, answer: () => answerPhones(request, env, path, from) };
-  }
-  return { account, limit };
-}
-
-/** The endpoints about the account's phones themselves (see phones.ts). */
-async function answerPhones(
-  request: Request,
-  env: GateEnv,
-  path: string,
-  { account, session, phone }: SignedInPhone,
-): Promise<Response> {
-  if (phoneKeysFrom(env) === null) return syncUnavailable();
-  const read = await readSyncBody(request);
-  if ("refused" in read) return syncResponse(read.refused);
-  const registry = markerOf(env, account);
-  try {
-    const { status, body } =
-      path === PHONE_ADD_PATH
-        ? await addPhone(registry, account, session, read.body)
-        : path === PHONE_LIST_PATH
-          ? await listPhones(registry, phone as string)
-          : await signOutPhone(registry, read.body);
-    const response = reply(status, body);
-    response.headers.set("cache-control", "no-store");
-    return response;
-  } catch (error) {
-    console.error("the account's phones can't be read", error);
-    return syncUnavailable();
-  }
+  const session = client.id;
+  return {
+    ...phoneRequest(path, account, session, session),
+    phone: {
+      // A phone that was signed out can't come back with the session it once traded for its key.
+      // Asked only within the account's allowance, so this adds no unbounded work.
+      recheck: () =>
+        asked(async () =>
+          (await markerOf(env, account).sessionEnded(session)) ? unauthorized() : null,
+        ),
+      ...(path === PHONE_ADD_PATH
+        ? {
+            answer: (body) =>
+              asked(async () =>
+                phoneKeysFrom(env) === null
+                  ? syncUnavailable()
+                  : answered(await addPhone(markerOf(env, account), account, session, body)),
+              ),
+          }
+        : {}),
+    },
+  };
 }
 
 /**

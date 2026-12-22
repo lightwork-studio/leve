@@ -202,7 +202,8 @@ describe("deleting an account from the phone", () => {
       model: null,
       keyHash: "g",
     });
-    await one.marker.signOutPhone("gone");
+    await one.marker.signOutPhone({ id: "phone", keyHash: "h", notBefore: 0 }, "gone");
+    expect([...one.markerStorage.keys()].sort()).toEqual(["consent", "ended:sess_gone", "phones"]);
 
     const reply = await post(object, ACCOUNT_DELETE_PATH, { appleAuthorizationCode: "code" });
     expect(reply).toEqual({ status: 200, body: { deleted: true } });
@@ -655,5 +656,60 @@ describe("consent to keep the account's data here", () => {
       status: "accepted",
     });
     expect(await titles()).toBe(true);
+  });
+});
+
+describe("an account's phones", () => {
+  const phone = (n: number) => ({
+    id: `phone_${n}`,
+    session: `sess_${n}`,
+    name: "iPhone",
+    model: null,
+    keyHash: `hash_${n}`,
+  });
+  const key = (n: number) => ({ id: `phone_${n}`, keyHash: `hash_${n}`, notBefore: 0 });
+
+  it("forget everything with the account, however many were signed out", async () => {
+    const one = account();
+    for (let i = 0; i < 200; i++) await one.marker.addPhone(phone(i));
+    expect(one.markerStorage.size).toBeGreaterThan(128);
+    await one.marker.markDeleted();
+    expect([...one.markerStorage.keys()]).toEqual(["deleted"]);
+    expect(await one.marker.usePhone(key(199))).toBe("deleted");
+    expect(await one.marker.addPhone(phone(500))).toBe("deleted");
+  });
+
+  it("stay signed out after the account's database goes back in time", async () => {
+    const one = account();
+    await one.marker.addPhone(phone(1));
+    await one.marker.addPhone(phone(2));
+    await withData(one.start());
+    await one.marker.signOutPhone(key(2), "phone_1");
+    // A restore: the marker notes it, and the restarted object answers with an older database.
+    await one.marker.mark();
+    expect((await post(one.start(), "/sync/hello", { releases: ["1.0"], app: "t" })).status).toBe(
+      200,
+    );
+    expect(await one.marker.usePhone(key(1))).toBe("refused");
+    expect(await one.marker.sessionEnded("sess_1")).toBe(true);
+    expect(await one.marker.usePhone(key(2))).toEqual({ session: "sess_2" });
+  });
+
+  it("are signed out by the operator, alone or with the account's data", async () => {
+    const one = account();
+    const object = one.start();
+    await one.marker.addPhone(phone(1));
+    // Before the account has any data, too.
+    expect(await post(object, "/admin/sign-out", {})).toEqual({
+      status: 200,
+      body: { signedOut: 1 },
+    });
+    expect(await one.marker.usePhone(key(1))).toBe("refused");
+
+    await withData(object);
+    await one.marker.addPhone(phone(2));
+    expect((await post(object, "/admin/delete", {})).status).toBe(200);
+    expect(await one.marker.usePhone(key(2))).toBe("refused");
+    expect(await one.marker.sessionEnded("sess_2")).toBe(true);
   });
 });

@@ -43,7 +43,7 @@ import {
   mcpResource,
   SCOPES_HEADER,
 } from "./gate.ts";
-import { PhoneList, type PhoneRegistry } from "./phones.ts";
+import { type KeyCheck, PhoneList, type PhoneRegistry } from "./phones.ts";
 
 const ROUTES = { "/sync/hello": "hello", "/sync/push": "push", "/sync/pull": "pull" } as const;
 
@@ -94,13 +94,19 @@ export class RestoreMarker extends DurableObject<Env> implements PhoneRegistry {
    * consent and the phones go with the account.
    */
   async markDeleted(): Promise<void> {
-    // The consent goes first: once `deleted` is set, nothing records consent again (see below).
-    await this.ctx.storage.delete("consent");
-    // Likewise the phones. Should it stop right here, they only have to sign in again.
-    await this.#phones.clear();
-    if ((await this.ctx.storage.get<string>("deleted")) === undefined) {
-      await this.ctx.storage.put("deleted", new Date().toISOString());
+    const deleted = await this.ctx.storage.get<string>("deleted");
+    const keys = ["consent", ...(await this.#phones.storedKeys())];
+    // Written with nothing awaited in between, so all of it happens or none: a marker that forgot
+    // which phones were signed out but not that the account is gone would let them back in.
+    const writes: Promise<unknown>[] = [];
+    // A storage call takes at most 128 keys.
+    for (let i = 0; i < keys.length; i += 128) {
+      writes.push(this.ctx.storage.delete(keys.slice(i, i + 128)));
     }
+    if (deleted === undefined) {
+      writes.push(this.ctx.storage.put("deleted", new Date().toISOString()));
+    }
+    await Promise.all(writes);
   }
   /**
    * Keeps the owner's agreement, unless one to the current wording is already on record: that one
@@ -122,19 +128,26 @@ export class RestoreMarker extends DurableObject<Env> implements PhoneRegistry {
     return (await this.ctx.storage.get<string>("deleted")) !== undefined;
   }
   // The account's phones, for the gate. A deleted account says so, so its phones can too.
-  async usePhone(id: string, keyHash: string, notBefore: number) {
+  async usePhone(key: KeyCheck) {
     if (await this.#isDeleted()) return "deleted" as const;
-    return (await this.#phones.use(id, keyHash, notBefore)) ?? ("refused" as const);
+    return (await this.#phones.use(key)) ?? ("refused" as const);
   }
   async addPhone(phone: Parameters<PhoneList["add"]>[0]) {
     if (await this.#isDeleted()) return "deleted" as const;
     return (await this.#phones.add(phone)) ?? ("refused" as const);
   }
-  listPhones() {
-    return this.#phones.list();
+  async listPhones(own: KeyCheck) {
+    const asking = await this.usePhone(own);
+    return typeof asking === "string" ? asking : this.#phones.list(own.notBefore);
   }
-  signOutPhone(id: string) {
-    return this.#phones.signOut(id);
+  async signOutPhone(own: KeyCheck, id: string) {
+    const asking = await this.usePhone(own);
+    if (typeof asking === "string") return asking;
+    await this.#phones.signOut(id);
+    return "done" as const;
+  }
+  signOutAllPhones() {
+    return this.#phones.signOutAll();
   }
   sessionEnded(session: string) {
     return this.#phones.sessionEnded(session);
@@ -452,6 +465,10 @@ export class AccountObject extends DurableObject<Env> {
       const reply: Reply<unknown> = await this.#service[route](account, read.body);
       return syncResponse(reply);
     }
+    // Works without any synced data too: phones sign in before they first sync.
+    if (path === "/admin/sign-out") {
+      return json(200, { signedOut: await this.#marker(account).signOutAllPhones() });
+    }
     // Admin requests never create an account.
     const store = this.#store;
     if (!store) return json(404, errorReply("invalid_request", "no such account").body);
@@ -482,6 +499,8 @@ export class AccountObject extends DurableObject<Env> {
         return json(200, { undo });
       }
       case "/admin/delete":
+        // Its phones go first: their keys would otherwise sync the account back into being.
+        await this.#marker(account).signOutAllPhones();
         // Removes every row and the object's storage. Aborting here would throw away the not yet
         // confirmed delete, so the object just stops answering instead.
         await this.ctx.storage.deleteAll();

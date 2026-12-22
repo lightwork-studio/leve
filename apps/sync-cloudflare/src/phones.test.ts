@@ -21,94 +21,100 @@ function setup() {
   );
   const add = (n: number | string, session = `sess_${n}`, keyHash = `hash_${n}`) =>
     list.add({ id: `phone_${n}`, session, name: `Phone ${n}`, model: "iPhone 17", keyHash });
-  return { entries, clock, list, add, writes: () => writes };
+  const use = (id: string, keyHash: string, notBefore = 0) => list.use({ id, keyHash, notBefore });
+  return { entries, clock, list, add, use, writes: () => writes };
 }
 
 describe("an account's phones", () => {
   it("takes a phone's current key only, and only under its own id", async () => {
-    const { list, add } = setup();
+    const { use, add } = setup();
     await add(1);
     await add(2);
-    expect(await list.use("phone_1", "hash_1", 0)).toEqual({ session: "sess_1" });
+    expect(await use("phone_1", "hash_1")).toEqual({ session: "sess_1" });
     for (const [id, hash] of [
       ["phone_1", "hash_2"],
       ["phone_3", "hash_1"],
       ["constructor", "hash_1"],
       ["__proto__", "undefined"],
     ] as const) {
-      expect(await list.use(id, hash, 0), id).toBeNull();
+      expect(await use(id, hash), id).toBeNull();
     }
   });
 
   it("replaces the key when the same session asks again, keeping one phone", async () => {
-    const { list, add, clock } = setup();
+    const { list, use, add, clock } = setup();
     expect(await add(1)).toEqual({ phone: "phone_1" });
     clock.now += DAY;
     // The first answer was lost: the phone asks again and is still the same phone.
     expect(await add("other", "sess_1", "hash_new")).toEqual({ phone: "phone_1" });
-    expect(await list.use("phone_1", "hash_1", 0)).toBeNull();
-    expect(await list.use("phone_1", "hash_new", 0)).toEqual({ session: "sess_1" });
-    expect(await list.list()).toMatchObject([
+    expect(await use("phone_1", "hash_1")).toBeNull();
+    expect(await use("phone_1", "hash_new")).toEqual({ session: "sess_1" });
+    expect(await list.list(0)).toMatchObject([
       { id: "phone_1", addedAt: "2027-01-03T08:00:00.000Z" },
     ]);
   });
 
   it("keeps a signed-out phone out, with its key and with the session it came from", async () => {
-    const { list, add } = setup();
+    const { list, use, add } = setup();
     await add(1);
     await add(2);
     await list.signOut("phone_1");
     await list.signOut("phone_1");
     await list.signOut("never-there");
-    expect(await list.use("phone_1", "hash_1", 0)).toBeNull();
+    expect(await use("phone_1", "hash_1")).toBeNull();
     expect(await list.sessionEnded("sess_1")).toBe(true);
     expect(await add("again", "sess_1")).toBeNull();
     // The other phone stays, and a new sign-in brings the first back.
-    expect(await list.use("phone_2", "hash_2", 0)).toEqual({ session: "sess_2" });
+    expect(await use("phone_2", "hash_2")).toEqual({ session: "sess_2" });
     expect(await list.sessionEnded("sess_2")).toBe(false);
     expect(await add("back", "sess_new")).toEqual({ phone: "phone_back" });
-    expect((await list.list()).map(({ id }) => id).sort()).toEqual(["phone_2", "phone_back"]);
+    expect((await list.list(0)).map(({ id }) => id).sort()).toEqual(["phone_2", "phone_back"]);
   });
 
   it("ends a key a year after its last use, not after it was made", async () => {
-    const { list, add, clock } = setup();
+    const { list, use, add, clock } = setup();
     await add(1);
     clock.now += PHONE_UNUSED_MS - DAY;
-    expect(await list.use("phone_1", "hash_1", 0)).not.toBeNull();
+    expect(await use("phone_1", "hash_1")).not.toBeNull();
     // Nearly two years after it was made.
     clock.now += PHONE_UNUSED_MS - 1;
-    expect(await list.use("phone_1", "hash_1", 0)).not.toBeNull();
-    clock.now += PHONE_UNUSED_MS;
-    expect(await list.list()).toEqual([]);
-    expect(await list.use("phone_1", "hash_1", 0)).toBeNull();
+    expect(await use("phone_1", "hash_1")).not.toBeNull();
+    // Used again just before that is written: a year from this use, not from the one written.
+    clock.now += DAY - 1;
+    expect(await use("phone_1", "hash_1")).not.toBeNull();
+    clock.now += PHONE_UNUSED_MS - 1;
+    expect(await list.list(0)).toHaveLength(1);
+    clock.now += 2;
+    expect(await list.list(0)).toEqual([]);
+    expect(await use("phone_1", "hash_1")).toBeNull();
     // For good: going back in time (another machine's clock) doesn't bring it back.
     clock.now -= DAY;
-    expect(await list.use("phone_1", "hash_1", 0)).toBeNull();
+    expect(await use("phone_1", "hash_1")).toBeNull();
     expect(await list.sessionEnded("sess_1")).toBe(true);
   });
 
   it("writes a phone's last use once a day at most", async () => {
-    const { list, add, clock, writes } = setup();
+    const { list, use, add, clock, writes } = setup();
     await add(1);
     const before = writes();
-    for (let i = 0; i < 5; i++) await list.use("phone_1", "hash_1", 0);
+    for (let i = 0; i < 5; i++) await use("phone_1", "hash_1");
     expect(writes()).toBe(before);
     clock.now += DAY;
-    for (let i = 0; i < 5; i++) await list.use("phone_1", "hash_1", 0);
+    for (let i = 0; i < 5; i++) await use("phone_1", "hash_1");
     expect(writes()).toBe(before + 1);
-    expect(await list.list()).toMatchObject([{ lastUsedAt: "2027-01-04T08:00:00.000Z" }]);
+    expect(await list.list(0)).toMatchObject([{ lastUsedAt: "2027-01-04T08:00:00.000Z" }]);
   });
 
   it("makes room by signing out the phone unused longest", async () => {
-    const { list, add, clock } = setup();
+    const { list, use, add, clock } = setup();
     for (let i = 0; i < MAX_PHONES; i++) {
       await add(i);
       clock.now += DAY;
     }
     // The first phone added has synced since; the second is the one unused longest.
-    await list.use("phone_0", "hash_0", 0);
+    await use("phone_0", "hash_0");
     await add("new");
-    const ids = (await list.list()).map(({ id }) => id);
+    const ids = (await list.list(0)).map(({ id }) => id);
     expect(ids).toHaveLength(MAX_PHONES);
     expect(ids).toContain("phone_0");
     expect(ids).toContain("phone_new");
@@ -117,28 +123,32 @@ describe("an account's phones", () => {
   });
 
   it("refuses keys made before the operator's time, and takes newer ones", async () => {
-    const { list, add, clock } = setup();
+    const { list, use, add, clock } = setup();
     await add(1);
     clock.now += DAY;
     const leak = clock.now;
-    expect(await list.use("phone_1", "hash_1", leak)).toBeNull();
+    expect(await use("phone_1", "hash_1", leak)).toBeNull();
+    expect(await list.list(leak)).toEqual([]);
     // The same phone gets a new key with its session.
     await add("x", "sess_1", "hash_after");
-    expect(await list.use("phone_1", "hash_after", leak)).toEqual({ session: "sess_1" });
+    expect(await use("phone_1", "hash_after", leak)).toEqual({ session: "sess_1" });
   });
 
-  it("forgets everything about the phones when the account goes, however many there were", async () => {
-    const { list, add, entries } = setup();
-    for (let i = 0; i < 200; i++) await add(i);
-    expect(entries.size).toBeGreaterThan(128);
-    await list.clear();
-    expect([...entries]).toEqual([]);
+  it("signs every phone out for the operator", async () => {
+    const { list, add, use } = setup();
+    await add(1);
+    await add(2);
+    expect(await list.signOutAll()).toBe(2);
+    expect(await list.signOutAll()).toBe(0);
+    expect(await list.list(0)).toEqual([]);
+    expect(await use("phone_1", "hash_1")).toBeNull();
+    expect(await add("again", "sess_2")).toBeNull();
   });
 
-  it("stores no key and never lists a hash or a session", async () => {
+  it("never lists a hash or a session", async () => {
     const { list, add } = setup();
     await add(1);
-    expect(await list.list()).toEqual([
+    expect(await list.list(0)).toEqual([
       {
         id: "phone_1",
         name: "Phone 1",

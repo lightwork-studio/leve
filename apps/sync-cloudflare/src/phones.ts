@@ -23,7 +23,7 @@ export const PHONE_LIST_PATH = "/account/phones/list";
 export const PHONE_SIGN_OUT_PATH = "/account/phones/sign-out";
 
 const DAY_MS = 24 * 60 * 60_000;
-/** A key unused for this long stops working. Every day with a sync starts it again. */
+/** A key unused for this long, and at most a day more, stops working. Any use starts it again. */
 export const PHONE_UNUSED_MS = 365 * DAY_MS;
 /** How often a phone's last use is written, so syncing isn't a write per request. */
 const LAST_USED_EVERY_MS = DAY_MS;
@@ -95,7 +95,6 @@ export interface ListedPhone {
 export interface PhoneStorage {
   get<T>(key: string): Promise<T | undefined>;
   put(entries: Record<string, unknown>): Promise<void>;
-  delete(keys: string[]): Promise<number>;
   list(options: { prefix: string }): Promise<Map<string, unknown>>;
 }
 
@@ -133,7 +132,8 @@ export class PhoneList {
   }
 
   #unused(phone: StoredPhone): boolean {
-    return this.#now() - phone.lastUsedAt >= PHONE_UNUSED_MS;
+    // The use itself may be up to a day later than the one written.
+    return this.#now() - phone.lastUsedAt >= PHONE_UNUSED_MS + LAST_USED_EVERY_MS;
   }
 
   /**
@@ -159,8 +159,11 @@ export class PhoneList {
     const over = Math.max(0, rest.length + 1 - MAX_PHONES);
     const gone = rest.filter((other, index) => index < over || this.#unused(other));
     phones[id] = {
-      ...phone,
       id,
+      name: phone.name,
+      model: phone.model,
+      keyHash: phone.keyHash,
+      session: phone.session,
       keyMadeAt: now,
       addedAt: known?.addedAt ?? now,
       lastUsedAt: now,
@@ -173,7 +176,7 @@ export class PhoneList {
    * The Clerk session the phone signed in with, when the key is the phone's current one and still
    * good; null otherwise. Keys made before `notBefore` (in milliseconds) aren't. Notes the use.
    */
-  async use(id: string, keyHash: string, notBefore: number): Promise<{ session: string } | null> {
+  async use({ id, keyHash, notBefore }: KeyCheck): Promise<{ session: string } | null> {
     const phones = await this.#phones();
     const phone = Object.hasOwn(phones, id) ? phones[id] : undefined;
     if (!phone || phone.keyHash !== keyHash || phone.keyMadeAt < notBefore) return null;
@@ -188,10 +191,10 @@ export class PhoneList {
     return { session: phone.session };
   }
 
-  /** The phones that can still sync, the last used first. */
-  async list(): Promise<ListedPhone[]> {
+  /** The phones whose keys still work, the last used first. */
+  async list(notBefore: number): Promise<ListedPhone[]> {
     return Object.values(await this.#phones())
-      .filter((phone) => !this.#unused(phone))
+      .filter((phone) => !this.#unused(phone) && phone.keyMadeAt >= notBefore)
       .sort((a, b) => b.lastUsedAt - a.lastUsedAt || b.addedAt - a.addedAt)
       .map(({ id, name, model, addedAt, lastUsedAt }) => ({
         id,
@@ -209,29 +212,35 @@ export class PhoneList {
     if (phone) await this.#without(phones, [phone]);
   }
 
+  /** Signs every phone out, for the operator. */
+  async signOutAll(): Promise<number> {
+    const phones = await this.#phones();
+    const gone = Object.values(phones);
+    if (gone.length > 0) await this.#without(phones, gone);
+    return gone.length;
+  }
+
   /** Whether the Clerk session belonged to a phone that was signed out. */
   async sessionEnded(session: string): Promise<boolean> {
     return (await this.#storage.get(ENDED + session)) !== undefined;
   }
 
-  /** Forgets every phone, when the account is deleted. */
-  async clear(): Promise<void> {
-    const ended = [...(await this.#storage.list({ prefix: ENDED })).keys()];
-    // A storage call takes at most 128 keys.
-    for (let i = 0; i < ended.length; i += 128) {
-      await this.#storage.delete(ended.slice(i, i + 128));
-    }
-    await this.#storage.delete([PHONES]);
+  /** Everything the list keeps, by key: what goes when the account is deleted. */
+  async storedKeys(): Promise<string[]> {
+    return [PHONES, ...(await this.#storage.list({ prefix: ENDED })).keys()];
   }
+}
+
+/** A key as an account's marker checks it. `notBefore`: see phoneKeysFrom. */
+export interface KeyCheck {
+  id: string;
+  keyHash: string;
+  notBefore: number;
 }
 
 /** What the gate asks an account's marker object about its phones. `deleted`: the account is. */
 export interface PhoneRegistry {
-  usePhone(
-    id: string,
-    keyHash: string,
-    notBefore: number,
-  ): Promise<{ session: string } | "refused" | "deleted">;
+  usePhone(key: KeyCheck): Promise<{ session: string } | "refused" | "deleted">;
   addPhone(phone: {
     id: string;
     session: string;
@@ -239,8 +248,9 @@ export interface PhoneRegistry {
     model: string | null;
     keyHash: string;
   }): Promise<{ phone: string } | "refused" | "deleted">;
-  listPhones(): Promise<ListedPhone[]>;
-  signOutPhone(id: string): Promise<void>;
+  // These check the asking phone's key again, in the same step: it may have been signed out since.
+  listPhones(own: KeyCheck): Promise<ListedPhone[] | "refused" | "deleted">;
+  signOutPhone(own: KeyCheck, id: string): Promise<"done" | "refused" | "deleted">;
   sessionEnded(session: string): Promise<boolean>;
 }
 
@@ -293,13 +303,21 @@ function readPhone(
 
 const ok = (body: unknown) => ({ status: 200, body });
 
+/** The answer to a key, or a session asking for one, that the account doesn't take. */
+export const refusal = (why: "refused" | "deleted"): Reply<never> =>
+  why === "deleted"
+    ? errorReply("account_deleted", "This account was deleted")
+    : errorReply("unauthorized", "sign in again");
+
+type Answer = Promise<{ status: number; body: unknown }>;
+
 /** Gives the phone behind a verified Clerk session its key. The only answer that holds one. */
 export async function addPhone(
   registry: PhoneRegistry,
   account: string,
   session: string,
   body: unknown,
-): Promise<{ status: number; body: unknown }> {
+): Answer {
   const read = readPhone(body);
   if ("refused" in read) return read.refused;
   const secret = newPhoneSecret();
@@ -309,27 +327,24 @@ export async function addPhone(
     session,
     keyHash: await hashPhoneSecret(secret),
   });
-  if (added === "deleted") return errorReply("account_deleted", "This account was deleted");
-  if (added === "refused") return errorReply("unauthorized", "sign in again");
+  if (typeof added === "string") return refusal(added);
   const { phone } = added;
   return ok({ account, phone, key: formatPhoneKey({ account, phone, secret }) });
 }
 
 /** Lists the account's phones, saying which one asks. */
-export async function listPhones(registry: PhoneRegistry, own: string) {
-  const phones = await registry.listPhones();
-  return ok({ phones: phones.map((phone) => ({ ...phone, current: phone.id === own })) });
+export async function listPhones(registry: PhoneRegistry, own: KeyCheck): Answer {
+  const phones = await registry.listPhones(own);
+  if (typeof phones === "string") return refusal(phones);
+  return ok({ phones: phones.map((phone) => ({ ...phone, current: phone.id === own.id })) });
 }
 
 /** Signs out the phone the body names, which may be the one asking. Repeating it is fine. */
-export async function signOutPhone(
-  registry: PhoneRegistry,
-  body: unknown,
-): Promise<{ status: number; body: unknown }> {
+export async function signOutPhone(registry: PhoneRegistry, own: KeyCheck, body: unknown): Answer {
   const phone = (body as { phone?: unknown } | null)?.phone;
   if (typeof phone !== "string" || !PHONE_ID.test(phone)) {
     return errorReply("invalid_request", "phone");
   }
-  await registry.signOutPhone(phone);
-  return ok({ signedOut: true });
+  const done = await registry.signOutPhone(own, phone);
+  return done === "done" ? ok({ signedOut: true }) : refusal(done);
 }

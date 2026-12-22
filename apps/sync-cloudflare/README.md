@@ -107,8 +107,8 @@ signs its syncs in from then on, so sync doesn't depend on how long Clerk keeps 
   shown only here. Asking again with the same session replaces that phone's key, so a lost answer
   can be retried. An account holds up to 50 phones; the next one signs out the one unused longest.
 - **Using it:** `Authorization: Bearer <key>` on `/sync/*` and `/account/consent`. The key names its
-  account, so the gate asks that account's marker object about it. A good key counts against the
-  account's request limit; a refused one against the client's address.
+  account, so the gate asks that account's marker object about it (see [Limits](#limits) for how that
+  is bounded).
 - **The list:** `POST /account/phones/list` with a key and `{}` answers
   `{ phones: [{ id, name, model, addedAt, lastUsedAt, current }] }`. `lastUsedAt` is written at most
   once a day.
@@ -116,9 +116,14 @@ signs its syncs in from then on, so sync doesn't depend on how long Clerk keeps 
   phone or the one asking. Any phone of the account may remove any other: someone holding a stolen
   phone can sign the others out, but the owner signs in with Clerk again and removes it, and a key can't
   make another key. The key stops working at once (a request already waiting for changes is still
-  answered), and so does the Clerk session it was traded for.
-- **Ending by itself:** a key unused for 365 days, by the server's clock, stops working. Deleting the
-  account removes all phones; their keys then hear `account_deleted`.
+  answered), and so does the Clerk session it was traded for. A request whose body is still arriving
+  when its phone is signed out is refused.
+- **Ending by itself:** a key unused for 365 days (a day more at most), by the server's clock, stops
+  working. Deleting the account removes all phones. Any key naming a deleted account hears
+  `account_deleted`, as nothing is kept to tell a real one by.
+- **By the operator:** `POST /admin/sign-out` signs out every phone of one account that has a key.
+  Banning or removing someone in Clerk doesn't end their keys, so use both. `/admin/delete` signs them
+  out too.
 
 A key can't delete the account, make another key or reach MCP. Phones that sync with a Clerk session,
 as app builds from before keys do, aren't in the list and end with that session.
@@ -126,13 +131,17 @@ as app builds from before keys do, aren't in the list and end with that session.
 The list is in the account's marker object, outside its database, so a point-in-time restore doesn't
 sign a removed phone back in. It keeps each phone's name, model, when it was added and last used, the
 Clerk session it signed in with and a SHA-256 hash of the key's 256 random bits, never the key. For
-removed phones it keeps only the Clerk session id, until the account is deleted.
+removed phones it keeps only the Clerk session id and when, until the account is deleted. A phone
+past its year goes the next time it tries to sync or another phone is added.
 
 **Turning it off:** `pnpm exec wrangler secret put PHONE_KEYS` with the value `off` pauses keys: phones
-wait (503) and nobody is signed out. After a leak, set `PHONE_KEYS_NOT_BEFORE` to a UTC time such as
-`2027-01-31T12:00:00Z`: keys made before it are refused, and those phones sign in again. A value the
-Worker can't read pauses keys. Rolling back to a version without keys refuses them all (401), so
-phones ask to sign in again; use the switches instead.
+wait (503) and nobody is signed out; `secret delete PHONE_KEYS` resumes them. After a leak,
+`secret put PHONE_KEYS_NOT_BEFORE` with a UTC time such as `2027-01-31T12:00:00Z`: keys made before it
+are refused, and those phones sign in again. Leave it set. Add `--env=production` for the production
+Worker, and don't set either as a plain variable in the dashboard, which the next deploy drops. A value
+the Worker can't read pauses keys. Rolling back to a version without keys refuses them all (401), so
+phones ask to sign in again, and lets a removed phone sync if its Clerk session is still alive; use
+the switches instead.
 
 ## Limits
 
@@ -142,6 +151,8 @@ What one account or client can cost is bounded, and every limit tells the phone 
   Workers):
   - 120 a minute per signed-in account for its phones' sync, and another 120 for its MCP clients
     (keyed on the Clerk user id, and on `mcp:` with the id), so a busy agent can't hold back sync.
+  - 120 a minute per phone for adding, listing and signing out phones (`phones:` with the account and
+    the phone or its Clerk session), so a stolen phone that syncs without end can still be removed.
   - 5 a minute per account for deleting it and 5 for recording consent (`DELETE_RATE_LIMIT`, keyed
     on `delete:` or `consent:` with the id): each reaches Clerk (deletion also Apple) with the
     Worker's keys. Sync and MCP traffic never use these up.
@@ -152,6 +163,8 @@ What one account or client can cost is bounded, and every limit tells the phone 
     the sign-in challenge), OAuth discovery, unknown endpoints (`PUBLIC_RATE_LIMIT`). Hosted MCP
     clients and phones behind carrier NAT share addresses, so their 401 must stay a 401 for them
     to sign in again.
+  - Another 600 a minute per client address for requests with a phone's key, good or not (`key:` with
+    the address), counted before the key is checked: checking it asks the account's marker object.
 
   Over any of them, the Worker answers 429 with `Retry-After: 60` and the protocol's `unavailable`
   error, which every app build retries; current builds wait as long as `Retry-After` says.

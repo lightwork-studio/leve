@@ -83,10 +83,10 @@ export function syncResponse(reply: Reply<unknown>): Response {
   return new Response(JSON.stringify(reply.body), { status: reply.status, headers });
 }
 
-/** Reads a sync request's JSON body, refusing more than the protocol's request size in bytes. */
-export async function readSyncBody(
+/** Reads a request's body, refusing more than the protocol's request size in bytes. */
+export async function readBodyBytes(
   request: Request,
-): Promise<{ body: unknown } | { refused: Reply<never> }> {
+): Promise<{ bytes: Uint8Array<ArrayBuffer> } | { refused: Reply<never> }> {
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (declared > MAX_REQUEST_BYTES) {
     return { refused: errorReply("invalid_request", "request body too large") };
@@ -95,6 +95,18 @@ export async function readSyncBody(
   if (bytes.byteLength > MAX_REQUEST_BYTES) {
     return { refused: errorReply("invalid_request", "request body too large") };
   }
+  return { bytes };
+}
+
+/** Reads a sync request's JSON body, within the same size. */
+export async function readSyncBody(
+  request: Request,
+): Promise<{ body: unknown } | { refused: Reply<never> }> {
+  const read = await readBodyBytes(request);
+  return "refused" in read ? read : parseBody(read.bytes);
+}
+
+export function parseBody(bytes: Uint8Array): { body: unknown } | { refused: Reply<never> } {
   try {
     return { body: JSON.parse(new TextDecoder().decode(bytes)) };
   } catch {

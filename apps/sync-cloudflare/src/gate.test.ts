@@ -1161,27 +1161,124 @@ describe("a phone's own key", () => {
     expect(env.reached).toEqual([]);
   });
 
-  it("counts against its account once it is good, and against the address while it isn't", async () => {
+  /** Counts the calls to the accounts' marker objects. */
+  function countMarkerCalls(env: Env) {
+    const calls: string[] = [];
+    const { RESTORES } = env.env;
+    env.env.RESTORES = {
+      ...RESTORES,
+      get: (id) => {
+        calls.push((id as unknown as { name: string }).name);
+        return RESTORES.get(id);
+      },
+    };
+    return calls;
+  }
+
+  it("asks no marker object once an address or an account is over its limit", async () => {
     const accounts = fakeLimiter(2);
-    const addresses = fakeLimiter(0);
-    const publics = fakeLimiter(2);
+    const publics = fakeLimiter(5);
     const env = setup();
     const { key } = await addPhone(env);
     Object.assign(env.env, {
       ACCOUNT_RATE_LIMIT: accounts.limiter,
-      IP_RATE_LIMIT: addresses.limiter,
+      IP_RATE_LIMIT: fakeLimiter(0).limiter,
       PUBLIC_RATE_LIMIT: publics.limiter,
     });
-    const from = { "cf-connecting-ip": "203.0.113.80" };
-    // Someone who only knows the account's id can't use up its allowance.
-    expect((await env.send("/sync/pull", otherSecret(key), from)).status).toBe(401);
-    expect((await env.send("/sync/pull", otherSecret(key), from)).status).toBe(401);
-    await expectTooMany(await env.send("/sync/pull", otherSecret(key), from));
+    const calls = countMarkerCalls(env);
+    const thief = { "cf-connecting-ip": "203.0.113.80" };
+    // Made-up keys, for one account or many.
+    for (let i = 0; i < 20; i++) {
+      const forged = otherSecret(key).replace("user_alice", i % 2 ? "user_alice" : `user_${i}`);
+      const { status } = await env.send("/sync/pull", forged, thief);
+      expect([i, status]).toEqual([i, i < 5 ? 401 : 429]);
+    }
+    expect(calls).toHaveLength(5);
+    // They use up nothing of the account's, whose phone syncs from its own address.
     expect(accounts.keys).toEqual([]);
-    expect((await env.send("/sync/pull", key, from)).status).toBe(200);
-    expect((await env.send(LIST, key, from)).status).toBe(200);
-    await expectTooMany(await env.send("/sync/pull", key, from));
+    const home = { "cf-connecting-ip": "198.51.100.9" };
+    expect((await env.send("/sync/pull", key, home)).status).toBe(200);
+    expect((await env.send("/sync/pull", key, home)).status).toBe(200);
+    await expectTooMany(await env.send("/sync/pull", key, home));
     expect(new Set(accounts.keys)).toEqual(new Set(["user_alice"]));
-    expect(addresses.keys).toEqual([]);
+    // A Clerk session over the account's limit doesn't reach the marker either.
+    calls.length = 0;
+    await expectTooMany(await env.send("/sync/pull", await sign({}), home));
+    expect(calls).toEqual([]);
+  });
+
+  it("can still be signed out while it syncs without end", async () => {
+    const accounts = fakeLimiter(3);
+    const env = setup();
+    const stolen = await addPhone(env, { sid: "sess_stolen" });
+    env.env.ACCOUNT_RATE_LIMIT = accounts.limiter;
+    for (let i = 0; i < 5; i++) await env.send("/sync/pull", stolen.key);
+    for (let i = 0; i < 5; i++) await env.send(LIST, stolen.key);
+    await expectTooMany(await env.send("/sync/pull", stolen.key));
+    await expectTooMany(await env.send(LIST, stolen.key));
+    // The owner signs in on another phone and removes it.
+    const owner = await addPhone(env, { sid: "sess_owner" });
+    expect((await env.send(LIST, owner.key)).status).toBe(200);
+    expect((await env.send(SIGN_OUT, owner.key, {}, "POST", { phone: stolen.phone })).status).toBe(
+      200,
+    );
+  });
+
+  it("does nothing more for a phone signed out while its request was still arriving", async () => {
+    const env = setup();
+    const stolen = await addPhone(env, { sid: "sess_stolen" });
+    const owner = await addPhone(env, { sid: "sess_owner" });
+    /** Sends everything but the body, which comes once `finish` is called. */
+    const hold = (path: string, token: string, body: unknown) => {
+      let finish = () => {};
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          finish = () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+            controller.close();
+          };
+        },
+      });
+      const response = handleRequest(
+        new Request(`https://sync.test${path}`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+          body: stream,
+          duplex: "half",
+        } as RequestInit),
+        env.env,
+      );
+      return { response, finish };
+    };
+    const session = await sign({ sid: "sess_stolen" });
+    const held = [
+      hold(LIST, stolen.key, {}),
+      hold(SIGN_OUT, stolen.key, { phone: owner.phone }),
+      hold("/sync/push", stolen.key, {}),
+      hold(CONSENT_PATH, stolen.key, {}),
+      hold("/sync/push", session, {}),
+      hold(ADD, session, { name: "x" }),
+      hold(ACCOUNT_DELETE_PATH, session, {}),
+    ];
+    // Long enough for each to be let in and to count as slow.
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    expect((await env.send(SIGN_OUT, owner.key, {}, "POST", { phone: stolen.phone })).status).toBe(
+      200,
+    );
+    for (const { finish } of held) finish();
+    expect(await statuses(held.map(({ response }) => response))).toEqual(Array(7).fill(401));
+    expect(env.reached).toEqual([]);
+    expect((await env.send("/sync/pull", owner.key)).status).toBe(200);
+  });
+
+  it("is stored nowhere, only its hash", async () => {
+    const env = setup();
+    const entries = new Map<string, unknown>();
+    const marker = new RestoreMarker({ storage: fakeKeyValues(entries) } as never, {} as never);
+    env.markers.set("user_alice", marker);
+    const { key } = await addPhone(env);
+    expect((await env.send("/sync/pull", key)).status).toBe(200);
+    expect(entries.size).toBeGreaterThan(0);
+    expect(JSON.stringify([...entries])).not.toContain(key.slice(-43));
   });
 });
