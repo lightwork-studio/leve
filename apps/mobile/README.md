@@ -108,6 +108,7 @@ has signed in and agreed to keep their workouts on the server, the phone trades 
 key of its own (`src/sync/phone-key.ts`, see [Phones](../sync-cloudflare/README.md#phones)), keeps
 it in the keychain for this phone only, and signs out of Clerk. Until it has a key, because the
 server can't be reached, say, it syncs with the Clerk session and asks again every few minutes.
+A Clerk session that is left over, such as the one from deleting the account, is ended.
 Signing out takes a connection, since the server has to stop accepting the key; pausing sync and
 turning it off don't. `useLeveSignIn` says who is signed in, whichever way: don't ask Clerk.
 

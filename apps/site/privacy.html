@@ -104,7 +104,7 @@
           Once you have agreed to sync, the sync server gives your iPhone a key of its own, so you don’t have to sign
           in with Apple again every few days, and Leve ends the session at Clerk. The key stays in the iPhone’s keychain; the server
           stores only a value computed from it that can’t be used to sign in. With it the server keeps a list of the
-          iPhones signed in to your account: the name and model of each, when it was added, the day it last synced and
+          iPhones signed in to your account: the name and model of each, when it was added, when it last synced (updated about once a day) and
           the identifier of the Clerk session it signed in with. The name is the one iOS gives to apps, usually just
           “iPhone”. The list lets the server recognise your iPhones and lets you sign one out.
         </p>
@@ -291,7 +291,7 @@
       <section aria-labelledby="retention">
         <h2 id="retention">How long data is kept, and deleting it</h2>
         <ul>
-          <li><strong>Data on your iPhone</strong> stays until you delete it in Leve or delete the app.</li>
+          <li><strong>Data on your iPhone</strong> stays until you delete it in Leve or delete the app. iOS can keep the sign-in, with this iPhone’s key and your account’s email address, in the keychain after that, so Leve is signed in again if you reinstall it. To end it, sign out before you delete the app.</li>
           <li><strong>Your account and synced data</strong> stay while you have an account, including the markers for deleted items. Inactive accounts aren’t deleted automatically.</li>
           <li><strong>Deleting your account</strong>: in Leve, go to Settings and choose Delete account. This deletes your account at Clerk and your account’s database on the sync server right away, ends Leve’s access to your Apple sign-in, and stops sync. So that the account can’t be filled again, the sync server keeps only its identifier and the time it was deleted. The copy on your iPhone stays until you delete it or the app. Cloudflare can keep recovery copies of the database for up to 30 days before they are gone too. If you can’t use the app, email me and I’ll delete your account for you.</li>
           <li><strong>The list of your signed-in iPhones</strong> names an iPhone until it is signed out. A key unused for a year stops working, and that iPhone leaves the list when it next tries to sync or another one signs in. After that the server keeps only the identifier of the ended Clerk session and the time, so that session can’t sign in again. Deleting your account deletes all of it.</li>

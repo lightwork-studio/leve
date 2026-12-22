@@ -25,7 +25,11 @@ export const clerk = {
   signedIn: false,
   userId: "user_1",
   /** The active session, which a sign-in names. */
-  sessionId: "sess_1",
+  sessionId: "sess_0",
+  /** The session a sign-in to an existing account makes. */
+  existingSessionId: "sess_1",
+  /** Clerk hands out a token only once this settles: offline, it tries for minutes. */
+  tokenHold: null as Promise<void> | null,
   /** Signed in, but Clerk can't hand out a token (it can't be reached). */
   noToken: false,
   email: undefined as string | undefined,
@@ -85,7 +89,9 @@ export const clerk = {
     clerk.ending = false;
     clerk.signedIn = false;
     clerk.userId = "user_1";
-    clerk.sessionId = "sess_1";
+    clerk.sessionId = "sess_0";
+    clerk.existingSessionId = "sess_1";
+    clerk.tokenHold = null;
     clerk.noToken = false;
     clerk.email = undefined;
     clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-01T00:00:00.000Z" } };
@@ -146,8 +152,10 @@ export function useAuth() {
     isSignedIn: clerk.loaded && clerk.signedIn,
     userId: clerk.loaded && clerk.signedIn ? clerk.userId : null,
     sessionId: clerk.loaded && clerk.signedIn ? clerk.sessionId : null,
-    getToken: async (_options?: { skipCache?: boolean }) =>
-      clerk.signedIn && !clerk.noToken ? `token-${clerk.userId}` : null,
+    getToken: async (_options?: { skipCache?: boolean }) => {
+      await clerk.tokenHold;
+      return clerk.signedIn && !clerk.noToken ? `token-${clerk.userId}` : null;
+    },
     signOut: async () => {
       // With no session left to end, Clerk asks nothing and answers at once.
       if (!clerk.signedIn && !clerk.sessionKept) return;
@@ -251,7 +259,7 @@ export function useSignIn() {
         return clerk.appleAccount
           ? {
               status: "complete",
-              createdSessionId: "sess_1",
+              createdSessionId: clerk.existingSessionId,
               firstFactorVerification: { status: "verified" },
             }
           : {

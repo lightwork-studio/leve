@@ -13,7 +13,7 @@ import {
   setSyncPaused,
   writeLastSynced,
 } from "../sync/sync-preferences.ts";
-import { phoneKeySettled, useLeveSignIn } from "../sync/use-leve-sign-in.ts";
+import { useLeveSignIn, withoutTrades } from "../sync/use-leve-sign-in.ts";
 import { space, type } from "../theme.ts";
 import { Dialog } from "../ui/dialog.tsx";
 import { announce } from "../ui/focus.ts";
@@ -41,7 +41,7 @@ const NOT_SIGNED_OUT_HERE =
 /** No answer while deleting with sync off: nothing finds out while sync is off, so the person can check. */
 const NO_ANSWER_HERE =
   "Leve couldn't tell whether your account was deleted. Try again: if no Leve account uses your Apple ID any more, it's deleted.";
-/** A 401 with sync off: every try signs in afresh. */
+/** A 401 with sync off, or for a phone with its own key: every try signs in afresh. */
 const SIGN_IN_FAILED_HERE = "Leve couldn't confirm your sign-in. Try again.";
 
 export interface AccountDeletion {
@@ -189,53 +189,53 @@ export function useAccountDeletion({
 
   const deleteAccount = () =>
     run(
-      async () => {
-        // A key this phone is getting right now would end the Clerk session underneath.
-        await phoneKeySettled();
-        const phoneKey = signIn ? null : readPhoneKey();
-        if (phoneKey && confirmSignIn) {
-          await deleteWithKey(phoneKey, confirmSignIn);
-          return;
-        }
-        if (!signIn) {
-          const account = userId;
-          if (!account) throw new DeletionProblem(DELETION_FAILED);
-          if (!(await deleteSignedIn(account))) return;
-          // The server ended the session with the account; this only tidies up the phone.
-          await endSession().catch(() => {});
-          return;
-        }
-        // The hold keeps the app from acting on this sign-in (signing it out, say) until deleting
-        // is done. Nothing else uses the session meanwhile, and it ends with the deletion.
-        let held = false;
-        await withLeveAccount(async () => {
-          held = true;
-          let signedIn = false;
-          try {
-            const account = await signIn();
-            if (account === null) return;
-            signedIn = true;
-            await deleteSignedIn(account);
-          } finally {
-            // Dismissed, failed or done: the sign-in was only for this, and sync stays off. If
-            // signing out fails, the app tries again once the hold ends and says so if it can't, or
-            // when it next starts if Clerk no longer says who is signed in.
-            if (signedIn) {
-              setSignedOutOnPurpose(true);
-              await endSession().catch(() => {});
-            }
-          }
-        });
-        // The app is still signing out an earlier session: nothing happened.
-        if (!held) throw new DeletionProblem(STILL_SIGNING_OUT);
-      },
+      () => withoutTrades(deleteNow),
       (error) => {
         if (!(error instanceof DeletionProblem)) return DELETION_FAILED;
         if (signIn && error.deleted === "unknown") return NO_ANSWER_HERE;
-        if (signIn && error.message === SIGN_IN_AGAIN) return SIGN_IN_FAILED_HERE;
+        if ((signIn || byKey) && error.message === SIGN_IN_AGAIN) return SIGN_IN_FAILED_HERE;
         return error.message;
       },
     );
+
+  const deleteNow = async () => {
+    const phoneKey = signIn ? null : readPhoneKey();
+    if (phoneKey && confirmSignIn) {
+      await deleteWithKey(phoneKey, confirmSignIn);
+      return;
+    }
+    if (!signIn) {
+      const account = userId;
+      if (!account) throw new DeletionProblem(DELETION_FAILED);
+      if (!(await deleteSignedIn(account))) return;
+      // The server ended the session with the account; this only tidies up the phone.
+      await endSession().catch(() => {});
+      return;
+    }
+    // The hold keeps the app from acting on this sign-in (signing it out, say) until deleting
+    // is done. Nothing else uses the session meanwhile, and it ends with the deletion.
+    let held = false;
+    await withLeveAccount(async () => {
+      held = true;
+      let signedIn = false;
+      try {
+        const account = await signIn();
+        if (account === null) return;
+        signedIn = true;
+        await deleteSignedIn(account);
+      } finally {
+        // Dismissed, failed or done: the sign-in was only for this, and sync stays off. If
+        // signing out fails, the app tries again once the hold ends and says so if it can't, or
+        // when it next starts if Clerk no longer says who is signed in.
+        if (signedIn) {
+          setSignedOutOnPurpose(true);
+          await endSession().catch(() => {});
+        }
+      }
+    });
+    // The app is still signing out an earlier session: nothing happened.
+    if (!held) throw new DeletionProblem(STILL_SIGNING_OUT);
+  };
 
   return {
     available: builtInServerConfigured() && (!!signIn || !!isSignedIn) && !deleted,

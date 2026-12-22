@@ -3,7 +3,6 @@ import Constants from "expo-constants";
 import { modelName } from "expo-device";
 import { useCallback, useEffect, useState } from "react";
 import { AppState } from "react-native";
-import { accountDeletionState } from "../account/account-deletion.ts";
 import { useAppleSignIn, useEndSession } from "../account/apple-sign-in.ts";
 import {
   clerkSessionSpent,
@@ -39,11 +38,31 @@ export interface LeveSignIn {
   trade: (() => Promise<void>) | null;
 }
 
-/** The trade that is running. A sign-in or sign-out waits for it: it can leave a key behind. */
+/** The trade the server is asked for right now. */
 let trading: Promise<void> | null = null;
-export const phoneKeySettled = async (): Promise<void> => {
-  await trading?.catch(() => {});
-};
+/** How many sign-ins, sign-outs and deletions run, and what waits for the last of them. */
+let held = 0;
+const waiting: (() => void)[] = [];
+const released = () =>
+  held === 0 ? Promise.resolve() : new Promise<void>((resolve) => waiting.push(resolve));
+
+/**
+ * Runs a sign-in, a sign-out or a deletion with no trade alongside, which would leave a key behind
+ * or end the Clerk session underneath. One that has reached the server is waited for (not for
+ * long, see phone-key.ts); any other starts once the work is done, if there is still one to make.
+ */
+export async function withoutTrades<T>(work: () => Promise<T>): Promise<T> {
+  held += 1;
+  try {
+    await trading?.catch(() => {});
+    return await work();
+  } finally {
+    held -= 1;
+    if (held === 0) {
+      for (const go of waiting.splice(0)) go();
+    }
+  }
+}
 
 /** Renders again when the key changes, or when a locked keychain may have opened. */
 export function usePhoneKey() {
@@ -71,17 +90,27 @@ export function useLeveSignIn(): LeveSignIn {
   const clerkToken = auth.getToken;
 
   const signOut = useCallback(
-    async ({ accountGone = false } = {}) => {
-      await phoneKeySettled();
-      const own = readPhoneKey();
-      if (own === undefined) throw new Error("the keychain is unavailable");
-      if (own === null) return endSession();
-      if (!accountGone) await signOutPhoneKey(own);
-      forgetPhoneKey(clerk.session?.id);
-      // The phone is signed out already. Whatever Clerk still holds no longer counts, and the next
-      // sign-in ends it first.
-      await endSession().catch(() => {});
-    },
+    ({ accountGone = false } = {}) =>
+      withoutTrades(async () => {
+        const session = clerk.session?.id;
+        const own = readPhoneKey();
+        if (own === undefined) throw new Error("the keychain is unavailable");
+        if (own === null) {
+          await endSession();
+          // Clerk says so too when the network lost it, and lists the session again after a
+          // restart. It must not sign the phone in then. A keychain that refuses changes nothing
+          // about being signed out now.
+          try {
+            if (session) forgetPhoneKey(session);
+          } catch {}
+          return;
+        }
+        if (!accountGone) await signOutPhoneKey(own);
+        forgetPhoneKey(session);
+        // The phone is signed out already. Whatever Clerk still holds no longer counts, and the
+        // next sign-in ends it first.
+        void endSession().catch(() => {});
+      }),
     [clerk, endSession],
   );
 
@@ -108,10 +137,8 @@ export function useLeveSignIn(): LeveSignIn {
   const userId = isSignedIn ? (auth.userId ?? null) : null;
   const session = auth.sessionId;
   const email = isSignedIn ? user?.primaryEmailAddress?.emailAddress : undefined;
-  const trade = async () => {
+  const trade = async (token: string) => {
     if (!userId || !session) return;
-    const token = await clerkToken({ skipCache: true });
-    if (!token) throw new Error("no session token");
     const given = await requestPhoneKey({
       token,
       name: Constants.deviceName ?? "iPhone",
@@ -122,8 +149,6 @@ export function useLeveSignIn(): LeveSignIn {
       await signOutPhoneKey(given);
       return;
     }
-    // The account is being deleted, with this phone and its key.
-    if (accountDeletionState(userId) !== null) return;
     keepPhoneKey({ ...given, ...(email ? { email } : {}) }, session);
   };
   return {
@@ -136,11 +161,22 @@ export function useLeveSignIn(): LeveSignIn {
     getToken,
     signOut,
     trade: isSignedIn
-      ? () => {
-          trading ??= trade().finally(() => {
+      ? async () => {
+          // Much can happen while this waits: signed out, say, or another trade gave a key.
+          const over = () => clerk.session?.id !== session || readPhoneKey() !== null;
+          let token: string | null;
+          do {
+            await released();
+            if (over()) return;
+            // Without a connection, Clerk tries for minutes.
+            token = await clerkToken({ skipCache: true });
+          } while (held > 0);
+          if (over()) return;
+          if (!token) throw new Error("no session token");
+          trading ??= trade(token).finally(() => {
             trading = null;
           });
-          return trading;
+          await trading;
         }
       : null,
   };
@@ -153,13 +189,13 @@ export function useLeveSignIn(): LeveSignIn {
 export function useSignInToLeve(): ReturnType<typeof useAppleSignIn> {
   const appleSignIn = useAppleSignIn();
   const clerk = useClerk();
-  return async (wanted) => {
-    await phoneKeySettled();
-    const refused = readPhoneKey();
-    if (refused) {
-      forgetPhoneKey(clerk.session?.id);
-      void signOutPhoneKey(refused).catch(() => {});
-    }
-    return appleSignIn(wanted);
-  };
+  return (wanted) =>
+    withoutTrades(async () => {
+      const refused = readPhoneKey();
+      if (refused) {
+        forgetPhoneKey(clerk.session?.id);
+        void signOutPhoneKey(refused).catch(() => {});
+      }
+      return appleSignIn(wanted);
+    });
 }

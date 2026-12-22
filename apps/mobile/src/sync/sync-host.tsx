@@ -111,25 +111,26 @@ export function SyncHost() {
   return (
     <>
       <ChosenSync />
-      {builtInServerConfigured() && syncEnabled() ? <SpentClerkSession /> : null}
+      {builtInServerConfigured() && syncEnabled() ? <LeftoverClerkSession /> : null}
     </>
   );
 }
 
 /**
- * Ends the Clerk session this phone traded for its own key. Tried once for each session: while it
- * can't be reached the session just runs out, and the next sign-in ends it first.
+ * Ends a Clerk session this phone has no more use for: the one it traded for its own key or signed
+ * out of, and any other while it has a key, such as one from deleting the account that didn't end.
+ * Tried once for each session, and again when the app next starts.
  */
-function SpentClerkSession() {
+function LeftoverClerkSession() {
   const { isSignedIn, sessionId } = useAuth();
   const endSession = useEndSession();
   // Deleting the account signs in only for that, and ends that session itself.
   const busy = useLeveAccountBusy();
   const tried = useRef<string | null>(null);
-  usePhoneKey(); // Getting the key is what spends the session.
+  const key = usePhoneKey();
   useEffect(() => {
     if (busy || !isSignedIn || !sessionId || tried.current === sessionId) return;
-    if (!clerkSessionSpent(sessionId)) return;
+    if (!key && !clerkSessionSpent(sessionId)) return;
     tried.current = sessionId;
     void endSession().catch(() => {});
   });
@@ -553,7 +554,8 @@ function Sync({
 
   // Signed in with Clerk, which lasts days: this phone gets a key of its own, and syncs as before
   // until it has one. Failing needs no word: whatever is wrong with the sign-in, sync says.
-  const tradable = !!trade && isLoaded && isSignedIn && !paused && deletion === null && consented;
+  // Also while sync is paused: resuming weeks later shouldn't ask to sign in again.
+  const tradable = !!trade && isLoaded && isSignedIn && deletion === null && consented;
   // biome-ignore lint/correctness/useExhaustiveDependencies: another account is another trade
   useEffect(() => {
     if (!tradable) return;

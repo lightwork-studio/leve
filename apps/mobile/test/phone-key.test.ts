@@ -152,7 +152,8 @@ beforeEach(() => {
   clerk.reset();
   clerk.signedIn = true;
   clerk.email = "alice@example.net";
-  let signIns = 1;
+  clerk.existingSessionId = "sess_delete";
+  let signIns = 0;
   clerk.appleFlow = async () => ({ createdSessionId: `sess_${++signIns}` });
   forgetAccountKnown();
   forgetAccountDeletionStates();
@@ -402,6 +403,81 @@ it("asks to sign in again once the phone was signed out elsewhere, and gets a ne
   expect(signedOutOnPurpose()).toBe(false);
 });
 
+it("lets the person sign out, sign in or delete while Clerk can't be reached for a token", async () => {
+  // Clerk tries for minutes, and the key can only be asked for with a token.
+  let reach = () => {};
+  clerk.tokenHold = new Promise((resolve) => {
+    reach = resolve;
+  });
+  await render();
+  expect(to(ADD)).toEqual([]);
+  await tap("Change destination");
+  await tap("On this iPhone", dialog());
+  await tap("Turn sync off", dialog());
+  expect(clerk.signedIn).toBe(false);
+  expect(screen()).not.toContain("Signing out of Leve");
+  await tap("Delete my Leve account");
+  await tap("Delete account", dialog());
+  expect(clerk.calls).toContain("apple sheet");
+  // The trade that waited all along finds nobody signed in.
+  await act(async () => reach());
+  await settle();
+  expect(screen()).toContain("Your Leve account is deleted.");
+  expect(to(ADD)).toEqual([]);
+});
+
+it("stays signed out when the network lost the sign-out and the phone had no key yet", async () => {
+  answers[ADD] = () => "offline";
+  route.path = "/";
+  Object.assign(bound, { server: SERVER, account: "user_other" });
+  await render();
+  await act(async () => running()[0]?.report({ prompt: { kind: "switch", reason: "account" } }));
+  clerk.signOutLost = true;
+  await tap("Keep them and sign out", dialog());
+  expect(clerk.signedIn).toBe(false);
+  expect(signedOutOnPurpose()).toBe(true);
+
+  // After a restart, Clerk lists the session again.
+  clerk.signedIn = true;
+  clerk.signOutLost = false;
+  answers[ADD] = giveKey;
+  await reopen();
+  expect(running()).toEqual([]);
+  expect(readPhoneKey()).toBeNull();
+  expect(clerk.signedIn).toBe(false);
+});
+
+it("ends a sign-in for deleting the account that was left over", async () => {
+  await render();
+  answers[DELETE] = () => "offline";
+  clerk.signOutFails = true;
+  await tap("Delete account");
+  await tap("Delete account", dialog());
+  expect(clerk.signedIn).toBe(true);
+  clerk.signOutFails = false;
+  await reopen();
+  expect(clerk.signedIn).toBe(false);
+  expect(await token()).toBe(key(1));
+});
+
+it("says to try again, not to sign in, when the server refuses the sign-in for deleting", async () => {
+  await render();
+  answers[DELETE] = () => Response.json({}, { status: 401 });
+  await tap("Delete account");
+  await tap("Delete account", dialog());
+  expect(screen()).toContain("Leve couldn't confirm your sign-in. Try again.");
+  expect(await token()).toBe(key(1));
+});
+
+it("gets its key also while sync is paused", async () => {
+  setSyncPaused(true);
+  await render();
+  expect(running()).toEqual([]);
+  expect(readPhoneKey()?.key).toBe(key(1));
+  await tap("Resume sync");
+  expect(await token()).toBe(key(1));
+});
+
 /** Holds the server's answer to `path` until the returned function is called. */
 function hold(path: string) {
   let give = (_answer: Response) => {};
@@ -442,34 +518,43 @@ it("keeps no key for a Clerk session that ended before the server answered", asy
   expect(to(SIGN_OUT)).toEqual([{ path: SIGN_OUT, bearer: key(1), body: { phone: "phone1" } }]);
 });
 
-it("keeps no key that arrives while the account is being deleted", async () => {
-  answers[ADD] = () => Response.json({}, { status: 503 });
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
-  await render();
-  let confirm = () => {};
-  const sheet = clerk.appleSheet;
-  clerk.appleSheet = async () => {
-    await new Promise<void>((resolve) => {
-      confirm = resolve;
-    });
-    return sheet();
-  };
-  await tap("Delete account");
-  await tap("Delete account", dialog());
-  // Asked for again while Apple's sheet is open.
-  const give = hold(ADD);
-  await act(() => vi.advanceTimersByTimeAsync(PHONE_KEY_RETRY_MS));
-  const done = hold(DELETE);
-  await act(async () => confirm());
-  await settle();
-  expect(to(DELETE)).toHaveLength(1);
-  await give(giveKey("token-user_1"));
-  expect(readPhoneKey()).toBeNull();
-  expect(clerk.signedIn).toBe(true);
-  await done(Response.json({ deleted: true }));
-  expect(screen()).toContain("Your Leve account is deleted.");
-  expect(readPhoneKey()).toBeNull();
-});
+it.each(["before", "during"])(
+  "asks for no key while deleting has the Clerk session (due %s it)",
+  async (due) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    let reach = () => {};
+    if (due === "during") answers[ADD] = () => Response.json({}, { status: 503 });
+    else {
+      // The phone is waiting for Clerk's token to ask with.
+      clerk.tokenHold = new Promise((resolve) => {
+        reach = resolve;
+      });
+    }
+    await render();
+    const asked = to(ADD).length;
+    answers[ADD] = giveKey;
+    let confirm = () => {};
+    const sheet = clerk.appleSheet;
+    clerk.appleSheet = async () => {
+      await new Promise<void>((resolve) => {
+        confirm = resolve;
+      });
+      return sheet();
+    };
+    await tap("Delete account");
+    await tap("Delete account", dialog());
+    reach();
+    await act(() => vi.advanceTimersByTimeAsync(PHONE_KEY_RETRY_MS));
+    await settle();
+    expect(to(ADD)).toHaveLength(asked);
+    await act(async () => confirm());
+    await settle();
+    expect(to(DELETE).map(({ bearer }) => bearer)).toEqual(["token-user_1"]);
+    expect(screen()).toContain("Your Leve account is deleted.");
+    expect(to(ADD)).toHaveLength(asked);
+    expect(readPhoneKey()).toBeNull();
+  },
+);
 
 it("never sends a key to a server that didn't give it", async () => {
   await render();
@@ -511,7 +596,7 @@ it("signs in with Apple to delete the account, and never sends the key for it", 
   expect(clerk.calls).toEqual([
     "apple sign-in",
     "clerk sign-in oauth_token_apple",
-    "setActive sess_1",
+    "setActive sess_delete",
     "apple sheet",
     "signOut",
   ]);
