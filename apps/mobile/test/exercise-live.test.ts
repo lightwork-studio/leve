@@ -13,6 +13,7 @@ import {
   addExercise,
   addSet,
   beginWorkout,
+  discardWorkout,
   finishWorkout,
   logSet,
 } from "../src/data/workout-actions.ts";
@@ -330,9 +331,19 @@ it("says the range is empty, not that nothing came before, after a long break", 
   const workout = change((db) => beginWorkout(db));
   const { ids } = bench(workout, [null]);
   type(workout, ids[0] as string, "80", "5");
-  const page = await show();
+  let page = await show();
   expect(page.values).toEqual([93.33]);
   expect(page.chart.lead.label).toBe("No sessions in the last three months");
+
+  // One finished this morning is in the range, though this evening's stands for the day.
+  change((db) => discardWorkout(db, workout));
+  trained(new Date(2027, 5, 1, 8), [[70, 5]]);
+  vi.setSystemTime(new Date(2027, 5, 1, 18));
+  const evening = change((db) => beginWorkout(db));
+  type(evening, bench(evening, [null]).ids[0] as string, "80", "5");
+  page = await show();
+  expect(page.values).toEqual([93.33]);
+  expect(page.chart.lead.label).toMatch(/^No sessions before /);
 });
 
 it("stays as it was while out of sight under the workout", async () => {

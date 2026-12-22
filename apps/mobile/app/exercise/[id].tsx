@@ -419,7 +419,7 @@ function Summary({
           : {
               share: lead,
               label:
-                liveAt === 0
+                live && finished.length === 0
                   ? `No sessions in ${RANGE_SPANS[range]}`
                   : `No sessions before ${shortDay(points[0]?.time ?? from)}`,
             },
