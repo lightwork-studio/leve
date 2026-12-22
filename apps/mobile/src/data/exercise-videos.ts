@@ -8,11 +8,9 @@ import bicepsCurl from "../../media/exercise-videos/biceps-curl.mp4";
 import captainsChairLegRaise from "../../media/exercise-videos/captains-chair-leg-raise.mp4";
 import crossBodyHammerCurl from "../../media/exercise-videos/cross-body-hammer-curl.mp4";
 import deadlift from "../../media/exercise-videos/deadlift.mp4";
-import declineDumbbellFlyes from "../../media/exercise-videos/decline-dumbbell-flyes.mp4";
 import declineDumbbellTricepsExtension from "../../media/exercise-videos/decline-dumbbell-triceps-extension.mp4";
 import dragCurl from "../../media/exercise-videos/drag-curl.mp4";
 import dumbbellInclineRow from "../../media/exercise-videos/dumbbell-incline-row.mp4";
-import dumbbellInclineYRaise from "../../media/exercise-videos/dumbbell-incline-y-raise.mp4";
 import dumbbellShoulderPress from "../../media/exercise-videos/dumbbell-shoulder-press.mp4";
 import dumbbellSideBend from "../../media/exercise-videos/dumbbell-side-bend.mp4";
 import dumbbellSqueezePress from "../../media/exercise-videos/dumbbell-squeeze-press.mp4";
@@ -57,11 +55,9 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:captains-chair-leg-raise": captainsChairLegRaise,
   "builtin:cross-body-hammer-curl": crossBodyHammerCurl,
   "builtin:deadlift": deadlift,
-  "builtin:decline-dumbbell-flyes": declineDumbbellFlyes,
   "builtin:decline-dumbbell-triceps-extension": declineDumbbellTricepsExtension,
   "builtin:drag-curl": dragCurl,
   "builtin:dumbbell-incline-row": dumbbellInclineRow,
-  "builtin:dumbbell-incline-y-raise": dumbbellInclineYRaise,
   "builtin:dumbbell-shoulder-press": dumbbellShoulderPress,
   "builtin:dumbbell-side-bend": dumbbellSideBend,
   "builtin:dumbbell-squeeze-press": dumbbellSqueezePress,
