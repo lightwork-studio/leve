@@ -809,6 +809,64 @@ it("links a swap signed in to a server on 1.1, and syncs the link", async () => 
       expect(described(routineUpdate(store, workout))).toEqual([
         ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
       ]);
+      // Signed in, finishing keeps the link for other devices and MCP.
+      finishWorkout(store, workout, { countForRoutine: true });
+      expectSynced(await phone.sync());
+      expect(await server.row("lifter", "workout_exercise", row.id)).toMatchObject({
+        content: { replacedPlanExercise: 1 },
+      });
+    } finally {
+      store = previous;
+    }
+  } finally {
+    await world.dispose();
+  }
+});
+
+it("clears a swap's link on finishing without an account, so a server on 1.0 takes it whole", async () => {
+  const world = new World();
+  try {
+    const server = world.server({ releases: ["1.0"] });
+    const phone = await world.phone("phone", {
+      server: "s",
+      account: "lifter",
+      transport: server.transport("lifter"),
+    });
+    const previous = store;
+    store = phone.store;
+    try {
+      const id = push();
+      const workout = beginWorkout(store, id);
+      const [bench, row, lateral] = entries(workout);
+      if (!bench || !row || !lateral) throw new Error("Missing entries");
+      moveWorkoutExercise(store, workout, row.id, 1);
+      replaceWorkoutExercise(store, workout, row.id, EXERCISES.row.id, EXERCISES.facepull);
+      for (const set of bench.sets) logSet(store, set, { weightKg: 60, reps: 8 });
+      for (const set of lateral.sets) logSet(store, set, { weightKg: 8, reps: 12 });
+      logSet(store, at(row.sets, 0), { weightKg: 20, reps: 15 });
+      expect(store.get("workout_exercise", row.id)?.content?.replacedPlanExercise).toBe(1);
+      const update = routineUpdate(store, workout);
+      if (!update) throw new Error("No update");
+      expect(described(update)).toEqual([
+        ["Barbell Row → Face Pull", "replaced", "1 set · 20 kg × 15 · moved"],
+      ]);
+      finishWorkout(store, workout, { countForRoutine: true, routineUpdate: update });
+      expect(routine(id).exercises.map(({ exerciseId }) => exerciseId)).toEqual([
+        EXERCISES.bench.id,
+        EXERCISES.lateral.id,
+        EXERCISES.facepull.id,
+      ]);
+      expect(store.get("workout_exercise", row.id)?.content).toMatchObject({
+        exerciseId: EXERCISES.facepull.id,
+        replacedPlanExercise: null,
+      });
+      expectSynced(await phone.sync());
+      expect(store.syncState().release).toBe("1.0");
+      expect(store.get("workout_exercise", row.id)).toMatchObject({
+        status: "synced",
+        partialFields: [],
+      });
+      expect(store.hasUnsyncedWork()).toBe(false);
     } finally {
       store = previous;
     }
