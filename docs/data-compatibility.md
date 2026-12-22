@@ -367,7 +367,9 @@ synced is not enough when there is nothing the person can do about it.
   when a version with this rule first opens counts too), and come up as soon as it ends;
   meanwhile every screen says a question is waiting. When that question is to sign in again (or
   connect a paired server again), the note says so instead, as a problem: nothing syncs until
-  then, and the workout's changes stay on the phone. A workout running on another phone, which
+  then, and the workout's changes stay on the phone. For the sign-in, the note also opens it
+  during the workout, only when tapped; closing it leaves the note, and the question still comes up
+  when the workout ends. A workout running on another phone, which
   syncs here and shows as in progress, doesn't hold questions back. Replacing this phone's data for
   another account waits for the same workout only, with the same note.
 

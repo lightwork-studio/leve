@@ -23,6 +23,14 @@ export function signInProblem(error: unknown): string {
 }
 
 /**
+ * Whether signing out failed only because the session is gone at Clerk already (ended there, say,
+ * while this phone still listed it).
+ */
+export function alreadySignedOut(error: unknown): boolean {
+  return isClerkAPIResponseError(error) && (error.status === 401 || error.status === 404);
+}
+
+/**
  * Signs in with Apple through Clerk. Resolves to whether someone signed in; false when the sheet was
  * dismissed. Throws when it didn't work (see signInProblem).
  */
