@@ -342,6 +342,7 @@ it("doesn't sign in with a Clerk session that was traded already", async () => {
   await reopen();
   expect(screen()).toContain("Sync off");
   expect(screen()).not.toContain("Signing out of Leve");
+  expect(screen()).not.toContain("Leve couldn't sign out.");
   expect(running()).toEqual([]);
   expect(to(ADD)).toHaveLength(1);
 });
@@ -401,24 +402,85 @@ it("asks to sign in again once the phone was signed out elsewhere, and gets a ne
   expect(signedOutOnPurpose()).toBe(false);
 });
 
-it("signs a key out again that arrives while the person signs out", async () => {
+/** Holds the server's answer to `path` until the returned function is called. */
+function hold(path: string) {
   let give = (_answer: Response) => {};
-  answers[ADD] = () =>
+  answers[path] = () =>
     new Promise<Response>((resolve) => {
       give = resolve;
     });
+  return async (answer: Response) => {
+    await act(async () => give(answer));
+    await settle();
+  };
+}
+
+it.each(["works", "fails"])(
+  "signs a key out again that arrives while the person signs out (Clerk's %s)",
+  async (ending) => {
+    clerk.signOutFails = ending === "fails";
+    const give = hold(ADD);
+    await render();
+    expect(to(ADD)).toHaveLength(1);
+    await tap("Change destination");
+    await tap("On this iPhone", dialog());
+    await tap("Turn sync off", dialog());
+    expect(running()).toEqual([]);
+    await give(giveKey("token-user_1"));
+    expect(to(SIGN_OUT)).toEqual([{ path: SIGN_OUT, bearer: key(1), body: { phone: "phone1" } }]);
+    expect(readPhoneKey()).toBeNull();
+    expect(screen()).not.toContain("Leve couldn't sign out.");
+  },
+);
+
+it("keeps no key for a Clerk session that ended before the server answered", async () => {
+  const give = hold(ADD);
   await render();
-  expect(to(ADD)).toHaveLength(1);
-  await tap("Change destination");
-  await tap("On this iPhone", dialog());
-  await tap("Turn sync off", dialog());
-  expect(running()).toEqual([]);
-  await act(async () => give(giveKey("token-user_1")));
-  await settle();
-  expect(to(SIGN_OUT)).toEqual([{ path: SIGN_OUT, bearer: key(1), body: { phone: "phone1" } }]);
+  clerk.signedIn = false;
+  await give(giveKey("token-user_1"));
   expect(readPhoneKey()).toBeNull();
-  expect(clerk.signedIn).toBe(false);
-  expect(screen()).not.toContain("Leve couldn't sign out.");
+  expect(to(SIGN_OUT)).toEqual([{ path: SIGN_OUT, bearer: key(1), body: { phone: "phone1" } }]);
+});
+
+it("keeps no key that arrives while the account is being deleted", async () => {
+  answers[ADD] = () => Response.json({}, { status: 503 });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  await render();
+  let confirm = () => {};
+  const sheet = clerk.appleSheet;
+  clerk.appleSheet = async () => {
+    await new Promise<void>((resolve) => {
+      confirm = resolve;
+    });
+    return sheet();
+  };
+  await tap("Delete account");
+  await tap("Delete account", dialog());
+  // Asked for again while Apple's sheet is open.
+  const give = hold(ADD);
+  await act(() => vi.advanceTimersByTimeAsync(PHONE_KEY_RETRY_MS));
+  const done = hold(DELETE);
+  await act(async () => confirm());
+  await settle();
+  expect(to(DELETE)).toHaveLength(1);
+  await give(giveKey("token-user_1"));
+  expect(readPhoneKey()).toBeNull();
+  expect(clerk.signedIn).toBe(true);
+  await done(Response.json({ deleted: true }));
+  expect(screen()).toContain("Your Leve account is deleted.");
+  expect(readPhoneKey()).toBeNull();
+});
+
+it("never sends a key to a server that didn't give it", async () => {
+  await render();
+  const kept = keychain.items.get("sync.phoneKey");
+  if (!kept) throw Error("Missing the key");
+  kept.value = kept.value.replace(SERVER, "https://sync.before.example");
+  await reopen();
+  expect(running()).toEqual([]);
+  await tap("Sign in with Apple", dialog());
+  expect(await token()).toBe(key(2));
+  expect(requests.filter(({ bearer }) => bearer.startsWith("leve1."))).toEqual([]);
 });
 
 it("keeps the key while the phone syncs with a paired server, and signs out of it there", async () => {
@@ -500,6 +562,7 @@ it("keeps syncing with the key when deleting didn't work", async () => {
 
 it("forgets the key of an account that was deleted elsewhere without asking the server", async () => {
   route.path = "/";
+  clerk.signOutFails = true;
   await render();
   answers[SIGN_OUT] = () => "offline";
   await act(async () => running()[0]?.report({ prompt: { kind: "deleted" } }));
@@ -507,4 +570,9 @@ it("forgets the key of an account that was deleted elsewhere without asking the 
   expect(to(SIGN_OUT)).toEqual([]);
   expect(readPhoneKey()).toBeNull();
   expect(running()).toEqual([]);
+  // The Clerk session that is left there doesn't sign the phone in again.
+  await reopen();
+  expect(clerk.signedIn).toBe(true);
+  expect(running()).toEqual([]);
+  expect(to(ADD)).toHaveLength(1);
 });
