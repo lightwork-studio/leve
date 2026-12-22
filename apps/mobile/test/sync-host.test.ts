@@ -596,6 +596,21 @@ describe("signing in during a workout", () => {
       if (!target) throw Error(`Missing the line's ${part}`);
       target.click();
     });
+  /** Taps Sign in with Apple, and dismisses the sheet once the app has seen the sign-out. */
+  const dismissApple = async () => {
+    let dismiss = () => {};
+    clerk.appleFlow = () =>
+      new Promise((resolve) => {
+        dismiss = () => resolve({ createdSessionId: null });
+      });
+    await tap("Sign in with Apple");
+    await render();
+    await act(async () => {
+      dismiss();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await render();
+  };
   beforeEach(async () => {
     above = document.createElement("div");
     document.body.append(above);
@@ -672,6 +687,65 @@ describe("signing in during a workout", () => {
     expect(document.querySelector("[role=dialog]")).toBeNull();
   });
 
+  it("keeps the dialog open while Clerk signs the refused session out, and shows what failed", async () => {
+    let release = () => {};
+    clerk.signOutHold = new Promise((resolve) => {
+      release = resolve;
+    });
+    clerk.appleFlow = async () => {
+      throw new TypeError("Network request failed");
+    };
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.loaded).toBe(false);
+    await render();
+    await drawLive();
+    expect(line()).toContain("Sign-in needed · not syncing");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+
+    // Closed and opened again meanwhile: it waits for the sign-in under way, not a second one.
+    await tap("Close");
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    await drawLive();
+    expect(clerk.calls).toEqual(["signOut", "apple"]);
+    expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
+  });
+
+  it("still says a sign-in is needed when a phone that never synced dismisses it", async () => {
+    data.account = null;
+    await render();
+    await tapLine("button");
+    await dismissApple();
+    await drawLive();
+    expect(clerk.signedIn).toBe(false);
+    expect(line()).toContain("Sign-in needed · not syncing");
+    expect(screen()).toContain(dialog);
+
+    // Signed in some other way, say in Settings: nothing is left to ask.
+    clerk.signedIn = true;
+    await render();
+    expect(line()).toBe("");
+    clerk.signedIn = false;
+    await render();
+    expect(line()).toBe("");
+  });
+
+  it("doesn't take signing out to sign in again as proof that a deletion went through", async () => {
+    data.server = "https://sync.test";
+    setAccountBeingDeleted("user_1");
+    await tapLine("button");
+    await dismissApple();
+    expect(clerk.signedIn).toBe(false);
+    expect(data.forgotten).toBe(0);
+    expect(accountBeingDeleted()).toBe("user_1");
+  });
+
   it("opens it from the week bar's tag while the workout is minimised", async () => {
     route.path = "/";
     await act(async () => modal.render(null));
@@ -716,6 +790,28 @@ it("signs in again from the prompt when the server refused the sign-in", async (
   expect(screen()).toContain("Your sign-in has run out.");
   await tap("Sign in with Apple");
   expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+});
+
+it("says in the prompt why signing in again failed, after the refused session was signed out", async () => {
+  data.account = "user_1";
+  await render();
+  await report({ prompt: { kind: "sign_in" } });
+  let release = () => {};
+  clerk.signOutHold = new Promise((resolve) => {
+    release = resolve;
+  });
+  clerk.appleFlow = async () => {
+    throw new TypeError("Network request failed");
+  };
+  await tap("Sign in with Apple");
+  await render();
+  expect(screen()).toContain("Your sign-in has run out.");
+  await act(async () => {
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  await render();
+  expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
 });
 
 it("says the account was deleted, and signing out stops its sync for good, even offline", async () => {

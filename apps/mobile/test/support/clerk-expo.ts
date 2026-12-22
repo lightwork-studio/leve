@@ -96,7 +96,10 @@ export function useAuth() {
     signOut: async () => {
       clerk.calls.push("signOut");
       if (clerk.signOutFails) throw new TypeError("Network request failed");
+      // As the real one: until the request is answered, nobody knows who is signed in.
+      clerk.loaded = false;
       await clerk.signOutHold;
+      clerk.loaded = true;
       clerk.signedIn = false;
     },
   };
