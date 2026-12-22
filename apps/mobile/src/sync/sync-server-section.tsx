@@ -5,10 +5,10 @@ import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } fro
 import { Platform, Text, View } from "react-native";
 import Svg, { Line, Path, Rect } from "react-native-svg";
 import { DeletionProblem, useAccountDeletionState } from "../account/account-deletion.ts";
+import { useAccountKnown } from "../account/account-known.ts";
 import { AccountSection } from "../account/account-section";
 import {
   signInProblem,
-  useAccountKnown,
   useAppleSignIn,
   useAppleSignInToExistingAccount,
   useEndSession,

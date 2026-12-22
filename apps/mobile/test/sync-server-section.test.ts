@@ -8,7 +8,8 @@ import {
   forgetAccountDeletionStates,
   setAccountDeletionState,
 } from "../src/account/account-deletion.ts";
-import { forgetAccountKnown } from "../src/account/apple-sign-in.ts";
+import { forgetAccountKnown } from "../src/account/account-known.ts";
+import { AccountProvider } from "../src/account/account-provider.tsx";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { forgetMcpAccess } from "../src/sync/mcp-section.tsx";
 import {
@@ -45,6 +46,7 @@ const bound = vi.hoisted(() => ({
   /** Times the phone's data was made its own again, after its account was deleted. */
   forgotten: 0,
 }));
+vi.mock("../src/account/clerk-key.ts", () => ({ clerkPublishableKey: "pk_test_x" }));
 vi.mock("../src/sync/sync-config.ts", () => ({
   syncServerUrl: "https://sync.leve.example",
   builtInServerConfigured: () => offered.builtIn,
@@ -483,6 +485,37 @@ it("keeps offering to sign in to Leve after the dialog is closed on a failed sig
   expect(screen()).toContain("Change destination");
 });
 
+/** The app as it starts, with Settings opened later. */
+const app = (...screens: ReactNode[]) =>
+  act(() => root.render(h(AccountProvider, null, h(SyncHost, { key: "sync" }), ...screens)));
+
+it("offers to sign in to Leve when a sign-out failed before Settings was opened", async () => {
+  chooseBuiltInServer();
+  clerk.signedIn = true;
+  await app();
+  // As after a sign-out from the app's own question that the server failed.
+  Object.assign(clerk, { loaded: false, ending: true });
+  await app(h(SyncServerSection, { key: "settings" }));
+  expect(screen()).not.toContain("Checking sync settings…");
+  await tap("Sign in with Apple");
+  await tapInDialog("Sign in with Apple");
+  expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+  expect(screen()).toContain("Sync on");
+});
+
+it("offers Leve with sync off when its session was gone before Settings was opened", async () => {
+  turnSyncOff();
+  clerk.signedIn = true;
+  clerk.signOutRefused = 401;
+  await app();
+  await app();
+  expect(clerk.calls).toEqual(["signOut"]);
+  await app(h(SyncServerSection, { key: "settings" }));
+  expect(screen()).toContain("Sync with Leve");
+  expect(screen()).toContain("Delete my Leve account");
+  expect(screen()).not.toContain("Signing out of Leve…");
+});
+
 it("offers retrying when the server fails the sign-out of turning sync off", async () => {
   clerk.signedIn = true;
   clerk.signOutUnsure = true;
@@ -883,11 +916,13 @@ it("keeps offering to delete, and says why, when the server fails to end an old 
   await render();
   await tap("Delete my Leve account");
   await confirmDeletion();
-  expect(clerk.calls).toEqual(["signOut"]);
+  await settle();
+  // Once for the deletion, then once more by the app, which offers retrying after that.
+  expect(clerk.calls).toEqual(["signOut", "signOut"]);
   expect(requests).toEqual([]);
   expect(screen()).toContain("Sign-in didn't work.");
   expect(screen()).toContain("Delete my Leve account");
-  expect(screen()).toContain("Sync with Leve");
+  expect(screen()).toContain("Retry Leve sign-out");
 });
 
 it("saves sync as off before signing in to delete from the legacy default, so nothing syncs", async () => {
@@ -953,6 +988,28 @@ it("does nothing when the person dismisses the Apple sign-in", async () => {
   expect(clerk.calls).toEqual(["apple sign-in"]);
   expect(requests).toEqual([]);
   expect(screen()).toContain("Delete my Leve account");
+});
+
+it("tries signing out once more, then offers it, when that failed after an abandoned deletion", async () => {
+  syncOffWithLeveData();
+  clerk.appleSheet = async () => {
+    // From here on the server fails every sign-out.
+    clerk.signOutUnsure = true;
+    throw Object.assign(new Error("canceled"), { code: "ERR_REQUEST_CANCELED" });
+  };
+  await render();
+  await tap("Delete my Leve account");
+  await confirmDeletion();
+  await settle();
+  expect(clerk.calls).toEqual([...SIGN_IN, "apple sheet", "signOut", "signOut"]);
+  expect(screen()).toContain("Signing out didn't work");
+
+  clerk.signOutUnsure = false;
+  await tap("Retry Leve sign-out");
+  await settle();
+  expect(clerk.signedIn).toBe(false);
+  expect(screen()).not.toContain("Retry Leve sign-out");
+  expect(screen()).toContain("Sync with Leve");
 });
 
 it("signs out again and says why when deleting from On this iPhone fails", async () => {

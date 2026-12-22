@@ -31,24 +31,6 @@ function alreadySignedOut(error: unknown): boolean {
   return isClerkAPIResponseError(error) && (error.status === 401 || error.status === 404);
 }
 
-let answered = false;
-
-/**
- * Whether Clerk has said since the app started if anyone is signed in. Its own `isLoaded` turns
- * false again from a sign-out until that is done, and stays so when the server fails it. Someone
- * may sign in by then, so what is on screen stays, as for nobody signed in.
- */
-export function useAccountKnown(): boolean {
-  const { isLoaded } = useAuth();
-  if (isLoaded) answered = true;
-  return answered;
-}
-
-/** For tests: as when the app starts. */
-export function forgetAccountKnown(): void {
-  answered = false;
-}
-
 /**
  * Ends whatever session Clerk still holds, to sign out or before a new sign-in. Even when it says
  * nobody is signed in: it keeps a session whose sign-out was lost to the network, and takes no other

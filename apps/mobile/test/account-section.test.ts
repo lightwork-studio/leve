@@ -7,9 +7,9 @@ import {
   accountDeletionState,
   forgetAccountDeletionStates,
 } from "../src/account/account-deletion.ts";
+import { forgetAccountKnown } from "../src/account/account-known.ts";
 import { AccountProvider } from "../src/account/account-provider.tsx";
 import { AccountSection, signInProblem } from "../src/account/account-section.tsx";
-import { forgetAccountKnown } from "../src/account/apple-sign-in.ts";
 import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 import {
   accountBeingDeleted,
