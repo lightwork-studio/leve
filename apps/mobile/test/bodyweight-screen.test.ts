@@ -534,6 +534,62 @@ it("moves every card to the span picked, and to the one paged back to", async ()
   }
 });
 
+it("says when a lift's change is since last time, and when training left nothing to compare", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/once.db",
+    appVersion: "test",
+  });
+  let screen: ReactTestRenderer | undefined;
+  const shownWeek = createShownWeekStore();
+  try {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const [day, values] of [
+      ["2026-08-05", { reps: 1, weightKg: 20 }],
+      // Ticked off without a figure, in the four weeks before.
+      ["2026-10-07", { reps: null, weightKg: null }],
+      ["2026-11-10", { reps: 1, weightKg: 25 }],
+    ] as const) {
+      vi.setSystemTime(new Date(`${day}T12:00:00.000Z`));
+      const id = beginWorkout(store);
+      const entry = addExercise(store, id, EXERCISES.pushdown, 0);
+      const set = store.list("workout_set", { parentId: entry })[0];
+      if (!set) throw Error("Missing set");
+      logSet(store, set.id, values);
+      finishWorkout(store, id, { countForRoutine: false });
+    }
+    await act(() => {
+      screen = create(
+        createElement(
+          ShownWeekContext.Provider,
+          { value: shownWeek },
+          createElement(ProgressScreen),
+        ),
+      );
+    });
+    const root = (screen as unknown as ReactTestRenderer).root;
+    const mostTrained = () =>
+      root.find((n) => n.type === Group && n.props.label === "Most trained");
+    const words = () =>
+      mostTrained()
+        .findAllByType(Text)
+        .map((n) => [n.props.children].flat(9).join(""));
+    // Once in the four weeks: against August, and it says so.
+    expect(mostTrained().findAllByType(Link)[0]?.props.children.props.accessibilityLabel).toBe(
+      "Triceps Pushdown: 1 session in the last 4 weeks, latest 25 kg, up 5 kg on last time",
+    );
+    expect(words()).toContain("1 session · vs last time");
+    await act(() => shownWeek.show(Date.parse("2026-11-12T12:00:00Z"), 4));
+    expect(words()).toContainEqual(expect.stringMatching(/^No lifts to compare over /));
+  } finally {
+    await act(() => screen?.unmount());
+    store.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("records a new weight from history in the unit chosen when the editor opened", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   store = await openDeviceStore({

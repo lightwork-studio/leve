@@ -154,6 +154,8 @@ describe("a span's most trained lifts", () => {
       // Once in the span: against the last time before it, in May.
       ["squat", 1, [100], 5],
     ]);
+    // A lone session's change says it is since last time, not over the span.
+    expect(lifts.map((l) => l.sinceLast)).toEqual([false, true]);
     expect(spanLifts(index(squat, bench), spanBounds(4, 0, NOW, MONDAY), 1)).toHaveLength(1);
     // Over the year the squat has more sessions, and an earlier span leaves out what came later.
     expect(
@@ -192,6 +194,22 @@ describe("a span's most trained lifts", () => {
     } as unknown as ExerciseHistory;
     const [found] = spanLifts(index(dips), spanBounds(4, 0, NOW, MONDAY), 5);
     expect(found).toMatchObject({ metric: "mostReps", latest: 12, change: null });
+    // One weighted session among bodyweight ones doesn't stand for the span.
+    const mixed = {
+      ...dips,
+      sessions: [
+        { time: at(2026, 12, 21), best: { heaviestKg: null, mostReps: 14 } },
+        { time: at(2026, 12, 14), best: { heaviestKg: null, mostReps: 12 } },
+        { time: at(2026, 12, 7), best: { heaviestKg: 10, mostReps: 8 } },
+        { time: at(2026, 10, 7), best: { heaviestKg: 5, mostReps: 8 } },
+      ],
+    } as unknown as ExerciseHistory;
+    expect(spanLifts(index(mixed), spanBounds(4, 0, NOW, MONDAY), 5)[0]).toMatchObject({
+      metric: "mostReps",
+      values: [8, 12, 14],
+      change: 6,
+      sinceLast: false,
+    });
   });
 
   it("skips a lift without a measure in the span, and sessions without one", () => {

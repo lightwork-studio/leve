@@ -147,7 +147,7 @@ export interface SpanLift {
 
 /**
  * The exercises trained most in a span (then most overall, then most recently), each with the first
- * measure its type charts that the span has (estimated 1RM for weight and reps, but reps when no
+ * measure its type charts that at least half its sessions there have, if any does (estimated 1RM for weight and reps, but reps when no
  * weight was logged). Over a single week the change is
  * since the session before the latest, whichever week that was in.
  */
@@ -171,9 +171,10 @@ export function spanLifts(
   const lifts: SpanLift[] = [];
   for (const { history, sessions } of ranked) {
     if (lifts.length >= limit) break;
-    const metric = exerciseMetrics(history.type, history.usesBodyweight).find((metric) =>
-      sessions.some((session) => metricValue(session, metric) !== null),
-    );
+    const metrics = exerciseMetrics(history.type, history.usesBodyweight);
+    const has = (metric: ExerciseMetric) =>
+      sessions.filter((session) => metricValue(session, metric) !== null).length;
+    const metric = metrics.find((m) => has(m) * 2 >= sessions.length) ?? metrics.find(has);
     if (!metric) continue;
     const measured = (session: ExerciseSession) => metricValue(session, metric);
     const values = sessions
