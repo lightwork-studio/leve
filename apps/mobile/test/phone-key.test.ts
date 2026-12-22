@@ -14,7 +14,7 @@ import {
   chooseOwnServer,
   forgetServerChoice,
 } from "../src/sync/own-server-store.ts";
-import { forgetCachedPhoneKey, readPhoneKey } from "../src/sync/phone-key.ts";
+import { forgetCachedPhoneKey, keepPhoneKey, readPhoneKey } from "../src/sync/phone-key.ts";
 import { PHONE_KEY_RETRY_MS, SyncHost } from "../src/sync/sync-host.tsx";
 import { useSyncNote } from "../src/sync/sync-note.tsx";
 import {
@@ -86,7 +86,8 @@ vi.mock("../src/data/conflicts.ts", () => ({ conflicts: () => [] }));
 vi.mock("../src/ui/haptics.ts", () => ({
   haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
 }));
-vi.mock("../src/ui/focus.ts", () => ({ announce: () => {} }));
+const said = vi.hoisted(() => [] as string[]);
+vi.mock("../src/ui/focus.ts", () => ({ announce: (text: string) => said.push(text) }));
 vi.mock("react-native-reanimated", () => ({
   default: {
     createAnimatedComponent: (component: unknown) => component,
@@ -123,6 +124,7 @@ vi.mock("../src/ui/motion.ts", () => ({
 }));
 
 const ADD = "/account/phones/add";
+const LIST = "/account/phones/list";
 const SIGN_OUT = "/account/phones/sign-out";
 const DELETE = "/account/delete";
 
@@ -701,4 +703,343 @@ it("forgets the key of an account that was deleted elsewhere without asking the 
   expect(clerk.signedIn).toBe(true);
   expect(running()).toEqual([]);
   expect(to(ADD)).toHaveLength(1);
+});
+
+const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+const listed = (phone: string, more: Record<string, unknown> = {}) => ({
+  id: phone,
+  name: "iPhone",
+  model: "iPhone 15",
+  addedAt: daysAgo(90),
+  lastUsedAt: daysAgo(0),
+  current: false,
+  ...more,
+});
+const THIS_PHONE = listed("phone1", { model: "iPhone 17 Pro", current: true });
+const OLD_PHONE = listed("phone8", { name: "Alice's old iPhone", lastUsedAt: daysAgo(1) });
+const NOT_CONFIRMED =
+  "Leve couldn't confirm that Alice's old iPhone is signed out. Check the connection and try again.";
+const listing =
+  (...phones: unknown[]) =>
+  () =>
+    Response.json({ phones });
+const comeBack = async () => {
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await settle();
+};
+const buttons = () =>
+  [...document.querySelectorAll("button, [role=button]")].map((b) => b.textContent ?? "");
+
+it("lists the account's phones, this one first and not to be signed out there", async () => {
+  answers[LIST] = listing(OLD_PHONE, listed("phone9"), THIS_PHONE);
+  await render();
+  expect(to(LIST).at(-1)).toEqual({ path: LIST, bearer: key(1), body: {} });
+  const text = screen();
+  expect(text).toContain("iPhone 17 ProThis iPhone");
+  expect(text).toContain("Alice's old iPhoneiPhone 15 · Last active yesterday");
+  // iOS calls it just "iPhone": the model tells it apart.
+  expect(text).toContain("iPhone 15Last active today");
+  expect(text.indexOf("This iPhone")).toBeLessThan(text.indexOf("Alice's old iPhone"));
+  expect(buttons().some((label) => label.includes("Alice's old iPhone"))).toBe(true);
+  expect(buttons().some((label) => label.includes("iPhone 17 Pro"))).toBe(false);
+});
+
+it("lists no phones for a phone without a key of its own, or with sync off", async () => {
+  answers[ADD] = () => "offline";
+  answers[LIST] = listing(THIS_PHONE);
+  await render();
+  expect(screen()).not.toContain("Phones");
+  expect(to(LIST)).toEqual([]);
+
+  answers[ADD] = giveKey;
+  await reopen();
+  expect(screen()).toContain("Phones");
+  // The key is still here then, for signing out later.
+  answers[SIGN_OUT] = () => "offline";
+  await tap("Change destination");
+  await tap("On this iPhone", dialog());
+  await tap("Turn sync off", dialog());
+  expect(readPhoneKey()).not.toBeNull();
+  expect(screen()).not.toContain("Phones");
+});
+
+it("signs another phone out once the server says so, and stays signed in itself", async () => {
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await render();
+  await tap("Alice's old iPhone");
+  expect(to(SIGN_OUT)).toEqual([]);
+
+  for (const answer of ["offline" as const, Response.json({}, { status: 503 })]) {
+    answers[SIGN_OUT] = () => answer;
+    said.length = 0;
+    await tap("Sign out", dialog());
+    expect(dialog().textContent).toContain(NOT_CONFIRMED);
+    expect(said).toEqual([NOT_CONFIRMED]);
+    expect(buttons().some((label) => label.includes("Alice's old iPhone"))).toBe(true);
+  }
+
+  // The answer to a list asked for before it was signed out comes in after.
+  let late = (_: Response) => {};
+  answers[LIST] = () => new Promise<Response>((resolve) => (late = resolve));
+  await comeBack();
+  answers[SIGN_OUT] = () => Response.json({ signedOut: true });
+  said.length = 0;
+  await tap("Sign out", dialog());
+  expect(to(SIGN_OUT).at(-1)).toEqual({
+    path: SIGN_OUT,
+    bearer: key(1),
+    body: { phone: "phone8" },
+  });
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  await act(async () => late(listing(THIS_PHONE, OLD_PHONE)()));
+  await settle();
+  expect(said).toEqual(["Alice's old iPhone is signed out"]);
+  expect(screen()).not.toContain("Alice's old iPhone");
+  expect(screen()).toContain("This iPhone");
+  expect(await token()).toBe(key(1));
+});
+
+it("signs nobody out when the person closes the question", async () => {
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await render();
+  await tap("Alice's old iPhone");
+  const cancel = dialog().querySelector<HTMLElement>("[aria-label=Cancel]");
+  await act(async () => cancel?.click());
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(to(SIGN_OUT)).toEqual([]);
+});
+
+it("offers to load the list again when it couldn't be, and keeps the one it has", async () => {
+  for (const answer of [
+    () => "offline" as const,
+    () => Response.json({}, { status: 503 }),
+    () => Response.json({ phones: "none" }),
+    listing({ ...OLD_PHONE, lastUsedAt: null }),
+    listing({ ...OLD_PHONE, addedAt: "soon" }),
+  ]) {
+    answers[LIST] = answer;
+    await reopen();
+    expect(screen()).toContain("Your phones couldn't be loaded");
+  }
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await tap("Try again");
+  expect(screen()).toContain("Alice's old iPhone");
+
+  answers[LIST] = () => "offline";
+  await comeBack();
+  expect(screen()).toContain("Alice's old iPhone");
+  // A phone signed in since shows up on coming back.
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE, listed("phone9", { name: "Bob" }));
+  await comeBack();
+  expect(screen()).toContain("Bob");
+});
+
+it("says why this phone can't sign another out when its own key was refused", async () => {
+  for (const [status, inDialog, inList] of [
+    [401, "it can't sign out Alice's old iPhone", "This iPhone was signed out"],
+    [410, "no iPhone is signed in to it any more", "This Leve account was deleted"],
+  ] as const) {
+    answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+    await reopen();
+    await tap("Alice's old iPhone");
+    // An answer to a list asked for before counts for nothing after the refusal.
+    let late = (_: Response) => {};
+    answers[LIST] = () => new Promise<Response>((resolve) => (late = resolve));
+    await comeBack();
+    answers[SIGN_OUT] = () => Response.json({ error: {} }, { status });
+    said.length = 0;
+    await tap("Sign out", dialog());
+    await act(async () => late(listing(THIS_PHONE, OLD_PHONE)()));
+    await settle();
+    expect(dialog().textContent).toContain(inDialog);
+    expect(said).toEqual([expect.stringContaining(inDialog)]);
+    expect(buttons()).not.toContain("Sign out");
+    await act(async () => dialog().querySelector<HTMLElement>("[aria-label=Cancel]")?.click());
+    expect(screen()).toContain(inList);
+    expect(screen()).not.toContain("Alice's old iPhone");
+
+    // The list alone being refused says it too, and still does without a connection.
+    answers[LIST] = () => Response.json({ error: {} }, { status });
+    await reopen();
+    expect(screen()).toContain(inList);
+    answers[LIST] = () => "offline";
+    await comeBack();
+    expect(screen()).toContain(inList);
+    expect(screen()).not.toContain("couldn't be loaded");
+  }
+});
+
+const BOB = listed("phone9", { name: "Bob's iPhone" });
+
+it("takes a phone off the list when only the answer to signing it out was lost", async () => {
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE, BOB);
+  await render();
+  await tap("Alice's old iPhone");
+  // What tells two alike phones apart.
+  expect(dialog().textContent).toContain("iPhone 15 · Last active yesterday · Added ");
+  answers[SIGN_OUT] = () => {
+    answers[LIST] = listing(THIS_PHONE, BOB);
+    return "offline";
+  };
+  said.length = 0;
+  await tap("Sign out", dialog());
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(screen()).not.toContain("Alice's old iPhone");
+  expect(said).toEqual([NOT_CONFIRMED, "Alice's old iPhone is signed out"]);
+  // Nothing of it is left on the next phone's question.
+  await tap("Bob's iPhone");
+  expect(dialog().textContent).not.toContain("couldn't confirm");
+});
+
+it("keeps one phone's sign-out apart from the question about another", async () => {
+  for (const late of [
+    Response.json({ signedOut: true }),
+    Response.json({ error: {} }, { status: 503 }),
+  ]) {
+    answers[LIST] = listing(THIS_PHONE, OLD_PHONE, BOB);
+    await reopen();
+    await tap("Alice's old iPhone");
+    let answer = (_: Response) => {};
+    answers[SIGN_OUT] = () => new Promise<Response>((resolve) => (answer = resolve));
+    const sent = to(SIGN_OUT).length;
+    await tap("Sign out", dialog());
+    const waiting = dialog().querySelector('[aria-label="Signing out Alice\'s old iPhone"]');
+    expect(waiting).not.toBeNull();
+    await act(async () => (waiting as HTMLElement).click());
+    expect(to(SIGN_OUT)).toHaveLength(sent + 1);
+    await act(async () => dialog().querySelector<HTMLElement>("[aria-label=Cancel]")?.click());
+    expect(dialog().textContent).toContain("Signing out…");
+    // Coming back shows it is gone before its own answer is in.
+    answers[LIST] = listing(THIS_PHONE, BOB);
+    await comeBack();
+    expect(said.at(-1)).toBe("Alice's old iPhone is signed out");
+    said.length = 0;
+    await tap("Bob's iPhone");
+    expect(dialog().textContent).toContain("Sign out Bob's iPhone?");
+    expect(dialog().textContent).not.toContain("Signing out…");
+    await act(async () => answer(late));
+    await settle();
+    expect(dialog().textContent).toContain("Sign out Bob's iPhone?");
+    expect(dialog().textContent).not.toContain("couldn't confirm");
+    expect(screen()).not.toContain("Alice's old iPhone");
+    expect(said).toEqual([]);
+    expect(to(SIGN_OUT)).toHaveLength(sent + 1);
+  }
+});
+
+it("doesn't take another server's answer for a sign-out", async () => {
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await render();
+  await tap("Alice's old iPhone");
+  answers[SIGN_OUT] = () => new Response("<html>Log in to the Wi-Fi</html>");
+  await tap("Sign out", dialog());
+  expect(dialog().textContent).toContain(NOT_CONFIRMED);
+});
+
+it("says the newest about a phone's sign-out last, also after a lost answer", async () => {
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await render();
+  await tap("Alice's old iPhone");
+  let late = (_: Response) => {};
+  answers[LIST] = () => new Promise<Response>((resolve) => (late = resolve));
+  answers[SIGN_OUT] = () => "offline";
+  said.length = 0;
+  await tap("Sign out", dialog());
+  answers[SIGN_OUT] = () => Response.json({ signedOut: true });
+  await tap("Sign out", dialog());
+  await act(async () => late(listing(THIS_PHONE, OLD_PHONE)()));
+  await settle();
+  expect(said).toEqual([NOT_CONFIRMED, "Alice's old iPhone is signed out"]);
+  expect(screen()).not.toContain("Alice's old iPhone");
+
+  // No answer to the sign-out, and then the list says this phone's own key is over.
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await reopen();
+  await tap("Alice's old iPhone");
+  answers[SIGN_OUT] = () => "offline";
+  answers[LIST] = () => Response.json({ error: {} }, { status: 410 });
+  said.length = 0;
+  await tap("Sign out", dialog());
+  expect(said).toEqual([NOT_CONFIRMED, expect.stringContaining("account was deleted")]);
+});
+
+it("lists Leve's phones beside a paired server, until the account is being deleted", async () => {
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await render();
+  await act(async () =>
+    chooseOwnServer({ server: "https://home.example", account: "a", device: "d", token: "t" }),
+  );
+  await reopen();
+  expect(to(LIST).at(-1)?.bearer).toBe(key(1));
+  expect(screen()).toContain("Alice's old iPhone");
+
+  // The account's data is gone, but not yet its sign-in, so the key is still here.
+  answers[DELETE] = () => Response.json({ step: "sign_in" }, { status: 502 });
+  await tap("Delete account");
+  await tap("Delete account", dialog());
+  expect(accountDeletionState("user_1")).toBe("deleted");
+  expect(readPhoneKey()).not.toBeNull();
+  expect(screen()).not.toContain("Alice's old iPhone");
+});
+
+it("never shows one account's phones for another", async () => {
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  await render();
+  expect(screen()).toContain("Alice's old iPhone");
+  answers[LIST] = () => "offline";
+  await act(async () =>
+    keepPhoneKey(
+      { server: SERVER, account: "user_2", phone: "phone5", key: key(5, "user_2") },
+      "sess_5",
+    ),
+  );
+  await settle();
+  expect(to(LIST).at(-1)?.bearer).toBe(key(5, "user_2"));
+  expect(screen()).not.toContain("Alice's old iPhone");
+});
+
+it("explains the list behind its info button", async () => {
+  answers[LIST] = listing(THIS_PHONE);
+  await render();
+  expect(screen()).not.toContain("AI assistants you connected aren't listed.");
+  const about = document.querySelector<HTMLElement>('[aria-label="About phones"]');
+  await act(async () => about?.click());
+  expect(screen()).toContain("AI assistants you connected aren't listed.");
+});
+
+it("keeps to why its own key was refused when that comes in during a sign-out", async () => {
+  const start = async () => {
+    answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+    await reopen();
+    await tap("Alice's old iPhone");
+    let answer = (_: Response) => {};
+    answers[SIGN_OUT] = () => new Promise<Response>((resolve) => (answer = resolve));
+    await tap("Sign out", dialog());
+    answers[LIST] = () => Response.json({ error: {} }, { status: 401 });
+    said.length = 0;
+    await comeBack();
+    expect(said).toEqual([expect.stringContaining("it can't sign out Alice's old iPhone")]);
+    return async (response: Response) => {
+      await act(async () => answer(response));
+      await settle();
+    };
+  };
+  const failing = await start();
+  await failing(Response.json({ error: {} }, { status: 503 }));
+  expect(said).toHaveLength(1);
+  expect(dialog().textContent).toContain("it can't sign out Alice's old iPhone");
+
+  // The server took the sign-out before it refused this phone.
+  const working = await start();
+  await working(Response.json({ signedOut: true }));
+  expect(said.at(-1)).toBe("Alice's old iPhone is signed out");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(screen()).toContain("This iPhone was signed out");
+
+  // Nobody has to wait for the answer.
+  await start();
+  await act(async () => dialog().querySelector<HTMLElement>("[aria-label=Cancel]")?.click());
+  expect(document.querySelector("[role=dialog]")).toBeNull();
 });

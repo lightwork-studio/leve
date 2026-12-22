@@ -111,6 +111,8 @@ server can't be reached, say, it syncs with the Clerk session and asks again eve
 A Clerk session that is left over, such as the one from deleting the account, is ended.
 Signing out takes a connection, since the server has to stop accepting the key; pausing sync and
 turning it off don't. `useLeveSignIn` says who is signed in, whichever way: don't ask Clerk.
+With a key, Settings lists the account's phones and can sign out any other one
+(`src/sync/phones-section.tsx`).
 
 Every build can also sync with a server the person runs
 ([apps/sync-node](../sync-node/README.md)), whatever server the build has. Under Settings, Sync

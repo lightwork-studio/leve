@@ -189,3 +189,76 @@ export async function signOutPhoneKey(
     throw new Error(`the server didn't sign this phone out (${status})`);
   }
 }
+
+/** A phone signed in to the account, as the server lists it. */
+export interface AccountPhone {
+  id: string;
+  name: string;
+  model: string | null;
+  addedAt: string;
+  /** When its key was last used, for syncing or for this list. Written at most once a day. */
+  lastUsedAt: string;
+  /** The phone that asks. */
+  current: boolean;
+}
+
+/** Why a key opens nothing any more: its phone was signed out, or the account was deleted. */
+export type KeyEnded = "signedOut" | "accountDeleted";
+
+const keyEnded = (status: number): KeyEnded | null =>
+  status === 401 ? "signedOut" : status === 410 ? "accountDeleted" : null;
+
+const isDate = (value: unknown) => typeof value === "string" && !Number.isNaN(Date.parse(value));
+
+function isAccountPhone(value: unknown): value is AccountPhone {
+  const v = value as Partial<AccountPhone> | null;
+  return (
+    !!v &&
+    typeof v.id === "string" &&
+    typeof v.name === "string" &&
+    (v.model === null || typeof v.model === "string") &&
+    isDate(v.addedAt) &&
+    isDate(v.lastUsedAt) &&
+    typeof v.current === "boolean"
+  );
+}
+
+/**
+ * The phones signed in to the key's account, this one first, or why the key can't ask any more.
+ * Throws without a usable answer.
+ */
+export async function listPhones(
+  { server, key }: PhoneKey,
+  fetchFn: Fetch = defaultFetch,
+): Promise<AccountPhone[] | KeyEnded> {
+  const { status, body } = await post(`${server}/account/phones/list`, key, {}, fetchFn);
+  const ended = keyEnded(status);
+  if (ended) return ended;
+  const phones = (body as { phones?: unknown } | null)?.phones;
+  if (status !== 200 || !Array.isArray(phones) || !phones.every(isAccountPhone)) {
+    throw new Error(`the server didn't list the phones (${status})`);
+  }
+  return phones.sort((a, b) => Number(b.current) - Number(a.current));
+}
+
+/**
+ * Signs another phone of the account out. Resolves to null once it is, or to why the key can't ask
+ * any more: unlike for this phone's own sign-out, a refusal leaves the other one signed in. Throws
+ * without a usable answer.
+ */
+export async function signOutOtherPhone(
+  { server, key }: PhoneKey,
+  phone: string,
+  fetchFn: Fetch = defaultFetch,
+): Promise<KeyEnded | null> {
+  const answer = await post(`${server}/account/phones/sign-out`, key, { phone }, fetchFn);
+  const ended = keyEnded(answer.status);
+  if (ended) return ended;
+  if (
+    answer.status !== 200 ||
+    (answer.body as { signedOut?: unknown } | null)?.signedOut !== true
+  ) {
+    throw new Error(`the server didn't sign the phone out (${answer.status})`);
+  }
+  return null;
+}
