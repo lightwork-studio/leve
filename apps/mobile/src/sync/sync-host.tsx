@@ -9,7 +9,7 @@ import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
 import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
-import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
+import { signInProblem, useEndSession } from "../account/apple-sign-in.ts";
 import {
   ConsentNeedsUpdate,
   ConsentSlowDown,
@@ -37,6 +37,7 @@ import {
   restorePairedServer,
   switchBack,
 } from "./own-server-store.ts";
+import { clerkSessionSpent } from "./phone-key.ts";
 import {
   builtInServerConfigured,
   ownServerAvailable,
@@ -52,13 +53,16 @@ import {
   setAccountBeingDeleted,
   setConsentRecorded,
   setSignedOutOnPurpose,
+  setSigningInAgain,
   setSyncPaused,
   signedOutOnPurpose,
+  signingInAgain,
   syncPaused,
   syncPauseIsTemporary,
   writeLastSynced,
 } from "./sync-preferences.ts";
 import { SyncSession, type SyncStatus, unsyncedChanges } from "./sync-session.ts";
+import { useLeveSignIn, usePhoneKey, useSignInToLeve } from "./use-leve-sign-in.ts";
 import { useServerChoice } from "./use-server-choice.ts";
 
 /** The path expo-router reports while `target` is open. */
@@ -70,6 +74,8 @@ function reviewPath(target: ReviewTarget): string {
 export const STALE_AFTER_MS = 24 * 60 * 60_000;
 /** How often the time of the last sync is saved, so the note survives a restart. */
 const SAVE_SYNCED_MS = 5 * 60_000;
+/** How long after a failed try this phone asks for its own key again, while the app is open. */
+export const PHONE_KEY_RETRY_MS = 5 * 60_000;
 
 const IDLE: SyncStatus = { prompt: null, lastSynced: null, failingSince: null };
 /** How this build names itself to the sync server. */
@@ -102,6 +108,36 @@ const SETTINGS = "/settings";
  * note, until it ends.
  */
 export function SyncHost() {
+  return (
+    <>
+      <ChosenSync />
+      {builtInServerConfigured() && syncEnabled() ? <LeftoverClerkSession /> : null}
+    </>
+  );
+}
+
+/**
+ * Ends a Clerk session this phone has no more use for: the one it traded for its own key or signed
+ * out of, and any other while it has a key, such as one from deleting the account that didn't end.
+ * Tried once for each session, and again when the app next starts.
+ */
+function LeftoverClerkSession() {
+  const { isSignedIn, sessionId } = useAuth();
+  const endSession = useEndSession();
+  // Deleting the account signs in only for that, and ends that session itself.
+  const busy = useLeveAccountBusy();
+  const tried = useRef<string | null>(null);
+  const key = usePhoneKey();
+  useEffect(() => {
+    if (busy || !isSignedIn || !sessionId || tried.current === sessionId) return;
+    if (!key && !clerkSessionSpent(sessionId)) return;
+    tried.current = sessionId;
+    void endSession().catch(() => {});
+  });
+  return null;
+}
+
+function ChosenSync() {
   const pairing = ownServerAvailable();
   const builtIn = builtInServerConfigured();
   const choice = useServerChoice(pairing || (builtIn && syncEnabled()));
@@ -170,7 +206,7 @@ function useElsewhereNote(
 
 /** A saved local choice also signs out of Leve on launch, even before Settings opens. */
 function ClerkDisconnected() {
-  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId, signOut } = useLeveSignIn();
   const busy = useLeveAccountBusy();
   // Clerk can publish its new session after signOut resolves. Only try once for each session
   // unless the person retries explicitly.
@@ -205,7 +241,8 @@ function ClerkDisconnected() {
   return (
     <Disconnected
       local
-      {...(failed !== null && failed === userId
+      // Clerk may no longer say who is signed in once a sign-out failed.
+      {...(failed !== null && (failed === userId || !isLoaded)
         ? { retrySignOut: () => void signOutHere(failed) }
         : {})}
     />
@@ -266,7 +303,10 @@ interface Connection {
   isSignedIn: boolean;
   userId: string | null;
   getToken(fresh: boolean): Promise<string | null>;
-  signOut(): Promise<void>;
+  /** `accountGone`: the server said the account is deleted, so there is nothing to ask it. */
+  signOut(options?: { accountGone?: boolean }): Promise<void>;
+  /** The build's own server: gets this phone a key of its own (see use-leve-sign-in.ts). */
+  trade?: (() => Promise<void>) | null;
   /**
    * The build's own server: whether the signed-in person agreed to keep their workouts on it
    * (undefined while Clerk hasn't loaded the account), and a way to agree. Nothing syncs before.
@@ -305,7 +345,7 @@ function ownConnection(own: OwnServer): Connection {
 }
 
 function PairedSyncWithClerk({ own }: { own: OwnServer }) {
-  const { isSignedIn, userId } = useAuth();
+  const { isSignedIn, userId } = useLeveSignIn();
   const signInRequired = leveSignInRequired();
   return (
     <Sync
@@ -316,25 +356,29 @@ function PairedSyncWithClerk({ own }: { own: OwnServer }) {
 }
 
 function ClerkSync() {
-  const { isLoaded, isSignedIn, userId, getToken, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId, email, byKey, getToken, signOut, trade } = useLeveSignIn();
   const { user } = useUser();
   return (
     <Sync
       connection={{
         kind: "built_in",
         server: syncServerUrl,
-        accountName: user?.primaryEmailAddress?.emailAddress ?? userId ?? undefined,
+        accountName: email ?? userId ?? undefined,
         isLoaded,
-        isSignedIn: !!isSignedIn,
-        userId: userId ?? null,
-        getToken: (fresh) => getToken(fresh ? { skipCache: true } : undefined),
-        signOut: () => signOut(),
+        isSignedIn,
+        userId,
+        getToken,
+        signOut,
+        trade,
         consent: {
-          given: user
-            ? hasHealthDataConsent(user) || consentRecordedFor(userId ?? null)
-            : undefined,
+          // A phone gets its key only once the person agreed. The server still has the final say.
+          given: byKey
+            ? true
+            : user
+              ? hasHealthDataConsent(user) || consentRecordedFor(userId)
+              : undefined,
           give: async () => {
-            const token = await getToken();
+            const token = await getToken(false);
             if (!token || !userId) throw new Error("no session token");
             // The server records it, by its own clock, and keeps a copy with the account.
             await recordHealthDataConsent({ server: syncServerUrl, token, app: SYNC_APP });
@@ -383,6 +427,18 @@ function Sync({
   } | null>(null);
   /** Settings, opened from "Connect again": on its way, or there. Leaving it asks again. */
   const [reconnecting, setReconnecting] = useState<"going" | "there" | null>(null);
+  /** The sign-in running from its question, if any (see `renewSignIn`). */
+  const renewing = useRef<Promise<void> | null>(null);
+  const [renewalRuns, setRenewalRuns] = useState(false);
+  /** Whether each question that asked for it is still open. */
+  const renewalAskers = useRef<(() => boolean)[]>([]);
+  useEffect(() => {
+    // A paired server always counts as signed in, which says nothing about Leve's sign-in.
+    if (!own && isSignedIn && !renewalRuns) setSigningInAgain(false);
+  }, [own, isSignedIn, renewalRuns]);
+  /** Clerk has said whether anyone is signed in. It forgets again while it signs someone out. */
+  const clerkLoaded = useRef(false);
+  if (isLoaded) clerkLoaded.current = true;
   const pathname = usePathname();
   useEffect(() => {
     if (pathname !== SETTINGS) setSettingsConsentFor(null);
@@ -409,8 +465,9 @@ function Sync({
   const logging = LOGGING_PATHS.has(pathname) || workoutHere(store) !== null;
   // The session outlives renders: it reaches these through refs, and restarts only for another
   // account or store, or when sync is paused or resumed.
-  const latest = useRef({ getToken, change, reset, userId, logging });
-  latest.current = { getToken, change, reset, userId, logging };
+  const { trade } = connection;
+  const latest = useRef({ getToken, change, reset, userId, logging, trade });
+  latest.current = { getToken, change, reset, userId, logging, trade };
 
   // An account deleted from this phone (or being deleted) never syncs again, even while Clerk still
   // lists its session.
@@ -422,8 +479,9 @@ function Sync({
   useEffect(() => {
     const asked = own ? null : accountBeingDeleted();
     if (asked === null || !isLoaded || (isSignedIn && userId === asked)) return;
-    // Signed out on purpose says nothing about the deletion: wait for the next sign-in.
-    if (!isSignedIn && signedOutOnPurpose()) return;
+    // Signed out on purpose, or to sign in again, says nothing about the deletion: wait for the
+    // next sign-in.
+    if (!isSignedIn && (signedOutOnPurpose() || signingInAgain())) return;
     const data = store.syncState();
     if (data.server === server && data.account === asked) {
       latest.current.change(forgetAccount);
@@ -494,6 +552,30 @@ function Sync({
     };
   }, [isLoaded, isSignedIn, userId, store, server, paused, deletion, own, consented]);
 
+  // Signed in with Clerk, which lasts days: this phone gets a key of its own, and syncs as before
+  // until it has one. Failing needs no word: whatever is wrong with the sign-in, sync says.
+  // Also while sync is paused: resuming weeks later shouldn't ask to sign in again.
+  const tradable = !!trade && isLoaded && isSignedIn && deletion === null && consented;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another account is another trade
+  useEffect(() => {
+    if (!tradable) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const attempt = async () => {
+      try {
+        await latest.current.trade?.();
+      } catch (error) {
+        console.warn("this phone has no key of its own yet", error);
+      }
+      if (!stopped) timer = setTimeout(() => void attempt(), PHONE_KEY_RETRY_MS);
+    };
+    void attempt();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [tradable, userId]);
+
   // Every change to the data passes here; the session sends it shortly, if there is any to send.
   useEffect(() => {
     if (version > 0) session.current?.nudge();
@@ -517,7 +599,42 @@ function Sync({
     }
   };
   const pause = () => setSyncPaused(true);
+  /** Signed out here to sign in again, which hasn't happened yet: its question stays. */
+  const signInLeft =
+    !own && !isSignedIn && clerkLoaded.current && signingInAgain() && !signedOutOnPurpose();
 
+  /**
+   * Runs a sign-in from its question, one at a time: asked again meanwhile, say from the dialog
+   * closed and reopened, it waits for the same one. `signInAnew` signs the refused session out and,
+   * if a question that asked for it is still open by then (`isOpen`), signs in: Apple's sheet
+   * doesn't come up over whatever the person went back to.
+   */
+  const renewSignIn = (
+    signInAnew: (wanted: () => boolean) => Promise<boolean>,
+    isOpen: () => boolean,
+  ): Promise<void> => {
+    renewalAskers.current.push(isOpen);
+    renewing.current ??= (async () => {
+      setRenewalRuns(true);
+      try {
+        // The server refused this sign-in: a new one signs it out first.
+        setSigningInAgain(true);
+        if (await signInAnew(() => renewalAskers.current.some((open) => open()))) {
+          setSignedOutOnPurpose(false);
+          setSigningInAgain(false);
+          session.current?.retry();
+        }
+      } finally {
+        renewing.current = null;
+        renewalAskers.current = [];
+        setRenewalRuns(false);
+      }
+    })();
+    return renewing.current;
+  };
+
+  /** `signIn`: set by `ask` when its question is to sign in, or connect a paired server, again. */
+  const askedFor = { signIn: false };
   /** The question sync needs answered now, if any. */
   const ask = (): ReactNode => {
     // Settings, where a deletion that didn't finish is finished, stays uncovered.
@@ -528,7 +645,7 @@ function Sync({
             // Stops this account's sync even if signing out fails (offline): nothing is left of it.
             if (userId) setAccountDeletionState(userId, "deleted");
             setSignedOutOnPurpose(false);
-            void signOut().catch(() => {});
+            void signOut({ accountGone: true }).catch(() => {});
           }}
           onSettings={() => router.push(SETTINGS)}
         />
@@ -603,8 +720,10 @@ function Sync({
     }
     // A paired server refused this phone: only a new pairing connects it again. Settings, where
     // that happens, stays uncovered.
-    if (own && prompt?.kind === "sign_in")
-      return pathname === SETTINGS || reconnecting ? null : (
+    if (own && prompt?.kind === "sign_in") {
+      if (pathname === SETTINGS || reconnecting) return null;
+      askedFor.signIn = true;
+      return (
         <RefusedPrompt
           server={server}
           onSettings={() => {
@@ -614,19 +733,15 @@ function Sync({
           onPause={pause}
         />
       );
+    }
     // The sign-in ran out (or the server refused it): asked every time, never set aside.
-    if (!own && (prompt?.kind === "sign_in" || (isLoaded && !isSignedIn && accountData)))
-      return (
-        <SignInPrompt
-          signedIn={!!isSignedIn}
-          signOut={signOut}
-          onSignedIn={() => {
-            setSignedOutOnPurpose(false);
-            session.current?.retry();
-          }}
-          onPause={pause}
-        />
-      );
+    if (
+      !own &&
+      (prompt?.kind === "sign_in" || signInLeft || (isLoaded && !isSignedIn && accountData))
+    ) {
+      askedFor.signIn = true;
+      return <SignInPrompt onSignIn={renewSignIn} onPause={pause} />;
+    }
     // Conflicts are settled here and now: one at a time, before the app goes on. Not while the
     // phone's data belongs to another account or server: that question comes first.
     const switching =
@@ -673,7 +788,7 @@ function Sync({
           },
         },
       };
-    if (paused && (isSignedIn || accountData))
+    if (paused && (isSignedIn || accountData || signInLeft))
       return {
         question: null,
         note: {
@@ -708,6 +823,41 @@ function Sync({
         },
       };
     const question = ask();
+    // The question is to sign in (or, on a paired server, to connect) again: nothing syncs until
+    // then, so it is named while it waits, not left as a question that comes up later. Signing in
+    // is a tap away on the note, so it needn't wait for the workout; nothing opens by itself.
+    // The live or finish screen can be open with no workout left on it.
+    const workingOut = store.activeWorkout() !== null;
+    const after = workingOut ? "when this workout ends" : "when you leave this screen";
+    const afterShort = workingOut ? "after this workout" : "after this screen";
+    if (logging && askedFor.signIn) {
+      const signInMessage = `Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. You can do it now or ${after}.`;
+      return {
+        question: null,
+        note: own
+          ? {
+              label: "Not syncing",
+              tone: "problem",
+              tag: "Not syncing",
+              short: `connect again ${afterShort}`,
+              message: `${serverLabel(server)} no longer accepts this phone, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you connect again in Settings, ${after}.`,
+            }
+          : {
+              label: "Sign-in needed",
+              tone: "problem",
+              tag: "Sign-in needed",
+              short: "not syncing",
+              message: signInMessage,
+              action: {
+                label: "Sign in",
+                hint: "Opens signing in with Apple",
+                dialog: (onClose) => (
+                  <SignInPrompt message={signInMessage} onSignIn={renewSignIn} onClose={onClose} />
+                ),
+              },
+            },
+      };
+    }
     // Nothing covers a workout being logged here: the question waits until it ends, and says so.
     // So does replacing this phone's data for another account, which waits for the same workout.
     if (logging && (question || status.heldForWorkout))
@@ -1245,22 +1395,31 @@ function DeletedPrompt({
 
 /**
  * The sign-in ran out, or the server refused it. It can't be put off: the way out without signing
- * in is pausing sync, which every screen then shows.
+ * in is pausing sync, which every screen then shows. Opened from the note during a workout, it
+ * closes instead (`onClose`): the note stays, and the question comes up once the workout ends.
  */
 function SignInPrompt({
-  signedIn,
-  signOut,
-  onSignedIn,
-  onPause,
+  message = "Your sign-in has run out. Until you sign in again, new workouts and changes stay only on this phone and don't sync. If you can't sign in now, pause sync until you can.",
+  onSignIn,
+  ...way
 }: {
-  signedIn: boolean;
-  signOut: () => Promise<void>;
-  onSignedIn: () => void;
-  onPause: () => void;
-}) {
+  message?: string;
+  /** Runs the sign-in, which signs the refused session out first (see `renewSignIn`). */
+  onSignIn: (
+    signInAnew: (wanted: () => boolean) => Promise<boolean>,
+    isOpen: () => boolean,
+  ) => Promise<void>;
+} & ({ onPause: () => void } | { onClose: () => void })) {
   const styles = useStyles(sheet);
   const appearance = useAppearance();
-  const appleSignIn = useAppleSignIn();
+  const appleSignIn = useSignInToLeve();
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const signIn = async () => {
@@ -1268,9 +1427,7 @@ function SignInPrompt({
     setBusy(true);
     setProblem(null);
     try {
-      // The server refused this sign-in: start a new one.
-      if (signedIn) await signOut();
-      if (await appleSignIn()) onSignedIn();
+      await onSignIn(appleSignIn, () => open.current);
     } catch (error) {
       setProblem(signInProblem(error));
     } finally {
@@ -1280,13 +1437,17 @@ function SignInPrompt({
   return (
     <Dialog
       eyebrow="Sign in again"
-      footer={
-        <View style={styles.actions}>
-          <Button rank="text" label="Pause sync" onPress={onPause} />
-        </View>
-      }
+      {...("onClose" in way
+        ? { onClose: way.onClose, closeLabel: "Close" }
+        : {
+            footer: (
+              <View style={styles.actions}>
+                <Button rank="text" label="Pause sync" onPress={way.onPause} />
+              </View>
+            ),
+          })}
     >
-      <Body text="Your sign-in has run out. Until you sign in again, new workouts and changes stay only on this phone and don't sync. If you can't sign in now, pause sync until you can." />
+      <Body text={message} />
       {problem ? <Body text={problem} /> : null}
       <View style={[styles.apple, busy && styles.waiting]} pointerEvents={busy ? "none" : "auto"}>
         <AppleAuthenticationButton

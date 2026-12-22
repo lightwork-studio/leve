@@ -12,7 +12,16 @@ import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from "react-nativ
 import { space, type } from "../theme.ts";
 import { CrossFade } from "./cross-fade.tsx";
 import { haptic } from "./haptics.ts";
-import { alignLines, areaPath, lerpLine, linePath, NO_LINE, type Polyline } from "./line-tween.ts";
+import {
+  alignLines,
+  areaPath,
+  lerpLine,
+  linePath,
+  markPath,
+  NO_LINE,
+  type Polyline,
+  splitLine,
+} from "./line-tween.ts";
 import { emphasised } from "./motion.ts";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
 
@@ -53,6 +62,11 @@ export interface LineChartProps {
   onSelect?: (index: number) => void;
   /** What a point holds, spoken as a screen reader steps onto it. */
   describe?: (index: number) => string;
+  /**
+   * The workout in progress, when it is one of the points. Until its value is `earned` the line runs
+   * to it dashed and its mark stays open; a record's mark is a brass diamond.
+   */
+  live?: { index: number; label: string; earned: boolean; record: boolean } | null;
 }
 
 /**
@@ -70,6 +84,7 @@ export function LineChart({
   selected,
   onSelect,
   describe,
+  live,
 }: LineChartProps) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -143,8 +158,23 @@ export function LineChart({
   }, [target, width, from, to, progress, reveal]);
 
   const drawn = useDerivedValue(() => lerpLine(from.value, to.value, progress.value));
-  const lineProps = useAnimatedProps(() => ({ d: linePath(drawn.value) }));
-  const areaProps = useAnimatedProps(() => ({ d: areaPath(drawn.value, PLOT_HEIGHT - PAD) }));
+  const livePoint = live ? points[live.index] : undefined;
+  const liveTime = livePoint?.time ?? -1;
+  // Where the line stops being solid: the last point before an unearned one, or nowhere.
+  const solidUntil =
+    live && livePoint && !live.earned
+      ? (points[live.index - 1]?.time ?? Number.NEGATIVE_INFINITY)
+      : Number.POSITIVE_INFINITY;
+  const record = live?.record ?? false;
+  const parts = useDerivedValue(() => splitLine(drawn.value, solidUntil));
+  const lineProps = useAnimatedProps(() => ({ d: linePath(parts.value[0]) }));
+  const areaProps = useAnimatedProps(() => ({ d: areaPath(parts.value[0], PLOT_HEIGHT - PAD) }));
+  const plannedProps = useAnimatedProps(() => ({ d: linePath(parts.value[1]) }));
+  const markProps = useAnimatedProps(() => {
+    const line = drawn.value;
+    const i = line.t.indexOf(liveTime);
+    return { d: i < 0 ? "" : markPath(line.x[i] as number, line.y[i] as number, record) };
+  });
   const at = useDerivedValue(() => {
     const line = drawn.value;
     const found = line.t.indexOf(pickedTime.value);
@@ -153,7 +183,8 @@ export function LineChart({
   const dotProps = useAnimatedProps(() => {
     const line = drawn.value;
     const i = at.value;
-    return i < 0
+    // The live point has its own mark.
+    return i < 0 || line.t[i] === liveTime
       ? { cx: 0, cy: 0, r: 0 }
       : { cx: line.x[i] as number, cy: line.y[i] as number, r: 5 };
   });
@@ -185,11 +216,15 @@ export function LineChart({
   };
   const revealStyle = useAnimatedStyle(() => ({ width: reveal.value * width }));
 
-  const shown: { x: number; label: string }[] = [];
+  const markLeft = (at: number) => Math.min(x(at), width - 36);
+  const shown: { x: number; label: string; live?: boolean }[] = [];
   for (const mark of marks) {
     const previous = shown.at(-1);
+    // The live point's name takes the place of any it would crowd.
+    if (livePoint && Math.abs(markLeft(mark.x) - markLeft(livePoint.x)) < LABEL_GAP) continue;
     if (!previous || (mark.x - previous.x) * width >= LABEL_GAP) shown.push(mark);
   }
+  if (live && livePoint) shown.push({ x: livePoint.x, label: live.label, live: true });
   // Without points the lines have nothing to measure, so they go unnamed.
   const ticks =
     points.length > 0
@@ -255,6 +290,25 @@ export function LineChart({
                     strokeOpacity={0.55}
                   />
                 )}
+                {live && !live.earned && (
+                  <AnimatedPath
+                    animatedProps={plannedProps}
+                    stroke={c.fg2}
+                    strokeWidth={2}
+                    strokeDasharray="3 5"
+                    strokeLinecap="round"
+                    fill="none"
+                  />
+                )}
+                {live && (
+                  <AnimatedPath
+                    animatedProps={markProps}
+                    fill={!live.earned ? c.s1 : record ? c.record : c.fg}
+                    stroke={record ? c.record : live.earned ? c.fg : c.fg2}
+                    strokeWidth={2}
+                    strokeLinejoin="round"
+                  />
+                )}
                 <AnimatedCircle
                   animatedProps={dotProps}
                   fill={c.s1}
@@ -304,7 +358,7 @@ export function LineChart({
             <Text
               key={`${mark.x}-${mark.label}`}
               numberOfLines={1}
-              style={[styles.mark, { left: Math.min(x(mark.x), width - 36) }]}
+              style={[styles.mark, mark.live && styles.markLive, { left: markLeft(mark.x) }]}
             >
               {mark.label}
             </Text>
@@ -329,4 +383,5 @@ const sheet = themedStyles((c) => ({
   tick: { position: "absolute", left: space.sm, ...type.meta, fontSize: 9.5, color: c.fg3 },
   marks: { height: 22, marginTop: space.xs },
   mark: { position: "absolute", ...type.meta, fontSize: 9.5, color: c.fg3 },
+  markLive: { color: c.fg },
 }));

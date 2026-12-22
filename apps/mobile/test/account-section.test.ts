@@ -7,6 +7,7 @@ import {
   accountDeletionState,
   forgetAccountDeletionStates,
 } from "../src/account/account-deletion.ts";
+import { forgetAccountKnown } from "../src/account/account-known.ts";
 import { AccountProvider } from "../src/account/account-provider.tsx";
 import { AccountSection, signInProblem } from "../src/account/account-section.tsx";
 import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
@@ -110,6 +111,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   files.clear();
   clerk.reset();
+  forgetAccountKnown();
   platform.OS = "ios";
   key.value = "pk_test_x";
   syncing.on = false;
@@ -172,6 +174,57 @@ it("signs in with Apple, then shows who is signed in and signs out again", async
   expect(clerk.calls.at(-1)).toBe("signOut");
   expect(text()).toContain("Sign in with Apple");
   expect(text()).not.toContain("Signed in with Apple");
+});
+
+it("signs in again after a sign-out that was lost to the network", async () => {
+  clerk.signedIn = true;
+  clerk.signOutLost = true;
+  await render();
+  await tap("Sign out");
+  expect(text()).toContain("Sign in with Apple");
+
+  // Still offline: that is what it says, and the button stays.
+  await tap("Sign in with Apple");
+  expect(text()).toContain("Check the connection and try again.");
+
+  clerk.signOutLost = false;
+  await tap("Sign in with Apple");
+  expect(clerk.calls.slice(-3)).toEqual(["signOut", "apple", "setActive sess_1"]);
+  expect(text()).toContain("Signed in with Apple");
+});
+
+it("keeps the button and says why when the server fails a sign-out", async () => {
+  clerk.signedIn = true;
+  clerk.signOutUnsure = true;
+  await render();
+  await tap("Sign out");
+  expect(text()).toContain("Signing out didn't work");
+  expect(text()).not.toContain("Checking your account…");
+
+  await tap("Sign in with Apple");
+  expect(clerk.calls).toEqual(["signOut", "signOut"]);
+  expect(text()).toContain("Sign in with Apple");
+
+  clerk.signOutUnsure = false;
+  await tap("Sign in with Apple");
+  expect(clerk.calls.slice(-3)).toEqual(["signOut", "apple", "setActive sess_1"]);
+  expect(text()).toContain("Signed in with Apple");
+});
+
+it("signs out of a session that is already gone at Clerk, and in again later", async () => {
+  clerk.signedIn = true;
+  clerk.signOutRefused = 401;
+  await render();
+  await tap("Sign out");
+  expect(text()).not.toContain("Signing out didn't work");
+  expect(signedOutOnPurpose()).toBe(true);
+
+  clerk.appleFlow = async () => ({ createdSessionId: null });
+  await tap("Sign in with Apple");
+  expect(text()).toContain("Sign in with Apple");
+  clerk.appleFlow = async () => ({ createdSessionId: "sess_1" });
+  await tap("Sign in with Apple");
+  expect(text()).toContain("Signed in with Apple");
 });
 
 it("in a build that syncs, warns before signing out with unsynced changes", async () => {

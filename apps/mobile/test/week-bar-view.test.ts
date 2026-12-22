@@ -1,7 +1,15 @@
-import { act, createElement as h } from "react";
+import { act, createElement as h, type ReactElement } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
-import type { WeekBar as Week, WeekBarDay, WeekBarWeeks } from "../src/model/week-bar.ts";
+import { progressSpan } from "../src/model/progress-span.ts";
+import type {
+  SpanBar,
+  SpanColumn,
+  WeekBar as Week,
+  WeekBarDay,
+  WeekBarWeeks,
+} from "../src/model/week-bar.ts";
+import { shortMonth } from "../src/ui/format.ts";
 
 // Where the week pager was told to scroll to, outside a swipe.
 const scrolledTo = vi.hoisted((): number[] => []);
@@ -63,8 +71,16 @@ vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("../src/ui/record-mark.tsx", () => ({ RecordMark: "RecordMark" }));
 vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "ChevronIcon" }));
 vi.mock("../src/ui/haptics.ts", () => ({ haptic: { select: vi.fn() } }));
+vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "ChartTabs" }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true }));
 
-const { WeekBar, useShownWeek } = await import("../src/ui/week-bar.tsx");
+const { WeekBar } = await import("../src/ui/week-bar.tsx");
+const { createShownWeekStore, ShownWeekContext, useShownWeek } = await import(
+  "../src/ui/shown-week.ts"
+);
+/** Holds the shown week for one test, as the tab layout does. */
+const shared = (bar: ReactElement, store: ReturnType<typeof createShownWeekStore>) =>
+  h(ShownWeekContext.Provider, { value: store }, bar);
 
 // Monday 9 to Sunday 15 November 2026, on Thursday the 12th.
 const start = new Date(2026, 10, 9).getTime();
@@ -132,11 +148,17 @@ const week: Week = {
   strength: { percent: 2.1, lifts: 4 },
 };
 
+/** For bars that only ever show weeks. */
+const noSpan = () => {
+  throw Error("No longer span is shown here");
+};
+
 /** Just this week, as the bar gets it before there is a workout from an earlier one. */
 const weeks: WeekBarWeeks = {
   now: new Date(2026, 10, 12, 20).getTime(),
   earliest: 0,
   week: () => week,
+  span: noSpan,
 };
 
 /** Whether a node is the stand-in element of this name (the mocks draw strings). */
@@ -485,6 +507,7 @@ const paged: WeekBarWeeks = {
   now: new Date(2026, 10, 12, 20).getTime(),
   earliest: 2,
   week: (back) => [week, lastWeek, twoBack][back] as Week,
+  span: noSpan,
 };
 
 /** The bar as the tabs hold it: one shown week for every tab, back to this week on a new day. */
@@ -512,11 +535,12 @@ function Shared({
 it("pages back to earlier weeks with their own marks, and back to this one, never past it", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let tree: ReactTestRenderer | undefined;
+  const shownWeek = createShownWeekStore();
   const today = new Date(2026, 10, 12).getTime();
   try {
     await act(() => {
       // Refs get a stand-in for the native view, so focus can be sent to it.
-      tree = create(h(Shared, { today }), {
+      tree = create(shared(h(Shared, { today }), shownWeek), {
         createNodeMock: (element) => ({ type: element.type, props: element.props }),
       });
     });
@@ -626,7 +650,7 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
     expect(head()).toBe("Week · 2–8 Nov");
 
     // Folded, the line on top keeps last week's name and a dot per day of it.
-    await act(() => tree?.update(h(Shared, { today, folded: true })));
+    await act(() => tree?.update(shared(h(Shared, { today, folded: true }), shownWeek)));
     expect(head()).toBe("Week · 2–8 Nov");
     const colors = root
       .find(
@@ -643,7 +667,7 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
       false,
       false,
     ]);
-    await act(() => tree?.update(h(Shared, { today })));
+    await act(() => tree?.update(shared(h(Shared, { today }), shownWeek)));
 
     // A screen reader pages with the header's actions, as far as the first workout's week.
     // Each says where it went.
@@ -680,16 +704,18 @@ it("pages back to earlier weeks with their own marks, and back to this one, neve
 
     // On Progress an earlier week shows its strength figure; the pill takes the word's room.
     await swipe(330);
-    await act(() => tree?.update(h(Shared, { today, mode: "progress" })));
+    await act(() => tree?.update(shared(h(Shared, { today, mode: "progress" }), shownWeek)));
     const summary = root.find((n) => n.props.accessibilityLabel?.startsWith("Strength "));
     expect(text(summary)).toEqual(["+5%"]);
     expect(summary.props.accessibilityLabel).toBe("Strength +5% over the week, 2 lifts");
     expect(pill()).toHaveLength(1);
 
     // The shown week is the bar's, kept across tabs, until a new day brings it back to this week.
-    await act(() => tree?.update(h(Shared, { today, mode: "history" })));
+    await act(() => tree?.update(shared(h(Shared, { today, mode: "history" }), shownWeek)));
     expect(head()).toBe("Week · 2–8 Nov");
-    await act(() => tree?.update(h(Shared, { today: today + 86_400_000, mode: "history" })));
+    await act(() =>
+      tree?.update(shared(h(Shared, { today: today + 86_400_000, mode: "history" }), shownWeek)),
+    );
     expect(head()).toBe("This week · 9–15 Nov");
   } finally {
     await act(() => tree?.unmount());
@@ -705,6 +731,7 @@ it("names the year of a week from another year", async () => {
     now: new Date(2027, 0, 1, 12).getTime(),
     earliest: 7,
     week: (back) => (back === 0 ? pastWeek(new Date(2026, 11, 28)) : week),
+    span: noSpan,
   };
   try {
     await act(() => {
@@ -724,10 +751,11 @@ it("settles the week on the web where a scroll reaches a page edge", async () =>
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   platform.OS = "web";
   let tree: ReactTestRenderer | undefined;
+  const shownWeek = createShownWeekStore();
   const today = new Date(2026, 10, 12).getTime();
   try {
     await act(() => {
-      tree = create(h(Shared, { today }));
+      tree = create(shared(h(Shared, { today }), shownWeek));
     });
     const root = (tree as ReactTestRenderer).root;
     const head = () => text(root)[0];
@@ -827,6 +855,247 @@ it("keeps a busy day's column and popover to five lifts, its worst drops among t
     await act(() => menu().props.onClose());
     await act(() => monday().props.onPress());
     expect(labels()).toHaveLength(6);
+  } finally {
+    await act(() => tree?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+/** The bar as the tabs hold it, with a span for Progress. */
+function Tabs({
+  mode,
+  folded = false,
+  value = "4w",
+  weeks,
+  today,
+  ...told
+}: {
+  mode: "train" | "progress";
+  folded?: boolean;
+  value?: "week" | "4w";
+  weeks: WeekBarWeeks;
+  today: number;
+  onSpan: (span: string) => void;
+  onHeight: (height: number, covered: number) => void;
+  onSpansHeight: (height: number) => void;
+}) {
+  const [back, setBack] = useShownWeek(today);
+  return h(WeekBar, {
+    weeks,
+    back,
+    onBack: setBack,
+    mode,
+    folded,
+    action: null,
+    span: progressSpan(value),
+    ...told,
+  });
+}
+
+it("covers the chosen span on Progress alone, paging by whole spans, with the choices under it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tree: ReactTestRenderer | undefined;
+  // Nine weeks of history: three spans of four weeks, the last ending with this week.
+  const column = (first: Date, over: Partial<SpanColumn> = {}): SpanColumn => ({
+    start: first.getTime(),
+    last: first.getTime(),
+    month: null,
+    current: false,
+    workouts: 0,
+    ticks: [],
+    strength: null,
+    ...over,
+  });
+  const monday = (ago: number) => new Date(2026, 10, 9 - 7 * ago);
+  const tick = (percent: number, record = false) => ({ start: percent, percent, record });
+  const spanAt = (_weeks: number, page: number): SpanBar => ({
+    start: monday(4 * page + 3).getTime(),
+    last: monday(4 * page).getTime(),
+    columns: [3, 2, 1, 0].map((ago) =>
+      column(monday(4 * page + ago), {
+        current: page === 0 && ago === 0,
+        ...(ago === 0
+          ? { workouts: 2, ticks: [tick(4, true), tick(-1)], strength: { percent: 1.5, lifts: 3 } }
+          : {}),
+      }),
+    ),
+    strength: { percent: page ? -2 : 3.4, lifts: 5 },
+  });
+  const long: WeekBarWeeks = {
+    now: new Date(2026, 10, 12, 20).getTime(),
+    earliest: 9,
+    week: (back) => pastWeek(monday(back)),
+    span: spanAt,
+  };
+  const shownWeek = createShownWeekStore();
+  const today = new Date(2026, 10, 12).getTime();
+  const onSpan = vi.fn();
+  const onHeight = vi.fn();
+  const onSpansHeight = vi.fn();
+  const bar = { weeks: long, today, onSpan, onHeight, onSpansHeight };
+  try {
+    await act(() => {
+      tree = create(shared(h(Tabs, { ...bar, mode: "progress" }), shownWeek));
+    });
+    const root = (tree as ReactTestRenderer).root;
+    const head = () => text(root)[0];
+    const columns = () =>
+      root
+        .findAll((n) => isType(n, "View") && /workouts?/.test(n.props.accessibilityLabel ?? ""))
+        .map((n) => n.props.accessibilityLabel);
+    const choices = () =>
+      root.findAll((n) => n.props.testID === "spans" && isType(n, "AnimatedView"));
+
+    // Four weeks: a column each, named by its first day, with the month where it changes.
+    expect(head()).toBe("4 weeks · 19 Oct – 15 Nov");
+    expect(columns()).toEqual([
+      "19–25 Oct, no workouts",
+      "26 Oct – 1 Nov, no workouts",
+      "2–8 Nov, no workouts",
+      "9–15 Nov, this week, 2 workouts, estimated strength up 1.5%, set a record",
+    ]);
+    expect(text(root).slice(1)).toEqual([
+      "+3.4%",
+      "Oct",
+      "19",
+      "\u00a0",
+      "26",
+      "Nov",
+      "2",
+      "\u00a0",
+      "9",
+    ]);
+    expect(
+      root.find((n) => n.props.accessibilityLabel?.startsWith("Strength ")).props
+        .accessibilityLabel,
+    ).toBe("Strength +3.4% over the 4 weeks, 5 lifts");
+
+    // The choices sit under it, and picking one is passed on.
+    const tabs = choices()[0]?.findByType("ChartTabs" as never).props;
+    expect(tabs?.options.map((o: { label: string }) => o.label)).toEqual([
+      "Week",
+      "4 weeks",
+      "3 months",
+      "Year",
+    ]);
+    expect(tabs?.value).toBe("4w");
+    tabs?.onChange("year");
+    expect(onSpan).toHaveBeenCalledWith("year");
+    // Their height is reported apart from the bar's, so other tabs' content doesn't move.
+    choices()[0]?.props.onLayout({ nativeEvent: { layout: { height: 44 } } });
+    expect(onSpansHeight).toHaveBeenLastCalledWith(34);
+    expect(onHeight).not.toHaveBeenCalled();
+
+    // A swipe goes back a whole span, as far as the one the first workout is in.
+    const days = root.find(
+      (n) =>
+        isType(n, "AnimatedView") &&
+        "accessibilityElementsHidden" in n.props &&
+        n.props.testID !== "spans",
+    );
+    await act(() => days.props.onLayout({ nativeEvent: { layout: { width: 330, height: 48 } } }));
+    const list = () => root.find((n) => isType(n, "FlatList"));
+    expect(list().props.data).toEqual([2, 1, 0]);
+    const swipe = (x: number) =>
+      act(() => list().props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x } } }));
+    await swipe(330);
+    expect(head()).toBe("4 weeks · 21 Sept – 18 Oct".replace("Sept", shortMonth(8)));
+    const pill = () =>
+      root.findAll(
+        (n) => isType(n, "Tap") && n.props.accessibilityLabel === "Back to the latest 4 weeks",
+      );
+    expect(text(pill()[0] as never)).toEqual(["Latest"]);
+    const header = root.find((n) => isType(n, "Text") && n.props.accessibilityRole === "header");
+    expect(header.props.accessibilityActions.map((a: { label: string }) => a.label)).toEqual([
+      "Previous 4 weeks",
+      "Next 4 weeks",
+    ]);
+
+    // Another tab shows a week of that span, with no choices; Week on Progress keeps that week.
+    await act(() => tree?.update(shared(h(Tabs, { ...bar, mode: "train" }), shownWeek)));
+    expect(head()).toBe("Week · 12–18 Oct");
+    expect(choices()).toHaveLength(0);
+    await act(() =>
+      tree?.update(shared(h(Tabs, { ...bar, mode: "progress", value: "week" }), shownWeek)),
+    );
+    expect(head()).toBe("Week · 12–18 Oct");
+    expect(choices()).toHaveLength(1);
+    // Back on four weeks, it is still the span holding it.
+    await act(() => tree?.update(shared(h(Tabs, { ...bar, mode: "progress" }), shownWeek)));
+    expect(head()).toBe("4 weeks · 21 Sept – 18 Oct".replace("Sept", shortMonth(8)));
+
+    // Folded, the choices go with the columns, out of reach of taps and screen readers.
+    await act(() =>
+      tree?.update(shared(h(Tabs, { ...bar, mode: "progress", folded: true }), shownWeek)),
+    );
+    expect(choices()[0]?.props).toMatchObject({
+      pointerEvents: "none",
+      accessibilityElementsHidden: true,
+      "aria-hidden": true,
+    });
+    await act(() => tree?.update(shared(h(Tabs, { ...bar, mode: "progress" }), shownWeek)));
+    expect(choices()[0]?.props.pointerEvents).toBe("auto");
+    await act(() => pill()[0]?.props.onPress());
+    expect(head()).toBe("4 weeks · 19 Oct – 15 Nov");
+  } finally {
+    await act(() => tree?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("names a month over its first full column in a longer span, so narrow heads don't run together", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let tree: ReactTestRenderer | undefined;
+  // Thirteen weeks from Monday 28 September: the only one of its month.
+  const columns = Array.from({ length: 13 }, (_, i): SpanColumn => {
+    const start = new Date(2026, 8, 28 + 7 * i).getTime();
+    const empty = { month: null, current: i === 12, workouts: 0, ticks: [], strength: null };
+    return { start, last: start, ...empty };
+  });
+  const quarter: SpanBar = {
+    start: columns[0]?.start as number,
+    last: columns[12]?.start as number,
+    columns,
+    strength: null,
+  };
+  try {
+    await act(() => {
+      tree = create(
+        h(WeekBar, {
+          weeks: { ...weeks, now: new Date(2026, 11, 22).getTime(), span: () => quarter },
+          mode: "progress",
+          action: null,
+          span: progressSpan("3m"),
+        }),
+      );
+    });
+    const root = (tree as ReactTestRenderer).root;
+    const heads = root
+      .findAll((n) => isType(n, "View") && /workouts/.test(n.props.accessibilityLabel ?? ""))
+      .map((column) => text(column)[0] ?? "");
+    expect(heads.map((head) => head.trim())).toEqual([
+      "",
+      "Oct",
+      "",
+      "",
+      "",
+      "Nov",
+      "",
+      "",
+      "",
+      "",
+      "Dec",
+      "",
+      "",
+    ]);
+    // The narrow columns limit how far their type grows; an unlimited line beside them keeps the
+    // bar as tall as on the other tabs at any text size.
+    const limits = root
+      .findAll((n) => isType(n, "FlatList") || isType(n, "View"))
+      .filter((n) => n.props.style?.width === 0)
+      .flatMap((strut) => strut.findAll((n) => isType(n, "Text")))
+      .map((n) => n.props.maxFontSizeMultiplier);
+    expect(limits).toEqual([undefined, undefined]);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();

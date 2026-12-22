@@ -1,6 +1,12 @@
 import { MUSCLE_GROUPS, type MuscleGroup } from "@leve/core";
-import { creditMuscles, type MuscleAmounts, type TargetLookup } from "./muscle-map.ts";
+import {
+  creditMuscles,
+  type MuscleAmounts,
+  periodMuscleActivity,
+  type TargetLookup,
+} from "./muscle-map.ts";
 import type { ExerciseHistory } from "./progress.ts";
+import { type SpanBounds, weekAfter, weeksBetween } from "./progress-span.ts";
 import { calendarDaysBetween } from "./time.ts";
 import { startOfWeek } from "./train.ts";
 
@@ -10,11 +16,7 @@ export const WEEKLY_MUSCLES: readonly MuscleGroup[] = MUSCLE_GROUPS.filter(
 );
 const COUNTED = new Set<string>(WEEKLY_MUSCLES);
 
-/** How many full weeks each weekly average looks back: about a month, three months and a year. */
-export const AVERAGE_WINDOWS = [4, 13, 52] as const;
-export type AverageWindow = (typeof AVERAGE_WINDOWS)[number];
-
-/** The most full weeks kept: the longest window. */
+/** The most full weeks a muscle's own page looks back over. */
 export const WEEKS_KEPT = 52;
 
 export interface MuscleWeek {
@@ -37,10 +39,6 @@ export interface MuscleWeeks {
   /** Each muscle trained in the kept weeks or this one. Muscles never trained there are absent. */
   muscles: Map<MuscleGroup, MuscleWeek>;
 }
-
-/** Whole weeks from the week starting at `start` to the one starting at `current` (DST-safe). */
-const weeksBetween = (start: number, current: number) =>
-  Math.round(calendarDaysBetween(start, current) / 7);
 
 /**
  * Sets per muscle in each calendar week (weeks start on `firstWeekday`): the last `WEEKS_KEPT`
@@ -118,55 +116,80 @@ export function weeklyAverage(weeks: readonly number[], window: number, history:
   return sum / span;
 }
 
+/** How many weeks before a single week its average looks back over. */
+export const USUAL_WEEKS = 4;
+
+/** A muscle's weekly sets over a span, against the weeks before it. */
 export interface WeeklyRow {
   group: MuscleGroup;
-  current: number;
-  /** The average for each window, null without a full week of history. */
-  averages: Record<AverageWindow, number | null>;
+  /** Its sets a week over the span, or a single week's own sets. */
+  sets: number;
+  /** Its average week before the span; null without a full week of history there. */
+  usual: number | null;
+  /** What `sets` compares with: `usual`, or as much of it as the days of a week under way hold. */
+  expected: number | null;
+}
+
+export interface WeeklySpan {
+  /** The span's length in calendar weeks. */
+  weeks: number;
+  /** The days of its last week that have begun: 7 once that week is over. */
+  days: number;
+  /** How many weeks `usual` looks back over with enough history: the span before, or four weeks. */
+  window: number;
+  /** How many of them there are, from the first workout's week on. */
+  used: number;
+  /** The biggest change either way first, then the most sets, then by name. */
+  rows: WeeklyRow[];
 }
 
 /**
- * The muscles as rows for the weekly table: most sets per week over three months first, then most
- * this week, then by name.
+ * Each muscle's sets a week over a span against the span before it, or over a single week against
+ * the average of the four before. A week under way counts for the days of it that have begun, and
+ * weeks before the first workout don't count at all, so neither makes training look lighter.
+ * Weeks without training after that count as zero.
  */
-export function weeklyRows(data: MuscleWeeks): WeeklyRow[] {
+export function weeklySpan(
+  exercises: ExerciseHistory[],
+  firstWorkout: number | undefined,
+  bounds: SpanBounds,
+  firstWeekday: number,
+  lookup: TargetLookup,
+  secondaries = true,
+): WeeklySpan {
+  const { weeks, start, last, end } = bounds;
+  const window = weeks === 1 ? USUAL_WEEKS : weeks;
+  const days = Math.min(7, calendarDaysBetween(last, end));
+  const first = firstWorkout === undefined ? end : startOfWeek(firstWorkout, firstWeekday);
+  const since = weekAfter(start, -window);
+  const used = Math.max(0, Math.min(window, weeksBetween(first, start)));
+  // At least a week, so the first days of training don't read as a week at that rate.
+  const elapsed = Math.max(7, calendarDaysBetween(Math.max(start, first), end)) / 7;
+  const setsIn = (from: number, to: number) =>
+    periodMuscleActivity(exercises, from, to, lookup, "sets", secondaries).amounts;
+  const now = setsIn(start, end);
+  const before = used > 0 ? setsIn(since, start) : {};
   const rows: WeeklyRow[] = [];
-  for (const [group, row] of data.muscles) {
-    const averages = Object.fromEntries(
-      AVERAGE_WINDOWS.map((window) => [window, weeklyAverage(row.weeks, window, data.history)]),
-    ) as Record<AverageWindow, number | null>;
-    rows.push({ group, current: row.current, averages });
+  for (const group of WEEKLY_MUSCLES) {
+    const total = now[group] ?? 0;
+    const earlier = before[group] ?? 0;
+    if (!total && !earlier) continue;
+    const usual = used > 0 ? earlier / used : null;
+    rows.push({
+      group,
+      sets: weeks === 1 ? total : total / elapsed,
+      usual,
+      expected: usual === null || weeks > 1 ? usual : (usual * days) / 7,
+    });
   }
-  return rows.sort(
-    (a, b) =>
-      (b.averages[13] ?? 0) - (a.averages[13] ?? 0) ||
-      b.current - a.current ||
-      a.group.localeCompare(b.group),
-  );
+  // To the tenth shown, so rows that read the same don't order by what was rounded away.
+  const change = ({ sets, expected }: WeeklyRow) =>
+    Math.round(Math.abs(sets - (expected ?? sets)) * 10);
+  rows.sort((a, b) => change(b) - change(a) || b.sets - a.sets || a.group.localeCompare(b.group));
+  return { weeks, days, window, used, rows };
 }
 
-/**
- * The days of the week under way that have begun, today included: 1 on its first day, 7 on its
- * last.
- */
-export function weekDaysGone(data: MuscleWeeks, now: number): number {
-  return Math.min(7, Math.max(1, calendarDaysBetween(data.current, now) + 1));
-}
-
-/**
- * The sets an average week has reached by the end of the day `days` into it, counting its days
- * evenly: the whole average on the week's last day.
- */
-export function averageByNow(average: number, days: number): number {
-  return (average * days) / 7;
-}
-
-/** The most sets a row reaches this week or on any average: where the weekly bars end. */
+/** The most sets a week a row reaches in the span or before it: where the bars end. */
 export function weeklyScale(rows: readonly WeeklyRow[]): number {
-  let most = 1;
-  for (const row of rows) {
-    most = Math.max(most, row.current);
-    for (const window of AVERAGE_WINDOWS) most = Math.max(most, row.averages[window] ?? 0);
-  }
-  return most;
+  return Math.max(1, ...rows.flatMap(({ sets, usual }) => [sets, usual ?? 0]));
 }

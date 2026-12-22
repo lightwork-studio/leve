@@ -122,12 +122,15 @@ export function ChartTabs<T extends string>({
   value,
   onChange,
   quiet = false,
+  spread = false,
 }: {
   options: readonly Option<T>[];
   value: T;
   onChange: (value: T) => void;
   /** Small labels with a thin underline, for a card's heading line. */
   quiet?: boolean;
+  /** Quiet tabs set apart across the whole width, under the week bar. */
+  spread?: boolean;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
@@ -181,7 +184,7 @@ export function ChartTabs<T extends string>({
   // A card's heading leaves room for its few short labels, so they hold still rather than scroll.
   if (quiet) {
     return (
-      <View accessibilityRole="tablist" style={styles.tabsQuiet}>
+      <View accessibilityRole="tablist" style={[styles.tabsQuiet, spread && styles.tabsSpread]}>
         {content}
       </View>
     );
@@ -378,6 +381,7 @@ const sheet = themedStyles((c) => ({
   tabLabel: { ...type.action },
   // Padded rather than spaced apart, so the short labels take a 44 pt tap.
   tabsQuiet: { flexDirection: "row", flexGrow: 0, flexShrink: 0, marginHorizontal: -QUIET_PADDING },
+  tabsSpread: { justifyContent: "space-between", marginHorizontal: 0 },
   tabQuiet: { borderBottomWidth: 0, paddingHorizontal: QUIET_PADDING },
   underlineQuiet: {
     bottom: 10,

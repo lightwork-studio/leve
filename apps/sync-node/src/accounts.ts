@@ -3,7 +3,7 @@
 
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { recoverInterruptedWrite, type SqlConnection, type SqlEngine } from "@leve/storage";
-import type { Authenticator } from "@leve/sync/server";
+import { type Authenticator, cleanDeviceName } from "@leve/sync/server";
 
 /*
  * Who may sync with a self-hosted server: the accounts its operator created and the phones paired
@@ -45,23 +45,8 @@ CREATE TABLE pairings (
 
 /** Account names are for the operator: short, printable, no surprises in a terminal. */
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._'-]{0,63}$/u;
-/** What a phone calls itself; shown in the device list. */
-const MAX_DEVICE_NAME = 64;
 /** Account ids look like this; a name never does, so a name can never be mistaken for an id. */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * A phone chooses its own name, and the operator reads it in a terminal: control characters and
- * other invisible ones go, and it is cut by characters, not UTF-16 units.
- */
-export function cleanDeviceName(name: string): string {
-  const visible = name
-    // Joiners stay: emoji sequences and many scripts need them, and they can't steer a terminal.
-    .replace(/(?:[^\P{C}\u200c\u200d]|[\p{Zl}\p{Zp}])+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return [...visible].slice(0, MAX_DEVICE_NAME).join("").trim() || "Phone";
-}
 
 export class AccountsError extends Error {
   override name = "AccountsError";

@@ -25,7 +25,7 @@ export const DELETION_FAILED =
   "Leve couldn't delete your account. Check the connection and try again.";
 const UNFINISHED =
   "Your synced workouts are deleted from the server, but deleting your account didn't finish. Try again to finish it.";
-const OTHER_APPLE_ID =
+export const OTHER_APPLE_ID =
   "Apple didn't confirm this account. Try again with the Apple ID you use for Leve.";
 const APPLE_FAILED = "Apple couldn't confirm it's you. Try again.";
 const NOT_AVAILABLE = "Deleting accounts isn't available right now. Try again later.";

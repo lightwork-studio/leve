@@ -1,5 +1,5 @@
 import type { WeightUnit } from "@leve/core";
-import { Link, useLocalSearchParams } from "expo-router";
+import { Link, router, useLocalSearchParams, useNavigation } from "expo-router";
 import { memo, useMemo, useState } from "react";
 import { FlatList, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,7 +17,10 @@ import {
   emptyLead,
   exerciseMetrics,
   exerciseRecords,
+  type LiveSession,
+  type LiveStanding,
   lineAxis,
+  liveStanding,
   METRIC_AXIS,
   METRIC_KIND,
   metricPoints,
@@ -54,6 +57,7 @@ import { Group, SectionLabel } from "../../src/ui/group.tsx";
 import { ChevronIcon } from "../../src/ui/icons.tsx";
 import { KeyboardRoom } from "../../src/ui/keyboard-room.tsx";
 import { LineChart } from "../../src/ui/line-chart.tsx";
+import { useLiveSession } from "../../src/ui/live/use-live-session.ts";
 import { ExerciseMuscles } from "../../src/ui/muscle-map.tsx";
 import { pairGridCell } from "../../src/ui/pair-grid.ts";
 import { RecordMark } from "../../src/ui/record-mark.tsx";
@@ -101,6 +105,12 @@ const METRIC_TAG: Record<ExerciseMetric, string> = {
   longestDistance: "distance",
 };
 
+/** What the chart and a record's tile call the workout in progress: today, or the day it started. */
+const liveDay = (live: LiveSession, today: number) =>
+  new Date(live.planned.time).toDateString() === new Date(today).toDateString()
+    ? "Today"
+    : shortDay(live.planned.time);
+
 /** Sessions shown before "Show all". */
 const SESSIONS_SHOWN = 8;
 
@@ -108,8 +118,11 @@ const NO_SESSIONS: ExerciseSession[] = [];
 
 /**
  * One exercise: its muscles, a chart of the chosen measure that follows the finger, its records,
- * and the sessions that did it, in that order wherever it is opened from. An exercise of the
- * user's own is tagged Custom, goes by its current name, and has an Edit pill that opens its form.
+ * and the sessions that did it, in that order wherever it is opened from. While a workout in
+ * progress has the exercise, the chart runs on to where that workout would leave it as entered, and
+ * the records it would beat show it too, both marked as not earned until the sets are logged. An
+ * exercise of the user's own is tagged Custom, goes by its current name, and has an Edit pill that
+ * opens its form.
  */
 export default function ExerciseScreen() {
   const { id, workoutId, activeEntryId, from } = useLocalSearchParams<{
@@ -118,7 +131,10 @@ export default function ExerciseScreen() {
     activeEntryId?: string;
     from?: string;
   }>();
-  const { settings, index, muscleTargets, catalog } = useProgress();
+  const progress = useProgress();
+  const { settings, index, muscleTargets, catalog } = progress;
+  const live = useLiveSession(id, progress);
+  const navigation = useNavigation();
   const { store } = useAppData();
   const styles = useStyles(sheet);
   const c = useColors();
@@ -263,6 +279,14 @@ export default function ExerciseScreen() {
       onMetric={setMetric}
       range={range}
       onRange={setRange}
+      live={live}
+      onLive={() => {
+        // Back to the workout where it is open underneath, so it never opens a second time.
+        const routes: { name: string }[] = navigation.getState()?.routes ?? [];
+        if (routes.some(({ name }) => name === "workout/active"))
+          router.dismissTo("/workout/active");
+        else router.push("/workout/active");
+      }}
     />
   ) : null;
 
@@ -334,6 +358,8 @@ function Summary({
   onMetric,
   range,
   onRange,
+  live,
+  onLive,
 }: {
   today: number;
   history: ExerciseHistory;
@@ -343,6 +369,8 @@ function Summary({
   onMetric: (metric: ExerciseMetric) => void;
   range: Range;
   onRange: (range: Range) => void;
+  live: LiveSession | null;
+  onLive: () => void;
 }) {
   const styles = useStyles(sheet);
   const metrics = useMemo(
@@ -356,7 +384,13 @@ function Summary({
   const chart = useMemo(() => {
     const d = new Date(today);
     const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
-    const points = metricPoints(history.sessions, metric, rangeStart(range, today));
+    // The chart as finishing the workout now would leave it, one point a day included.
+    const sessions = live
+      ? [live.planned, ...history.sessions].sort((a, b) => b.time - a.time)
+      : history.sessions;
+    const points = metricPoints(sessions, metric, rangeStart(range, today));
+    const finished = metricPoints(history.sessions, metric, rangeStart(range, today));
+    const liveAt = points.findIndex((p) => p.workoutId === live?.planned.workoutId);
     const from = range === "All" ? (points[0]?.time ?? today) : rangeStart(range, today);
     const span = end - from || 1;
     const shown = points.map((p) => ({
@@ -371,6 +405,8 @@ function Summary({
     }));
     return {
       raw: points,
+      finished,
+      live: liveAt,
       points: shown,
       axis: lineAxis(
         shown.map((p) => p.value),
@@ -380,23 +416,41 @@ function Summary({
       lead:
         lead === null
           ? null
-          : { share: lead, label: `No sessions before ${shortDay(points[0]?.time ?? from)}` },
-      best: points.reduce((most, p) => Math.max(most, p.value), 0),
+          : {
+              share: lead,
+              label:
+                live && finished.length === 0
+                  ? `No sessions in ${RANGE_SPANS[range]}`
+                  : `No sessions before ${shortDay(points[0]?.time ?? from)}`,
+            },
+      best: finished.reduce((most, p) => Math.max(most, p.value), 0),
     };
-  }, [history, metric, range, unit, today]);
+  }, [history, live, metric, range, unit, today]);
 
   const records = useMemo(() => exerciseRecords(history), [history]);
+  const standings = useMemo(
+    () => new Map(live ? metrics.map((m) => [m, liveStanding(history, live, m)] as const) : []),
+    [history, live, metrics],
+  );
   const kind = chartName(metric, history.type);
   const found = picked === null ? -1 : chart.raw.findIndex((p) => p.time === picked);
-  const at = found < 0 ? chart.raw.length - 1 : found;
+  // The workout in progress leads until another day is picked.
+  const at = found >= 0 ? found : chart.live >= 0 ? chart.live : chart.raw.length - 1;
   const point = chart.raw[at] ?? null;
-  const latest = chart.raw.at(-1) ?? null;
+  const latest = chart.finished.at(-1) ?? null;
   const session = point ? history.sessions.find((s) => s.workoutId === point.workoutId) : null;
-  const rise = chart.raw.length > 1 && latest ? latest.value - (chart.raw[0]?.value ?? 0) : 0;
+  // What was reached so far: a workout still in progress isn't part of it.
+  const rise = latest ? latest.value - (chart.finished[0]?.value ?? 0) : 0;
   const day = (time: number) => dayLabel(new Date(time).toISOString());
-  const description = latest
-    ? `${kind} over ${RANGE_SPANS[range]}, ${chart.raw.length} ${chart.raw.length === 1 ? "day" : "days"} trained (each day's best): best ${metricLabel(metric, chart.best, unit, prefs)}, latest ${metricLabel(metric, latest.value, unit, prefs)} on ${day(latest.time)}.`
+  const standing = chart.live >= 0 ? (standings.get(metric) ?? null) : null;
+  const liveName = live ? liveDay(live, today) : "";
+  const liveText = standing
+    ? `${liveName}, ${standing.earned ? "logged" : "as entered"}: ${metricLabel(metric, standing.value, unit, prefs)}${standing.beaten === null ? "" : standing.earned ? ", a record" : ", would be a record"}`
+    : "";
+  const past = latest
+    ? `${kind} over ${RANGE_SPANS[range]}, ${chart.finished.length} ${chart.finished.length === 1 ? "day" : "days"} trained (each day's best): best ${metricLabel(metric, chart.best, unit, prefs)}, latest ${metricLabel(metric, latest.value, unit, prefs)} on ${day(latest.time)}.`
     : `${kind}: no sessions in ${RANGE_SPANS[range]}.`;
+  const description = liveText ? `${past} ${liveText}.` : past;
 
   return (
     <View>
@@ -433,9 +487,11 @@ function Summary({
       <View style={styles.card}>
         <View style={styles.gauge}>
           <Text style={styles.label} numberOfLines={1}>
-            {point
-              ? `${shortDay(point.time)} · ${session?.workoutTitle || "Workout"}`
-              : "No sessions"}
+            {standing && at === chart.live
+              ? `${liveName} · ${standing.earned ? "logged" : "as entered"}`
+              : point
+                ? `${shortDay(point.time)} · ${session?.workoutTitle || "Workout"}`
+                : "No sessions"}
           </Text>
           <Headline
             metric={metric}
@@ -443,12 +499,17 @@ function Summary({
             unit={unit}
             prefs={prefs}
             turn={`${metric}-${at}-${range}`}
+            quiet={standing !== null && at === chart.live && !standing.earned}
           />
-          <Text style={styles.line} numberOfLines={1}>
-            {point
-              ? `${rise > 0 ? `▲ ${metricLabel(metric, rise, unit, prefs)} ${RANGE_CHANGE[range]} · ` : ""}${session?.counted ?? 0} ${session?.counted === 1 ? "set" : "sets"}`
-              : `No sessions in ${RANGE_SPANS[range]}`}
-          </Text>
+          {live && standing && at === chart.live ? (
+            <LiveLine live={live} standing={standing} metric={metric} unit={unit} prefs={prefs} />
+          ) : (
+            <Text style={styles.line} numberOfLines={1}>
+              {point
+                ? `${rise > 0 ? `▲ ${metricLabel(metric, rise, unit, prefs)} ${RANGE_CHANGE[range]} · ` : ""}${session?.counted ?? 0} ${session?.counted === 1 ? "set" : "sets"}`
+                : `No sessions in ${RANGE_SPANS[range]}`}
+            </Text>
+          )}
         </View>
         <View style={styles.chart}>
           <LineChart
@@ -459,7 +520,16 @@ function Summary({
             lead={chart.lead}
             selected={at}
             onSelect={(i) => setPicked(chart.raw[i]?.time ?? null)}
+            live={
+              standing && {
+                index: chart.live,
+                label: liveName,
+                earned: standing.earned,
+                record: standing.beaten !== null,
+              }
+            }
             describe={(i) => {
+              if (standing && i === chart.live) return liveText;
               const p = chart.raw[i];
               return p ? `${day(p.time)}: ${metricLabel(metric, p.value, unit, prefs)}` : "";
             }}
@@ -485,8 +555,41 @@ function Summary({
         <Group label="Personal records" aside="All time" style={styles.group}>
           <View style={styles.grid}>
             {records.map((record, i) => {
-              const [figure, figureUnit] = metricParts(record.metric, record.value, unit, prefs);
               const place = pairGridCell(i, records.length);
+              // One style object: on the web, Link rejects a list of styles.
+              const cell = StyleSheet.flatten([
+                styles.cell,
+                place.wide && styles.cellWide,
+                place.left && styles.cellLeft,
+                place.top && styles.cellTop,
+              ]);
+              const now = standings.get(record.metric);
+              if (now && now.beaten !== null) {
+                const [was] = metricParts(record.metric, now.beaten, unit, prefs);
+                return (
+                  <Tap
+                    key={record.metric}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${recordName(record.metric, history.type)}, ${metricLabel(record.metric, now.value, unit, prefs)}, ${liveName}, ${now.earned ? "logged" : "as entered, not logged yet"}, was ${metricLabel(record.metric, now.beaten, unit, prefs)}`}
+                    accessibilityHint="Goes to the workout in progress"
+                    onPress={onLive}
+                    scaleTo={0.98}
+                    style={cell}
+                  >
+                    <RecordFigure
+                      history={history}
+                      metric={record.metric}
+                      value={now.value}
+                      unit={unit}
+                      prefs={prefs}
+                      open={!now.earned}
+                    />
+                    <Text style={styles.cellDate} numberOfLines={1}>
+                      <Text style={styles.record}>{liveName}</Text> · was {was}
+                    </Text>
+                  </Tap>
+                );
+              }
               return (
                 <Link
                   key={record.metric}
@@ -505,24 +608,15 @@ function Summary({
                     accessibilityLabel={`${recordName(record.metric, history.type)}, ${metricLabel(record.metric, record.value, unit, prefs)}, ${dayLabel(record.startedAt)}`}
                     accessibilityHint="Opens the workout where it was set"
                     scaleTo={0.98}
-                    // One style object: on the web, Link rejects a list of styles.
-                    style={StyleSheet.flatten([
-                      styles.cell,
-                      place.wide && styles.cellWide,
-                      place.left && styles.cellLeft,
-                      place.top && styles.cellTop,
-                    ])}
+                    style={cell}
                   >
-                    <View style={styles.cellLabel}>
-                      <RecordMark small />
-                      <Text style={[styles.label, styles.flex]} numberOfLines={1}>
-                        {recordName(record.metric, history.type)}
-                      </Text>
-                    </View>
-                    <Text style={styles.cellNumber} numberOfLines={1}>
-                      {figure}
-                      {figureUnit ? <Text style={styles.unit}> {figureUnit}</Text> : null}
-                    </Text>
+                    <RecordFigure
+                      history={history}
+                      metric={record.metric}
+                      value={record.value}
+                      unit={unit}
+                      prefs={prefs}
+                    />
                     <Text style={styles.cellDate} numberOfLines={1}>
                       {shortDay(Date.parse(record.startedAt))}
                     </Text>
@@ -533,6 +627,84 @@ function Summary({
           </View>
         </Group>
       )}
+    </View>
+  );
+}
+
+/** A record's name and value in its tile, quiet and with an open mark while it isn't earned yet. */
+function RecordFigure({
+  history,
+  metric,
+  value,
+  unit,
+  prefs,
+  open = false,
+}: {
+  history: ExerciseHistory;
+  metric: ExerciseMetric;
+  value: number;
+  unit: WeightUnit;
+  prefs: DistancePreferences;
+  open?: boolean;
+}) {
+  const styles = useStyles(sheet);
+  const [figure, figureUnit] = metricParts(metric, value, unit, prefs);
+  return (
+    <>
+      <View style={styles.cellLabel}>
+        <RecordMark small open={open} />
+        <Text style={[styles.label, styles.flex]} numberOfLines={1}>
+          {recordName(metric, history.type)}
+        </Text>
+      </View>
+      <Text style={[styles.cellNumber, open && styles.quiet]} numberOfLines={1}>
+        {figure}
+        {figureUnit ? <Text style={styles.unit}> {figureUnit}</Text> : null}
+      </Text>
+    </>
+  );
+}
+
+/** Under the workout in progress's value: how it compares with last time, and if it is a record. */
+function LiveLine({
+  live,
+  standing,
+  metric,
+  unit,
+  prefs,
+}: {
+  live: LiveSession;
+  standing: LiveStanding;
+  metric: ExerciseMetric;
+  unit: WeightUnit;
+  prefs: DistancePreferences;
+}) {
+  const styles = useStyles(sheet);
+  const label = (value: number) => metricLabel(metric, value, unit, prefs);
+  const { value, last, beaten, earned } = standing;
+  const versus = !last
+    ? ""
+    : label(value) === label(last.value)
+      ? `Same as ${shortDay(last.time)} · `
+      : `${value > last.value ? "▲" : "▼"} ${label(Math.abs(value - last.value))} vs ${shortDay(last.time)} · `;
+  if (beaten === null)
+    return (
+      <Text style={styles.line} numberOfLines={1}>
+        {versus}
+        {live.done} of {live.sets} {live.sets === 1 ? "set" : "sets"} logged
+      </Text>
+    );
+  return (
+    <View style={styles.liveLine}>
+      <Text style={[styles.line, styles.shrink]} numberOfLines={1}>
+        {versus.trimEnd()}
+      </Text>
+      <View style={styles.liveMark}>
+        <RecordMark small open={!earned} />
+      </View>
+      <Text style={[styles.line, styles.record]} numberOfLines={1}>
+        {earned ? "record" : "would be a record"}
+      </Text>
     </View>
   );
 }
@@ -647,12 +819,15 @@ function Headline({
   unit,
   prefs,
   turn,
+  quiet,
 }: {
   metric: ExerciseMetric;
   value: number | null;
   unit: WeightUnit;
   prefs: DistancePreferences;
   turn: string;
+  /** Not earned yet: a workout in progress, as entered. */
+  quiet: boolean;
 }) {
   const styles = useStyles(sheet);
   const rolled = useRolling(value ?? 0, 300, value === null ? null : turn);
@@ -666,7 +841,7 @@ function Headline({
       numberOfLines={1}
       accessibilityLabel={value === null ? "" : metricLabel(metric, value, unit, prefs)}
     >
-      <Text style={styles.figure}>{figure}</Text>
+      <Text style={[styles.figure, quiet && styles.quiet]}>{figure}</Text>
       {figureUnit !== "" && <Text style={styles.figureUnit}> {figureUnit}</Text>}
     </Text>
   );
@@ -737,6 +912,12 @@ const sheet = themedStyles((c) => ({
   figure: { ...numeral(66), color: c.fg },
   figureUnit: { ...type.unit, fontSize: 13, color: c.fg3 },
   line: { ...type.value, fontSize: 11.5, color: c.fg2, marginTop: 11, minHeight: 15 },
+  quiet: { color: c.fg2 },
+  liveLine: { flexDirection: "row", alignItems: "center", gap: 7 },
+  // Level with the text, whose space above is part of its style.
+  liveMark: { marginTop: 11 },
+  shrink: { flexShrink: 1 },
+  record: { color: c.record },
   chart: { paddingTop: 8, paddingHorizontal: 16 },
   pad: { paddingTop: 12, paddingHorizontal: 16, paddingBottom: 14 },
   grid: { flexDirection: "row", flexWrap: "wrap" },

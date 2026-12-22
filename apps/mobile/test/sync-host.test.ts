@@ -21,6 +21,7 @@ import {
   forgetServerChoice,
   ownServer,
 } from "../src/sync/own-server-store.ts";
+import { forgetCachedPhoneKey } from "../src/sync/phone-key.ts";
 import { turnSyncOff } from "../src/sync/sync-destination.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import {
@@ -36,6 +37,7 @@ import {
   setSignedOutOnPurpose,
   setSyncPaused,
   signedOutOnPurpose,
+  signingInAgain,
   syncPaused,
   writeLastSynced,
 } from "../src/sync/sync-preferences.ts";
@@ -43,7 +45,7 @@ import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts
 import { paper } from "../src/theme.ts";
 import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { clerk } from "./support/clerk-expo.ts";
-import { files } from "./support/expo-file-system.ts";
+import { File, files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
 
 /* The prompts sync shows, driven by a stand-in session whose status the tests set. */
@@ -231,10 +233,15 @@ vi.mock("../src/ui/enter.tsx", () => ({
     h("div", { role: props.role }, children),
 }));
 
+/** A server that gives no phone a key of its own, so these sync with their Clerk session. */
+const noPhoneKey = () => new Response(null, { status: 503 });
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async () => noPhoneKey());
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  forgetCachedPhoneKey();
   files.clear();
   forgetDevicePreferences();
   clerk.reset();
@@ -536,6 +543,428 @@ it("asks to sign in again whenever the sign-in ran out, with pausing as the way 
   expect(screen()).toContain("Your sign-in has run out.");
 });
 
+it("says it is signed out during a workout logged here, and asks to sign in once it ends", async () => {
+  data.account = "user_1";
+  data.workout = true;
+  writeDevicePreference("sync.workoutHere", "w");
+  route.path = "/workout/active";
+  await render();
+  // The server refused the sign-in mid-workout: named as a problem, not a question for later.
+  await report({ prompt: { kind: "sign_in" } });
+  expect(screen()).not.toContain("Your sign-in has run out. Until you sign in again");
+  expect(screen()).not.toContain("Sync waits");
+  expect(screen()).toContain("Sign-in needed · not syncing");
+  expect(screen()).toContain(
+    "Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. You can do it now or when this workout ends.",
+  );
+  expect(document.querySelector("output")?.dataset.tone).toBe("problem");
+
+  // Clerk ended the session altogether (no session runs): the same note.
+  clerk.signedIn = false;
+  await render();
+  expect(screen()).toContain("Sign-in needed · not syncing");
+  expect(document.querySelector("output")?.dataset.tone).toBe("problem");
+
+  // The tabs' week bar tags it too.
+  route.path = "/";
+  await renderWithTag();
+  expect(header()).toBe("Sign-in needed");
+  expect(tone()).toBe("problem");
+
+  // Finished, still on the finish screen: the question comes up on leaving it.
+  data.workout = false;
+  writeDevicePreference("sync.workoutHere", "");
+  route.path = "/workout/finish";
+  await render();
+  expect(screen()).toContain("Sign-in needed · not syncing");
+  expect(screen()).toContain("You can do it now or when you leave this screen.");
+
+  // Ended: the sign-in question comes up straight away.
+  data.workout = false;
+  writeDevicePreference("sync.workoutHere", "");
+  route.path = "/";
+  await render();
+  expect(screen()).toContain("Your sign-in has run out. Until you sign in again");
+  expect(screen()).not.toContain("Sign-in needed · not syncing");
+});
+
+describe("signing in during a workout", () => {
+  let above: HTMLDivElement;
+  let modal: Root;
+  /** The live workout's native modal: the line there is drawn apart from SyncHost. */
+  const drawLive = () => act(async () => modal.render(h(SyncLineOverSheet, { top: 47 })));
+  const line = () => above.textContent;
+  const dialog = "Sign in again";
+  /** Taps the line above the live workout: the note itself, or its Sign in button. */
+  const tapLine = (part: "note" | "button") =>
+    act(async () => {
+      const [note, button] = above.querySelectorAll<HTMLElement>("[role=button]");
+      const target = part === "note" ? note : button;
+      if (!target) throw Error(`Missing the line's ${part}`);
+      target.click();
+    });
+  /** Taps Sign in with Apple, and dismisses the sheet once the app has seen the sign-out. */
+  const dismissApple = async () => {
+    let dismiss = () => {};
+    clerk.appleFlow = () =>
+      new Promise((resolve) => {
+        dismiss = () => resolve({ createdSessionId: null });
+      });
+    await tap("Sign in with Apple");
+    await render();
+    await act(async () => {
+      dismiss();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await render();
+  };
+  beforeEach(async () => {
+    above = document.createElement("div");
+    document.body.append(above);
+    modal = createRoot(above);
+    data.account = "user_1";
+    data.workout = true;
+    writeDevicePreference("sync.workoutHere", "w");
+    route.path = "/workout/active";
+    await render();
+    await drawLive();
+    await report({ prompt: { kind: "sign_in" } });
+  });
+  afterEach(async () => {
+    await act(async () => modal.unmount());
+    above.remove();
+  });
+
+  it("signs in from the line above the live workout, and only when asked", async () => {
+    expect(line()).toBe("Sign-in needed · not syncingSign in");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+
+    await tapLine("button");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    expect(screen()).toContain(dialog);
+    expect(screen()).not.toContain("Pause sync");
+    // Closing it goes back to the workout, with the line still there.
+    await tap("Close");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(line()).toBe("Sign-in needed · not syncingSign in");
+
+    await tapLine("note");
+    // The server takes the new sign-in: a session reports no question any more.
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+    expect(session().calls).toContain("retry");
+    await report({ prompt: null });
+    expect(line()).toBe("");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    // The workout was never left.
+    expect(route.pushed).toEqual([]);
+  });
+
+  it("draws the dialog from the line that was tapped, not from below the live workout", async () => {
+    await tapLine("button");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    await act(async () => modal.render(null));
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("keeps the dialog and the line when signing in fails or is dismissed", async () => {
+    await tapLine("button");
+    clerk.appleFlow = async () => {
+      throw new TypeError("Network request failed");
+    };
+    await tap("Sign in with Apple");
+    expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
+    // The refused sign-in is gone by now, as Clerk reports.
+    await render();
+    await drawLive();
+    expect(screen()).toContain(dialog);
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    clerk.appleFlow = async () => ({ createdSessionId: null });
+    await tap("Sign in with Apple");
+    expect(screen()).toContain(dialog);
+    expect(screen()).not.toContain("Sign-in didn't work.");
+
+    // Signed out once: later tries find no session to end.
+    clerk.appleFlow = async () => ({ createdSessionId: "sess_2" });
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "apple", "apple", "setActive sess_2"]);
+    await render();
+    expect(line()).toBe("");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("keeps the dialog open while Clerk signs the refused session out, and shows what failed", async () => {
+    let release = () => {};
+    clerk.signOutHold = new Promise((resolve) => {
+      release = resolve;
+    });
+    clerk.appleFlow = async () => {
+      throw new TypeError("Network request failed");
+    };
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.loaded).toBe(false);
+    await render();
+    await drawLive();
+    expect(line()).toContain("Sign-in needed · not syncing");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+
+    // Closed and opened again meanwhile: it waits for the sign-in under way, not a second one.
+    await tap("Close");
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    await drawLive();
+    expect(clerk.calls).toEqual(["signOut", "apple"]);
+    expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
+  });
+
+  it("still says a sign-in is needed when a phone that never synced dismisses it", async () => {
+    data.account = null;
+    await render();
+    await tapLine("button");
+    await dismissApple();
+    await drawLive();
+    expect(clerk.signedIn).toBe(false);
+    expect(line()).toContain("Sign-in needed · not syncing");
+    expect(screen()).toContain(dialog);
+
+    // Signed in some other way, say in Settings: nothing is left to ask.
+    clerk.signedIn = true;
+    await render();
+    expect(line()).toBe("");
+    clerk.signedIn = false;
+    await render();
+    expect(line()).toBe("");
+  });
+
+  it("doesn't take signing out to sign in again as proof that a deletion went through", async () => {
+    data.server = "https://sync.test";
+    setAccountBeingDeleted("user_1");
+    await tapLine("button");
+    await dismissApple();
+    expect(clerk.signedIn).toBe(false);
+    expect(data.forgotten).toBe(0);
+    expect(accountBeingDeleted()).toBe("user_1");
+  });
+
+  it("never brings Apple's sheet up over the workout after the dialog was closed", async () => {
+    let release = () => {};
+    clerk.signOutHold = new Promise((resolve) => {
+      release = resolve;
+    });
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    await drawLive();
+    await tap("Close");
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    await drawLive();
+    expect(clerk.calls).toEqual(["signOut"]);
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    // Asked again, it signs in.
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("signs in after a sign-out that was lost to the network", async () => {
+    clerk.signOutLost = true;
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    await drawLive();
+    expect(clerk.signedIn).toBe(false);
+    expect(screen()).toContain("Check the connection and try again.");
+    clerk.signOutLost = false;
+    await tap("Sign in with Apple");
+    expect(clerk.signedIn).toBe(true);
+  });
+
+  it.each([401, 404])("signs in when Clerk had ended the session already (%i)", async (status) => {
+    clerk.signOutRefused = status;
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("doesn't go on to Apple when signing out failed for another reason", async () => {
+    clerk.signOutRefused = 500;
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut"]);
+  });
+
+  it("forgets a sign-in left undone on a deliberate sign-out, not on pairing a server", async () => {
+    data.account = null;
+    await render();
+    await tapLine("button");
+    await dismissApple();
+    expect(signingInAgain()).toBe(true);
+    chooseOwnServer({
+      server: "https://sync.home.example",
+      account: "acc-home",
+      device: "dev-1",
+      token: "device-token",
+    });
+    await render();
+    expect(signingInAgain()).toBe(true);
+    chooseBuiltInServer();
+    await render();
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    await act(async () => setSignedOutOnPurpose(true));
+    expect(signingInAgain()).toBe(false);
+    expect(line()).toBe("");
+    // Whatever an older build left behind, the deliberate sign-out wins.
+    await act(async () => writeDevicePreference("sync.signingInAgain", true));
+    expect(line()).toBe("");
+  });
+
+  it("saves a sign-in left undone on the next try when the phone couldn't save it at first", async () => {
+    await tapLine("button");
+    const write = vi.spyOn(File.prototype, "writeSync").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    await dismissApple();
+    write.mockRestore();
+    await dismissApple();
+    // Read from the file, as after a restart.
+    forgetDevicePreferences();
+    expect(signingInAgain()).toBe(true);
+  });
+
+  it("opens Apple's sheet only for the question that was tapped", async () => {
+    let release = () => {};
+    clerk.signOutHold = new Promise((resolve) => {
+      release = resolve;
+    });
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    // The workout ends meanwhile: the app's own question takes over, and nobody tapped it yet.
+    data.workout = false;
+    writeDevicePreference("sync.workoutHere", "");
+    route.path = "/";
+    await render();
+    expect(screen()).toContain("Pause sync");
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    expect(clerk.calls).toEqual(["signOut"]);
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("still asks, and still waits to hear about a deletion, after a restart or a pause", async () => {
+    data.account = null;
+    setAccountBeingDeleted("user_1");
+    await render();
+    await tapLine("button");
+    await dismissApple();
+    // The app closes and opens again: Clerk starts out signed out.
+    await act(() => root.unmount());
+    root = createRoot(host);
+    forgetDevicePreferences();
+    clerk.loaded = false;
+    await render();
+    expect(line()).toBe("");
+    clerk.loaded = true;
+    await render();
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    // Pausing says so, with the way back, and concludes nothing about the deletion either.
+    await act(async () => setSyncPaused(true));
+    expect(line()).toBe("Sync pausedResume");
+    expect(accountBeingDeleted()).toBe("user_1");
+    await act(async () => setSyncPaused(false));
+    expect(line()).toContain("Sign-in needed · not syncing");
+    expect(accountBeingDeleted()).toBe("user_1");
+
+    // Signing out on purpose later isn't a sign-in left undone.
+    clerk.signedIn = true;
+    await render();
+    clerk.signedIn = false;
+    await act(async () => setSignedOutOnPurpose(true));
+    await render();
+    expect(line()).toBe("");
+  });
+
+  it("asks nothing once someone is signed in, even if Apple never answers", async () => {
+    clerk.appleFlow = () => new Promise(() => {});
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    expect(line()).toContain("Sign-in needed · not syncing");
+    clerk.signedIn = true;
+    await render();
+    expect(line()).toBe("");
+  });
+
+  it("signs the refused session out again when that failed and left Clerk unsure", async () => {
+    let answer = () => {};
+    clerk.signOutUnsure = true;
+    clerk.signOutHold = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    await drawLive();
+    expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
+    expect(line()).toContain("Sign-in needed · not syncing");
+    clerk.signOutUnsure = false;
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("opens it from the week bar's tag while the workout is minimised", async () => {
+    route.path = "/";
+    await act(async () => modal.render(null));
+    await renderWithTag();
+    await report({ prompt: { kind: "sign_in" } });
+    expect(header()).toBe("Sign-in needed");
+    await tap("Sign-in needed");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    expect(screen()).toContain("Sign in with Apple");
+  });
+
+  it("closes details left open when the note turns into the sign-in one", async () => {
+    await report({ prompt: { kind: "update" } });
+    await tapLine("note");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    await report({ prompt: { kind: "sign_in" } });
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(line()).toBe("Sign-in needed · not syncingSign in");
+  });
+});
+
+it("still says only that a question waits for other questions during a workout", async () => {
+  data.account = "user_1";
+  data.workout = true;
+  writeDevicePreference("sync.workoutHere", "w");
+  await render();
+  await report({ prompt: { kind: "update" } });
+  expect(screen()).toContain("Sync waits · 1 question after this workout");
+  expect(screen()).not.toContain("Sign-in needed");
+});
+
 it("doesn't ask a phone that never synced to sign in", async () => {
   clerk.signedIn = false;
   await render();
@@ -549,6 +978,28 @@ it("signs in again from the prompt when the server refused the sign-in", async (
   expect(screen()).toContain("Your sign-in has run out.");
   await tap("Sign in with Apple");
   expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+});
+
+it("says in the prompt why signing in again failed, after the refused session was signed out", async () => {
+  data.account = "user_1";
+  await render();
+  await report({ prompt: { kind: "sign_in" } });
+  let release = () => {};
+  clerk.signOutHold = new Promise((resolve) => {
+    release = resolve;
+  });
+  clerk.appleFlow = async () => {
+    throw new TypeError("Network request failed");
+  };
+  await tap("Sign in with Apple");
+  await render();
+  expect(screen()).toContain("Your sign-in has run out.");
+  await act(async () => {
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  await render();
+  expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
 });
 
 it("says the account was deleted, and signing out stops its sync for good, even offline", async () => {
@@ -705,6 +1156,7 @@ describe("consent to keep workouts on the build's own server", () => {
     vi.stubGlobal(
       "fetch",
       async (url: string, init: { headers: Record<string, string>; body: string }) => {
+        if (url.endsWith("/account/phones/add")) return noPhoneKey();
         consentServer.requests.push({
           url,
           authorization: init.headers.authorization ?? "",
@@ -1055,6 +1507,20 @@ describe("a server the person paired", () => {
     await report({ prompt: { kind: "combine" } });
     expect(screen()).toContain("Your account already has data");
     expect(screen()).toContain("Pausing sync keeps them on this phone only.");
+  });
+
+  it("says it isn't syncing during a workout when the server no longer accepts the phone", async () => {
+    chooseOwnServer(home);
+    data.workout = true;
+    writeDevicePreference("sync.workoutHere", "w");
+    await render();
+    await report({ prompt: { kind: "sign_in" } });
+    expect(screen()).not.toContain("Sync waits");
+    expect(screen()).toContain("Not syncing · connect again after this workout");
+    expect(screen()).toContain(
+      "sync.home.example no longer accepts this phone, so changes aren't syncing.",
+    );
+    expect(document.querySelector("output")?.dataset.tone).toBe("problem");
   });
 
   it("can't put off connecting again: leaving Settings unconnected asks again, or sync pauses", async () => {

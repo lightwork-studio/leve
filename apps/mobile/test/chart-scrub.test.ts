@@ -106,3 +106,41 @@ it("draws the scale lines under the line, so they never cross it", async () => {
   expect(line?.findAllByType("Path" as never)).toHaveLength(2);
   expect(line?.findAllByType("Line" as never)).toEqual([]);
 });
+
+it("dashes the way to a workout in progress and names it, until its value is earned", async () => {
+  const chart = (live: { earned: boolean; record: boolean }) =>
+    createElement(LineChart, {
+      points: [
+        { time: 1, x: 0, value: 10 },
+        { time: 2, x: 0.8, value: 12 },
+        { time: 3, x: 1, value: 14 },
+      ],
+      axis: { low: 10, step: 2, high: 14 },
+      tickLabel: String,
+      marks: [
+        { x: 0.3, label: "Nov" },
+        { x: 0.95, label: "Dec" },
+      ],
+      live: { index: 2, label: "Today", ...live },
+      accessibilityLabel: "Estimated 1RM",
+    });
+  const root = await mount(chart({ earned: false, record: true }));
+  const plot = root.find((n) => typeof n.props.onLayout === "function");
+  await act(() => plot.props.onLayout(layout(300)));
+  const paths = () => root.findAllByType("Path" as never).map((n) => n.props);
+  expect(paths().filter((p) => p.strokeDasharray)).toHaveLength(1);
+  const open = paths().at(-1);
+  // Its name takes the place of a month it would run into.
+  const names = root
+    .findAllByType("Text" as never)
+    .map((n) => n.props.children)
+    .filter((name) => Number.isNaN(Number(name)));
+  expect(names).toEqual(["Nov", "Today"]);
+
+  await act(() => screen?.update(chart({ earned: true, record: true })));
+  expect(paths().filter((p) => p.strokeDasharray)).toEqual([]);
+  // The diamond keeps its brass edge and fills with it.
+  expect(paths().at(-1)?.stroke).toBe(open?.stroke);
+  expect(open?.fill).not.toBe(open?.stroke);
+  expect(paths().at(-1)?.fill).toBe(open?.stroke);
+});

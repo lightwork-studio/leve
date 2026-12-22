@@ -21,7 +21,10 @@ function inLastProfile<K extends { fields: Record<string, object> }>(kind: K) {
   };
 }
 
-/** Test profiles for the old development rollout's feature boundaries. */
+/**
+ * Test profiles for the old development rollout's feature boundaries. Their numbers name profiles,
+ * not releases: preview "1.1" is not the real release 1.1, so never mix the two in one test world.
+ */
 const definition = {
   releases: ["1.0", "1.1", "1.2", "2.0"],
   kinds: {

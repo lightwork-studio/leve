@@ -551,6 +551,7 @@ const HIDDEN = new Set([
   "exerciseId",
   "initialPlan",
   "planSlot",
+  "replacedPlanExercise",
   "rpeEnabled",
 ]);
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
