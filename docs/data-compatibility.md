@@ -512,7 +512,11 @@ to them are released.
   put off: the person can instead switch back to where the data belongs or sign the new account
   out and keep them for the old one (or, where neither is possible, pause sync), and every screen
   then says the phone isn't syncing. Signing out never deletes local data; with unsynced work it
-  first says the changes wait for the same account. Servers never coordinate with each other.
+  first says the changes wait for the same account. If this device asked to delete the old account
+  and doesn't know whether that happened, its copy may be the only one: it asks even when all of its
+  data synced, and never while a workout is being logged on it. The person can add the data to the
+  new account, delete it after a second confirmation and an offer to export it, or sign the new
+  account out. Nothing is uploaded or deleted before the answer. Servers never coordinate with each other.
 - Deleting the account, from Settings while signed in to the managed server (or, with sync off, by a
   sign-in only for the deletion that never syncs and never makes an account), deletes everything
   that server holds for it, then its sign-in. The server first records, outside the account's own
@@ -523,7 +527,8 @@ to them are released.
   latest version of each record (pending edits and kept conflicts included) stays, and the server's
   copies, deletions and the sync state go. Only deletions of readings from Apple Health stay, since
   reading it again would bring those back. A phone that gets no answer remembers the request and
-  settles it from what it learns next. `account_deleted`, or a sign-in that ended other than by signing out, means the
+  settles it from what it learns next. A different account signing in says nothing about it (see
+  above). `account_deleted`, or a sign-in that ended other than by signing out, means the
   account is deleted and the phone keeps its data; a completed sync means nothing was deleted.
   Other phones whose sign-in ended with the account ask to sign in again, as for any lapsed
   sign-in. Their copy stays bound to the deleted account until another account signs in there

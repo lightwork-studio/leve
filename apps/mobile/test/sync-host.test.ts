@@ -1082,6 +1082,76 @@ it("keeps the data of a deletion it never heard back about once the sign-in is g
   expect(screen()).not.toContain("Your sign-in has run out.");
 });
 
+describe("another account signing in after a deletion nobody heard back about", () => {
+  beforeEach(async () => {
+    data.account = "user_1";
+    data.server = "https://sync.test";
+    setAccountBeingDeleted("user_1");
+    clerk.userId = "user_2";
+    await render();
+    await render();
+  });
+  const asks = () => report({ prompt: { kind: "switch", reason: "deletion" } });
+
+  it("proves nothing: the data stays the first account's, and sync is told to ask", async () => {
+    expect(data.forgotten).toBe(0);
+    expect(data.account).toBe("user_1");
+    expect(accountBeingDeleted()).toBe("user_1");
+    expect(session().options.account).toBe("user_2");
+    expect(session().options.deletionUnsettled?.("user_1")).toBe(true);
+    expect(session().options.deletionUnsettled?.("user_0")).toBe(false);
+  });
+
+  it("adds the data to the new account only when the person says so, and is settled then", async () => {
+    await asks();
+    expect(screen()).toContain("Leve never heard whether that worked");
+    expect(screen()).not.toContain("another server");
+    expect(session().calls).not.toContain("move");
+    await tap("Add them to this account");
+    expect(session().calls).toContain("move");
+    data.account = "user_2";
+    data.version += 1;
+    await render();
+    expect(accountBeingDeleted()).toBeNull();
+    expect(data.forgotten).toBe(0);
+  });
+
+  it("asks once more before deleting what may be the only copy, even when all of it synced", async () => {
+    data.unsyncedCount = 0;
+    await asks();
+    await tap("Delete them and start over");
+    expect(session().calls).not.toContain("replace");
+    expect(screen()).toContain("nothing brings it back");
+    await tap("Delete and start over");
+    expect(session().calls).toContain("replace");
+  });
+
+  it("keeps the data and the open deletion for the first account when signed out instead", async () => {
+    await asks();
+    await tap("Keep them and sign out");
+    await render();
+    expect(clerk.signedIn).toBe(false);
+    expect(data.forgotten).toBe(0);
+    expect(data.account).toBe("user_1");
+    expect(accountBeingDeleted()).toBe("user_1");
+    // Back in the first account, sync finds out.
+    clerk.userId = "user_1";
+    clerk.sessionId = "sess_1";
+    clerk.signedIn = true;
+    await render();
+    expect(session().options.account).toBe("user_1");
+    await report({ lastSynced: Date.now() + 1 });
+    expect(accountBeingDeleted()).toBeNull();
+  });
+
+  it("offers no adding while the phone holds records this version can't read", async () => {
+    data.unavailableRecords = true;
+    await asks();
+    expect(screen()).not.toContain("Add them to this account");
+    expect(screen()).toContain("Update Leve before moving.");
+  });
+});
+
 it("carries on syncing when a deletion it never heard back about didn't happen", async () => {
   data.account = "user_1";
   data.server = "https://sync.test";

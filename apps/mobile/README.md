@@ -138,7 +138,8 @@ its own key then signs in with Apple for this alone, to the same account, as the
 for it. Then the Apple sheet asks for a fresh authorization code, which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
 the Sign in with Apple grant and the Clerk user. The phone keeps every workout it shows as data
 that never synced, then signs out. If no answer arrives, the next sync tells: the phone forgets
-the account once the server says it was deleted or its sign-in ends (other than by signing out), and otherwise carries on. Other phones signed in to the account show
+the account once the server says it was deleted or its sign-in ends (other than by signing out), and otherwise carries on. Another account signing in
+tells nothing, so Leve asks what to do with the data (see below). Other phones signed in to the account show
 **Account deleted** if they still reach the server, or otherwise ask to sign in again.
 
 With sync off (On this iPhone), Settings offers **Delete my Leve account** instead. It saves sync
@@ -172,6 +173,10 @@ A workout running on another phone, which shows here as in progress too, doesn't
   it synced, the app switches without asking. Otherwise it says how many changes would be lost,
   offers a copy, and deletes them only on confirmation, or switches back or signs the new account
   out to keep them (pausing sync where neither is possible).
+- **Another account, after a deletion without an answer:** the phone asked to delete the account its
+  data belongs to and never heard back, so it may hold the only copy. Add the data to this account,
+  delete it and start over (asked twice, after an offer to save a copy), or sign this account out to
+  keep it. Nothing is sent or deleted before that.
 - **Another server:** the phone's data belongs to another server, synced or not. Bring it to this
   server (the old one keeps its copy), start from this server's data (deleting unsynced changes
   only on confirmation, after an offer to save a copy), or keep it by switching back to where it
