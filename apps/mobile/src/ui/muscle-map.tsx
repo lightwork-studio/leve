@@ -1,20 +1,17 @@
 import type { WeightUnit } from "@leve/core";
 import { Link } from "expo-router";
 import { useMemo, useState } from "react";
-import { type ImageSourcePropType, Modal, ScrollView, StyleSheet, Text, View } from "react-native";
+import { type ImageSourcePropType, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { choiceLabel } from "../data/custom-exercises.ts";
 import { saveMuscleCardOpen, useMuscleCardOpen } from "../data/muscle-card-setting.ts";
 import {
   listedMuscles,
-  MUSCLE_PERIODS,
   MUSCLES_LISTED,
   type MuscleAmounts,
   type MuscleContribution,
   type MuscleMeasure,
-  type MusclePeriod,
   type MuscleTargets,
-  musclePeriodBounds,
   muscleStep,
   periodMuscleActivity,
   rankedMuscles,
@@ -23,11 +20,13 @@ import {
 } from "../model/muscle-map.ts";
 import type { ExerciseHistory, WorkoutPoint } from "../model/progress.ts";
 import { numeral, radius, space, touch, type } from "../theme.ts";
-import { ChartTabs, Segmented } from "./chart-controls.tsx";
+import { ChartTabs } from "./chart-controls.tsx";
+import { ExerciseDemo } from "./exercise-demo.tsx";
 import { ExercisePlate, PLATE_PRIMARY, PLATE_SECONDARY } from "./exercise-image.tsx";
 import { readoutWeight, wholeWeight } from "./format.ts";
 import { CheckIcon, ChevronIcon } from "./icons.tsx";
 import { ListFold } from "./list-fold.tsx";
+import { Modal } from "./modal.tsx";
 import { MuscleFigure } from "./muscle-figure.tsx";
 import { FIGURE_MUSCLES } from "./muscle-geometry.ts";
 import { amountLabel, spokenMuscles } from "./muscle-strip.tsx";
@@ -248,15 +247,16 @@ const MEASURES: { value: MuscleMeasure; label: string }[] = [
 ];
 
 /**
- * Progress's muscle card: sets or volume per muscle over a period, as a figure and a list that pick
- * out a muscle together. The list shows the top five until opened; whether it is open is kept on
- * this phone. A picked muscle's exercises open from the readout. A tick below the period chooses
- * whether secondary muscles get their half credit or only primary muscles count.
+ * Progress's muscle card: sets or volume per muscle over the span Progress shows, as a figure and a
+ * list that pick out a muscle together. The list shows the top five until opened; whether it is
+ * open is kept on this phone. A picked muscle's exercises open from the readout. A tick below the
+ * figure chooses whether secondary muscles get their half credit or only primary muscles count.
  */
 export function MuscleCard({
   exercises,
   workouts,
-  today,
+  bounds,
+  periodName,
   lookup,
   unit,
   secondaries,
@@ -264,7 +264,9 @@ export function MuscleCard({
 }: {
   exercises: ExerciseHistory[];
   workouts: WorkoutPoint[];
-  today: number;
+  bounds: { start: number; end: number };
+  /** What the span is called: "4 weeks". */
+  periodName: string;
   lookup: TargetLookup;
   unit: WeightUnit;
   secondaries: boolean;
@@ -273,11 +275,9 @@ export function MuscleCard({
   const styles = useStyles(sheet);
   const c = useColors();
   const [measure, setMeasure] = useState<MuscleMeasure>("sets");
-  const [period, setPeriod] = useState<MusclePeriod>("30d");
   const [selected, setSelected] = useState<string | null>(null);
   const [sources, setSources] = useState(false);
   const open = useMuscleCardOpen();
-  const bounds = useMemo(() => musclePeriodBounds(period, today), [period, today]);
   const activity = useMemo(
     () => periodMuscleActivity(exercises, bounds.start, bounds.end, lookup, measure, secondaries),
     [exercises, bounds, lookup, measure, secondaries],
@@ -297,7 +297,6 @@ export function MuscleCard({
   );
   const rows = useMemo(() => rankedMuscles(activity.amounts), [activity]);
   const format = measure === "sets" ? setsFormat : weightFormat(unit);
-  const periodName = MUSCLE_PERIODS.find((p) => p.value === period)?.label ?? "";
   const max = rows[0]?.[1] ?? 0;
   const value = selected ? (activity.amounts[selected as keyof MuscleAmounts] ?? 0) : 0;
   // The top five, and a muscle picked on the figure further down; the figure shows the rest, and
@@ -335,7 +334,7 @@ export function MuscleCard({
             .slice(0, 3)
             .map(([g]) => choiceLabel(g))
             .join(" · ")}`
-        : "No counted sets yet",
+        : "No counted sets",
     };
   }
 
@@ -385,14 +384,6 @@ export function MuscleCard({
       </View>
       <MuscleLegend max={max} format={format} />
       <View style={styles.pad}>
-        <Segmented
-          kind="choice"
-          soft
-          label="Period"
-          options={MUSCLE_PERIODS}
-          value={period}
-          onChange={(next) => setPeriod(next)}
-        />
         <Tap
           accessibilityRole="checkbox"
           accessibilityLabel="Count secondary muscles"
@@ -451,11 +442,15 @@ export function MuscleCard({
 export function ExerciseMuscles({
   targets,
   image,
+  video,
+  redHighlights = video != null,
   name,
 }: {
   targets: MuscleTargets | undefined;
   /** The exercise's image, when it has one. */
   image?: ImageSourcePropType | null;
+  redHighlights?: boolean;
+  video?: number | string | null;
   /** The exercise's name, for the image's description. */
   name?: string;
 }) {
@@ -463,17 +458,20 @@ export function ExerciseMuscles({
   const c = useColors();
   const amounts = useMemo(() => targetAmounts(targets), [targets]);
   if (!targets) return <Text style={styles.empty}>Muscle information unavailable.</Text>;
+  const label = `${name ?? "The exercise"}, with the muscles it works highlighted`;
   const primary = targets.primaryMuscles.map(choiceLabel);
   const secondary = targets.secondaryMuscles.map(choiceLabel);
   return (
     <View style={image ? undefined : styles.exercise}>
-      {image ? (
+      {image && video != null ? (
+        <ExerciseDemo source={video} poster={image} label={label} />
+      ) : image ? (
         <ExercisePlate
           source={image}
           height={290}
           radius={0}
-          zoom={1.17}
-          label={`${name ?? "The exercise"}, with the muscles it works highlighted`}
+          zoom={redHighlights ? 1 : 1.17}
+          label={label}
         />
       ) : (
         <MuscleFigure
@@ -487,7 +485,16 @@ export function ExerciseMuscles({
           <Text style={styles.label}>Primary</Text>
           <View style={styles.exerciseName}>
             <View
-              style={[styles.dot, { backgroundColor: image ? PLATE_PRIMARY : c.muscle.ramp[4] }]}
+              style={[
+                styles.dot,
+                {
+                  backgroundColor: redHighlights
+                    ? "#FF594D"
+                    : image
+                      ? PLATE_PRIMARY
+                      : c.muscle.ramp[4],
+                },
+              ]}
             />
             <Text style={styles.primary}>{primary.join(" · ")}</Text>
           </View>
@@ -499,7 +506,13 @@ export function ExerciseMuscles({
               <View
                 style={[
                   styles.dot,
-                  { backgroundColor: image ? PLATE_SECONDARY : c.muscle.ramp[2] },
+                  {
+                    backgroundColor: redHighlights
+                      ? "#EFAEA9"
+                      : image
+                        ? PLATE_SECONDARY
+                        : c.muscle.ramp[2],
+                  },
                 ]}
               />
             )}

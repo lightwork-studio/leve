@@ -5,8 +5,9 @@ import { FlatList, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
 import { choiceLabel, customExercise } from "../../src/data/custom-exercises.ts";
-import { exerciseImage } from "../../src/data/exercise-images.ts";
+import { exerciseImage, usesRedHighlights } from "../../src/data/exercise-images.ts";
 import { exerciseNotesByExercise } from "../../src/data/exercise-notes.ts";
+import { exerciseVideo } from "../../src/data/exercise-videos.ts";
 import { builtInExercise } from "../../src/data/exercises.ts";
 import { useProgress } from "../../src/data/queries.ts";
 import {
@@ -166,7 +167,13 @@ export default function ExerciseScreen() {
       aside={image ? undefined : "This exercise"}
       style={styles.group}
     >
-      <ExerciseMuscles targets={muscleTargets(id)} image={image} name={name} />
+      <ExerciseMuscles
+        targets={muscleTargets(id)}
+        image={image}
+        video={exerciseVideo(id)}
+        redHighlights={usesRedHighlights(id)}
+        name={name}
+      />
     </Group>
   );
   const sessions = history?.sessions ?? NO_SESSIONS;

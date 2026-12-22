@@ -16,6 +16,8 @@ export interface WeekBarFold {
   height: number;
   /** How much of the tab the bar still covers once folded: what to keep clear when scrolling to something. */
   covered: number;
+  /** What the choices of span under the bar add to `height` on Progress. */
+  spans: number;
   /** Folds or opens the bar, for the tab on show. */
   setFolded: (folded: boolean) => void;
 }
@@ -23,6 +25,7 @@ export interface WeekBarFold {
 export const WeekBarFoldContext = createContext<WeekBarFold>({
   height: 0,
   covered: 0,
+  spans: 0,
   setFolded: () => {},
 });
 
@@ -61,7 +64,7 @@ export function useFolded(store: FoldStore): boolean {
  * follows whichever tab is on show: a tab scrolled down keeps it folded, one at the top opens it.
  */
 export function useWeekBarFold() {
-  const { height, setFolded } = useContext(WeekBarFoldContext);
+  const { height, spans, setFolded } = useContext(WeekBarFoldContext);
   const focused = useIsFocused();
   const folded = useRef(false);
   // Coming into view, the tab puts the bar the way it left it.
@@ -77,5 +80,5 @@ export function useWeekBarFold() {
     },
     [focused, setFolded],
   );
-  return { height, onScroll };
+  return { height, spans, onScroll };
 }

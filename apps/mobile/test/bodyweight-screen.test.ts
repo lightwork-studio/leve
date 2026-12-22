@@ -11,18 +11,22 @@ import { World } from "../../../packages/sync/test/support/harness.ts";
 import ProgressScreen from "../app/(tabs)/progress.tsx";
 import BodyweightHistory from "../app/bodyweight.tsx";
 import { createCustomExercise } from "../src/data/custom-exercises.ts";
+import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
 import { EXERCISES } from "../src/data/exercises.ts";
+import { saveProgressSpan } from "../src/data/progress-span-setting.ts";
 import { progressData } from "../src/data/read.ts";
 import { saveSettings } from "../src/data/settings-actions.ts";
 import { addExercise, beginWorkout, finishWorkout, logSet } from "../src/data/workout-actions.ts";
 import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
-import { startOfWeek } from "../src/model/train.ts";
 import { AboutSheet } from "../src/ui/about-sheet.tsx";
 import { BodyweightEditor } from "../src/ui/bodyweight-editor.tsx";
 import { dayLabel } from "../src/ui/format.ts";
 import { Group, InfoAside } from "../src/ui/group.tsx";
 import { LineChart } from "../src/ui/line-chart.tsx";
 import { MuscleCard } from "../src/ui/muscle-map.tsx";
+import { createShownWeekStore, ShownWeekContext } from "../src/ui/shown-week.ts";
+import { Sparkline } from "../src/ui/sparkline.tsx";
+import { files } from "./support/expo-file-system.ts";
 
 vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 vi.mock("react-native", () => ({
@@ -74,6 +78,8 @@ vi.mock("../src/ui/shake.tsx", () => ({ Shake: "Shake" }));
 vi.mock("../src/ui/live/sheet-drag.ts", () => ({
   useSheetDrag: () => ({ handlers: {}, style: {}, reset: () => {} }),
 }));
+// Whether Progress is the tab on screen.
+const focus = vi.hoisted(() => ({ on: true }));
 const spoken = vi.hoisted(() => ({ toasts: [] as string[], announced: [] as string[] }));
 vi.mock("../src/ui/focus.ts", async (actual) => ({
   ...(await actual<typeof import("../src/ui/focus.ts")>()),
@@ -91,7 +97,7 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("../src/ui/back-link.tsx", () => ({ BackLink: "Back" }));
 vi.mock("../src/ui/line-chart.tsx", () => ({ LineChart: "LineChart" }));
-vi.mock("expo-router", () => ({ Link: "Link" }));
+vi.mock("expo-router", () => ({ Link: "Link", useIsFocused: () => focus.on }));
 vi.mock("../src/ui/icons.tsx", () => ({
   ChevronIcon: "Chevron",
   CloseIcon: "Close",
@@ -154,6 +160,9 @@ it("discards a draft and lets the user correct and save a weight in pounds", asy
   });
   let screen: ReactTestRenderer | undefined;
   try {
+    // The day the screen is on, so what is recorded falls inside its span.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-12T12:00:00Z"));
     saveSettings(store, { weightUnit: "lbs" });
     await act(() => {
       screen = create(createElement(ProgressScreen));
@@ -197,19 +206,22 @@ it("discards a draft and lets the user correct and save a weight in pounds", asy
         accessibilityLabel: "Bodyweight history. Latest 176.4 lbs, today.",
       }),
     ).toBeDefined();
+    vi.setSystemTime(new Date("2026-11-12T12:05:00Z"));
     await press("Record bodyweight");
     await enter("174.2");
     await press("Save");
     expect(store.list("body_measurement")).toHaveLength(2);
-    // The row reads the latest reading and when it was taken.
+    // The row reads the latest reading and its change over the span.
     await act(() => screen?.update(createElement(ProgressScreen)));
     expect(
       root.findByProps({
-        accessibilityLabel: "Bodyweight history. Latest 174.2 lbs, today.",
+        accessibilityLabel:
+          "Bodyweight history. Latest 174.2 lbs, down 2.2 lbs in the last 4 weeks.",
       }),
     ).toBeDefined();
   } finally {
     await act(() => screen?.unmount());
+    vi.useRealTimers();
     store.close();
     vi.unstubAllGlobals();
   }
@@ -282,13 +294,14 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
     });
     if (!screen) throw Error("Missing Progress screen");
     const root = screen.root;
-    // The muscle card gets the whole history and today, and measures its own period.
+    // The muscle card gets the whole history and the span to measure: four weeks to begin with.
     const card = root.findByType(MuscleCard).props;
     expect(card.exercises.map((e: { name: string }) => e.name)).toEqual([
       "Bench Press",
       "Triceps Pushdown",
     ]);
-    expect(card.today).toBe(Date.parse("2026-11-12T12:00:00Z"));
+    expect(card.periodName).toBe("4 weeks");
+    expect(card.bounds).toMatchObject({ weeks: 4, page: 0, end: new Date(2026, 10, 13).getTime() });
     // Secondary muscles count by default; unticking them on the card changes the rule it states.
     const group = (label: string) => root.find((n) => n.type === Group && n.props.label === label);
     const muscles = () => group("Muscles").props;
@@ -305,13 +318,13 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
     expect(card.secondaries).toBe(true);
     // The rule is one tap away, not a note under the card.
     expect(muscles().footnote).toBeUndefined();
-    expect(muscles().action.props.aside).toBe("By primary and secondary");
+    expect(muscles().action.props.aside).toBe("Last 4 weeks");
     expect(muscles().action.props.about).toBe("About muscles");
     expect(about()).toHaveLength(0);
     const musclesSheet = await read("Muscles");
     expect(musclesSheet.title).toBe("Muscles");
     expect(musclesSheet.paragraphs.join(" ")).toMatch(/half toward its secondary ones/);
-    // Weekly sets: this week's two bench sets, and averages over the 36 full weeks since March.
+    // Weekly sets: the two bench sets of these four weeks, against the four before.
     const weekly = () => group("Weekly sets");
     const chest = () =>
       weekly().find((n) => n.type === Link && n.props.href.params?.group === "chest").props;
@@ -320,44 +333,40 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
       params: { group: "chest", secondaries: "1" },
     });
     expect(chest().children.props.accessibilityLabel).toBe(
-      "Chest: 2 sets this week so far, none in the last 13 weeks",
+      "Chest: 0.6 sets a week over 4 weeks, none in the 4 weeks before",
     );
     expect(weekly().props.footnote).toBeUndefined();
     const weeklySheet = await read("Weekly sets");
     expect(weeklySheet.marks?.map((mark) => mark.text)).toEqual([
-      "This week so far",
-      "Where your 13-week average puts you by Thursday",
-      "Your average week over the last 13 weeks",
-      "This week against the shading",
+      "Sets a week over these 4 weeks",
+      "Sets a week over the 4 weeks before",
+      "These 4 weeks against the ones before",
     ]);
-    expect(weeklySheet.paragraphs.join(" ")).toMatch(/36 full weeks of history/);
-    expect(weeklySheet.paragraphs.join(" ")).toMatch(/^Averages are per full calendar week/);
+    expect(weekly().props.action.props.aside).toBe("Last 4 weeks · vs before");
     expect(weeklySheet.paragraphs.join(" ")).toMatch(/Secondary muscles count half\./);
     await act(() => root.findByType(MuscleCard).props.onSecondariesChange(false));
     expect(root.findByType(MuscleCard).props.secondaries).toBe(false);
-    expect(muscles().action.props.aside).toBe("By primary only");
     expect((await read("Muscles")).paragraphs.join(" ")).toMatch(/primary muscles only/);
     // The weekly sets follow the same rule, and so does the muscle's page they open.
     expect(chest().href.params.secondaries).toBe("0");
     expect((await read("Weekly sets")).paragraphs.join(" ")).toMatch(/Only primary muscles count/);
     await act(() => root.findByType(MuscleCard).props.onSecondariesChange(true));
-    expect(muscles().action.props.aside).toBe("By primary and secondary");
     const links = root.findAllByType(Link).map((link) => link.props.href);
     expect(links).toContainEqual({
       pathname: "/exercise/[id]",
       params: { id: EXERCISES.bench.id },
     });
-    // Records charts records per week and opens this week's: the second bench session set its
-    // heaviest, 1RM, best set, volume and reps; the third matched it.
+    // Records names each lift that set some, and ends in all of the span's: the second bench
+    // session set its heaviest, 1RM, best set, volume and reps; the third matched it.
     const records = group("Records").findAllByType(Link);
-    expect(records).toHaveLength(1);
-    expect(records[0]?.props.href.pathname).toBe("/records");
-    expect(records[0]?.props.href.params.week).toBe(
-      String(startOfWeek(card.today, progressData(store).settings.firstWeekday)),
+    expect(records).toHaveLength(2);
+    expect(records[0]?.props.children.props.accessibilityLabel).toMatch(
+      /^Bench Press: .+, and 4 more records$/,
     );
-    expect(records[0]?.props.children.props.accessibilityLabel).toBe(
-      "This week's 5 records in 1 lift: Bench Press",
-    );
+    expect(records.at(-1)?.props.href).toEqual({
+      pathname: "/records",
+      params: { week: String(card.bounds.start), weeks: "4" },
+    });
     // Most trained ends in every exercise; the bottom group keeps only bodyweight.
     expect(group("Most trained").findAllByType(Link).at(-1)?.props.href).toBe("/exercises");
     expect(links.slice(-1)).toEqual(["/bodyweight"]);
@@ -369,7 +378,7 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
       "Most trained",
       undefined,
     ]);
-    expect(group("Most trained").props.aside).toBe("Last 3 months");
+    expect(group("Most trained").props.aside).toBe("Last 4 weeks");
     // Two exercises done, and one of the user's own not logged yet; the archived one isn't counted.
     expect(
       root.findByProps({ accessibilityLabel: "All exercises. 2 done, 1 of your own." }),
@@ -379,6 +388,200 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
       .map((n) => [n.props.children].flat().join(""))
       .filter((text) => /done/.test(text));
     expect(detail).toEqual([]);
+  } finally {
+    await act(() => screen?.unmount());
+    store.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("moves every card to the span picked, and to the one paged back to", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/span.db",
+    appVersion: "test",
+  });
+  files.clear();
+  forgetDevicePreferences();
+  let screen: ReactTestRenderer | undefined;
+  const shownWeek = createShownWeekStore();
+  const today = Date.parse("2026-11-12T12:00:00Z");
+  const draw = () =>
+    createElement(ShownWeekContext.Provider, { value: shownWeek }, createElement(ProgressScreen));
+  try {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const [day, exercise, weightKg] of [
+      ["2026-03-05", EXERCISES.pushdown, 20],
+      ["2026-09-30", EXERCISES.bench, 60],
+      ["2026-10-08", EXERCISES.bench, 62],
+      ["2026-10-29", EXERCISES.bench, 70],
+      ["2026-11-10", EXERCISES.bench, 65],
+    ] as const) {
+      vi.setSystemTime(new Date(`${day}T12:00:00.000Z`));
+      const id = beginWorkout(store);
+      const entry = addExercise(store, id, exercise, 0);
+      const set = store.list("workout_set", { parentId: entry })[0];
+      if (!set) throw Error("Missing set");
+      logSet(store, set.id, { reps: 1, weightKg });
+      finishWorkout(store, id, { countForRoutine: false });
+    }
+    for (const [day, bodyweightKg] of [
+      ["2026-09-28", 84],
+      ["2026-10-10", 83],
+      ["2026-11-01", 82.4],
+    ] as const) {
+      store.put("body_measurement", day, {
+        takenAt: `${day}T08:00:00.000Z`,
+        bodyweightKg,
+        fatPercent: null,
+      });
+    }
+    await act(() => {
+      screen = create(draw());
+    });
+    const root = (screen as unknown as ReactTestRenderer).root;
+    const group = (label: string) => root.find((n) => n.type === Group && n.props.label === label);
+    const words = (node: ReactTestInstance) =>
+      node.findAllByType(Text).map((n) => [n.props.children].flat(9).join(""));
+    /** What the screen says it covers, card by card. */
+    const asides = () =>
+      root
+        .findAllByType(Group)
+        .filter((g) => g.props.label)
+        .map((g) => g.props.aside ?? g.props.action.props.aside);
+    const links = (label: string) =>
+      group(label)
+        .findAllByType(Link)
+        .map((link) => link.props.children?.props?.accessibilityLabel)
+        .filter((name) => name && !/^All /.test(name));
+    const bodyweight = () =>
+      root.find((n) => n.props.accessibilityLabel?.startsWith("Bodyweight history.")).props
+        .accessibilityLabel;
+
+    expect(asides()).toEqual([
+      "Last 4 weeks",
+      "Last 4 weeks · vs before",
+      "Last 4 weeks",
+      "Last 4 weeks",
+    ]);
+    expect(links("Most trained")).toEqual([
+      "Bench Press: 2 sessions in the last 4 weeks, latest 65 kg, down 5 kg",
+    ]);
+    expect(links("Records")[0]).toMatch(/^Bench Press: /);
+    expect(bodyweight()).toBe(
+      "Bodyweight history. Latest 82.4 kg, down 0.6 kg in the last 4 weeks.",
+    );
+
+    // Out of sight, paging another tab's week leaves the figures alone; back on it, they follow.
+    focus.on = false;
+    await act(() => screen?.update(draw()));
+    await act(() => shownWeek.show(today, 5));
+    expect(asides()[0]).toBe("Last 4 weeks");
+    focus.on = true;
+    await act(() => screen?.update(draw()));
+    const bounds = root.findByType(MuscleCard).props.bounds;
+    expect([bounds.page, bounds.weeks]).toEqual([1, 4]);
+    // One name for the span everywhere: its dates.
+    expect(new Set(asides()).size).toBe(1);
+    expect(asides()[0]).toMatch(/ – /);
+    expect(root.findByType(MuscleCard).props.periodName).toBe(asides()[0]);
+    expect(links("Most trained")[0]).toMatch(
+      /^Bench Press: 2 sessions over .+, latest 62 kg, up 2 kg$/,
+    );
+    expect(bodyweight()).toMatch(/Latest 83 kg, down 1 kg over /);
+
+    // A week: no trend to draw, the change is since last time, and no records is said plainly.
+    await act(() => shownWeek.show(today, 0));
+    await act(() => saveProgressSpan("week"));
+    expect(asides()).toEqual(["This week", "This week · vs 4-wk avg", "This week", "This week"]);
+    expect(root.findByType(MuscleCard).props.periodName).toBe("This week");
+    expect(words(group("Records"))).toContain("No records this week.");
+    expect(group("Most trained").findAllByType(Sparkline)).toHaveLength(0);
+    expect(links("Most trained")).toEqual([
+      "Bench Press: 1 session this week, latest 65 kg, down 5 kg on last time",
+    ]);
+    expect(bodyweight()).toMatch(/^Bodyweight history\. Latest 82\.4 kg, .+ ago\.$/);
+    // A week without training keeps the way to every exercise.
+    await act(() => shownWeek.show(today, 1));
+    expect(words(group("Most trained"))).toContainEqual(
+      expect.stringMatching(/^Nothing trained over /),
+    );
+    expect(group("Most trained").findAllByType(Link).at(-1)?.props.href).toBe("/exercises");
+
+    await act(() => shownWeek.show(today, 0));
+    await act(() => saveProgressSpan("year"));
+    expect(asides()).toEqual(["Past year", "Past year", "Past year", "Past year"]);
+    expect(links("Most trained")).toHaveLength(2);
+    // The choice is kept on this phone.
+    forgetDevicePreferences();
+    await act(() => screen?.unmount());
+    await act(() => {
+      screen = create(draw());
+    });
+    expect(
+      (screen as unknown as ReactTestRenderer).root.findByType(MuscleCard).props.bounds.weeks,
+    ).toBe(52);
+  } finally {
+    focus.on = true;
+    await act(() => screen?.unmount());
+    files.clear();
+    forgetDevicePreferences();
+    store.close();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("says when a lift's change is since last time, and when training left nothing to compare", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/once.db",
+    appVersion: "test",
+  });
+  let screen: ReactTestRenderer | undefined;
+  const shownWeek = createShownWeekStore();
+  try {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const [day, values] of [
+      ["2026-08-05", { reps: 1, weightKg: 20 }],
+      // Ticked off without a figure, in the four weeks before.
+      ["2026-10-07", { reps: null, weightKg: null }],
+      ["2026-11-10", { reps: 1, weightKg: 25 }],
+    ] as const) {
+      vi.setSystemTime(new Date(`${day}T12:00:00.000Z`));
+      const id = beginWorkout(store);
+      const entry = addExercise(store, id, EXERCISES.pushdown, 0);
+      const set = store.list("workout_set", { parentId: entry })[0];
+      if (!set) throw Error("Missing set");
+      logSet(store, set.id, values);
+      finishWorkout(store, id, { countForRoutine: false });
+    }
+    await act(() => {
+      screen = create(
+        createElement(
+          ShownWeekContext.Provider,
+          { value: shownWeek },
+          createElement(ProgressScreen),
+        ),
+      );
+    });
+    const root = (screen as unknown as ReactTestRenderer).root;
+    const mostTrained = () =>
+      root.find((n) => n.type === Group && n.props.label === "Most trained");
+    const words = () =>
+      mostTrained()
+        .findAllByType(Text)
+        .map((n) => [n.props.children].flat(9).join(""));
+    // Once in the four weeks: against August, and it says so.
+    expect(mostTrained().findAllByType(Link)[0]?.props.children.props.accessibilityLabel).toBe(
+      "Triceps Pushdown: 1 session in the last 4 weeks, latest 25 kg, up 5 kg on last time",
+    );
+    expect(words()).toContain("1 session · vs last time");
+    await act(() => shownWeek.show(Date.parse("2026-11-12T12:00:00Z"), 4));
+    expect(words()).toContainEqual(expect.stringMatching(/^No lifts to compare over /));
   } finally {
     await act(() => screen?.unmount());
     store.close();

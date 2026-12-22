@@ -4,6 +4,7 @@ import { act, type ComponentProps, createElement as h, type ReactNode } from "re
 import { createRoot, type Root } from "react-dom/client";
 import { PanResponder, type PanResponderGestureState } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as exerciseImages from "../src/data/exercise-images.ts";
 import { finishFolderCreation } from "../src/data/folder-actions.ts";
 import { DestructiveButton } from "../src/ui/action-sheet.tsx";
 import { ChoiceRow, Stepper, ToggleRow } from "../src/ui/choice-row.tsx";
@@ -598,7 +599,15 @@ describe("fields, search and notices", () => {
 
   it("keeps the visible thumbnails mounted while switching and clearing muscle groups", {
     timeout: 20000,
-  }, async () => {
+  }, async ({ onTestFinished }) => {
+    // Keep one fallback figure in the results even as the illustration catalog grows.
+    const realThumb = exerciseImages.exerciseThumb;
+    const lookup = vi
+      .spyOn(exerciseImages, "exerciseThumb")
+      .mockImplementation((id) =>
+        id === "builtin:decline-barbell-bench-press" ? null : realThumb(id),
+      );
+    onTestFinished(() => lookup.mockRestore());
     await act(() =>
       root.render(h(ExercisePicker, { included: [], onPick: vi.fn(), onClose: vi.fn() })),
     );
@@ -618,7 +627,6 @@ describe("fields, search and notices", () => {
     const picture = (muscle = "") => bench(muscle)?.querySelector("img");
     const thumbnail = picture();
     expect(thumbnail).toBeInstanceOf(HTMLElement);
-    // Decline Barbell Bench Press has no image yet, so it keeps the muscle figure.
     const decline = (muscle = "") =>
       byLabel(`Add Decline Barbell Bench Press, Weight and reps${muscle}`)?.querySelector(
         '[aria-label=""]',

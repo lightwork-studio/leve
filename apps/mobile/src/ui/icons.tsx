@@ -82,6 +82,13 @@ export const MoreIcon = ({ color, size = 24 }: IconProps) => (
   </Svg>
 );
 
+export const PauseIcon = ({ color, size = 24 }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
+    <Rect x="6" y="5" width="4" height="14" rx="1" />
+    <Rect x="14" y="5" width="4" height="14" rx="1" />
+  </Svg>
+);
+
 export const PlayIcon = ({ color, size = 24 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
     <Path d="M8 5.5v13a1 1 0 0 0 1.5.9l10-6.5a1 1 0 0 0 0-1.7l-10-6.5A1 1 0 0 0 8 5.5z" />

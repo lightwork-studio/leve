@@ -9,6 +9,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { saveProgressSpan, useProgressSpan } from "../../src/data/progress-span-setting.ts";
 import { useWeekBar } from "../../src/data/queries.ts";
 import { SyncTag } from "../../src/sync/sync-note.tsx";
 import { gutter, space, touch, type } from "../../src/theme.ts";
@@ -18,10 +19,11 @@ import { MiniPlayer } from "../../src/ui/live/mini-player.tsx";
 import { MainActionProvider, MainActionSlot, useBarAction } from "../../src/ui/main-action.tsx";
 import { spring } from "../../src/ui/motion.ts";
 import { MainActionHeight } from "../../src/ui/screen.tsx";
+import { createShownWeekStore, ShownWeekContext, useShownWeek } from "../../src/ui/shown-week.ts";
 import { Tap } from "../../src/ui/tap.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
 import { useToday } from "../../src/ui/use-now.ts";
-import { useShownWeek, WeekBar, type WeekBarMode } from "../../src/ui/week-bar.tsx";
+import { SPANS_ESTIMATE, WeekBar, type WeekBarMode } from "../../src/ui/week-bar.tsx";
 import {
   createFoldStore,
   type FoldStore,
@@ -29,6 +31,7 @@ import {
   WeekBarFoldContext,
 } from "../../src/ui/week-bar-fold.ts";
 import { whenIdle } from "../../src/ui/when-idle.ts";
+import { WrappedHint } from "../../src/ui/wrapped/wrapped-entry.tsx";
 
 const TABS: {
   name: string;
@@ -50,14 +53,17 @@ export default function TabsLayout() {
   // The week floats over the tabs: they start their content below it and fold it as they scroll.
   const insets = useSafeAreaInsets();
   const [bar, setBar] = useState({ height: 0, covered: 0 });
+  const [spans, setSpans] = useState(SPANS_ESTIMATE);
   const [folding] = useState(createFoldStore);
+  const [shownWeek] = useState(createShownWeekStore);
   const fold = useMemo(
     () => ({
       height: bar.height || insets.top + BAR_ESTIMATE,
       covered: bar.covered || insets.top + FOLDED_ESTIMATE,
+      spans,
       setFolded: folding.set,
     }),
-    [bar, insets.top, folding],
+    [bar, spans, insets.top, folding],
   );
   const onBarHeight = useCallback(
     (height: number, covered: number) =>
@@ -82,57 +88,66 @@ export default function TabsLayout() {
       {/* Tab screens scroll clear of the floating tabs, and of the main action when there is one. */}
       <MainActionHeight.Provider value={tabHeight + (slotHeight > 0 ? slotHeight + space.sm : 0)}>
         <WeekBarFoldContext.Provider value={fold}>
-          <View style={styles.flex}>
-            {/* One week over every tab: it stays put while the tabs change and scroll under it.
+          <ShownWeekContext.Provider value={shownWeek}>
+            <View style={styles.flex}>
+              {/* One week over every tab: it stays put while the tabs change and scroll under it.
                 First in the tree, which the web reads in order; zIndex draws it over the tabs. */}
-            <View pointerEvents="box-none" style={styles.weekBar}>
-              <TabsWeekBar tab={focus} folding={folding} onHeight={onBarHeight} />
-            </View>
-            <Tabs
-              screenOptions={({ route }) => ({
-                headerShown: false,
-                sceneStyle: { backgroundColor: c.bg },
-                // Tabs fade through (see fadeIn and fadeOut); reduced motion switches them without moving.
-                ...(reduced
-                  ? { animation: "none" }
-                  : {
-                      sceneStyleInterpolator: route.name === focus ? fadeIn : fadeOut,
-                      transitionSpec: TAB_TRANSITION,
-                    }),
-              })}
-              tabBar={({ state, descriptors, navigateToTab }) => (
-                <TabBar
-                  onHeight={setTabHeight}
-                  active={state.routes[state.index]?.name}
-                  preload={(name) => {
-                    const current = state.routes[state.index];
-                    if (current) descriptors[current.key]?.navigation.preload(name);
-                  }}
-                  onSelect={(name) => {
-                    const route = state.routes.find((r) => r.name === name);
-                    if (!route || route.name === state.routes[state.index]?.name) return;
-                    haptic.select();
-                    setFocus(route.name);
-                    navigateToTab(route.key);
-                  }}
+              <View pointerEvents="box-none" style={styles.weekBar}>
+                <TabsWeekBar
+                  tab={focus}
+                  folding={folding}
+                  onHeight={onBarHeight}
+                  onSpansHeight={setSpans}
                 />
-              )}
-            >
-              {TABS.map((tab) => (
-                <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.title }} />
-              ))}
-            </Tabs>
-            {tabHeight > 0 && (
-              <View
-                pointerEvents="box-none"
-                style={[styles.slot, { bottom: tabHeight + space.sm }]}
-                onLayout={(event) => setSlotHeight(event.nativeEvent.layout.height)}
-              >
-                {/* A running workout takes the place of whatever the tab offers. */}
-                <MainActionSlot render={(offered) => <MiniPlayer fallback={offered} />} />
               </View>
-            )}
-          </View>
+              <Tabs
+                screenOptions={({ route }) => ({
+                  headerShown: false,
+                  sceneStyle: { backgroundColor: c.bg },
+                  // Tabs fade through (see fadeIn and fadeOut); reduced motion switches them without moving.
+                  ...(reduced
+                    ? { animation: "none" }
+                    : {
+                        sceneStyleInterpolator: route.name === focus ? fadeIn : fadeOut,
+                        transitionSpec: TAB_TRANSITION,
+                      }),
+                })}
+                tabBar={({ state, descriptors, navigateToTab }) => (
+                  <TabBar
+                    onHeight={setTabHeight}
+                    active={state.routes[state.index]?.name}
+                    preload={(name) => {
+                      const current = state.routes[state.index];
+                      if (current) descriptors[current.key]?.navigation.preload(name);
+                    }}
+                    onSelect={(name) => {
+                      const route = state.routes.find((r) => r.name === name);
+                      if (!route || route.name === state.routes[state.index]?.name) return;
+                      haptic.select();
+                      setFocus(route.name);
+                      navigateToTab(route.key);
+                    }}
+                  />
+                )}
+              >
+                {TABS.map((tab) => (
+                  <Tabs.Screen key={tab.name} name={tab.name} options={{ title: tab.title }} />
+                ))}
+              </Tabs>
+              {tabHeight > 0 && (
+                <View
+                  pointerEvents="box-none"
+                  style={[styles.slot, { bottom: tabHeight + space.sm }]}
+                  onLayout={(event) => setSlotHeight(event.nativeEvent.layout.height)}
+                >
+                  {/* A running workout takes the place of whatever the tab offers. */}
+                  <MainActionSlot render={(offered) => <MiniPlayer fallback={offered} />} />
+                </View>
+              )}
+              {/* At the end of the year, a reminder that the year in review waits. */}
+              <WrappedHint />
+            </View>
+          </ShownWeekContext.Provider>
         </WeekBarFoldContext.Provider>
       </MainActionHeight.Provider>
     </MainActionProvider>
@@ -152,16 +167,18 @@ const FOLDED_ESTIMATE = 54;
 
 /**
  * The week bar, with the marks and the action of the tab on show. The week it shows is the same
- * on every tab, and back to this week on a new day.
+ * on every tab, and back to this week on a new day. On Progress it covers the span chosen there.
  */
 function TabsWeekBar({
   tab,
   folding,
   onHeight,
+  onSpansHeight,
 }: {
   tab: string;
   folding: FoldStore;
   onHeight: (height: number, covered: number) => void;
+  onSpansHeight: (height: number) => void;
 }) {
   const mode = BAR_MODES[tab] ?? "train";
   const today = useToday();
@@ -178,6 +195,9 @@ function TabsWeekBar({
       status={<SyncTag />}
       folded={folded}
       onHeight={onHeight}
+      span={useProgressSpan()}
+      onSpan={saveProgressSpan}
+      onSpansHeight={onSpansHeight}
       onExercise={(id) => router.push({ pathname: "/exercise/[id]", params: { id } })}
     />
   );

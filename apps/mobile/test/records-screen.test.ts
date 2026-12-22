@@ -44,7 +44,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
-const params = vi.hoisted(() => ({ week: undefined as string | undefined }));
+const params = vi.hoisted(() => ({}) as { week?: string; weeks?: string });
 vi.mock("expo-router", () => ({ Link: "Link", useLocalSearchParams: () => params }));
 vi.mock("../src/ui/back-link.tsx", () => ({ BackLink: "Back" }));
 vi.mock("../src/ui/screen.tsx", () => ({ TabTitle: "Title" }));
@@ -63,6 +63,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   params.week = undefined;
+  params.weeks = undefined;
 });
 
 async function open() {
@@ -186,4 +187,34 @@ it("says a week opened from Progress has no records, and ignores a week it can't
   root = await open();
   expect(root.findAllByType("Link" as never)).toHaveLength(5);
   expect(root.findByType("Title" as never).props.eyebrow).toBe("5 records");
+});
+
+it("lists the records of all the weeks Progress shows, and no others", async () => {
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/span-records.db",
+    appVersion: "test",
+  });
+  vi.useFakeTimers({ toFake: ["Date"] });
+  // The day before the four weeks, their first and last days, and the day after.
+  train("2026-10-11", EXERCISES.bench, 50);
+  train("2026-10-12", EXERCISES.bench, 60);
+  train("2026-11-08", EXERCISES.bench, 70);
+  train("2026-11-09", EXERCISES.bench, 80);
+  params.week = String(new Date(2026, 9, 12).getTime());
+  params.weeks = "4";
+  let root = await open();
+  const labels = root
+    .findAllByType("Link" as never)
+    .map((row) => row.props.children.props.accessibilityLabel as string)
+    .filter((label) => label.includes("Heaviest"));
+  expect(labels).toEqual([
+    "Record: Bench Press, Heaviest weight 70 kg, Nov 8",
+    "Record: Bench Press, Heaviest weight 60 kg, Oct 12",
+  ]);
+  expect(root.findByType("Title" as never).props.eyebrow).toBe("12 Oct – 8 Nov · 8 records");
+  await act(() => screen?.unmount());
+  params.week = String(new Date(2026, 7, 17).getTime());
+  root = await open();
+  expect(root.findByType("Empty" as never).props.title).toBe("No records in those weeks.");
 });

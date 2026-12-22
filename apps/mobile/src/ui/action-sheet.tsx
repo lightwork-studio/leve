@@ -1,10 +1,11 @@
 import { useRef, useState } from "react";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { type } from "../theme.ts";
 import { Button } from "./buttons.tsx";
 import { Enter } from "./enter.tsx";
 import { haptic } from "./haptics.ts";
+import { Modal } from "./modal.tsx";
 import { popupCard } from "./popup.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useStyles } from "./themed.ts";

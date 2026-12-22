@@ -1,7 +1,6 @@
 import { Fragment, type ReactNode, useRef, useState } from "react";
 import {
   type HostInstance,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +13,7 @@ import { radius, touch, type } from "../theme.ts";
 import { Enter } from "./enter.tsx";
 import { haptic } from "./haptics.ts";
 import { CheckIcon, MoreIcon } from "./icons.tsx";
+import { Modal } from "./modal.tsx";
 import { popupCard } from "./popup.tsx";
 import { Tap } from "./tap.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";

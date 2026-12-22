@@ -4,10 +4,11 @@ import { FlatList, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useProgress } from "../src/data/queries.ts";
 import { type DatedRecord, recentRecords } from "../src/model/progress.ts";
+import { weekAfter } from "../src/model/progress-span.ts";
 import { gutter, radius, space } from "../src/theme.ts";
 import { BackLink } from "../src/ui/back-link.tsx";
 import { EmptyState } from "../src/ui/empty-state.tsx";
-import { weekLabel } from "../src/ui/format.ts";
+import { spanDates } from "../src/ui/format.ts";
 import { RecordRow } from "../src/ui/record-row.tsx";
 import { TabTitle } from "../src/ui/screen.tsx";
 import { themedStyles, useStyles } from "../src/ui/themed.ts";
@@ -15,38 +16,45 @@ import { themedStyles, useStyles } from "../src/ui/themed.ts";
 const recordKey = (record: DatedRecord) =>
   `${record.workoutId}-${record.exerciseId}-${record.metric}`;
 
+type Param = string | string[] | undefined;
+const numberOf = (param: Param) => Number((Array.isArray(param) ? param[0] : param) || Number.NaN);
+
 /** The `week` a link asked for, as the week's local start, or null for every record. */
-function weekStart(param: string | string[] | undefined): number | null {
-  const start = Number(Array.isArray(param) ? param[0] : param);
-  return param && Number.isFinite(start) ? start : null;
+function weekStart(param: Param): number | null {
+  const start = numberOf(param);
+  return Number.isFinite(start) ? start : null;
 }
 
-/** The local start of the week after the one starting at `start` (DST-safe). */
-function weekAfter(start: number): number {
-  const date = new Date(start);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 7).getTime();
+/** How many `weeks` from that one on: one unless the link says more. */
+function weekCount(param: Param): number {
+  const count = Math.floor(numberOf(param));
+  return Number.isFinite(count) ? Math.max(1, count) : 1;
 }
 
 /**
- * Records, newest workout first: one week's, as Progress's records chart opens them, or every one.
- * Each opens its exercise.
+ * Records, newest workout first: those of the weeks Progress shows, as its Records open them, or
+ * every one. Each opens its exercise.
  */
 export default function RecordsScreen() {
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
   const { settings, index } = useProgress();
-  const week = weekStart(useLocalSearchParams<{ week?: string }>().week);
+  const params = useLocalSearchParams<{ week?: string; weeks?: string }>();
+  const week = weekStart(params.week);
+  const weeks = weekCount(params.weeks);
   const records = useMemo(() => {
     const all = recentRecords(index).filter((record) => index.byExercise.has(record.exerciseId));
     if (week === null) return all;
-    const end = weekAfter(week);
+    const end = weekAfter(week, weeks);
     return all.filter((record) => record.time >= week && record.time < end);
-  }, [index, week]);
+  }, [index, week, weeks]);
   const count = records.length;
   const counted = count ? `${count} ${count === 1 ? "record" : "records"}` : "";
-  const eyebrow = [week === null ? "" : weekLabel(week, undefined, Date.now()), counted]
-    .filter(Boolean)
-    .join(" · ");
+  const dates =
+    week === null
+      ? ""
+      : spanDates({ weeks, start: week, last: weekAfter(week, weeks - 1) }, Date.now());
+  const eyebrow = [dates, counted].filter(Boolean).join(" · ");
   return (
     <FlatList
       data={records}
@@ -70,11 +78,17 @@ export default function RecordsScreen() {
       ListEmptyComponent={
         <EmptyState
           label="Records"
-          title={week === null ? "No records yet." : "No records that week."}
+          title={
+            week === null
+              ? "No records yet."
+              : weeks > 1
+                ? "No records in those weeks."
+                : "No records that week."
+          }
           text={
             week === null
               ? "Finish a workout and your best sets show up here."
-              : "Pick another week on Progress."
+              : "Pick another time on Progress."
           }
         />
       }

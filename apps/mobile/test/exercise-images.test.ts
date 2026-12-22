@@ -1,7 +1,21 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { EXERCISE_CATALOG as catalog } from "@leve/core";
 import { expect, it } from "vitest";
-import { exerciseImage, exerciseThumb } from "../src/data/exercise-images.ts";
+import { exerciseImage, exerciseThumb, usesRedHighlights } from "../src/data/exercise-images.ts";
+import { exerciseVideo } from "../src/data/exercise-videos.ts";
+
+it("identifies red highlights independently of playback", () => {
+  expect(usesRedHighlights("builtin:hammer-curls")).toBe(true);
+  expect(exerciseVideo("builtin:hammer-curls")).toBeNull();
+  expect(usesRedHighlights("builtin:standing-palms-in-dumbbell-press")).toBe(true);
+  expect(usesRedHighlights("builtin:machine-triceps-extension")).toBe(true);
+  expect(usesRedHighlights("builtin:one-arm-dumbbell-preacher-curl")).toBe(true);
+  expect(usesRedHighlights("builtin:deadlift")).toBe(true);
+  expect(usesRedHighlights("builtin:incline-hammer-curls")).toBe(true);
+  expect(usesRedHighlights("builtin:barbell-step-ups")).toBe(true);
+  expect(usesRedHighlights("builtin:reverse-hyperextension")).toBe(true);
+  expect(usesRedHighlights("custom:hammer-curls")).toBe(false);
+});
 
 const folder = new URL("../media/exercises/", import.meta.url);
 const thumbFolder = new URL("thumbs/", folder);
@@ -51,6 +65,7 @@ it("shows each image and thumbnail for its own exercise and none for the rest", 
   const files = new Set(images.map((file) => file.slice(0, -".webp".length)));
   for (const { id } of catalog) {
     const name = id.slice("builtin:".length);
+    expect(usesRedHighlights(id), id).toBe(files.has(name));
     const source = exerciseImage(id);
     const thumb = exerciseThumb(id);
     if (files.has(name)) {
@@ -65,4 +80,24 @@ it("shows each image and thumbnail for its own exercise and none for the rest", 
     expect(lookup("custom:barbell-bench-press")).toBeNull();
     expect(lookup("toString")).toBeNull();
   }
+});
+
+it("pairs bundled exercise demos with the same built-in exercise and poster", () => {
+  const videos = new URL("../media/exercise-videos/", import.meta.url);
+  const files = readdirSync(videos).filter(visible).sort();
+  const linked = [];
+  for (const { id } of catalog) {
+    const source = exerciseVideo(id);
+    if (source == null) continue;
+    const file = `${id.slice("builtin:".length)}.mp4`;
+    expect(String(source).endsWith(`/exercise-videos/${file}`), id).toBe(true);
+    expect(exerciseImage(id)).not.toBeNull();
+    expect(readFileSync(new URL(file, videos)).toString("ascii", 4, 8)).toBe("ftyp");
+    linked.push(file);
+  }
+  expect(linked.sort()).toEqual(files);
+  expect(linked).toContain("barbell-bench-press.mp4");
+  expect(exerciseVideo("builtin:incline-hammer-curls")).toBeNull();
+  expect(exerciseVideo("custom:barbell-bench-press")).toBeNull();
+  expect(exerciseVideo("toString")).toBeNull();
 });

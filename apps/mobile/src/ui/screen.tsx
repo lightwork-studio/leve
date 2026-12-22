@@ -171,10 +171,13 @@ export const tabTopPadding = space.lg;
 
 /**
  * For a tab's scrolling list: content that starts under the week bar floating over it, and the
- * scroll handler that folds the bar as the list moves.
+ * scroll handler that folds the bar as the list moves. `spans` starts it under Progress's choices
+ * of span too.
  */
-export function useTabScroll() {
-  const { height, onScroll } = useWeekBarFold();
+export function useTabScroll(spans = false) {
+  const bar = useWeekBarFold();
+  const { onScroll } = bar;
+  const height = bar.height + (spans ? bar.spans : 0);
   return {
     paddingTop: height + tabTopPadding,
     scrollProps: {
@@ -199,6 +202,7 @@ export function TabScreen({
   hasTextInput = false,
   scrollEnabled = true,
   scrollRef,
+  spans = false,
 }: {
   title?: string;
   eyebrow?: string;
@@ -209,11 +213,13 @@ export function TabScreen({
   /** Off while a drag grip is held, so the page stays still under the finger. */
   scrollEnabled?: boolean;
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+  /** For Progress, whose week bar has the choices of span under it. */
+  spans?: boolean;
 }) {
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
   const paddingBottom = useTabBottomPadding();
-  const tab = useTabScroll();
+  const tab = useTabScroll(spans);
   return (
     <KeyboardRoom>
       <ScrollView

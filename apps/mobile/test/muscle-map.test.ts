@@ -8,7 +8,7 @@ import { forgetDevicePreferences } from "../src/data/device-preference-store.ts"
 import type { MuscleTargets } from "../src/model/muscle-map.ts";
 import type { ExerciseHistory, WorkoutPoint } from "../src/model/progress.ts";
 import { palettes } from "../src/theme.ts";
-import { ChartTabs, Segmented } from "../src/ui/chart-controls.tsx";
+import { ChartTabs } from "../src/ui/chart-controls.tsx";
 import { PLATE_PRIMARY, PLATE_SECONDARY } from "../src/ui/exercise-image.tsx";
 import { FIGURE_MUSCLES } from "../src/ui/muscle-geometry.ts";
 import { ExerciseMuscles, MuscleCard, WorkoutMuscleSummary } from "../src/ui/muscle-map.tsx";
@@ -35,13 +35,42 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "button" }));
-vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "chevron", CheckIcon: "check" }));
-vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "tabs", Segmented: "segmented" }));
-vi.mock("expo-router", () => ({ Link: "link-row" }));
+vi.mock("../src/ui/icons.tsx", () => ({
+  ChevronIcon: "chevron",
+  CheckIcon: "check",
+  PlayIcon: "play",
+  PauseIcon: "pause",
+}));
+vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "tabs" }));
+let focused = true;
+vi.mock("expo-router", () => ({ Link: "link-row", useIsFocused: () => focused }));
+const player = {
+  status: "readyToPlay",
+  loop: false,
+  muted: false,
+  play: vi.fn(),
+  pause: vi.fn(),
+  addListener: vi.fn((_event: string, _listener: (event: { status: string }) => void) => ({
+    remove: vi.fn(),
+  })),
+};
+vi.mock("expo-video", () => ({
+  VideoView: "video",
+  useVideoPlayer: (source: number, setup: (value: typeof player) => void) => {
+    expect(source).toBe(27);
+    setup(player);
+    return player;
+  },
+}));
 vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
 
 const TODAY = new Date(2026, 10, 22, 12).getTime();
 const DAY = 86_400_000;
+/** The span shown, up to the end of today. */
+const lastDays = (days: number) => ({
+  start: new Date(2026, 10, 23 - days).getTime(),
+  end: new Date(2026, 10, 23).getTime(),
+});
 const session = (daysAgo: number, counted: number, volumeKg: number | null) =>
   ({
     time: TODAY - daysAgo * DAY,
@@ -89,11 +118,17 @@ const bigFigure = (root: ReactTestInstance) => {
 };
 const row = (root: ReactTestInstance, label: string) =>
   root.findByProps({ accessibilityLabel: label, accessibilityRole: "button" });
-const card = (secondaries = true, onSecondariesChange: (on: boolean) => void = () => {}) =>
+const card = (
+  secondaries = true,
+  onSecondariesChange: (on: boolean) => void = () => {},
+  days = 28,
+  periodName = "4 weeks",
+) =>
   createElement(MuscleCard, {
     exercises,
     workouts: workouts as WorkoutPoint[],
-    today: TODAY,
+    bounds: lastDays(days),
+    periodName,
     lookup: (id: string) => TARGETS[id],
     unit: "kg",
     secondaries,
@@ -105,9 +140,9 @@ it("highlights the same muscle on the figure and in the list from either one", a
   try {
     const root = screen.root;
     const figure = () => bigFigure(root);
-    // Thirty days: bench 3 sets (chest 3, triceps 1.5), pushdown 2, plank 2.
+    // Four weeks: bench 3 sets (chest 3, triceps 1.5), pushdown 2, plank 2.
     expect(figure().amounts).toEqual({ chest: 3, triceps: 3.5, abdominals: 2 });
-    expect(texts(root)).toContain("30 days · 3 workouts");
+    expect(texts(root)).toContain("4 weeks · 3 workouts");
     expect(texts(root)).toContain("7");
     expect(texts(root)).toContain("Most · Triceps · Chest · Abdominals");
     // The legend's shades, bounded to the half set below each quarter of the most (3.5).
@@ -118,7 +153,7 @@ it("highlights the same muscle on the figure and in the list from either one", a
     await act(() => row(root, "Chest, 3 sets").props.onPress());
     expect(figure().selected).toBe("chest");
     expect(row(root, "Chest, 3 sets").props.accessibilityState).toEqual({ selected: true });
-    expect(texts(root)).toContain("Chest · 30 days");
+    expect(texts(root)).toContain("Chest · 4 weeks");
     expect(texts(root)).toContain("43% of all sets · step 4 of 4");
 
     // A tap on the figure's back picks the triceps, and the list follows.
@@ -136,7 +171,7 @@ it("highlights the same muscle on the figure and in the list from either one", a
     // Choosing it again clears the highlight.
     await act(() => row(root, "Triceps, 3.5 sets").props.onPress());
     expect(figure().selected).toBeNull();
-    expect(texts(root)).toContain("30 days · 3 workouts");
+    expect(texts(root)).toContain("4 weeks · 3 workouts");
   } finally {
     await act(() => screen.unmount());
     vi.unstubAllGlobals();
@@ -156,7 +191,8 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
   const element = createElement(MuscleCard, {
     exercises: many,
     workouts: workouts as WorkoutPoint[],
-    today: TODAY,
+    bounds: lastDays(28),
+    periodName: "4 weeks",
     lookup: (id: string) =>
       id === "mystery"
         ? undefined
@@ -262,14 +298,14 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
   }
 });
 
-it("measures volume and changes the period, saying when a muscle had sets but no weight", async () => {
+it("measures volume and follows the span it is given, saying when a muscle had sets but no weight", async () => {
   const screen = await mount(card());
   try {
     const root = screen.root;
     const figure = () => bigFigure(root);
     await act(() => root.findByType(ChartTabs).props.onChange("volume"));
     expect(figure().amounts).toEqual({ chest: 1200, triceps: 900 });
-    await act(() => root.findByType(Segmented).props.onChange("3m"));
+    await act(() => screen.update(card(true, undefined, 91, "3 months")));
     expect(figure().amounts).toEqual({ chest: 3200, triceps: 1900 });
     const scale = 1276 / 236;
     await act(() =>
@@ -279,7 +315,8 @@ it("measures volume and changes the period, saying when a muscle had sets but no
     );
     expect(bigFigure(root).selected).toBe("abdominals");
     expect(texts(root)).toContain("Sets logged, but no lifted weight");
-    await act(() => root.findByType(Segmented).props.onChange("7d"));
+    expect(texts(root)).toContain("Abdominals · 3 months");
+    await act(() => screen.update(card(true, undefined, 7, "This week")));
     await act(() => root.findByType(ChartTabs).props.onChange("sets"));
     expect(figure().amounts).toEqual({ chest: 3, triceps: 3.5, abdominals: 2 });
   } finally {
@@ -332,7 +369,7 @@ it("opens the exercises behind a picked muscle, each linking to its sessions", a
     if (!detail) throw Error("Missing exercise list");
     expect(texts(detail)).toEqual(
       expect.arrayContaining([
-        "3.5 sets · 30 days",
+        "3.5 sets · 4 weeks",
         "Pushdown",
         "2 counted sets · Full credit",
         "Bench Press",
@@ -371,12 +408,13 @@ it("shows an exercise's primary muscles darkest and its secondary ones at the mi
   );
 });
 
-it("shows an exercise's image in place of the figure, keyed in the image's colours", async () => {
+it.each([false, true])("keys a still to its palette (red highlights %s)", async (redHighlights) => {
   const screen = await mount(
     createElement(ExerciseMuscles, {
       targets: { primaryMuscles: ["chest"], secondaryMuscles: ["triceps", "shoulders"] },
       // Metro hands an imported image to the app as a number.
       image: 7,
+      redHighlights,
       name: "Bench Press",
     }),
   );
@@ -392,7 +430,11 @@ it("shows an exercise's image in place of the figure, keyed in the image's colou
       .flatMap((n) => [n.props.style].flat(2))
       .map((style) => (style as { backgroundColor?: string } | undefined)?.backgroundColor)
       .filter(Boolean);
-    expect(fills).toEqual(expect.arrayContaining([PLATE_PRIMARY, PLATE_SECONDARY]));
+    expect(fills).toEqual(
+      expect.arrayContaining(
+        redHighlights ? ["#FF594D", "#EFAEA9"] : [PLATE_PRIMARY, PLATE_SECONDARY],
+      ),
+    );
     expect(fills).not.toContain(dark.muscle.ramp[4]);
     expect(texts(root)).toContain("Triceps · Shoulders");
   } finally {
@@ -425,6 +467,46 @@ it("opens the current workout's muscles on demand and dismisses it", async () =>
     await act(() => root.findByProps({ children: "Close" }).parent?.props.onPress());
     expect(root.findAllByType(Modal)).toHaveLength(0);
   } finally {
+    await act(() => screen.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("plays a silent demo on request, pauses and releases it on blur, and falls back on error", async () => {
+  const card = () =>
+    createElement(ExerciseMuscles, {
+      targets: { primaryMuscles: ["chest"], secondaryMuscles: [] },
+      image: 7,
+      name: "Bench Press",
+      video: 27,
+    });
+  const screen = await mount(card());
+  try {
+    const root = screen.root;
+    const tap = async (action: string) =>
+      act(() =>
+        row(root, `${action} Bench Press, with the muscles it works highlighted`).props.onPress(),
+      );
+    expect(root.findAllByType("video")).toHaveLength(0);
+    await tap("Play");
+    expect(root.findByType("video").props.player).toBe(player);
+    expect(player.loop && player.muted).toBe(true);
+    expect(player.play).toHaveBeenCalledTimes(1);
+    await tap("Pause");
+    expect(player.pause).toHaveBeenCalledOnce();
+    await tap("Play");
+    expect(player.play).toHaveBeenCalledTimes(2);
+    focused = false;
+    await act(() => screen.update(card()));
+    expect(root.findAllByType("video")).toHaveLength(0);
+    focused = true;
+    await act(() => screen.update(card()));
+    await tap("Play");
+    await act(() => player.addListener.mock.calls.at(-1)?.[1]({ status: "error" }));
+    expect(root.findAllByType("video")).toHaveLength(0);
+    expect(root.findByType("img").props.source).toBe(7);
+  } finally {
+    focused = true;
     await act(() => screen.unmount());
     vi.unstubAllGlobals();
   }

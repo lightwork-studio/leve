@@ -2,26 +2,10 @@ import { Link } from "expo-router";
 import { useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { choiceLabel } from "../data/custom-exercises.ts";
-import {
-  saveWeeklyOpen,
-  saveWeeklyWindow,
-  useWeeklyOpen,
-  useWeeklyWindow,
-} from "../data/weekly-sets-setting.ts";
-import {
-  AVERAGE_WINDOWS,
-  type AverageWindow,
-  averageByNow,
-  averagedWeeks,
-  type MuscleWeeks,
-  WEEKS_KEPT,
-  weekDaysGone,
-  weeklyRows,
-  weeklyScale,
-} from "../model/muscle-weeks.ts";
+import { saveWeeklyOpen, useWeeklyOpen } from "../data/weekly-sets-setting.ts";
+import { WEEKS_KEPT, type WeeklyRow, type WeeklySpan, weeklyScale } from "../model/muscle-weeks.ts";
 import { numeral, space, touch, type } from "../theme.ts";
 import { type AboutKeyItem, AboutSheet } from "./about-sheet.tsx";
-import { Segmented } from "./chart-controls.tsx";
 import { Group, InfoAside } from "./group.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { ListFold } from "./list-fold.tsx";
@@ -38,7 +22,7 @@ export const spokenWeekly = (value: number) => {
 };
 
 /** How many weeks of history the averages have, when that is fewer than the longest window. */
-function weeklySpan(history: number): string {
+function historyNote(history: number): string {
   if (history === 0) return "Averages start once your first week of training is over.";
   if (history >= WEEKS_KEPT) return "";
   return `You have ${history} full ${history === 1 ? "week" : "weeks"} of history, so averages over more weeks use ${history === 1 ? "that week" : `those ${history}`}.`;
@@ -56,25 +40,46 @@ export function weeklyNote(history: number, secondaries: boolean): string {
   const credit = secondaries
     ? "Each set counts in full toward its exercise's primary muscles and half toward its secondary ones."
     : "Each set counts toward its exercise's primary muscles only.";
-  return [AVERAGES, weeklySpan(history), credit, UNCOUNTED].filter(Boolean).join(" ");
+  return [AVERAGES, historyNote(history), credit, UNCOUNTED].filter(Boolean).join(" ");
 }
 
+const weeksCount = (n: number) => `${n} ${n === 1 ? "week" : "weeks"}`;
+
 /**
- * What Weekly sets' ⓘ says under its key: what the averages cover, how sets count, where to change
- * that, and what is left out.
+ * What Weekly sets' ⓘ says under its key: how the sets are averaged and compared, in what order the
+ * muscles come, how sets count and where to change that, and what is left out.
  */
-export function weeklyAbout(history: number, secondaries: boolean): string[] {
+export function weeklyAbout(
+  { weeks, days, window, used }: Pick<WeeklySpan, "weeks" | "days" | "window" | "used">,
+  secondaries: boolean,
+): string[] {
   const credit = secondaries
     ? "Secondary muscles count half. Untick Count secondary muscles on the muscle card to leave them out."
     : "Only primary muscles count. Tick Count secondary muscles on the muscle card to give secondary ones half.";
-  return [history ? AVERAGES : "", weeklySpan(history), credit, UNCOUNTED].filter(Boolean);
+  const compared =
+    used === 0
+      ? "There is no training before this to compare with yet."
+      : [
+          weeks === 1
+            ? `The average is over the ${weeksCount(window)} before.`
+            : `Sets are per week, compared with the ${weeksCount(window)} before.`,
+          weeks > 1 && days < 7 ? "The week under way counts for the days of it so far." : "",
+          "Weeks without training count as zero.",
+          used < window
+            ? `Your history starts ${weeksCount(used)} before, so only ${used === 1 ? "that week counts" : "those count"}.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+  return [
+    compared,
+    used ? "The muscles that changed most come first." : "",
+    credit,
+    UNCOUNTED,
+  ].filter(Boolean);
 }
 
 const SHOWN = 5;
-const WINDOWS = AVERAGE_WINDOWS.map((window) => ({
-  value: String(window) as `${AverageWindow}`,
-  label: `${window} weeks`,
-}));
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** A difference in sets, signed, to one decimal place: "±0" when it rounds to nothing. */
@@ -85,19 +90,25 @@ export function weeklyDifference(value: number): string {
 }
 
 /**
- * Weekly sets' key: each mark a row draws and what it stands for. Midweek the figure compares with
- * the shading; on the week's last day there is no shading and it compares with the tick. Before a
- * full week of history there is only the bar.
+ * Weekly sets' key: each mark a row draws and what it stands for. Over several weeks the figure
+ * compares with the tick. A week under way compares with the shading instead, where its usual pace
+ * would be by today. With nothing earlier to compare with there is only the bar.
  */
 export function weeklyKey(
-  window: number,
-  days: number,
+  { weeks, days, window, used }: Pick<WeeklySpan, "weeks" | "days" | "window" | "used">,
   today: number,
-  history: number,
 ): AboutKeyItem[] {
-  const midweek = days < 7;
-  const bar: AboutKeyItem = { mark: "sets", text: midweek ? "This week so far" : "This week" };
-  if (!history) return [bar];
+  const midweek = weeks === 1 && days < 7;
+  const bar: AboutKeyItem = {
+    mark: "sets",
+    text:
+      weeks > 1
+        ? `Sets a week over these ${weeks} weeks`
+        : midweek
+          ? "The week so far"
+          : "The week",
+  };
+  if (!used) return [bar];
   return [
     bar,
     ...(midweek
@@ -108,29 +119,37 @@ export function weeklyKey(
           },
         ]
       : []),
-    { mark: "average", text: `Your average week over the last ${window} weeks` },
+    {
+      mark: "average",
+      text:
+        weeks > 1
+          ? `Sets a week over the ${window} weeks before`
+          : `Your average week over the ${window} weeks before`,
+    },
     {
       mark: { figure: "+2.0" },
-      text: midweek ? "This week against the shading" : "This week against your average week",
+      text: midweek
+        ? "The week against the shading"
+        : weeks > 1
+          ? `These ${weeks} weeks against the ones before`
+          : "The week against your average week",
     },
   ];
 }
 
-/** A row for a screen reader: this week's sets, then how they compare with the average by today. */
+/** A row for a screen reader: its sets, then how they compare with the weeks before. */
 export function spokenWeeklyRow(
   name: string,
-  current: number,
-  average: number | null,
-  window: number,
-  used: number,
-  days: number,
+  { sets, usual, expected }: Pick<WeeklyRow, "sets" | "usual" | "expected">,
+  { weeks, days, window, used }: Pick<WeeklySpan, "weeks" | "days" | "window" | "used">,
 ): string {
-  const now = `${name}: ${spokenWeekly(current)} this week${days < 7 ? " so far" : ""}`;
-  if (average === null) return `${now}, no average yet`;
-  if (average === 0) return `${now}, none in the last ${used} weeks`;
-  const usual = `your ${window}-week average of ${spokenWeekly(average)} a week${used < window ? ` over ${used} weeks` : ""}`;
-  const where = days < 7 ? `where ${usual} puts you by today` : usual;
-  const difference = current - averageByNow(average, days);
+  const midweek = weeks === 1 && days < 7;
+  const now = `${name}: ${spokenWeekly(sets)}${weeks > 1 ? ` a week over ${weeks} weeks` : midweek ? " so far" : ""}`;
+  if (usual === null || expected === null) return `${now}, nothing earlier to compare with`;
+  if (usual === 0) return `${now}, none in the ${weeksCount(used)} before`;
+  const average = `${spokenWeekly(usual)} a week in the ${weeksCount(used < window ? used : window)} before`;
+  const where = midweek ? `where ${average} puts you by today` : average;
+  const difference = sets - expected;
   const compared =
     weeklyDifference(difference) === "±0"
       ? `level with ${where}`
@@ -139,32 +158,40 @@ export function spokenWeeklyRow(
 }
 
 /**
- * Progress's weekly sets: for each muscle, a bar of its sets this week against a tick at its
- * average week over the last 4, 13 or 52 full weeks. Midweek, shading shows where that average
- * would be by today, and the figure beside the muscle compares with it, so a week under way isn't
- * read as a short one. The top five muscles show until the list is opened; the window and whether
- * the list is open are kept on this phone. A row opens the muscle's weeks, and the ⓘ by the label
- * opens a key to the marks with how the sets count.
+ * Progress's weekly sets: for each muscle, a bar of its sets a week over the span shown against a
+ * tick at the same for the weeks before it, the biggest change first. Over a single week the bar is
+ * that week's sets and the tick the average of the four before; while it is under way, shading shows
+ * where that average would be by today and the figure compares with it, so it isn't read as a short
+ * week. The top five muscles show until the list is opened, which is kept on this phone. A row opens
+ * the muscle's weeks, and the ⓘ by the label opens a key to the marks with how the sets count.
  */
 export function WeeklySets({
   data,
+  aside,
+  phrase,
+  past,
   secondaries,
   today,
 }: {
-  data: MuscleWeeks;
+  data: WeeklySpan;
+  /** The span on the label line: "Last 4 weeks". */
+  aside: string;
+  /** The span in a sentence: "in the last 4 weeks". */
+  phrase: string;
+  /** An earlier span than the one ending with this week. */
+  past: boolean;
   secondaries: boolean;
   today: number;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
-  const window = useWeeklyWindow();
   const open = useWeeklyOpen();
   const [about, setAbout] = useState(false);
-  const rows = weeklyRows(data);
-  // Like Records and Most trained, the group waits until there is something to show.
-  if (rows.length === 0) return null;
-  const days = weekDaysGone(data, today);
-  const used = averagedWeeks(window, data.history);
+  const { rows, weeks, days, used, window } = data;
+  const midweek = weeks === 1 && days < 7;
+  // An earlier span's dates take the whole line; the key says what it compares with.
+  const against = weeks === 1 ? `vs ${window}-wk avg` : "vs before";
+  const compared = used > 0 && !past && rows.length > 0 ? `${aside} · ${against}` : aside;
   const scale = weeklyScale(rows);
   const at = (value: number) => `${Math.min(100, (value / scale) * 100)}%` as const;
   const hidden = rows.length - SHOWN;
@@ -173,79 +200,55 @@ export function WeeklySets({
     <Group
       label="Weekly sets"
       action={
-        <InfoAside aside="Per muscle" about="About weekly sets" onPress={() => setAbout(true)} />
+        <InfoAside aside={compared} about="About weekly sets" onPress={() => setAbout(true)} />
       }
       style={styles.group}
     >
-      <View style={styles.control}>
-        <Segmented
-          kind="choice"
-          soft
-          label="Average over"
-          options={WINDOWS}
-          value={`${window}`}
-          onChange={(next) => saveWeeklyWindow(Number(next) as AverageWindow)}
-        />
-      </View>
+      {rows.length === 0 && <Text style={styles.empty}>No muscle sets {phrase}.</Text>}
       <View accessibilityRole="list">
-        {shown.map((row) => {
-          const average = row.averages[window];
-          const pace = average === null ? null : averageByNow(average, days);
-          const difference = pace === null ? null : row.current - pace;
+        {shown.map((row, i) => {
+          const { group, sets, usual, expected } = row;
+          const difference = expected === null ? null : weeklyDifference(sets - expected);
           return (
             <Link
-              key={row.group}
+              key={group}
               href={{
                 pathname: "/muscle/[group]",
-                params: { group: row.group, secondaries: secondaries ? "1" : "0" },
+                params: { group, secondaries: secondaries ? "1" : "0" },
               }}
               asChild
             >
               <Tap
                 accessibilityRole="link"
-                accessibilityLabel={spokenWeeklyRow(
-                  choiceLabel(row.group),
-                  row.current,
-                  average,
-                  window,
-                  used,
-                  days,
-                )}
+                accessibilityLabel={spokenWeeklyRow(choiceLabel(group), row, data)}
                 accessibilityHint="Opens its sets week by week"
                 scaleTo={0.98}
-                style={StyleSheet.flatten([styles.row, styles.divider])}
+                style={StyleSheet.flatten([styles.row, i > 0 && styles.divider])}
               >
                 <View style={styles.line}>
                   <Text style={styles.name} numberOfLines={1}>
-                    {choiceLabel(row.group)}
+                    {choiceLabel(group)}
                   </Text>
-                  <Text style={[styles.figure, !row.current && styles.dim]}>
-                    {row.current ? weeklyFigure(row.current) : "–"}
+                  <Text style={[styles.figure, !sets && styles.dim]}>
+                    {sets ? weeklyFigure(sets) : "–"}
                   </Text>
-                  <Text
-                    style={[
-                      styles.difference,
-                      difference !== null && weeklyDifference(difference).startsWith("−")
-                        ? styles.dim
-                        : null,
-                    ]}
-                  >
-                    {difference === null ? "" : weeklyDifference(difference)}
+                  <Text style={[styles.difference, difference?.startsWith("−") && styles.dim]}>
+                    {difference ?? ""}
                   </Text>
                   <ChevronIcon color={c.fg3} size={14} strokeWidth={2} />
                 </View>
                 <View style={styles.track}>
-                  {pace !== null && days < 7 && (
-                    <View testID="pace" style={[styles.fill, styles.pace, { width: at(pace) }]} />
-                  )}
-                  {row.current > 0 && (
+                  {midweek && expected !== null && (
                     <View
-                      testID="sets"
-                      style={[styles.fill, styles.sets, { width: at(row.current) }]}
+                      testID="pace"
+                      style={[styles.fill, styles.pace, { width: at(expected) }]}
                     />
                   )}
-                  {average ? (
-                    <View testID="average" style={[styles.tick, { left: at(average) }]}>
+                  {sets > 0 && (
+                    <View testID="sets" style={[styles.fill, styles.sets, { width: at(sets) }]} />
+                  )}
+                  {usual ? (
+                    <View testID="average" style={[styles.tick, { left: at(usual) }]}>
                       <View style={styles.tickMark} />
                     </View>
                   ) : null}
@@ -268,8 +271,8 @@ export function WeeklySets({
       {about && (
         <AboutSheet
           title="Weekly sets"
-          marks={weeklyKey(window, days, today, data.history)}
-          paragraphs={weeklyAbout(data.history, secondaries)}
+          marks={weeklyKey(data, today)}
+          paragraphs={weeklyAbout(data, secondaries)}
           onClose={() => setAbout(false)}
         />
       )}
@@ -279,8 +282,8 @@ export function WeeklySets({
 
 const sheet = themedStyles((c) => ({
   group: { marginHorizontal: -2, marginBottom: 0 },
-  control: { paddingHorizontal: space.md, paddingTop: space.md, paddingBottom: 10 },
   row: { minHeight: touch, paddingHorizontal: space.lg, paddingTop: 10, paddingBottom: 12 },
+  empty: { ...type.body, fontSize: 14, color: c.fg3, padding: space.lg },
   divider: { borderTopWidth: 1, borderTopColor: c.line },
   line: { flexDirection: "row", alignItems: "center", gap: space.sm },
   name: { ...type.body, fontSize: 14, color: c.fg, flex: 1, minWidth: 0 },

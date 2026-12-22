@@ -161,9 +161,14 @@ function SyncDetails({
   );
 }
 
-/** Red and filled when Leve can't sync; a grey ring when it was chosen or only waits. */
-function Dot({ tone }: { tone: SyncNote["tone"] }) {
+/**
+ * Red and filled when Leve can't sync; a grey ring when it was chosen or only waits. `veil` on the
+ * scrim's colour, above the live workout.
+ */
+function Dot({ tone, veil = false }: { tone: SyncNote["tone"]; veil?: boolean }) {
   const styles = useStyles(sheet);
+  if (veil)
+    return <View style={[styles.dot, styles.dotVeil, tone === "quiet" && styles.dotVeilQuiet]} />;
   return <View style={[styles.dot, tone === "quiet" && styles.dotQuiet]} />;
 }
 
@@ -213,13 +218,16 @@ const TAG_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
  * The note as one line, for every screen without the week bar: a dot, the label and why, with the
  * action beside it. Tapping the line opens the details. `note` defaults to the published one.
  * `overModal` when the screen is presented above a modal, where Settings is out of reach.
+ * `caption` draws it as a quiet centred caption instead, for the line above the live workout.
  */
 export function SyncLine({
   note: given,
   overModal = false,
+  caption = false,
 }: {
   note?: SyncNote | null;
   overModal?: boolean;
+  caption?: boolean;
 }) {
   const styles = useStyles(sheet);
   const published = useSyncNote();
@@ -230,21 +238,36 @@ export function SyncLine({
   if (!note) return null;
   const action = reachableAction(note, settingsOutOfReach(pathname, overModal));
   return (
-    <View style={styles.line}>
+    <View style={caption ? styles.caption : styles.line}>
       <Tap
         accessibilityRole="button"
         accessibilityLabel={spoken(note)}
         accessibilityHint={action?.opensPrompt ? action.hint : DETAILS_HINT}
         onPress={action?.opensPrompt ? action.onPress : () => setOpen(true)}
         scaleTo={0.98}
-        style={styles.lineText}
+        {...(caption ? { hitSlop: CAPTION_SLOP } : {})}
+        style={caption ? styles.captionText : styles.lineText}
       >
-        <Dot tone={note.tone} />
-        <Text style={styles.lineLabel} numberOfLines={1}>
-          <Text style={note.tone === "problem" ? styles.problemText : styles.quietText}>
+        <Dot tone={note.tone} veil={caption} />
+        <Text style={caption ? styles.captionLabel : styles.lineLabel} numberOfLines={1}>
+          <Text
+            style={
+              caption
+                ? note.tone === "problem"
+                  ? styles.captionProblem
+                  : styles.captionQuiet
+                : note.tone === "problem"
+                  ? styles.problemText
+                  : styles.quietText
+            }
+          >
             {note.label}
           </Text>
-          {note.short ? <Text style={styles.lineShort}>{` · ${note.short}`}</Text> : null}
+          {note.short ? (
+            <Text style={caption ? styles.captionShort : styles.lineShort}>
+              {` · ${note.short}`}
+            </Text>
+          ) : null}
         </Text>
       </Tap>
       {action ? (
@@ -254,7 +277,7 @@ export function SyncLine({
           accessibilityHint={action.hint}
           onPress={action.onPress}
           scaleTo={0.94}
-          hitSlop={8}
+          hitSlop={caption ? PILL_CAPTION_SLOP : 8}
           style={styles.pill}
         >
           <Text style={styles.pillText}>{action.label}</Text>
@@ -267,24 +290,41 @@ export function SyncLine({
   );
 }
 
+/** How tall the caption looks, under the status bar. */
+const CAPTION_HEIGHT = 30;
 /**
- * The line above a sheet drawn over a scrim, such as the live workout's: the line and the status
- * bar above it as one solid band, so nothing behind the scrim shows around the line. `top` is
- * what the screen pads for the status bar; the band reaches up over it.
+ * How far the caption's row reaches up into the status bar's padding, so its targets are a full
+ * touch tall. A touch only reaches a child inside its parent's bounds, and below the row is the sheet.
+ */
+const CAPTION_REACH = touch - CAPTION_HEIGHT;
+/** The caption's 30 pt text, reaching up over the row's padding to a 44 pt target. */
+const CAPTION_SLOP = { top: CAPTION_REACH, bottom: 0, left: 8, right: 8 };
+/** The pill's 28 pt, centred in the caption, reaching the same way to 44 pt. */
+const PILL_CAPTION_SLOP = { top: CAPTION_REACH + 1, bottom: 1, left: 8, right: 8 };
+
+/**
+ * The line above a sheet drawn over a scrim, such as the live workout's: a quiet caption, with the
+ * status bar above it as one solid band, so nothing behind the scrim shows around the line. `top`
+ * is what the screen pads for the status bar; the band reaches up over it.
  */
 export function SyncLineOverSheet({ top }: { top: number }) {
   const styles = useStyles(sheet);
   const note = useSyncNote();
   if (!note) return null;
   return (
-    <View testID="sync-line-band" style={[styles.band, { marginTop: -top, paddingTop: top }]}>
-      <SyncLine note={note} />
+    // The caption's row takes the bottom of the status bar's padding for its touch targets.
+    <View
+      testID="sync-line-band"
+      style={[styles.band, { marginTop: -top, paddingTop: Math.max(top - CAPTION_REACH, 0) }]}
+    >
+      <SyncLine note={note} caption />
     </View>
   );
 }
 
 /** Routes that show the note themselves: the tabs, and the live workout and its summary. */
-const OWN_NOTE = new Set(["(tabs)", "workout/active", "workout/finish"]);
+// The year in review is a full-screen story, with no room for the line: it waits until it closes.
+const OWN_NOTE = new Set(["(tabs)", "workout/active", "workout/finish", "wrapped"]);
 
 /**
  * Every other screen, with the note as a line at its top while there is one, so it moves with the
@@ -336,7 +376,8 @@ function WithSyncLine({ children, overModal }: { children: ReactElement; overMod
 
 const sheet = themedStyles((c) => ({
   screen: { flex: 1 },
-  band: { backgroundColor: c.bg },
+  // The scrim's own colour, so the band and the scrim around the sheet's corners read as one.
+  band: { backgroundColor: c.veil.ground },
   dock: {
     position: "absolute",
     top: 0,
@@ -347,6 +388,8 @@ const sheet = themedStyles((c) => ({
   },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: c.alert },
   dotQuiet: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: c.fg3 },
+  dotVeil: { backgroundColor: c.veil.alert },
+  dotVeilQuiet: { backgroundColor: "transparent", borderWidth: 1.5, borderColor: c.veil.ink2 },
   problemText: { color: c.alert },
   quietText: { color: c.fg },
   tag: {
@@ -384,6 +427,27 @@ const sheet = themedStyles((c) => ({
   },
   lineLabel: { ...type.action, flexShrink: 1 },
   lineShort: { ...font.mono, color: c.fg3 },
+  caption: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    minHeight: touch,
+    paddingTop: CAPTION_REACH,
+    paddingHorizontal: gutter.group,
+  },
+  captionText: {
+    flexShrink: 1,
+    minWidth: 0,
+    minHeight: CAPTION_HEIGHT,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+  },
+  captionLabel: { ...type.caption, flexShrink: 1 },
+  captionQuiet: { color: c.veil.ink },
+  captionProblem: { color: c.veil.alert },
+  captionShort: { color: c.veil.ink2 },
   pill: {
     minHeight: 28,
     paddingHorizontal: 11,
