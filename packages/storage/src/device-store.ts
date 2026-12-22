@@ -613,6 +613,21 @@ export class DeviceStore {
     );
   }
 
+  /**
+   * Whether a routine copy in `release` is whole: the release has every routine field this build
+   * knows. Only a whole copy can be a starting copy for combining routine edits, so a release that
+   * changes nothing about routines keeps combining them.
+   */
+  #wholeRoutine(release: ReleaseId | null): boolean {
+    return (
+      release !== null &&
+      jsonEqual(
+        this.contract.fieldNames("routine", release),
+        this.contract.fieldNames("routine", this.contract.latest),
+      )
+    );
+  }
+
   #routineServerBase(row: RecordRow): RecordRow["routineBase"] {
     return this.#tracksRoutineBase &&
       row.kind === "routine" &&
@@ -741,7 +756,7 @@ export class DeviceStore {
           : null
         : row.localBase,
       routineBase: startsEdit
-        ? (row.observedRelease ?? this.contract.releases[0]) === this.contract.latest
+        ? this.#wholeRoutine(row.observedRelease ?? this.contract.releases[0] ?? null)
           ? this.#routineServerBase(row)
           : null
         : row.routineBase,
@@ -988,7 +1003,7 @@ export class DeviceStore {
     )
       return null;
     const sync = this.syncState();
-    if (sync.restoring || sync.refreshFrom || sync.release !== this.contract.latest) return null;
+    if (sync.restoring || sync.refreshFrom || !this.#wholeRoutine(sync.release)) return null;
     const versions = mergeRoutine(row.routineBase.content, row.localContent, row.serverContent);
     return versions &&
       !this.contract.validateContent("routine", versions.phone, row.id).length &&
@@ -2114,7 +2129,7 @@ export class DeviceStore {
         submission.baseRevision === row.localBase &&
         !submission.choiceAfterDispatch &&
         withheld.length === 0 &&
-        submission.release === this.contract.latest
+        this.#wholeRoutine(submission.release)
           ? { revision, content: this.contract.normalize(row.kind, wire) }
           : row.routineBase;
       this.#write({
@@ -2277,10 +2292,16 @@ export class DeviceStore {
   /** Whether the local version is exactly the server copy: live with equal content, or deleted. */
   #matchesServer(row: RecordRow): boolean {
     if (row.localState === "deleted") return row.serverState === "deleted";
+    return row.localState === "live" && row.serverState === "live" && this.#sameAsServer(row);
+  }
+
+  /**
+   * Whether the local content equals the server copy. An edit saved before the app knew a field
+   * lacks it, where the server's copy has null.
+   */
+  #sameAsServer({ kind, localContent, serverContent }: RecordRow): boolean {
     return (
-      row.localState === "live" &&
-      row.serverState === "live" &&
-      jsonEqual(row.localContent, row.serverContent)
+      localContent !== null && jsonEqual(this.contract.normalize(kind, localContent), serverContent)
     );
   }
 
@@ -2570,7 +2591,7 @@ export class DeviceStore {
           change.state === "live" &&
           row.localState === "live" &&
           row.partialFields.every((field) => Object.hasOwn(change.content, field)) &&
-          jsonEqual(row.localContent, row.serverContent)
+          this.#sameAsServer(row)
         ) {
           // Someone else already made exactly this change.
           this.#write({
@@ -2606,10 +2627,25 @@ export class DeviceStore {
       }
       this.#settleUntouchedImports();
       this.db.run("UPDATE sync_state SET cursor = ? WHERE id = 1", [cursor]);
-      if (refreshFrom && requested?.lastPage)
+      if (refreshFrom && requested?.lastPage) {
         this.db.run("UPDATE sync_state SET refresh_from = NULL WHERE id = 1");
+        this.#combineRefreshedRoutines();
+      }
       return true;
     });
+  }
+
+  /**
+   * Routine edits aren't combined while the account downloads again in a newer release. Once that
+   * finishes, a clash left by it settles here when the two sides only have independent edits.
+   */
+  #combineRefreshedRoutines(): void {
+    for (const raw of this.db.all(
+      "SELECT * FROM records WHERE kind = 'routine' AND status = 'conflict'",
+    )) {
+      const row = toRecordRow(raw);
+      if (!this.#submissionFor(row.kind, row.id)) this.#writeConflict(row);
+    }
   }
 
   /** A shared-ID tombstone proves its owner was deleted, even if the next page never arrived. */

@@ -320,7 +320,7 @@ describe("lost, duplicated and reordered requests", () => {
     expect(retried).toEqual(lost);
     expect(await server.head("alice")).toBe(2);
     expect(net.log.at(-2)?.response?.body).toEqual({
-      release: "1.0",
+      release: "1.1",
       results: [{ status: "accepted", submissionId: lost?.submissionId, revision: 2 }],
     });
     expect(phone.store.get("workout", "w1")).toMatchObject({
@@ -353,7 +353,7 @@ describe("lost, duplicated and reordered requests", () => {
       (s) => s.content && (s.content as { title: string }).title === "v2",
     );
     expect(late?.body).toEqual({
-      release: "1.0",
+      release: "1.1",
       results: [{ status: "accepted", submissionId: first?.submissionId, revision: 2 }],
     });
     expect(await server.head("alice")).toBe(3);
