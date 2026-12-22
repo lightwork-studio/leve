@@ -113,6 +113,11 @@ export interface SyncTiming {
   busy: number;
   /** How often to try uploads again while the account is full, besides after each edit. */
   quota: number;
+  /**
+   * While the app is in use with a refused sign-in: when to try it again, after each refusal in a
+   * row (the last step repeats). Coming to the front tries it straight away.
+   */
+  signIn: readonly number[];
 }
 
 export const SYNC_TIMING: SyncTiming = {
@@ -123,6 +128,7 @@ export const SYNC_TIMING: SyncTiming = {
   wait: MAX_WAIT_MS,
   busy: 60_000,
   quota: 15 * 60_000,
+  signIn: [60_000, 5 * 60_000],
 };
 
 /**
@@ -171,6 +177,10 @@ export class SyncSession {
   #retriedSignIn = false;
   /** Trying a refused sign-in again in the background, with its question still showing. */
   #checkingSignIn = false;
+  /** While the app is in use: when to try a refused sign-in again on its own. */
+  #signInCheckAt = 0;
+  /** Refusals of the sign-in in a row since it last worked, for the next check's delay. */
+  #signInRefusals = 0;
   #join = false;
   #acceptSampleData = false;
   /** A server that asked to slow down hears nothing from this phone before then. */
@@ -263,10 +273,7 @@ export class SyncSession {
       // A sign-in the server refused may work again (say after a server fix): try once more,
       // keeping the question up unless it works.
       if (this.#status.prompt?.kind === "sign_in") {
-        this.#checkingSignIn = true;
-        this.#retriedSignIn = true;
-        this.#freshToken = true;
-        this.#due = true;
+        this.#checkSignIn();
         this.#wake?.();
         return;
       }
@@ -326,6 +333,14 @@ export class SyncSession {
     this.#retriedSignIn = false;
     this.#freshToken = true;
     this.#resume();
+  }
+
+  /** Tries a refused sign-in again with a fresh token, keeping the question up unless it works. */
+  #checkSignIn(): void {
+    this.#checkingSignIn = true;
+    this.#retriedSignIn = true;
+    this.#freshToken = true;
+    this.#due = true;
   }
 
   #resume(): void {
@@ -418,6 +433,15 @@ export class SyncSession {
       const prompt = this.#status.prompt;
       const checking = prompt?.kind === "sign_in" && this.#checkingSignIn;
       if ((prompt && !checking) || (!this.#due && !this.#foreground)) {
+        // While the app is in use, a refused sign-in is tried again now and then, not only when
+        // the app next comes to the front: during a workout that can be hours away, and a refusal
+        // that has passed would hold every edit back meanwhile. Edits don't put the check off.
+        if (prompt?.kind === "sign_in" && this.#foreground) {
+          const wait = this.#signInCheckAt - this.#now();
+          if (wait > 0) await this.#sleep(wait);
+          else this.#checkSignIn();
+          continue;
+        }
         await this.#sleep(null);
         continue;
       }
@@ -533,6 +557,7 @@ export class SyncSession {
     this.#checkingSignIn = false;
     // The fresh-token retry counts only once the server has answered it.
     if (outcome.state !== "signed_out") this.#retriedSignIn = false;
+    if (outcome.state === "synced" || outcome.state === "quota_exceeded") this.#signInRefusals = 0;
     switch (outcome.state) {
       case "synced":
         this.#failures = 0;
@@ -595,15 +620,21 @@ export class SyncSession {
         const steps = this.#timing.offline;
         return this.#retryAfter(steps[Math.min(this.#failures, steps.length - 1)] as number);
       }
-      case "signed_out":
+      case "signed_out": {
         // A token can lapse between being handed out and checked: try once with a new one.
         if (!this.#retriedSignIn) {
           this.#retriedSignIn = true;
           this.#freshToken = true;
           return 0;
         }
+        // Then ask, and try again on its own a little later (see #run), less often each time.
+        const steps = this.#timing.signIn;
+        this.#signInCheckAt =
+          this.#now() + (steps[Math.min(this.#signInRefusals, steps.length - 1)] as number);
+        this.#signInRefusals += 1;
         this.#ask({ kind: "sign_in" });
         return null;
+      }
       case "account_deleted":
         // Nothing of it is left on the server: keep this phone's data as its own, unsynced.
         forgetAccount(this.#options.store);
