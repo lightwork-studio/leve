@@ -189,3 +189,58 @@ export async function signOutPhoneKey(
     throw new Error(`the server didn't sign this phone out (${status})`);
   }
 }
+
+/** A phone signed in to the account, as the server lists it. */
+export interface AccountPhone {
+  id: string;
+  name: string;
+  model: string | null;
+  addedAt: string;
+  /** Written at most once a day. */
+  lastUsedAt: string;
+  /** The phone that asks. */
+  current: boolean;
+}
+
+function isAccountPhone(value: unknown): value is AccountPhone {
+  const v = value as Partial<AccountPhone> | null;
+  return (
+    !!v &&
+    typeof v.id === "string" &&
+    typeof v.name === "string" &&
+    (v.model === null || typeof v.model === "string") &&
+    typeof v.addedAt === "string" &&
+    typeof v.lastUsedAt === "string" &&
+    typeof v.current === "boolean"
+  );
+}
+
+/**
+ * The phones signed in to the key's account, this one first, or null when the key opens nothing any
+ * more. Throws without a usable answer.
+ */
+export async function listPhones(
+  { server, key }: PhoneKey,
+  fetchFn: Fetch = defaultFetch,
+): Promise<AccountPhone[] | null> {
+  const { status, body } = await post(`${server}/account/phones/list`, key, {}, fetchFn);
+  if (status === 401 || status === 410) return null;
+  const phones = (body as { phones?: unknown } | null)?.phones;
+  if (status !== 200 || !Array.isArray(phones) || !phones.every(isAccountPhone)) {
+    throw new Error(`the server didn't list the phones (${status})`);
+  }
+  return phones.sort((a, b) => Number(b.current) - Number(a.current));
+}
+
+/**
+ * Signs another phone of the account out. Unlike for this phone's own sign-out, only a yes counts:
+ * a refusal is about this phone's key and leaves the other one signed in.
+ */
+export async function signOutOtherPhone(
+  { server, key }: PhoneKey,
+  phone: string,
+  fetchFn: Fetch = defaultFetch,
+): Promise<void> {
+  const { status } = await post(`${server}/account/phones/sign-out`, key, { phone }, fetchFn);
+  if (status !== 200) throw new Error(`the server didn't sign the phone out (${status})`);
+}

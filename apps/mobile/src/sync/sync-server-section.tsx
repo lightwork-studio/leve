@@ -44,6 +44,8 @@ import {
   leveSignInRequired,
   readServerChoice,
 } from "./own-server-store.ts";
+import { readPhoneKey } from "./phone-key.ts";
+import { PhonesSection } from "./phones-section.tsx";
 import { leveSyncAvailable, ownServerAvailable, syncServerUrl } from "./sync-config.ts";
 import { turnSyncOff, useLeveAccountBusy, withLeveAccount } from "./sync-destination.ts";
 import { useSyncNote } from "./sync-note.tsx";
@@ -155,6 +157,7 @@ function Section({
   const destination: Destination = own ? "server" : leveSelected ? "leve" : "local";
   const signInNeeded = destination === "leve" && !leve?.signedIn;
   const deletion = useAccountDeletionState(destination === "leve" ? (leve?.userId ?? null) : null);
+  const phoneKey = leve?.byKey ? readPhoneKey() : null;
   const deletionStatus =
     deletion === "deleted"
       ? "Account deleted"
@@ -645,6 +648,9 @@ function Section({
           working={working}
           onSignOut={() => open("signOut")}
         />
+      ) : null}
+      {!checking && destination !== "local" && phoneKey && deletion === null ? (
+        <PhonesSection key={phoneKey.key} phoneKey={phoneKey} />
       ) : null}
       {/* Assistants read the Leve account's synced data: only while that is where the phone syncs. */}
       {!checking && destination === "leve" && leve?.signedIn && deletion === null ? (
