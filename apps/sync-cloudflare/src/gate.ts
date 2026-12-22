@@ -144,7 +144,8 @@ function sameSecret(given: string, expected: string): boolean {
  * A request for an account counts against that account's rate limit. A phone's request (sync,
  * deletion, consent) without a readable token counts against the client's address (30 a minute),
  * before any signature is checked, and one with a key against the address too (600 a minute), before
- * the key is. Other requests that reach no account (a refused token, MCP
+ * the key is. One with a Clerk session counts against that session (600 a minute) before the
+ * account is asked about it. Other requests that reach no account (a refused token, MCP
  * without a token, OAuth discovery, a wrong path) count against the address too, but under a much
  * higher limit: hosted MCP clients and phones behind carrier NAT share addresses, and their 401
  * must stay a 401 so they sign in again. Over any limit, the
@@ -179,13 +180,16 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     if (!(await withinLimit(env, admitted))) return tooManyRequests();
     return forward(request, env, admitted.account, admitted.extra);
   }
-  // A phone's request: whether it is still signed in is asked once the whole body is here. The body
-  // takes as long as its sender likes, and the phone may have been signed out meanwhile.
+  // A phone's request. Nothing of its body is read for a phone that isn't signed in or is over its
+  // limit: up to 1 MiB of it is held here, for as long as its sender likes.
+  const first = await admitted.signIn();
+  if (first instanceof Response) return first;
+  if (!(await withinLimit(env, first))) return tooManyRequests();
   const read = await readBodyBytes(request);
   if ("refused" in read) return syncResponse(read.refused);
+  // Asked again now that the whole body is here: the phone may have been signed out meanwhile.
   const phone = await admitted.signIn();
   if (phone instanceof Response) return phone;
-  if (!(await withinLimit(env, phone))) return tooManyRequests();
   if (phone.answer) {
     const parsed = parseBody(read.bytes);
     return "refused" in parsed ? syncResponse(parsed.refused) : phone.answer(parsed.body);
@@ -198,7 +202,7 @@ const withinLimit = async (env: GateEnv, { limit }: Admitted) =>
 
 /** A phone's request that names its account, but whose account hasn't been asked yet. */
 interface PhoneRequest {
-  /** Asks the account whether it takes the phone. */
+  /** Asks the account whether it takes the phone: before its body is read, and once it is here. */
   signIn(): Promise<Admitted | Response>;
 }
 
@@ -419,14 +423,14 @@ async function admitSession(
   if ("refused" in outcome || outcome.principal.client.kind !== "device") return unauthorized();
   const { account, client } = outcome.principal;
   const session = client.id;
+  // On its own allowance: a phone that was signed out may keep its Clerk session, and must neither
+  // ask the marker without end nor use up what the account's other phones need.
+  if (!(await allowed(env.PUBLIC_RATE_LIMIT, `session:${account}:${session}`))) {
+    return tooManyRequests();
+  }
   return {
     signIn: () =>
       asked(async () => {
-        // On its own allowance: a phone that was signed out may keep its Clerk session, and must
-        // neither ask the marker without end nor use up what the account's other phones need.
-        if (!(await allowed(env.PUBLIC_RATE_LIMIT, `session:${account}:${session}`))) {
-          return tooManyRequests();
-        }
         const registry = markerOf(env, account);
         // A phone that was signed out can't come back with the session it traded for its key.
         if (await registry.sessionEnded(session)) return unauthorized();

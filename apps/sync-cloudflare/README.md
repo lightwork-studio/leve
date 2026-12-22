@@ -173,7 +173,7 @@ What one account or client can cost is bounded, and every limit tells the phone 
   Operator requests aren't counted. A limiter that fails lets requests through. Each Worker counts
   in its own namespaces, so development traffic never uses up production's: `leve-sync` uses 1101
   (accounts), 1102 (addresses without a token), 1105 (deletion and consent) and 1107 (other
-  addresses); `leve-sync-prod` 1103, 1104, 1106 and 1108. Namespace ids must be unique within a
+  addresses, phones' keys and Clerk sessions); `leve-sync-prod` 1103, 1104, 1106 and 1108. Namespace ids must be unique within a
   Cloudflare account, so pick others if something else there already uses these. Limits are
   counted per Cloudflare location and are approximate.
 - **Account quotas,** enforced inside the account's object, so concurrent requests can't both

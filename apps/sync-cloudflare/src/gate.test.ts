@@ -1179,7 +1179,7 @@ describe("a phone's own key", () => {
     return calls;
   }
 
-  it("asks no marker object once an address or an account is over its limit", async () => {
+  it("asks no marker object once an address or a Clerk session is over its limit", async () => {
     const accounts = fakeLimiter(2);
     const publics = fakeLimiter(5);
     const env = setup();
@@ -1270,6 +1270,61 @@ describe("a phone's own key", () => {
     expect(response.status).toBe(400);
     expect(sent).toBeLessThan(10);
     expect(env.reached).toEqual([]);
+  });
+
+  /** A push of 2 MiB that counts how often more of it is asked for. */
+  function hugePush(env: Env, token: string) {
+    const pulls = { count: 0 };
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls.count += 1;
+          controller.enqueue(new Uint8Array(256 * 1024));
+          if (pulls.count === 8) controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const response = handleRequest(
+      new Request("https://sync.test/sync/push", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body,
+        duplex: "half",
+      } as RequestInit),
+      env.env,
+    );
+    return { response, pulls };
+  }
+
+  it("reads nothing of a body from a phone that isn't signed in or is over its limit", async () => {
+    const env = setup();
+    const owner = await addPhone(env, { sid: "sess_owner" });
+    const removed = await addPhone(env, { sid: "sess_removed" });
+    await env.send(SIGN_OUT, owner.key, {}, "POST", { phone: removed.phone });
+    const refused = async (token: string, status: number) => {
+      const { response, pulls } = hugePush(env, token);
+      expect([(await response).status, pulls.count]).toEqual([status, 0]);
+    };
+    await refused(otherSecret(owner.key), 401);
+    await refused(removed.key, 401);
+    await refused(await sign({ sid: "sess_removed" }), 401);
+    env.env.ACCOUNT_RATE_LIMIT = fakeLimiter(0).limiter;
+    await refused(owner.key, 429);
+    await refused(await sign({ sid: "sess_owner" }), 429);
+  });
+
+  it("counts requests whose body is refused as too large", async () => {
+    for (const binding of ["ACCOUNT_RATE_LIMIT", "PUBLIC_RATE_LIMIT"] as const) {
+      const env = setup();
+      const { key } = await addPhone(env);
+      for (const token of [key, await sign({})]) {
+        env.env[binding] = fakeLimiter(2).limiter;
+        const answers = [];
+        for (let i = 0; i < 4; i++) answers.push((await hugePush(env, token).response).status);
+        expect(answers).toEqual([400, 400, 429, 429]);
+      }
+    }
   });
 
   it("does nothing more for a phone signed out while its request was still arriving", async () => {

@@ -22,9 +22,9 @@
     { "tag": "v2", "new_sqlite_classes": ["RestoreMarker"] }
   ],
   // Requests a minute: 120 per signed-in account (sync and MCP each), 5 account deletions and 5
-  // consent records per account, 30 per client address without a readable token, and 600 per
-  // address for other requests that reach no account. Each Worker counts in its own namespaces
-  // (see README.md, Limits).
+  // consent records per account, 30 per client address without a readable token, and 600 each per
+  // address for other requests that reach no account, per address with a phone's key, and per Clerk
+  // session. Each Worker counts in its own namespaces (see README.md, Limits).
   "ratelimits": [
     {
       "name": "ACCOUNT_RATE_LIMIT",
