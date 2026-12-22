@@ -112,3 +112,26 @@ export function areaPath(line: Polyline, bottom: number): string {
   if (last < 1) return "";
   return `${linePath(line)} L${line.x[last]},${bottom} L${line.x[0]},${bottom} Z`;
 }
+
+/** A line cut in two at the vertex at moment `at`, which both parts keep. */
+export function splitLine(line: Polyline, at: number): [Polyline, Polyline] {
+  "worklet";
+  const before: Polyline = { t: [], x: [], y: [] };
+  const after: Polyline = { t: [], x: [], y: [] };
+  for (let i = 0; i < line.t.length; i++) {
+    const t = line.t[i] as number;
+    for (const part of t < at ? [before] : t > at ? [after] : [before, after]) {
+      part.t.push(t);
+      part.x.push(line.x[i] as number);
+      part.y.push(line.y[i] as number);
+    }
+  }
+  return [before, after];
+}
+
+/** A dot, or a record's diamond, around a point. */
+export function markPath(x: number, y: number, diamond: boolean): string {
+  "worklet";
+  if (diamond) return `M${x},${y - 5} L${x + 5},${y} L${x},${y + 5} L${x - 5},${y} Z`;
+  return `M${x - 5},${y} a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0 Z`;
+}

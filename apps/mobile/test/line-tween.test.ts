@@ -7,6 +7,7 @@ import {
   NO_LINE,
   type Polyline,
   pointAt,
+  splitLine,
 } from "../src/ui/line-tween.ts";
 
 const line = (points: [t: number, x: number, y: number][]): Polyline => ({
@@ -71,5 +72,24 @@ describe("moving a line chart to another line", () => {
   it("fills under a line of two or more points only", () => {
     expect(areaPath(before, 140)).toBe("M0,100 L50,0 L100,50 L100,140 L0,140 Z");
     expect(areaPath(line([[1, 5, 5]]), 140)).toBe("");
+  });
+});
+
+describe("a line whose end isn't certain yet", () => {
+  const whole = line([
+    [10, 0, 100],
+    [20, 50, 0],
+    [30, 100, 50],
+  ]);
+
+  it("splits at a vertex both parts draw, so no gap shows between them", () => {
+    const [solid, dashed] = splitLine(whole, 20);
+    expect(linePath(solid)).toBe("M0,100 L50,0");
+    expect(linePath(dashed)).toBe("M50,0 L100,50");
+  });
+
+  it("stays whole before no moment, and is all uncertain without an earlier point", () => {
+    expect(splitLine(whole, Number.POSITIVE_INFINITY)).toEqual([whole, NO_LINE]);
+    expect(splitLine(whole, Number.NEGATIVE_INFINITY)).toEqual([NO_LINE, whole]);
   });
 });
