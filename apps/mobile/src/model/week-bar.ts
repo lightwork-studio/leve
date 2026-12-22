@@ -1,4 +1,5 @@
 import type { ExerciseHistory } from "@leve/core";
+import { monthsOfWeeks, spanBounds, weekAfter, weeksOfHistory } from "./progress-span.ts";
 import { dayKey } from "./time.ts";
 import { startOfWeek } from "./train.ts";
 import type { Routine, WithId, Workout } from "./types.ts";
@@ -299,8 +300,47 @@ export function dayLifts(
   return { changes: shown, uncompared, hidden: total - shown.length - uncompared.length, total };
 }
 
-/** The most weeks before this one the bar pages back to, however old the first workout is. */
-export const MAX_WEEKS_BACK = 520;
+/** One tick in a span's column: a day's median change, or the column's own over a longer span. */
+export interface SpanTick {
+  /** The local start of the day or column it stands for. */
+  start: number;
+  percent: number;
+  /** Whether a lift compared in it set a record. */
+  record: boolean;
+}
+
+/** A column of the bar over a span longer than a week: a week, or a month's weeks over a year. */
+export interface SpanColumn {
+  /** The local start of its first week. */
+  start: number;
+  /** The local start of its last week. */
+  last: number;
+  /** The first of the month the column stands for; null for a week's column. */
+  month: number | null;
+  /** Whether it holds the week under way. */
+  current: boolean;
+  /** Finished workouts in it. */
+  workouts: number;
+  ticks: SpanTick[];
+  /** Its own strength change, when a lift trained in it was also trained before it. */
+  strength: WeekStrength | null;
+}
+
+/** Several weeks as the bar shows them on Progress. */
+export interface SpanBar {
+  /** The local start of its first week. */
+  start: number;
+  /** The local start of its last week. */
+  last: number;
+  columns: SpanColumn[];
+  /** Each lift's best estimate in the span against its last one before the span. */
+  strength: WeekStrength | null;
+}
+
+/** Up to this many weeks, a column ticks each day trained; past it, the column's own change. */
+const DAY_TICK_WEEKS = 4;
+/** Past this many weeks, a column is a month rather than a week. */
+const WEEK_COLUMNS = 13;
 
 /** The week bar's weeks: this one and those before it, back to the first workout's week. */
 export interface WeekBarWeeks {
@@ -310,6 +350,11 @@ export interface WeekBarWeeks {
   earliest: number;
   /** The week this many weeks before this one (0 for this week), worked out when first asked for. */
   week(back: number): WeekBar;
+  /**
+   * The span of this many weeks, `page` spans before the one ending with this week, worked out
+   * when first asked for.
+   */
+  span(weeks: number, page: number): SpanBar;
 }
 
 /**
@@ -352,11 +397,11 @@ export function weekBarWeeks(
   const dayAt = (offset: number) =>
     new Date(thisWeek.getFullYear(), thisWeek.getMonth(), thisWeek.getDate() + offset);
   const oldest = finished[0];
-  const firstWeek = oldest ? startOfWeek(Date.parse(oldest.content.startedAt), firstWeekday) : 0;
-  // Rounded, since a week with a change of clocks is an hour longer or shorter.
-  const earliest = oldest
-    ? Math.min(MAX_WEEKS_BACK, Math.max(0, Math.round((thisWeek.getTime() - firstWeek) / WEEK)))
-    : 0;
+  const earliest = weeksOfHistory(
+    oldest && Date.parse(oldest.content.startedAt),
+    now,
+    firstWeekday,
+  );
   const weeks = new Map<number, WeekBar>();
   const build = (back: number): WeekBar => {
     const first = -7 * back;
@@ -394,6 +439,49 @@ export function weekBarWeeks(
     });
     return { start, days, strength: strength.week };
   };
+  const spans = new Map<string, SpanBar>();
+  const buildSpan = (count: number, page: number): SpanBar => {
+    const bounds = spanBounds(count, page, now, firstWeekday);
+    const starts = Array.from({ length: count }, (_, i) => weekAfter(bounds.start, i));
+    const groups =
+      count > WEEK_COLUMNS
+        ? monthsOfWeeks(starts)
+        : starts.map((start) => ({ month: null, starts: [start] }));
+    const columns = groups.map(({ month, starts }): SpanColumn => {
+      const start = starts[0] as number;
+      const last = starts.at(-1) as number;
+      const end = Math.min(bounds.end, weekAfter(last, 1));
+      const { days, week } = strengthOf(exercises, start, end, isRecord);
+      const recorded = (day: DayStrength) => day.changes.some((change) => change.record);
+      const ticks =
+        count > DAY_TICK_WEEKS
+          ? week
+            ? [{ start, percent: week.percent, record: [...days.values()].some(recorded) }]
+            : []
+          : Array.from({ length: 7 * starts.length }, (_, i): SpanTick[] => {
+              const date = new Date(start);
+              const at = new Date(date.getFullYear(), date.getMonth(), date.getDate() + i);
+              const day = days.get(dayKey(at.getTime()));
+              return day
+                ? [{ start: at.getTime(), percent: day.percent, record: recorded(day) }]
+                : [];
+            }).flat();
+      return {
+        start,
+        last,
+        month,
+        current: page === 0 && last === bounds.last,
+        workouts: finished.filter((w) => {
+          const at = Date.parse(w.content.startedAt);
+          return at >= start && at < end;
+        }).length,
+        ticks,
+        strength: week,
+      };
+    });
+    const { week } = strengthOf(exercises, bounds.start, bounds.end, isRecord);
+    return { start: bounds.start, last: bounds.last, columns, strength: week };
+  };
   return {
     now,
     earliest,
@@ -405,10 +493,17 @@ export function weekBarWeeks(
       weeks.set(at, week);
       return week;
     },
+    span(count, page) {
+      const at = Math.max(0, Math.min(Math.floor(earliest / count), Math.floor(page)));
+      const key = `${count}:${at}`;
+      const known = spans.get(key);
+      if (known) return known;
+      const span = buildSpan(count, at);
+      spans.set(key, span);
+      return span;
+    },
   };
 }
-
-const WEEK = 7 * 24 * 60 * 60 * 1000;
 
 /** This week day by day (see weekBarWeeks). */
 export function weekBar(
@@ -508,6 +603,27 @@ export function dayMonograms(day: WeekBarDay): string {
   // More than two, or a second without letters, don't fit beside the first: count them instead.
   if (day.workouts.length > 2 || !second.monogram) return `${a}+${day.workouts.length - 1}`;
   return `${a}·${second.monogram}`;
+}
+
+/** What a screen reader hears for a span's column, named by its dates or month. */
+export function spanColumnLabel(name: string, column: SpanColumn): string {
+  const { workouts, strength, ticks } = column;
+  const parts = [name];
+  if (column.current) parts.push(column.month === null ? "this week" : "this month");
+  parts.push(
+    workouts === 0 ? "no workouts" : `${workouts} ${workouts === 1 ? "workout" : "workouts"}`,
+  );
+  if (workouts > 0) {
+    parts.push(
+      strength === null
+        ? "no comparable lifts"
+        : strength.percent === 0
+          ? "estimated strength unchanged"
+          : `estimated strength ${strength.percent > 0 ? "up" : "down"} ${Math.abs(strength.percent)}%`,
+    );
+  }
+  if (ticks.some((tick) => tick.record)) parts.push("set a record");
+  return parts.join(", ");
 }
 
 /** How far a tab scrolls before the week folds into the line above it. */

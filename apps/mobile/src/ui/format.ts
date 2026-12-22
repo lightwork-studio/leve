@@ -199,8 +199,14 @@ export const shortMonth = (month: number, locale?: string) =>
  * has the year too: "16–22 Nov 2025", or "29 Dec 2025 – 4 Jan 2026" across years.
  */
 export function weekLabel(start: number, locale?: string, now?: number): string {
+  return weeksLabel(start, start, locale, now);
+}
+
+/** The same for several weeks, from the one starting at `start` to the one starting at `lastWeek`. */
+export function weeksLabel(start: number, lastWeek: number, locale?: string, now?: number): string {
   const first = new Date(start);
-  const last = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 6);
+  const end = new Date(lastWeek);
+  const last = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 6);
   const month = (d: Date) => d.toLocaleDateString(locale, { month: "short" });
   const thisYear = now === undefined ? null : new Date(now).getFullYear();
   const dated =
@@ -209,9 +215,47 @@ export function weekLabel(start: number, locale?: string, now?: number): string 
   if (first.getFullYear() !== last.getFullYear() && dated) {
     return `${first.getDate()} ${month(first)}${year(first)} – ${last.getDate()} ${month(last)}${year(last)}`;
   }
-  return first.getMonth() === last.getMonth()
+  return first.getMonth() === last.getMonth() && first.getFullYear() === last.getFullYear()
     ? `${first.getDate()}–${last.getDate()} ${month(last)}${year(last)}`
     : `${first.getDate()} ${month(first)} – ${last.getDate()} ${month(last)}${year(last)}`;
+}
+
+/**
+ * A span on Progress by its dates: "9–15 Nov", "23 Nov – 20 Dec", or for a year its months, "Dec
+ * 2025 – Dec 2026". Given `now`, one outside its year has the year too (see weekLabel).
+ */
+export function spanDates(
+  { weeks, start, last }: { weeks: number; start: number; last: number },
+  now?: number,
+  locale?: string,
+): string {
+  if (weeks < 52) return weeksLabel(start, last, locale, now);
+  const end = new Date(last);
+  const month = (d: Date) =>
+    `${d.toLocaleDateString(locale, { month: "short" })} ${d.getFullYear()}`;
+  return `${month(new Date(start))} – ${month(new Date(end.getFullYear(), end.getMonth(), end.getDate() + 6))}`;
+}
+
+/** The span a card covers, at the end of its label line: "Last 4 weeks", or an earlier one's dates. */
+export function spanAside(
+  bounds: { weeks: number; page: number; start: number; last: number },
+  label: string,
+  now: number,
+): string {
+  if (bounds.page > 0) return spanDates(bounds, now);
+  if (bounds.weeks === 1) return "This week";
+  return bounds.weeks === 52 ? "Past year" : `Last ${label}`;
+}
+
+/** The same within a sentence: "this week", "in the last 4 weeks", "in 26 Oct – 22 Nov". */
+export function spanPhrase(
+  bounds: { weeks: number; page: number; start: number; last: number },
+  label: string,
+  now: number,
+): string {
+  if (bounds.page > 0) return `in ${spanDates(bounds, now)}`;
+  const aside = spanAside(bounds, label, now).toLowerCase();
+  return bounds.weeks === 1 ? aside : `in the ${aside}`;
 }
 
 /**

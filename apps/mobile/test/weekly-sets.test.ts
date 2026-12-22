@@ -4,7 +4,7 @@ import { Text } from "react-native";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
-import type { MuscleWeeks } from "../src/model/muscle-weeks.ts";
+import type { WeeklyRow, WeeklySpan } from "../src/model/muscle-weeks.ts";
 import { WeeklySets } from "../src/ui/weekly-sets.tsx";
 import { files } from "./support/expo-file-system.ts";
 
@@ -18,35 +18,41 @@ vi.mock("react-native", () => ({
   },
 }));
 vi.mock("expo-router", () => ({ Link: "Link" }));
-vi.mock("../src/ui/chart-controls.tsx", () => ({ Segmented: "Segmented" }));
 vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "Chevron" }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Path: "Path" }));
 
 const PREFERENCES = "document/leve-device-preferences.json";
 const day = (date: number, hour = 12) => new Date(2026, 11, date, hour).getTime();
-// With Monday weeks, this week began on Monday 7 December 2026.
-const MONDAY = day(7, 0);
-
-/** A year of full weeks: `older` sets a week, then `recent` for each of the last four. */
-const weeks = (older: number, recent = older) => [
-  ...new Array<number>(48).fill(older),
-  ...new Array<number>(4).fill(recent),
-];
-const DATA: MuscleWeeks = {
-  starts: Array.from({ length: 52 }, (_, i) => new Date(2026, 11, 7 - 7 * (52 - i)).getTime()),
-  current: MONDAY,
-  history: 52,
-  muscles: new Map<MuscleGroup, { weeks: number[]; current: number }>([
-    ["chest", { weeks: weeks(14), current: 9 }],
-    // Eight sets a week lately, four before: 8 over 4 weeks, 68 ÷ 13 over 13.
-    ["lats", { weeks: weeks(4, 8), current: 2 }],
-    ["triceps", { weeks: weeks(3), current: 3 }],
-    ["biceps", { weeks: weeks(2), current: 0 }],
-    ["quadriceps", { weeks: weeks(1.5), current: 4 }],
-    ["hamstrings", { weeks: weeks(1), current: 0 }],
-    ["calves", { weeks: weeks(0.5), current: 0 }],
-  ]),
+const row = (group: MuscleGroup, sets: number, usual: number | null, days = 7): WeeklyRow => ({
+  group,
+  sets,
+  usual,
+  expected: usual === null ? null : (usual * days) / 7,
+});
+/** This week on its third day, against the four before it. */
+const WEEK: WeeklySpan = {
+  weeks: 1,
+  days: 3,
+  window: 4,
+  used: 4,
+  rows: [
+    row("chest", 9, 14, 3),
+    row("quadriceps", 4, 1.5, 3),
+    row("triceps", 3, 3, 3),
+    row("lats", 2, 8, 3),
+    row("biceps", 0, 2, 3),
+    row("hamstrings", 0, 1, 3),
+    row("calves", 0, 0.5, 3),
+  ],
+};
+/** Four weeks against the four before them. */
+const MONTH: WeeklySpan = {
+  weeks: 4,
+  days: 3,
+  window: 4,
+  used: 4,
+  rows: [row("lats", 4, 9), row("chest", 14.5, 12), row("calves", 3, 0), row("biceps", 6, 6)],
 };
 
 let card: ReactTestRenderer | undefined;
@@ -60,16 +66,21 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function show(today: number) {
+async function show(
+  data: WeeklySpan,
+  { aside = "This week", past = false, secondaries = true, today = day(9) } = {},
+) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await act(() => card?.unmount());
   await act(() => {
-    card = create(createElement(WeeklySets, { data: DATA, secondaries: true, today }));
+    card = create(createElement(WeeklySets, { data, aside, past, secondaries, today }));
   });
   if (!card) throw Error("Did not mount");
   return card.root;
 }
 
+const heading = (root: ReactTestInstance) =>
+  root.findByType("Group" as never).props.action.props.aside;
 const rows = (root: ReactTestInstance) =>
   root.findAll((node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "link");
 const more = (root: ReactTestInstance) =>
@@ -99,35 +110,44 @@ vi.mock("../src/ui/about-sheet.tsx", () => ({ AboutSheet: "About" }));
 
 it("compares a week under way with where the average would be by today, top five first", async () => {
   // Wednesday: three days of the week have begun.
-  const root = await show(day(9));
+  const root = await show(WEEK);
+  expect(heading(root)).toBe("This week · vs 4-wk avg");
   const shown = rows(root);
+  // The five that come first, in the order given: the biggest change is the model's to find.
   expect(shown.map((row) => line(row)[0])).toEqual([
     "Chest",
-    "Lats",
-    "Triceps",
-    "Biceps",
     "Quadriceps",
+    "Triceps",
+    "Lats",
+    "Biceps",
   ]);
   // 14 a week is 6 by Wednesday, so 9 is 3 ahead; the bars end at chest's 14.
-  expect(line(shown[0] as ReactTestInstance)).toEqual(["Chest", "9.0", "+3.0"]);
-  expect(width(shown[0] as ReactTestInstance, "sets")).toBe(`${(9 / 14) * 100}%`);
-  expect(width(shown[0] as ReactTestInstance, "pace")).toBe(`${(6 / 14) * 100}%`);
-  expect(line(shown[1] as ReactTestInstance)).toEqual(["Lats", "2.0", "−0.2"]);
-  expect(line(shown[3] as ReactTestInstance)).toEqual(["Biceps", "–", "−0.9"]);
-  expect(shown[0]?.props.accessibilityLabel).toBe(
-    "Chest: 9 sets this week so far, 3 sets over where your 13-week average of 14 sets a week puts you by today",
+  const [chest, , , lats, biceps] = shown as [
+    ReactTestInstance,
+    unknown,
+    unknown,
+    ReactTestInstance,
+    ReactTestInstance,
+  ];
+  expect(line(chest)).toEqual(["Chest", "9.0", "+3.0"]);
+  expect(width(chest, "sets")).toBe(`${(9 / 14) * 100}%`);
+  expect(width(chest, "pace")).toBe(`${(6 / 14) * 100}%`);
+  expect(line(lats)).toEqual(["Lats", "2.0", "−1.4"]);
+  expect(line(biceps)).toEqual(["Biceps", "–", "−0.9"]);
+  expect(chest.props.accessibilityLabel).toBe(
+    "Chest: 9 sets so far, 3 sets over where 14 sets a week in the 4 weeks before puts you by today",
   );
   // The ⓘ draws each mark beside what it means; the figure compares with the shading midweek.
   const key = await about(root);
   expect(key.marks).toEqual([
-    "This week so far",
-    "Where your 13-week average puts you by Wednesday",
-    "Your average week over the last 13 weeks",
-    "This week against the shading",
+    "The week so far",
+    "Where your 4-week average puts you by Wednesday",
+    "Your average week over the 4 weeks before",
+    "The week against the shading",
   ]);
   expect(key.shown).toEqual(["sets", "pace", "average", { figure: "+2.0" }]);
   expect(key.paragraphs).toBe(
-    "Averages are per full calendar week, without this one. Weeks without training count as zero. Secondary muscles count half. Untick Count secondary muscles on the muscle card to leave them out. Cardio, full body and unknown muscles aren't counted.",
+    "The average is over the 4 weeks before. Weeks without training count as zero. The muscles that changed most come first. Secondary muscles count half. Untick Count secondary muscles on the muscle card to leave them out. Cardio, full body and unknown muscles aren't counted.",
   );
   await key.close();
   expect(root.findAllByType("About" as never)).toHaveLength(0);
@@ -139,74 +159,87 @@ it("compares a week under way with where the average would be by today, top five
   expect(more(root).props.accessibilityLabel).toBe("Show the top 5 muscles only");
   expect(stored()).toMatchObject({ weeklySetsOpen: true });
   forgetDevicePreferences();
-  expect(rows(await show(day(9)))).toHaveLength(7);
+  expect(rows(await show(WEEK))).toHaveLength(7);
 });
 
-it("compares with the chosen window, kept on this phone", async () => {
-  const root = await show(day(9));
-  await act(() => root.findByType("Segmented" as never).props.onChange("4"));
-  // Eight a week over the last four is about 3.4 by Wednesday.
-  expect(line(rows(root)[1] as ReactTestInstance)).toEqual(["Lats", "2.0", "−1.4"]);
-  expect(stored()).toMatchObject({ weeklySetsWindow: "4" });
-  forgetDevicePreferences();
-  const again = await show(day(9));
-  expect(again.findByType("Segmented" as never).props.value).toBe("4");
-  expect(line(rows(again)[1] as ReactTestInstance)).toEqual(["Lats", "2.0", "−1.4"]);
-});
-
-it("compares the week's last day with a whole average week, without shading", async () => {
-  const root = await show(day(13, 20));
+it("compares a week that is over with a whole average week, without shading", async () => {
+  const root = await show({ ...WEEK, days: 7, rows: [row("chest", 9, 14)] });
   const chest = rows(root)[0] as ReactTestInstance;
   expect(line(chest)).toEqual(["Chest", "9.0", "−5.0"]);
   expect(width(chest, "pace")).toBeUndefined();
   expect(chest.props.accessibilityLabel).toBe(
-    "Chest: 9 sets this week, 5 sets under your 13-week average of 14 sets a week",
+    "Chest: 9 sets, 5 sets under 14 sets a week in the 4 weeks before",
   );
-  // No shading on the last day, so the key leaves it out and the figure compares with the tick.
-  const key = await about(root);
-  expect(key.marks).toEqual([
-    "This week",
-    "Your average week over the last 13 weeks",
-    "This week against your average week",
+  // No shading, so the key leaves it out and the figure compares with the tick.
+  expect((await about(root)).marks).toEqual([
+    "The week",
+    "Your average week over the 4 weeks before",
+    "The week against your average week",
   ]);
 });
 
-it("lists every muscle without a button when there are five or fewer", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const few = { ...DATA, muscles: new Map([...DATA.muscles].slice(0, 5)) };
-  await act(() => {
-    card = create(createElement(WeeklySets, { data: few, secondaries: true, today: day(9) }));
-  });
-  const root = (card as ReactTestRenderer).root;
-  expect(rows(root)).toHaveLength(5);
+it("compares a longer span a week at a time with the one before it", async () => {
+  const root = await show(MONTH, { aside: "Last 4 weeks" });
+  expect(heading(root)).toBe("Last 4 weeks · vs before");
+  expect(rows(root).map(line)).toEqual([
+    ["Lats", "4.0", "−5.0"],
+    ["Chest", "14.5", "+2.5"],
+    ["Calves", "3.0", "+3.0"],
+    ["Biceps", "6.0", "±0"],
+  ]);
+  // The week under way is a small part of the span, so nothing is shaded.
+  expect(width(rows(root)[0] as ReactTestInstance, "pace")).toBeUndefined();
+  expect(rows(root).map((r) => r.props.accessibilityLabel)).toEqual([
+    "Lats: 4 sets a week over 4 weeks, 5 sets under 9 sets a week in the 4 weeks before",
+    "Chest: 14.5 sets a week over 4 weeks, 2.5 sets over 12 sets a week in the 4 weeks before",
+    "Calves: 3 sets a week over 4 weeks, none in the 4 weeks before",
+    "Biceps: 6 sets a week over 4 weeks, level with 6 sets a week in the 4 weeks before",
+  ]);
+  // Four muscles or fewer than six: nothing to open.
   expect(
     root.findAll(
       (node) => node.type === ("Tap" as never) && node.props.accessibilityRole === "button",
     ),
   ).toHaveLength(0);
+  const key = await about(root);
+  expect(key.marks).toEqual([
+    "Sets a week over these 4 weeks",
+    "Sets a week over the 4 weeks before",
+    "These 4 weeks against the ones before",
+  ]);
+  expect(key.paragraphs).toMatch(/^Sets are per week, compared with the 4 weeks before\./);
+  // An earlier span is named by its dates alone.
+  const earlier = await show(MONTH, { aside: "26 Oct – 22 Nov", past: true });
+  expect(heading(earlier)).toBe("26 Oct – 22 Nov");
 });
 
-it("keys only the bar until there is a full week to average", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const fresh = { ...DATA, history: 0 };
-  await act(() => {
-    card = create(createElement(WeeklySets, { data: fresh, secondaries: false, today: day(9) }));
-  });
-  const key = await about((card as ReactTestRenderer).root);
-  expect(key.marks).toEqual(["This week so far"]);
+it("shows only the bars, without a comparison, until there is training before the span", async () => {
+  const fresh: WeeklySpan = { ...WEEK, used: 0, rows: [row("chest", 9, null)] };
+  const root = await show(fresh, { secondaries: false });
+  expect(heading(root)).toBe("This week");
+  const chest = rows(root)[0] as ReactTestInstance;
+  expect(line(chest)).toEqual(["Chest", "9.0", ""]);
+  expect(width(chest, "pace")).toBeUndefined();
+  expect(chest.props.accessibilityLabel).toBe(
+    "Chest: 9 sets so far, nothing earlier to compare with",
+  );
+  const key = await about(root);
+  expect(key.marks).toEqual(["The week so far"]);
   expect(key.paragraphs).toBe(
-    "Averages start once your first week of training is over. Only primary muscles count. Tick Count secondary muscles on the muscle card to give secondary ones half. Cardio, full body and unknown muscles aren't counted.",
+    "There is no training before this to compare with yet. Only primary muscles count. Tick Count secondary muscles on the muscle card to give secondary ones half. Cardio, full body and unknown muscles aren't counted.",
   );
 });
 
-it("says how many weeks the averages use while there are fewer than a year", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const young = { ...DATA, history: 3 };
-  await act(() => {
-    card = create(createElement(WeeklySets, { data: young, secondaries: true, today: day(9) }));
-  });
-  const key = await about((card as ReactTestRenderer).root);
+it("says how much of the time before the comparison has to go on", async () => {
+  const key = await about(await show({ ...MONTH, used: 3 }));
   expect(key.paragraphs).toMatch(
-    /count as zero\. You have 3 full weeks of history, so averages over more weeks use those 3\. Secondary/,
+    /count as zero\. Your history starts 3 weeks before, so only those count\. The muscles/,
   );
+  const one = await about(await show({ ...MONTH, used: 1 }));
+  expect(one.paragraphs).toMatch(/Your history starts 1 week before, so only that week counts\./);
+});
+
+it("waits until there is something to show", async () => {
+  const root = await show({ ...MONTH, rows: [] });
+  expect(root.findAllByType("Group" as never)).toHaveLength(0);
 });
