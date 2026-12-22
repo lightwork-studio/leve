@@ -45,12 +45,23 @@ export const clerk = {
   signOutFails: false,
   /** The server fails the sign-out, after which Clerk no longer says who is signed in. */
   signOutUnsure: false,
+  /** Signing out is refused with this status, every time: the session is gone at Clerk. */
+  signOutRefused: null as number | null,
+  /**
+   * The sign-out is lost to the network: Clerk says nobody is signed in, but keeps the session, and
+   * takes no other sign-in until a sign-out gets through.
+   */
+  signOutLost: false,
+  sessionKept: false,
   /** Signing out finishes only once this settles. */
   signOutHold: null as Promise<void> | null,
   providerProps: null as Record<string, unknown> | null,
   reset() {
     clerk.signOutFails = false;
     clerk.signOutUnsure = false;
+    clerk.signOutRefused = null;
+    clerk.signOutLost = false;
+    clerk.sessionKept = false;
     clerk.signOutHold = null;
     clerk.providerProps = null;
     clerk.loaded = true;
@@ -75,7 +86,10 @@ export const clerk = {
 };
 
 export class ClerkAPIResponseError extends Error {
-  constructor(public errors: { message: string; longMessage?: string }[]) {
+  constructor(
+    public errors: { message: string; longMessage?: string }[],
+    public status = 422,
+  ) {
     super(errors[0]?.message);
   }
 }
@@ -103,6 +117,9 @@ export function useAuth() {
       clerk.loaded = false;
       await clerk.signOutHold;
       if (clerk.signOutUnsure) throw new Error("the server failed");
+      if (clerk.signOutRefused !== null)
+        throw new ClerkAPIResponseError([{ message: "Signed out" }], clerk.signOutRefused);
+      clerk.sessionKept = clerk.signOutLost;
       clerk.loaded = true;
       clerk.signedIn = false;
     },
@@ -151,6 +168,8 @@ export function useSignInWithApple() {
   return {
     startAppleAuthenticationFlow: async () => {
       clerk.calls.push("apple");
+      if (clerk.sessionKept)
+        throw new ClerkAPIResponseError([{ message: "You're already signed in." }]);
       const { createdSessionId, signUp } = await clerk.appleFlow();
       return {
         createdSessionId,

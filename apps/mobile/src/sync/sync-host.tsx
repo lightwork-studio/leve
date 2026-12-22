@@ -9,7 +9,7 @@ import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
 import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
-import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
+import { alreadySignedOut, signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
 import {
   ConsentNeedsUpdate,
   ConsentSlowDown,
@@ -553,7 +553,9 @@ function Sync({
         // The server refused this sign-in: start a new one. Even when Clerk says nobody is signed in:
         // it keeps a session whose sign-out never reached it, and does nothing when it has none.
         setSigningInAgain(true);
-        await signOut();
+        await signOut().catch((error: unknown) => {
+          if (!alreadySignedOut(error)) throw error;
+        });
         if (renewalAskers.current.some((open) => open()) && (await signInAnew())) {
           setSignedOutOnPurpose(false);
           setSigningInAgain(false);

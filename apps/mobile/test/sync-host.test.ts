@@ -36,6 +36,7 @@ import {
   setSignedOutOnPurpose,
   setSyncPaused,
   signedOutOnPurpose,
+  signingInAgain,
   syncPaused,
   writeLastSynced,
 } from "../src/sync/sync-preferences.ts";
@@ -43,7 +44,7 @@ import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts
 import { paper } from "../src/theme.ts";
 import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { clerk } from "./support/clerk-expo.ts";
-import { files } from "./support/expo-file-system.ts";
+import { File, files } from "./support/expo-file-system.ts";
 import { keychain } from "./support/expo-secure-store.ts";
 
 /* The prompts sync shows, driven by a stand-in session whose status the tests set. */
@@ -772,6 +773,72 @@ describe("signing in during a workout", () => {
     await tapLine("button");
     await tap("Sign in with Apple");
     expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("signs in after a sign-out that was lost to the network", async () => {
+    clerk.signOutLost = true;
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    await drawLive();
+    expect(clerk.signedIn).toBe(false);
+    expect(screen()).toContain("You're already signed in.");
+    clerk.signOutLost = false;
+    await tap("Sign in with Apple");
+    expect(clerk.signedIn).toBe(true);
+  });
+
+  it.each([401, 404])("signs in when Clerk had ended the session already (%i)", async (status) => {
+    clerk.signOutRefused = status;
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("doesn't go on to Apple when signing out failed for another reason", async () => {
+    clerk.signOutRefused = 500;
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut"]);
+  });
+
+  it("forgets a sign-in left undone on a deliberate sign-out, not on pairing a server", async () => {
+    data.account = null;
+    await render();
+    await tapLine("button");
+    await dismissApple();
+    expect(signingInAgain()).toBe(true);
+    chooseOwnServer({
+      server: "https://sync.home.example",
+      account: "acc-home",
+      device: "dev-1",
+      token: "device-token",
+    });
+    await render();
+    expect(signingInAgain()).toBe(true);
+    chooseBuiltInServer();
+    await render();
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    await act(async () => setSignedOutOnPurpose(true));
+    expect(signingInAgain()).toBe(false);
+    expect(line()).toBe("");
+    // Whatever an older build left behind, the deliberate sign-out wins.
+    await act(async () => writeDevicePreference("sync.signingInAgain", true));
+    expect(line()).toBe("");
+  });
+
+  it("saves a sign-in left undone on the next try when the phone couldn't save it at first", async () => {
+    await tapLine("button");
+    const write = vi.spyOn(File.prototype, "writeSync").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    await dismissApple();
+    write.mockRestore();
+    await dismissApple();
+    // Read from the file, as after a restart.
+    forgetDevicePreferences();
+    expect(signingInAgain()).toBe(true);
   });
 
   it("opens Apple's sheet only for the question that was tapped", async () => {
