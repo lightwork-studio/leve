@@ -299,33 +299,54 @@ it("keeps a clash found by the download for a newer release for review", async (
   }
 });
 
+const entry = (restSeconds: number): JsonObject => ({
+  workoutId: "w",
+  position: 1,
+  exerciseId: "bench",
+  exerciseName: "bench",
+  exerciseType: "weight_reps",
+  supersetId: null,
+  restSeconds,
+  doubleDumbbellVolume: false,
+});
+
+const entryVersion = (revision: number, restSeconds: number): Change => ({
+  kind: "workout_exercise",
+  id: "e",
+  revision,
+  state: "live",
+  content: entry(restSeconds),
+});
+
+/** Leaves the phone's edit as the 1.0 app stored it: without the field release 1.1 added. */
+const savedBefore11 = (store: Awaited<ReturnType<typeof openRoutineDatabase>>) =>
+  store.db.run(
+    "UPDATE records SET local_content = json_remove(local_content, '$.replacedPlanExercise') WHERE id = 'e'",
+  );
+
 it("settles an edit saved before the app knew a field when the server has the same edit", async () => {
   const store = await openRoutineDatabase();
   try {
-    const entry = (restSeconds: number): JsonObject => ({
-      workoutId: "w",
-      position: 1,
-      exerciseId: "bench",
-      exerciseName: "bench",
-      exerciseType: "weight_reps",
-      supersetId: null,
-      restSeconds,
-      doubleDumbbellVolume: false,
-    });
-    const change = (revision: number, restSeconds: number): Change => ({
-      kind: "workout_exercise",
-      id: "e",
-      revision,
-      state: "live",
-      content: entry(restSeconds),
-    });
-    store.applyPull([change(15, 90)], 15);
+    store.applyPull([entryVersion(15, 90)], 15);
     store.put("workout_exercise", "e", entry(120));
-    // As the 1.0 app stored it: without the field release 1.1 added.
-    store.db.run(
-      "UPDATE records SET local_content = json_remove(local_content, '$.replacedPlanExercise') WHERE id = 'e'",
-    );
-    store.applyPull([change(20, 120)], 20);
+    savedBefore11(store);
+    store.applyPull([entryVersion(20, 120)], 20);
+    expect(store.get("workout_exercise", "e")).toMatchObject({ status: "synced", problem: null });
+  } finally {
+    store.close();
+  }
+});
+
+it("settles a conflict saved before the app knew a field when the restored server has the same", async () => {
+  const store = await openRoutineDatabase();
+  try {
+    store.applyPull([entryVersion(15, 90)], 15);
+    store.put("workout_exercise", "e", entry(120));
+    store.applyPull([entryVersion(20, 60)], 20);
+    expect(store.get("workout_exercise", "e")?.status).toBe("conflict");
+    savedBefore11(store);
+    store.resetForServerRestore();
+    store.applyPull([entryVersion(12, 120)], 12);
     expect(store.get("workout_exercise", "e")).toMatchObject({ status: "synced", problem: null });
   } finally {
     store.close();

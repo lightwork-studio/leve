@@ -2292,10 +2292,16 @@ export class DeviceStore {
   /** Whether the local version is exactly the server copy: live with equal content, or deleted. */
   #matchesServer(row: RecordRow): boolean {
     if (row.localState === "deleted") return row.serverState === "deleted";
+    return row.localState === "live" && row.serverState === "live" && this.#sameAsServer(row);
+  }
+
+  /**
+   * Whether the local content equals the server copy. An edit saved before the app knew a field
+   * lacks it, where the server's copy has null.
+   */
+  #sameAsServer({ kind, localContent, serverContent }: RecordRow): boolean {
     return (
-      row.localState === "live" &&
-      row.serverState === "live" &&
-      jsonEqual(row.localContent, row.serverContent)
+      localContent !== null && jsonEqual(this.contract.normalize(kind, localContent), serverContent)
     );
   }
 
@@ -2585,9 +2591,7 @@ export class DeviceStore {
           change.state === "live" &&
           row.localState === "live" &&
           row.partialFields.every((field) => Object.hasOwn(change.content, field)) &&
-          row.localContent &&
-          // An edit saved before the app knew a field lacks it, where the server's copy has null.
-          jsonEqual(this.contract.normalize(row.kind, row.localContent), row.serverContent)
+          this.#sameAsServer(row)
         ) {
           // Someone else already made exactly this change.
           this.#write({
