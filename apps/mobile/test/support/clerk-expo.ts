@@ -24,6 +24,8 @@ export const clerk = {
   ending: false,
   signedIn: false,
   userId: "user_1",
+  /** The active session, which a sign-in names. */
+  sessionId: "sess_1",
   /** Signed in, but Clerk can't hand out a token (it can't be reached). */
   noToken: false,
   email: undefined as string | undefined,
@@ -83,6 +85,7 @@ export const clerk = {
     clerk.ending = false;
     clerk.signedIn = false;
     clerk.userId = "user_1";
+    clerk.sessionId = "sess_1";
     clerk.noToken = false;
     clerk.email = undefined;
     clerk.metadata = { healthDataConsent: { version: 1, givenAt: "2026-11-01T00:00:00.000Z" } };
@@ -129,6 +132,7 @@ function refuseWhileKept() {
 async function setActive({ session }: { session: string }) {
   clerk.calls.push(`setActive ${session}`);
   clerk.signedIn = true;
+  clerk.sessionId = session;
   clerk.loaded = true;
   clerk.ending = false;
   changed();
@@ -141,6 +145,7 @@ export function useAuth() {
     isLoaded: clerk.loaded,
     isSignedIn: clerk.loaded && clerk.signedIn,
     userId: clerk.loaded && clerk.signedIn ? clerk.userId : null,
+    sessionId: clerk.loaded && clerk.signedIn ? clerk.sessionId : null,
     getToken: async (_options?: { skipCache?: boolean }) =>
       clerk.signedIn && !clerk.noToken ? `token-${clerk.userId}` : null,
     signOut: async () => {
@@ -168,11 +173,14 @@ export function useAuth() {
   };
 }
 
-/** The Clerk instance: the user of the active session, read when asked. */
+/** The Clerk instance: the active session and its user, read when asked. */
 export function useClerk() {
   return {
     get user() {
       return clerk.loaded && clerk.signedIn ? { id: clerk.userId } : null;
+    },
+    get session() {
+      return clerk.loaded && clerk.signedIn ? { id: clerk.sessionId } : null;
     },
   };
 }

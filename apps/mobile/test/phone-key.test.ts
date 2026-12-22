@@ -1,0 +1,510 @@
+// @vitest-environment happy-dom
+/// <reference lib="dom" />
+import { act, createElement as h, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  accountDeletionState,
+  forgetAccountDeletionStates,
+} from "../src/account/account-deletion.ts";
+import { forgetAccountKnown } from "../src/account/account-known.ts";
+import { forgetDevicePreferences } from "../src/data/device-preference-store.ts";
+import {
+  chooseBuiltInServer,
+  chooseOwnServer,
+  forgetServerChoice,
+} from "../src/sync/own-server-store.ts";
+import { forgetCachedPhoneKey, readPhoneKey } from "../src/sync/phone-key.ts";
+import { PHONE_KEY_RETRY_MS, SyncHost } from "../src/sync/sync-host.tsx";
+import { useSyncNote } from "../src/sync/sync-note.tsx";
+import {
+  setAccountBeingDeleted,
+  setSyncPaused,
+  signedOutOnPurpose,
+} from "../src/sync/sync-preferences.ts";
+import { SyncServerSection } from "../src/sync/sync-server-section.tsx";
+import type { SyncSessionOptions, SyncStatus } from "../src/sync/sync-session.ts";
+import { clerk } from "./support/clerk-expo.ts";
+import { files } from "./support/expo-file-system.ts";
+import { keychain } from "./support/expo-secure-store.ts";
+
+/* A phone trades its Clerk session for a key of its own and syncs with that until it signs out. */
+
+const SERVER = "https://sync.leve.example";
+const offered = vi.hoisted(() => ({ own: true }));
+vi.mock("../src/account/clerk-key.ts", () => ({ clerkPublishableKey: "pk_test_x" }));
+vi.mock("../src/sync/sync-config.ts", () => ({
+  syncServerUrl: "https://sync.leve.example",
+  builtInServerConfigured: () => true,
+  leveSyncAvailable: () => true,
+  ownServerAvailable: () => offered.own,
+  syncEnabled: () => true,
+}));
+const sessions = vi.hoisted(() => ({
+  created: [] as {
+    options: SyncSessionOptions;
+    stopped: boolean;
+    report(status: Partial<SyncStatus>): void;
+  }[],
+}));
+vi.mock("../src/sync/sync-session.ts", () => ({
+  unsyncedChanges: () => 0,
+  SyncSession: class {
+    entry: (typeof sessions.created)[number];
+    constructor(options: SyncSessionOptions) {
+      this.entry = {
+        options,
+        stopped: false,
+        report: (status) =>
+          options.onStatus({ prompt: null, lastSynced: null, failingSince: null, ...status }),
+      };
+      sessions.created.push(this.entry);
+    }
+    start() {}
+    stop() {
+      this.entry.stopped = true;
+    }
+    setForeground() {}
+    nudge() {}
+    retry() {}
+    consentGiven() {}
+  },
+}));
+const route = vi.hoisted(() => ({ path: "/settings" }));
+vi.mock("expo-router", () => ({ router: { push: () => {} }, usePathname: () => route.path }));
+vi.mock("react-native", () => vi.importActual("react-native-web"));
+const bound = vi.hoisted(() => ({ server: null as string | null, account: null as string | null }));
+const store = {
+  syncState: () => bound,
+  activeWorkout: () => null,
+  forgetAccount: () => Object.assign(bound, { server: null, account: null }),
+};
+vi.mock("../src/data/app-data.tsx", () => ({
+  useAppData: () => ({ store, change: (fn: (s: typeof store) => unknown) => fn(store) }),
+}));
+vi.mock("../src/data/conflicts.ts", () => ({ conflicts: () => [] }));
+vi.mock("../src/ui/haptics.ts", () => ({
+  haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
+}));
+vi.mock("../src/ui/focus.ts", () => ({ announce: () => {} }));
+vi.mock("react-native-reanimated", () => ({
+  default: {
+    createAnimatedComponent: (component: unknown) => component,
+    View: ({ children }: { children?: ReactNode }) => children ?? null,
+  },
+  useAnimatedStyle: () => ({}),
+  useSharedValue: (value: number) => ({ value }),
+  withTiming: (value: number) => value,
+  withSpring: (value: number) => value,
+  withSequence: (...values: number[]) => values.at(-1),
+  useReducedMotion: () => false,
+  interpolateColor: () => "#000",
+}));
+vi.mock("react-native-svg", () => ({
+  default: "svg",
+  Path: "path",
+  Circle: "circle",
+  Line: "line",
+  Polyline: "polyline",
+  Rect: "rect",
+}));
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock("../src/ui/enter.tsx", () => ({
+  Enter: ({ children, ...props }: { children?: ReactNode; role?: string }) =>
+    h("div", { role: props.role }, children),
+}));
+vi.mock("../src/ui/motion.ts", () => ({
+  emphasised: undefined,
+  pressScale: 1,
+  spring: {},
+  fade: undefined,
+}));
+
+const ADD = "/account/phones/add";
+const SIGN_OUT = "/account/phones/sign-out";
+const DELETE = "/account/delete";
+
+/** What reached the server, and how it answers each endpoint: "offline" for no answer at all. */
+let requests: { path: string; bearer: string; body: Record<string, unknown> }[];
+type Answer = Response | "offline" | Promise<Response>;
+let answers: Record<string, (bearer: string) => Answer>;
+let keysGiven: number;
+const key = (n: number, account = "user_1") => `leve1.${account}.phone${n}.${"s".repeat(43)}`;
+const giveKey = (bearer: string) => {
+  keysGiven += 1;
+  const account = bearer.replace("token-", "");
+  return Response.json({ account, phone: `phone${keysGiven}`, key: key(keysGiven, account) });
+};
+const to = (path: string) => requests.filter((request) => request.path === path);
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  keychain.reset();
+  forgetServerChoice();
+  forgetCachedPhoneKey();
+  files.clear();
+  forgetDevicePreferences();
+  clerk.reset();
+  clerk.signedIn = true;
+  clerk.email = "alice@example.net";
+  let signIns = 1;
+  clerk.appleFlow = async () => ({ createdSessionId: `sess_${++signIns}` });
+  forgetAccountKnown();
+  forgetAccountDeletionStates();
+  setAccountBeingDeleted(null);
+  Object.assign(bound, { server: SERVER, account: "user_1" });
+  route.path = "/settings";
+  offered.own = true;
+  sessions.created.length = 0;
+  requests = [];
+  keysGiven = 0;
+  answers = {
+    [ADD]: giveKey,
+    [SIGN_OUT]: () => Response.json({ signedOut: true }),
+    [DELETE]: () => Response.json({ deleted: true }),
+  };
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const path = url.replace(SERVER, "");
+    if (!answers[path]) return new Response(null, { status: 503 });
+    const bearer = String(new Headers(init?.headers).get("authorization")).replace("Bearer ", "");
+    requests.push({ path, bearer, body: JSON.parse(String(init?.body)) });
+    const answer = await answers[path](bearer);
+    if (answer === "offline") throw new TypeError("Network request failed");
+    return answer;
+  });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const Note = () => h("output", null, useSyncNote()?.message ?? "");
+const settle = () => act(async () => await new Promise((resolve) => setTimeout(resolve, 5)));
+async function render() {
+  await act(() => root.render(h("div", null, h(SyncHost), h(Note), h(SyncServerSection))));
+  await settle();
+}
+/** Closes the app and opens it again: only what was saved is left. */
+async function reopen() {
+  await act(() => root.unmount());
+  forgetCachedPhoneKey();
+  forgetServerChoice();
+  forgetDevicePreferences();
+  forgetAccountKnown();
+  forgetAccountDeletionStates();
+  sessions.created.length = 0;
+  root = createRoot(host);
+  await render();
+}
+const screen = () => document.body.textContent ?? "";
+async function tap(label: string, within: ParentNode = document) {
+  const buttons = [...within.querySelectorAll<HTMLElement>("button, [role=button]")];
+  const target =
+    buttons.find((b) => b.textContent?.trim() === label) ??
+    buttons.find((b) => b.textContent?.includes(label));
+  if (!target) throw Error(`Missing ${label}`);
+  await act(async () => target.click());
+  await settle();
+}
+const dialog = () => {
+  const open = document.querySelector<HTMLElement>("[role=dialog]");
+  if (!open) throw Error("Missing the dialog");
+  return open;
+};
+const running = () => sessions.created.filter(({ stopped }) => !stopped);
+const token = () => running()[0]?.options.token(false);
+
+it("trades the Clerk session for a key, signs out of Clerk and syncs on with the key", async () => {
+  await render();
+  expect(requests).toEqual([
+    {
+      path: ADD,
+      bearer: "token-user_1",
+      body: { name: "Alice's iPhone", model: "iPhone 17 Pro" },
+    },
+  ]);
+  expect(clerk.signedIn).toBe(false);
+  // Neither moved to another phone in a backup nor readable before the first unlock.
+  const kept = keychain.items.get("sync.phoneKey");
+  expect(kept?.options?.keychainAccessible).toBe("AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY");
+  expect(sessions.created).toHaveLength(1);
+  expect(await token()).toBe(key(1));
+  expect(screen()).toContain("Sync on");
+  expect(screen()).toContain("alice@example.net");
+  expect(screen()).not.toContain("Sign in again");
+
+  // Weeks later, with nothing left at Clerk and before it even answers.
+  clerk.loaded = false;
+  await reopen();
+  expect(await token()).toBe(key(1));
+  expect(screen()).toContain("Sync on");
+  expect(screen()).toContain("alice@example.net");
+  expect(to(ADD)).toHaveLength(1);
+});
+
+it("asks for no key before the person agreed to keep workouts on the server", async () => {
+  clerk.metadata = {};
+  await render();
+  expect(requests).toEqual([]);
+  expect(clerk.signedIn).toBe(true);
+  answers["/account/consent"] = () => Response.json({});
+  route.path = "/";
+  await render();
+  await tap("Agree and sync");
+  expect(requests.map(({ path }) => path)).toEqual(["/account/consent", ADD]);
+  // Nobody can ask Clerk any more, and the question doesn't come back.
+  await reopen();
+  expect(await token()).toBe(key(1));
+  expect(screen()).not.toContain("consent first");
+});
+
+it("goes on with the Clerk session while the server gives no key, and asks again", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  for (const refusal of [
+    () => "offline" as const,
+    () => Response.json({ error: { code: "unavailable" } }, { status: 503 }),
+    // A server from before phones had keys, and something that isn't Leve's.
+    () => Response.json({ error: { code: "invalid_request" } }, { status: 400 }),
+    () => Response.json({ account: "user_1", phone: "p", key: "eyJ.not.ours" }),
+  ]) {
+    answers[ADD] = refusal;
+    const before = to(ADD).length;
+    await act(() => vi.advanceTimersByTimeAsync(PHONE_KEY_RETRY_MS));
+    await render();
+    expect(to(ADD).length).toBeGreaterThanOrEqual(before);
+    expect(clerk.signedIn).toBe(true);
+    expect(await token()).toBe("token-user_1");
+    expect(screen()).toContain("Sync on");
+    expect(readPhoneKey()).toBeNull();
+  }
+  answers[ADD] = giveKey;
+  await act(() => vi.advanceTimersByTimeAsync(PHONE_KEY_RETRY_MS));
+  expect(await token()).toBe(key(1));
+  expect(sessions.created).toHaveLength(1);
+  // It has one now: no more asking.
+  const asked = to(ADD).length;
+  await act(() => vi.advanceTimersByTimeAsync(3 * PHONE_KEY_RETRY_MS));
+  expect(to(ADD)).toHaveLength(asked);
+});
+
+it("keeps the Clerk session when the keychain doesn't take the key", async () => {
+  keychain.failWrites = true;
+  await render();
+  expect(to(ADD)).toHaveLength(1);
+  expect(clerk.signedIn).toBe(true);
+  expect(await token()).toBe("token-user_1");
+});
+
+it("waits, and asks nothing, while the keychain can't be read", async () => {
+  route.path = "/";
+  await render();
+  // The choice of server is known already; the key isn't.
+  forgetCachedPhoneKey();
+  keychain.failReads = true;
+  clerk.signedIn = true;
+  clerk.sessionId = "sess_other";
+  await render();
+  expect(running()).toEqual([]);
+  expect(screen()).not.toContain("Sign in again");
+  expect(to(ADD)).toHaveLength(1);
+
+  keychain.failReads = false;
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await settle();
+  expect(await token()).toBe(key(1));
+  expect(to(ADD)).toHaveLength(1);
+});
+
+it("doesn't sign in with a Clerk session that was traded already", async () => {
+  // Ending it at Clerk fails, so Clerk goes on listing it.
+  clerk.signOutFails = true;
+  await render();
+  expect(clerk.signedIn).toBe(true);
+  expect(await token()).toBe(key(1));
+
+  await tap("Change destination");
+  await tap("On this iPhone", dialog());
+  await tap("Turn sync off", dialog());
+  expect(to(SIGN_OUT)).toEqual([{ path: SIGN_OUT, bearer: key(1), body: { phone: "phone1" } }]);
+  expect(readPhoneKey()).toBeNull();
+  await reopen();
+  expect(screen()).toContain("Sync off");
+  expect(screen()).not.toContain("Signing out of Leve");
+  expect(running()).toEqual([]);
+  expect(to(ADD)).toHaveLength(1);
+});
+
+it("isn't signed out until the server says so", async () => {
+  await render();
+  answers[SIGN_OUT] = () => "offline";
+  await tap("Change destination");
+  await tap("On this iPhone", dialog());
+  await tap("Turn sync off", dialog());
+  // Sync is off at once. The key would still open the account, so it isn't called signed out.
+  expect(running()).toEqual([]);
+  expect(screen()).toContain("Leve couldn't sign out.");
+  expect(readPhoneKey()?.key).toBe(key(1));
+
+  answers[SIGN_OUT] = () => Response.json({}, { status: 503 });
+  await tap("Retry Leve sign-out");
+  expect(readPhoneKey()?.key).toBe(key(1));
+
+  answers[SIGN_OUT] = () => Response.json({ signedOut: true });
+  await tap("Retry Leve sign-out");
+  expect(readPhoneKey()).toBeNull();
+  expect(screen()).not.toContain("Leve couldn't sign out.");
+  expect([...keychain.items.values()].some(({ value }) => value.includes(key(1)))).toBe(false);
+});
+
+it("counts as signed out when the server had signed the phone out, or deleted the account", async () => {
+  for (const status of [401, 410]) {
+    clerk.signedIn = true;
+    clerk.sessionId = `sess_${status}`;
+    await act(async () => {
+      chooseBuiltInServer();
+      setSyncPaused(false);
+    });
+    await reopen();
+    expect(readPhoneKey()).not.toBeNull();
+    answers[SIGN_OUT] = () => Response.json({ error: {} }, { status });
+    await tap("Change destination");
+    await tap("On this iPhone", dialog());
+    await tap("Turn sync off", dialog());
+    expect(readPhoneKey()).toBeNull();
+  }
+});
+
+it("asks to sign in again once the phone was signed out elsewhere, and gets a new key", async () => {
+  route.path = "/";
+  await render();
+  await act(async () => running()[0]?.report({ prompt: { kind: "sign_in" } }));
+  expect(screen()).toContain("Sign in again");
+  // Already signed out there: the server says so to the old key.
+  answers[SIGN_OUT] = () => Response.json({ error: {} }, { status: 401 });
+  await tap("Sign in with Apple", dialog());
+  expect(to(ADD)).toHaveLength(2);
+  expect(await token()).toBe(key(2));
+  expect(clerk.signedIn).toBe(false);
+  expect(screen()).not.toContain("Sign in again");
+  expect(signedOutOnPurpose()).toBe(false);
+});
+
+it("signs a key out again that arrives while the person signs out", async () => {
+  let give = (_answer: Response) => {};
+  answers[ADD] = () =>
+    new Promise<Response>((resolve) => {
+      give = resolve;
+    });
+  await render();
+  expect(to(ADD)).toHaveLength(1);
+  await tap("Change destination");
+  await tap("On this iPhone", dialog());
+  await tap("Turn sync off", dialog());
+  expect(running()).toEqual([]);
+  await act(async () => give(giveKey("token-user_1")));
+  await settle();
+  expect(to(SIGN_OUT)).toEqual([{ path: SIGN_OUT, bearer: key(1), body: { phone: "phone1" } }]);
+  expect(readPhoneKey()).toBeNull();
+  expect(clerk.signedIn).toBe(false);
+  expect(screen()).not.toContain("Leve couldn't sign out.");
+});
+
+it("keeps the key while the phone syncs with a paired server, and signs out of it there", async () => {
+  await render();
+  await act(async () =>
+    chooseOwnServer({ server: "https://home.example", account: "a", device: "d", token: "t" }),
+  );
+  await settle();
+  expect(await token()).toBe("t");
+  expect(screen()).toContain("Idle");
+  answers[SIGN_OUT] = () => "offline";
+  await tap("Sign out of Leve");
+  await tap("Sign out of Leve", dialog());
+  expect(screen()).toContain("Signing out didn't work.");
+  expect(readPhoneKey()?.key).toBe(key(1));
+  answers[SIGN_OUT] = () => Response.json({ signedOut: true });
+  await tap("Sign out of Leve", dialog());
+  expect(readPhoneKey()).toBeNull();
+  expect(screen()).not.toContain("Idle");
+});
+
+it("signs in with Apple to delete the account, and never sends the key for it", async () => {
+  await render();
+  clerk.calls = [];
+  await tap("Delete account");
+  expect(dialog().textContent).toContain("Apple asks you to sign in, then to confirm.");
+  await tap("Delete account", dialog());
+  expect(clerk.calls).toEqual([
+    "apple sign-in",
+    "clerk sign-in oauth_token_apple",
+    "setActive sess_1",
+    "apple sheet",
+    "signOut",
+  ]);
+  expect(to(DELETE).map(({ bearer }) => bearer)).toEqual(["token-user_1"]);
+  expect(readPhoneKey()).toBeNull();
+  expect(clerk.signedIn).toBe(false);
+  expect(bound.account).toBeNull();
+  expect(running()).toEqual([]);
+  expect(screen()).toContain("Your Leve account is deleted.");
+  expect(to(ADD)).toHaveLength(1);
+});
+
+it("deletes nothing, and syncs on, when Apple signs in to another account or the person stops", async () => {
+  await render();
+  const asked = async () => {
+    await tap("Delete account");
+    await tap("Delete account", dialog());
+    expect(to(DELETE)).toEqual([]);
+    expect(clerk.signedIn).toBe(false);
+    expect(readPhoneKey()?.key).toBe(key(1));
+    expect(accountDeletionState("user_1")).toBeNull();
+    expect(await token()).toBe(key(1));
+  };
+  clerk.userId = "user_2";
+  await asked();
+  expect(screen()).toContain("Try again with the Apple ID you use for Leve.");
+  clerk.userId = "user_1";
+  clerk.appleSheet = async () => {
+    throw Object.assign(new Error("dismissed"), { code: "ERR_REQUEST_CANCELED" });
+  };
+  await asked();
+  clerk.appleAccount = false;
+  await asked();
+  expect(screen()).toContain("No Leve account uses this Apple ID");
+  // None of these sign-ins got the phone another key.
+  expect(to(ADD)).toHaveLength(1);
+});
+
+it("keeps syncing with the key when deleting didn't work", async () => {
+  await render();
+  answers[DELETE] = () => Response.json({ step: "unavailable" }, { status: 503 });
+  await tap("Delete account");
+  await tap("Delete account", dialog());
+  expect(screen()).toContain("Leve couldn't delete your account.");
+  expect(clerk.signedIn).toBe(false);
+  expect(await token()).toBe(key(1));
+});
+
+it("forgets the key of an account that was deleted elsewhere without asking the server", async () => {
+  route.path = "/";
+  await render();
+  answers[SIGN_OUT] = () => "offline";
+  await act(async () => running()[0]?.report({ prompt: { kind: "deleted" } }));
+  await tap("Sign out", dialog());
+  expect(to(SIGN_OUT)).toEqual([]);
+  expect(readPhoneKey()).toBeNull();
+  expect(running()).toEqual([]);
+});

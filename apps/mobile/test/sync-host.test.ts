@@ -21,6 +21,7 @@ import {
   forgetServerChoice,
   ownServer,
 } from "../src/sync/own-server-store.ts";
+import { forgetCachedPhoneKey } from "../src/sync/phone-key.ts";
 import { turnSyncOff } from "../src/sync/sync-destination.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import {
@@ -232,10 +233,15 @@ vi.mock("../src/ui/enter.tsx", () => ({
     h("div", { role: props.role }, children),
 }));
 
+/** A server that gives no phone a key of its own, so these sync with their Clerk session. */
+const noPhoneKey = () => new Response(null, { status: 503 });
 let host: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async () => noPhoneKey());
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  forgetCachedPhoneKey();
   files.clear();
   forgetDevicePreferences();
   clerk.reset();
@@ -1150,6 +1156,7 @@ describe("consent to keep workouts on the build's own server", () => {
     vi.stubGlobal(
       "fetch",
       async (url: string, init: { headers: Record<string, string>; body: string }) => {
+        if (url.endsWith("/account/phones/add")) return noPhoneKey();
         consentServer.requests.push({
           url,
           authorization: init.headers.authorization ?? "",

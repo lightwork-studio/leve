@@ -31,6 +31,9 @@ function alreadySignedOut(error: unknown): boolean {
   return isClerkAPIResponseError(error) && (error.status === 401 || error.status === 404);
 }
 
+/** The sign-out that is running. Another one waits for it, so it can't end a sign-in made since. */
+let ending: Promise<void> | null = null;
+
 /**
  * Ends whatever session Clerk still holds, to sign out or before a new sign-in. Even when it says
  * nobody is signed in: it keeps a session whose sign-out was lost to the network, and takes no other
@@ -38,12 +41,15 @@ function alreadySignedOut(error: unknown): boolean {
  */
 export function useEndSession(): () => Promise<void> {
   const { signOut } = useAuth();
-  return useCallback(async () => {
-    try {
-      await signOut();
-    } catch (error) {
-      if (!alreadySignedOut(error)) throw error;
-    }
+  return useCallback(() => {
+    ending ??= signOut()
+      .catch((error: unknown) => {
+        if (!alreadySignedOut(error)) throw error;
+      })
+      .finally(() => {
+        ending = null;
+      });
+    return ending;
   }, [signOut]);
 }
 

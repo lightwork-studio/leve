@@ -19,6 +19,7 @@ import { beginWorkout } from "../src/data/workout-actions.ts";
 import { noteWorkoutHere } from "../src/data/workout-here.ts";
 import { onBodyweightEdit, turnOnHealth } from "../src/health/health-state.ts";
 import { forgetServerChoice } from "../src/sync/own-server-store.ts";
+import { forgetCachedPhoneKey } from "../src/sync/phone-key.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import { useSyncNote } from "../src/sync/sync-note.tsx";
 import { clerk } from "./support/clerk-expo.ts";
@@ -128,6 +129,10 @@ beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "leve-sync-host-"));
   storage = new ServerStorage({ engine: createNodeSqliteEngine(), directory, appVersion: "test" });
   service = new SyncService({ storage });
+  // This phone gets no key of its own (see phone-key.test.ts): it syncs with Clerk.
+  vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  forgetCachedPhoneKey();
   files.clear();
   forgetDevicePreferences();
   keychain.reset();
