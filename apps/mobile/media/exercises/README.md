@@ -7,7 +7,7 @@ at the top of its screen and of its sheet in the current workout, and a small sq
 routine editor. Exercises without one keep the body figure, or their number in the workout and
 routine editor.
 
-For 20 exercises, tapping the poster on the detail screen plays or pauses a silent loop.
+For 66 exercises, tapping the poster on the detail screen plays or pauses a silent loop.
 The [video lookup](../../src/data/exercise-videos.ts) pairs each 1024 × 1024 MP4 in
 `../exercise-videos/` with the same basename here.
 
