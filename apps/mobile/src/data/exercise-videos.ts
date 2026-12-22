@@ -6,7 +6,6 @@ import barbellRow from "../../media/exercise-videos/barbell-row.mp4";
 import bentOverTwoDumbbellRow from "../../media/exercise-videos/bent-over-two-dumbbell-row.mp4";
 import bicepsCurl from "../../media/exercise-videos/biceps-curl.mp4";
 import captainsChairLegRaise from "../../media/exercise-videos/captains-chair-leg-raise.mp4";
-import closeGripStandingBarbellCurl from "../../media/exercise-videos/close-grip-standing-barbell-curl.mp4";
 import crossBodyHammerCurl from "../../media/exercise-videos/cross-body-hammer-curl.mp4";
 import deadlift from "../../media/exercise-videos/deadlift.mp4";
 import declineDumbbellFlyes from "../../media/exercise-videos/decline-dumbbell-flyes.mp4";
@@ -46,7 +45,6 @@ import tricepsPushdownRopeAttachment from "../../media/exercise-videos/triceps-p
 import uprightBarbellRow from "../../media/exercise-videos/upright-barbell-row.mp4";
 import wideGripLatPulldown from "../../media/exercise-videos/wide-grip-lat-pulldown.mp4";
 import wideGripStandingBarbellCurl from "../../media/exercise-videos/wide-grip-standing-barbell-curl.mp4";
-import zercherSquats from "../../media/exercise-videos/zercher-squats.mp4";
 
 const VIDEOS: Record<string, number | string> = {
   "builtin:back-squat": backSquat,
@@ -57,7 +55,6 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:bent-over-two-dumbbell-row": bentOverTwoDumbbellRow,
   "builtin:biceps-curl": bicepsCurl,
   "builtin:captains-chair-leg-raise": captainsChairLegRaise,
-  "builtin:close-grip-standing-barbell-curl": closeGripStandingBarbellCurl,
   "builtin:cross-body-hammer-curl": crossBodyHammerCurl,
   "builtin:deadlift": deadlift,
   "builtin:decline-dumbbell-flyes": declineDumbbellFlyes,
@@ -98,7 +95,6 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:upright-barbell-row": uprightBarbellRow,
   "builtin:wide-grip-lat-pulldown": wideGripLatPulldown,
   "builtin:wide-grip-standing-barbell-curl": wideGripStandingBarbellCurl,
-  "builtin:zercher-squats": zercherSquats,
 };
 
 export function exerciseVideo(id: string): number | string | null {
