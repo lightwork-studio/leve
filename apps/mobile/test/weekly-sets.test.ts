@@ -68,12 +68,18 @@ afterEach(async () => {
 
 async function show(
   data: WeeklySpan,
-  { aside = "This week", past = false, secondaries = true, today = day(9) } = {},
+  {
+    aside = "This week",
+    phrase = "this week",
+    past = false,
+    secondaries = true,
+    today = day(9),
+  } = {},
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await act(() => card?.unmount());
   await act(() => {
-    card = create(createElement(WeeklySets, { data, aside, past, secondaries, today }));
+    card = create(createElement(WeeklySets, { data, aside, phrase, past, secondaries, today }));
   });
   if (!card) throw Error("Did not mount");
   return card.root;
@@ -207,7 +213,12 @@ it("compares a longer span a week at a time with the one before it", async () =>
     "Sets a week over the 4 weeks before",
     "These 4 weeks against the ones before",
   ]);
-  expect(key.paragraphs).toMatch(/^Sets are per week, compared with the 4 weeks before\./);
+  expect(key.paragraphs).toMatch(
+    /^Sets are per week, compared with the 4 weeks before\. The week under way counts for the days/,
+  );
+  // Nothing is under way in a span that is over.
+  const over = await about(await show({ ...MONTH, days: 7 }));
+  expect(over.paragraphs).not.toMatch(/under way/);
   // An earlier span is named by its dates alone.
   const earlier = await show(MONTH, { aside: "26 Oct – 22 Nov", past: true });
   expect(heading(earlier)).toBe("26 Oct – 22 Nov");
@@ -239,7 +250,13 @@ it("says how much of the time before the comparison has to go on", async () => {
   expect(one.paragraphs).toMatch(/Your history starts 1 week before, so only that week counts\./);
 });
 
-it("waits until there is something to show", async () => {
-  const root = await show({ ...MONTH, rows: [] });
-  expect(root.findAllByType("Group" as never)).toHaveLength(0);
+it("keeps its place with a line when there were no sets", async () => {
+  const root = await show(
+    { ...MONTH, rows: [] },
+    { aside: "Last 4 weeks", phrase: "in the last 4 weeks" },
+  );
+  expect(heading(root)).toBe("Last 4 weeks");
+  expect(root.findAllByType(Text).map((n) => [n.props.children].flat().join(""))).toEqual([
+    "No muscle sets in the last 4 weeks.",
+  ]);
 });

@@ -488,9 +488,9 @@ it("moves every card to the span picked, and to the one paged back to", async ()
     expect(asides()[0]).toMatch(/ – /);
     expect(root.findByType(MuscleCard).props.periodName).toBe(asides()[0]);
     expect(links("Most trained")[0]).toMatch(
-      /^Bench Press: 2 sessions in .+, latest 62 kg, up 2 kg$/,
+      /^Bench Press: 2 sessions over .+, latest 62 kg, up 2 kg$/,
     );
-    expect(bodyweight()).toMatch(/Latest 83 kg, down 1 kg in /);
+    expect(bodyweight()).toMatch(/Latest 83 kg, down 1 kg over /);
 
     // A week: no trend to draw, the change is since last time, and no records is said plainly.
     await act(() => shownWeek.show(today, 0));
@@ -506,7 +506,7 @@ it("moves every card to the span picked, and to the one paged back to", async ()
     // A week without training keeps the way to every exercise.
     await act(() => shownWeek.show(today, 1));
     expect(words(group("Most trained"))).toContainEqual(
-      expect.stringMatching(/^Nothing trained in /),
+      expect.stringMatching(/^Nothing trained over /),
     );
     expect(group("Most trained").findAllByType(Link).at(-1)?.props.href).toBe("/exercises");
 

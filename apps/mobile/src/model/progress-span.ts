@@ -137,15 +137,18 @@ export interface SpanLift {
   values: number[];
   latest: number;
   /**
-   * The latest against the span's first session, or against the last one before the span when it is
-   * the only one there. Null for a lift with nothing earlier.
+   * The latest against the span's first session, or `sinceLast` against the session before it.
+   * Null for a lift with nothing earlier.
    */
   change: number | null;
+  /** Compared with the last time: over a week, or when the span has only one session measured. */
+  sinceLast: boolean;
 }
 
 /**
  * The exercises trained most in a span (then most overall, then most recently), each with the first
- * measure its type charts (estimated 1RM for weight and reps). Over a single week the change is
+ * measure its type charts that the span has (estimated 1RM for weight and reps, but reps when no
+ * weight was logged). Over a single week the change is
  * since the session before the latest, whichever week that was in.
  */
 export function spanLifts(
@@ -168,7 +171,9 @@ export function spanLifts(
   const lifts: SpanLift[] = [];
   for (const { history, sessions } of ranked) {
     if (lifts.length >= limit) break;
-    const metric = exerciseMetrics(history.type, history.usesBodyweight)[0];
+    const metric = exerciseMetrics(history.type, history.usesBodyweight).find((metric) =>
+      sessions.some((session) => metricValue(session, metric) !== null),
+    );
     if (!metric) continue;
     const measured = (session: ExerciseSession) => metricValue(session, metric);
     const values = sessions
@@ -177,6 +182,7 @@ export function spanLifts(
       .reverse();
     const latest = values.at(-1);
     if (latest === undefined) continue;
+    const sinceLast = weeks === 1 || values.length === 1;
     let from = values.length > 1 ? (weeks === 1 ? values.at(-2) : values[0]) : undefined;
     // Sessions are newest first, so the first one found is the last before the span.
     for (const session of from === undefined ? history.sessions : []) {
@@ -192,6 +198,7 @@ export function spanLifts(
       values,
       latest,
       change: from === undefined ? null : latest - from,
+      sinceLast,
     });
   }
   return lifts;
@@ -202,7 +209,8 @@ export interface SpanBodyweight {
   latest: { at: number; kg: number };
   /**
    * The latest against the last reading before the span, or the span's first when there is none
-   * before. Null when the span has no reading, or nothing earlier to compare with.
+   * within as many weeks before it: an old weight's change isn't this span's. Null when the span
+   * has no reading, or nothing earlier to compare with.
    */
   change: number | null;
 }
@@ -210,12 +218,14 @@ export interface SpanBodyweight {
 /** Bodyweight over a span, from readings oldest first. Null with no reading by the span's end. */
 export function spanBodyweight(
   measurements: readonly { at: number; kg: number }[],
-  { start, end }: Pick<SpanBounds, "start" | "end">,
+  { weeks, start, end }: Pick<SpanBounds, "weeks" | "start" | "end">,
 ): SpanBodyweight | null {
   const known = measurements.filter((m) => m.at < end);
   const latest = known.at(-1);
   if (!latest) return null;
   if (latest.at < start) return { latest, change: null };
-  const from = known.findLast((m) => m.at < start) ?? known[0];
+  const since = weekAfter(start, -weeks);
+  const from =
+    known.findLast((m) => m.at < start && m.at >= since) ?? known.find((m) => m.at >= start);
   return { latest, change: !from || from === latest ? null : latest.kg - from.kg };
 }

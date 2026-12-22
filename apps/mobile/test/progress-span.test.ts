@@ -184,6 +184,16 @@ describe("a span's most trained lifts", () => {
     expect(spanLifts(index(twice), spanBounds(1, 0, NOW, MONDAY), 5)[0]?.change).toBe(3);
   });
 
+  it("measures a lift by what its sessions in the span have, such as reps without a weight", () => {
+    const dips = {
+      ...lift("dip", [at(2026, 12, 21), null]),
+      type: "weighted_bodyweight",
+      sessions: [{ time: at(2026, 12, 21), best: { heaviestKg: null, mostReps: 12 } }],
+    } as unknown as ExerciseHistory;
+    const [found] = spanLifts(index(dips), spanBounds(4, 0, NOW, MONDAY), 5);
+    expect(found).toMatchObject({ metric: "mostReps", latest: 12, change: null });
+  });
+
   it("skips a lift without a measure in the span, and sessions without one", () => {
     const unmeasured = lift("plank", [at(2026, 12, 21), null]);
     const partly = lift("row", [at(2026, 12, 8), 50], [at(2026, 12, 15), null]);
@@ -209,7 +219,8 @@ describe("bodyweight over a span", () => {
     });
     expect(spanBodyweight(readings, spanBounds(4, 1, NOW, MONDAY))).toEqual({
       latest: readings[2],
-      change: -1.5,
+      // The reading before it is from more than four weeks earlier, so it isn't this span's change.
+      change: -0.5,
     });
     // Nothing before the span: against the first reading in it.
     expect(spanBodyweight(readings, spanBounds(52, 0, NOW, MONDAY))?.change).toBe(-2);
@@ -218,6 +229,12 @@ describe("bodyweight over a span", () => {
   it("has no change without a reading in the span or an earlier one, and nothing before the first", () => {
     const week = spanBounds(1, 0, NOW, MONDAY);
     expect(spanBodyweight(readings, week)).toEqual({ latest: readings[3], change: null });
+    const today = { at: NOW, kg: 81 };
+    expect(spanBodyweight([...readings, today], week)?.change).toBe(-1);
+    expect(spanBodyweight([...readings.slice(0, 3), today], week)).toEqual({
+      latest: today,
+      change: null,
+    });
     expect(spanBodyweight(readings.slice(3), spanBounds(4, 0, NOW, MONDAY))?.change).toBeNull();
     expect(spanBodyweight(readings, spanBounds(4, 4, NOW, MONDAY))).toBeNull();
     expect(spanBodyweight([], week)).toBeNull();

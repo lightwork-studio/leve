@@ -68,6 +68,7 @@ export default function ProgressScreen() {
   const phrase = spanPhrase(bounds, span.label, today);
   const recorded = useMemo(() => recordedLifts(records, bounds), [records, bounds]);
   const lifts = useMemo(() => spanLifts(index, bounds, LIFTS_SHOWN), [index, bounds]);
+  const trained = index.workouts.some((w) => w.time >= bounds.start && w.time < bounds.end);
   const bodyweight = useMemo(() => spanBodyweight(measurements, bounds), [measurements, bounds]);
   // The user's own exercises still in use: archived ones are left out of the count.
   const own = useMemo(
@@ -112,13 +113,16 @@ export default function ProgressScreen() {
         />
       </Group>
 
-      <WeeklySets
-        data={weekly}
-        aside={aside}
-        past={bounds.page > 0}
-        secondaries={secondaries}
-        today={today}
-      />
+      {index.exercises.length > 0 && (
+        <WeeklySets
+          data={weekly}
+          aside={aside}
+          phrase={phrase}
+          past={bounds.page > 0}
+          secondaries={secondaries}
+          today={today}
+        />
+      )}
 
       {records.length > 0 && (
         <SpanRecords
@@ -134,13 +138,16 @@ export default function ProgressScreen() {
 
       {index.exercises.length > 0 && (
         <Group label="Most trained" aside={aside} style={styles.group}>
-          {lifts.length === 0 && <Text style={styles.empty}>Nothing trained {phrase}.</Text>}
+          {lifts.length === 0 && (
+            <Text style={styles.empty}>
+              {trained ? "No lifts to compare" : "Nothing trained"} {phrase}.
+            </Text>
+          )}
           {lifts.map((lift, i) => {
             const { history, metric } = lift;
             const [figure] = metricParts(metric, lift.latest, unit, settings);
-            const { change } = lift;
+            const { change, sinceLast } = lift;
             const [step, stepUnit] = metricParts(metric, Math.abs(change ?? 0), unit, settings);
-            const single = span.weeks === 1;
             const sessions = `${lift.sessions} ${lift.sessions === 1 ? "session" : "sessions"}`;
             // A change too small to show reads as none.
             const level = change === 0 || step === "0";
@@ -148,8 +155,8 @@ export default function ProgressScreen() {
               change === null
                 ? ""
                 : level
-                  ? `, level${single ? " with last time" : ""}`
-                  : `, ${change > 0 ? "up" : "down"} ${metricLabel(metric, Math.abs(change), unit, settings)}${single ? " on last time" : ""}`;
+                  ? `, level${sinceLast ? " with last time" : ""}`
+                  : `, ${change > 0 ? "up" : "down"} ${metricLabel(metric, Math.abs(change), unit, settings)}${sinceLast ? " on last time" : ""}`;
             return (
               <Link
                 key={history.exerciseId}
@@ -168,10 +175,10 @@ export default function ProgressScreen() {
                     </Text>
                     <Text style={styles.rowDetail} numberOfLines={1}>
                       {sessions}
-                      {single && change !== null ? " · vs last time" : ""}
+                      {sinceLast && change !== null ? " · vs last time" : ""}
                     </Text>
                   </View>
-                  {!single && <Sparkline values={lift.values} />}
+                  {!sinceLast && <Sparkline values={lift.values} />}
                   <View style={styles.liftValue}>
                     <Text style={styles.rowNumber}>{figure}</Text>
                     {change !== null && (

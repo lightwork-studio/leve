@@ -211,6 +211,15 @@ describe("weekly sets over a span", () => {
     // Two full weeks and three days, not four weeks.
     expect(row(young, "chest")?.sets).toBeCloseTo(12 / (17 / 7));
     expect(row(young, "chest")).toMatchObject({ usual: null, expected: null });
+    // The first workout was this week: its six sets aren't scaled up to a week's rate.
+    const fresh = over(
+      4,
+      0,
+      [history("bench", [session(at(10, 30), 6)])],
+      at(10, 30),
+      at(10, 30, 20),
+    );
+    expect(row(fresh, "chest")?.sets).toBe(6);
     // One week before the span is history enough to compare with, on its own.
     const older = over(4, 0, [history("bench", [session(at(10, 3), 5)])], at(10, 3));
     expect(older.used).toBe(1);

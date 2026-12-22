@@ -247,10 +247,10 @@ const MEASURES: { value: MuscleMeasure; label: string }[] = [
 ];
 
 /**
- * Progress's muscle card: sets or volume per muscle over the span Progress shows, as a figure and a list that pick
- * out a muscle together. The list shows the top five until opened; whether it is open is kept on
- * this phone. A picked muscle's exercises open from the readout. A tick below the figure chooses
- * whether secondary muscles get their half credit or only primary muscles count.
+ * Progress's muscle card: sets or volume per muscle over the span Progress shows, as a figure and a
+ * list that pick out a muscle together. The list shows the top five until opened; whether it is
+ * open is kept on this phone. A picked muscle's exercises open from the readout. A tick below the
+ * figure chooses whether secondary muscles get their half credit or only primary muscles count.
  */
 export function MuscleCard({
   exercises,
@@ -334,7 +334,7 @@ export function MuscleCard({
             .slice(0, 3)
             .map(([g]) => choiceLabel(g))
             .join(" · ")}`
-        : "No counted sets yet",
+        : "No counted sets",
     };
   }
 

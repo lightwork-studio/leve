@@ -50,7 +50,7 @@ const weeksCount = (n: number) => `${n} ${n === 1 ? "week" : "weeks"}`;
  * muscles come, how sets count and where to change that, and what is left out.
  */
 export function weeklyAbout(
-  { weeks, window, used }: Pick<WeeklySpan, "weeks" | "window" | "used">,
+  { weeks, days, window, used }: Pick<WeeklySpan, "weeks" | "days" | "window" | "used">,
   secondaries: boolean,
 ): string[] {
   const credit = secondaries
@@ -62,7 +62,8 @@ export function weeklyAbout(
       : [
           weeks === 1
             ? `The average is over the ${weeksCount(window)} before.`
-            : `Sets are per week, compared with the ${weeksCount(window)} before. The week under way counts for the days of it so far.`,
+            : `Sets are per week, compared with the ${weeksCount(window)} before.`,
+          weeks > 1 && days < 7 ? "The week under way counts for the days of it so far." : "",
           "Weeks without training count as zero.",
           used < window
             ? `Your history starts ${weeksCount(used)} before, so only ${used === 1 ? "that week counts" : "those count"}.`
@@ -167,6 +168,7 @@ export function spokenWeeklyRow(
 export function WeeklySets({
   data,
   aside,
+  phrase,
   past,
   secondaries,
   today,
@@ -174,6 +176,8 @@ export function WeeklySets({
   data: WeeklySpan;
   /** The span on the label line: "Last 4 weeks". */
   aside: string;
+  /** The span in a sentence: "in the last 4 weeks". */
+  phrase: string;
   /** An earlier span than the one ending with this week. */
   past: boolean;
   secondaries: boolean;
@@ -184,12 +188,10 @@ export function WeeklySets({
   const open = useWeeklyOpen();
   const [about, setAbout] = useState(false);
   const { rows, weeks, days, used, window } = data;
-  // Like Records and Most trained, the group waits until there is something to show.
-  if (rows.length === 0) return null;
   const midweek = weeks === 1 && days < 7;
   // An earlier span's dates take the whole line; the key says what it compares with.
   const against = weeks === 1 ? `vs ${window}-wk avg` : "vs before";
-  const compared = used > 0 && !past ? `${aside} · ${against}` : aside;
+  const compared = used > 0 && !past && rows.length > 0 ? `${aside} · ${against}` : aside;
   const scale = weeklyScale(rows);
   const at = (value: number) => `${Math.min(100, (value / scale) * 100)}%` as const;
   const hidden = rows.length - SHOWN;
@@ -202,6 +204,7 @@ export function WeeklySets({
       }
       style={styles.group}
     >
+      {rows.length === 0 && <Text style={styles.empty}>No muscle sets {phrase}.</Text>}
       <View accessibilityRole="list">
         {shown.map((row, i) => {
           const { group, sets, usual, expected } = row;
@@ -280,6 +283,7 @@ export function WeeklySets({
 const sheet = themedStyles((c) => ({
   group: { marginHorizontal: -2, marginBottom: 0 },
   row: { minHeight: touch, paddingHorizontal: space.lg, paddingTop: 10, paddingBottom: 12 },
+  empty: { ...type.body, fontSize: 14, color: c.fg3, padding: space.lg },
   divider: { borderTopWidth: 1, borderTopColor: c.line },
   line: { flexDirection: "row", alignItems: "center", gap: space.sm },
   name: { ...type.body, fontSize: 14, color: c.fg, flex: 1, minWidth: 0 },

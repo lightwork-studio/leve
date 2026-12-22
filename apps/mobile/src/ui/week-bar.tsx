@@ -265,8 +265,9 @@ export function WeekBar({
             )}
           </Text>
           {/* The folded week keeps a slot per day. Progress keeps each compared day's median
-              tick, and a dim dot for the rest. */}
-          {folded && (
+              tick, and a dim dot for the rest. Three months or a year have too many columns to
+              leave their dates room beside them. */}
+          {folded && (shownSpan?.columns.length ?? 0) <= 7 && (
             <Animated.View
               aria-hidden
               importantForAccessibility="no-hide-descendants"
@@ -476,8 +477,9 @@ function measureInWindow(node: HostInstance | null, then: (anchor: Anchor) => vo
 
 /**
  * The weeks (or longer spans) side by side, oldest first, opening on the shown one: a page each that
- * snaps into place, with this week at the right-hand end so there is nothing to swipe to past it. Only the
- * pages on and beside the screen are drawn, so a week's marks are worked out once it comes near.
+ * snaps into place, with this week at the right-hand end so there is nothing to swipe to past it.
+ * Only the pages on and beside the screen are drawn, so a week's marks are worked out once it comes
+ * near.
  */
 function WeekPager({
   earliest,
@@ -717,6 +719,18 @@ function SpanColumns({ span }: { span: SpanBar }) {
           </View>
         );
       })}
+      {dense && (
+        // No width, but as tall as a day at any text size: the bar stays as high as on other tabs.
+        <View aria-hidden importantForAccessibility="no-hide-descendants" style={styles.strut}>
+          <Text numberOfLines={1} style={styles.letter}>
+            {"\u00a0"}
+          </Text>
+          <Text numberOfLines={1} style={styles.date}>
+            {"\u00a0"}
+          </Text>
+          <View style={styles.mark} />
+        </View>
+      )}
     </View>
   );
 }
@@ -771,7 +785,8 @@ const liftTick = ({ exerciseId, percent, record }: LiftChange): TickMark => ({
 /**
  * A tick per lift compared, from a hairline through the middle: up for a gain, down for a drop,
  * as tall as the change (full height at TICK_FULL_PERCENT), brass for a lift that set a record. Over
- * a longer span a tick is a day's median, or a whole column's change. The ticks narrow to fit `room` when there are many.
+ * a longer span a tick is a day's median, or a whole column's change. The ticks narrow to fit `room`
+ * when there are many.
  */
 function Ticks({
   ticks,
@@ -935,6 +950,7 @@ const sheet = themedStyles((c) => ({
   week: { flexDirection: "row", gap: DAY_GAP },
   weekDense: { gap: DENSE_GAP },
   day: { flex: 1, minWidth: 0, alignItems: "center", gap: 2 },
+  strut: { width: 0, marginLeft: -DENSE_GAP, gap: 2, overflow: "hidden" },
   letter: { ...type.label, fontSize: 9.5, color: c.fg3 },
   letterToday: { color: c.fg },
   date: { ...font.mono, fontSize: 14, lineHeight: 16, color: c.fg3 },

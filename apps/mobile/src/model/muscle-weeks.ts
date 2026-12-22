@@ -163,8 +163,8 @@ export function weeklySpan(
   const first = firstWorkout === undefined ? end : startOfWeek(firstWorkout, firstWeekday);
   const since = weekAfter(start, -window);
   const used = Math.max(0, Math.min(window, weeksBetween(first, start)));
-  // At least a day, so a span before the first workout never divides by nothing.
-  const elapsed = Math.max(1, calendarDaysBetween(Math.max(start, first), end)) / 7;
+  // At least a week, so the first days of training don't read as a week at that rate.
+  const elapsed = Math.max(7, calendarDaysBetween(Math.max(start, first), end)) / 7;
   const setsIn = (from: number, to: number) =>
     periodMuscleActivity(exercises, from, to, lookup, "sets", secondaries).amounts;
   const now = setsIn(start, end);

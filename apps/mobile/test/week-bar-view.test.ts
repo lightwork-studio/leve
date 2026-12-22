@@ -1069,8 +1069,10 @@ it("names a month over its first full column in a longer span, so narrow heads d
         }),
       );
     });
-    const words = text((tree as ReactTestRenderer).root).slice(1);
-    const heads = words.filter((_, i) => i % 2 === 0);
+    const root = (tree as ReactTestRenderer).root;
+    const heads = root
+      .findAll((n) => isType(n, "View") && /workouts/.test(n.props.accessibilityLabel ?? ""))
+      .map((column) => text(column)[0] ?? "");
     expect(heads.map((head) => head.trim())).toEqual([
       "",
       "Oct",
@@ -1086,6 +1088,14 @@ it("names a month over its first full column in a longer span, so narrow heads d
       "",
       "",
     ]);
+    // The narrow columns limit how far their type grows; an unlimited line beside them keeps the
+    // bar as tall as on the other tabs at any text size.
+    const limits = root
+      .findAll((n) => isType(n, "FlatList") || isType(n, "View"))
+      .filter((n) => n.props.style?.width === 0)
+      .flatMap((strut) => strut.findAll((n) => isType(n, "Text")))
+      .map((n) => n.props.maxFontSizeMultiplier);
+    expect(limits).toEqual([undefined, undefined]);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();

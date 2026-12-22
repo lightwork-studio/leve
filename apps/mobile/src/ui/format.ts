@@ -247,13 +247,13 @@ export function spanAside(
   return bounds.weeks === 52 ? "Past year" : `Last ${label}`;
 }
 
-/** The same within a sentence: "this week", "in the last 4 weeks", "in 26 Oct – 22 Nov". */
+/** The same within a sentence: "this week", "in the last 4 weeks", "over 26 Oct – 22 Nov". */
 export function spanPhrase(
   bounds: { weeks: number; page: number; start: number; last: number },
   label: string,
   now: number,
 ): string {
-  if (bounds.page > 0) return `in ${spanDates(bounds, now)}`;
+  if (bounds.page > 0) return `over ${spanDates(bounds, now)}`;
   const aside = spanAside(bounds, label, now).toLowerCase();
   return bounds.weeks === 1 ? aside : `in the ${aside}`;
 }
