@@ -518,6 +518,8 @@ function Sync({
   };
   const pause = () => setSyncPaused(true);
 
+  /** `signIn`: set by `ask` when its question is to sign in, or connect a paired server, again. */
+  const askedFor = { signIn: false };
   /** The question sync needs answered now, if any. */
   const ask = (): ReactNode => {
     // Settings, where a deletion that didn't finish is finished, stays uncovered.
@@ -603,8 +605,10 @@ function Sync({
     }
     // A paired server refused this phone: only a new pairing connects it again. Settings, where
     // that happens, stays uncovered.
-    if (own && prompt?.kind === "sign_in")
-      return pathname === SETTINGS || reconnecting ? null : (
+    if (own && prompt?.kind === "sign_in") {
+      if (pathname === SETTINGS || reconnecting) return null;
+      askedFor.signIn = true;
+      return (
         <RefusedPrompt
           server={server}
           onSettings={() => {
@@ -614,8 +618,10 @@ function Sync({
           onPause={pause}
         />
       );
+    }
     // The sign-in ran out (or the server refused it): asked every time, never set aside.
-    if (!own && (prompt?.kind === "sign_in" || (isLoaded && !isSignedIn && accountData)))
+    if (!own && (prompt?.kind === "sign_in" || (isLoaded && !isSignedIn && accountData))) {
+      askedFor.signIn = true;
       return (
         <SignInPrompt
           signedIn={!!isSignedIn}
@@ -627,6 +633,7 @@ function Sync({
           onPause={pause}
         />
       );
+    }
     // Conflicts are settled here and now: one at a time, before the app goes on. Not while the
     // phone's data belongs to another account or server: that question comes first.
     const switching =
@@ -708,6 +715,31 @@ function Sync({
         },
       };
     const question = ask();
+    // The question is to sign in (or, on a paired server, to connect) again: nothing syncs until
+    // then, so it is named while it waits, not left as a question that comes up later.
+    // The live or finish screen can be open with no workout left on it.
+    const workingOut = store.activeWorkout() !== null;
+    const after = workingOut ? "when this workout ends" : "when you leave this screen";
+    const afterShort = workingOut ? "after this workout" : "after this screen";
+    if (logging && askedFor.signIn)
+      return {
+        question: null,
+        note: own
+          ? {
+              label: "Not syncing",
+              tone: "problem",
+              tag: "Not syncing",
+              short: `connect again ${afterShort}`,
+              message: `${serverLabel(server)} no longer accepts this phone, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you connect again in Settings, ${after}.`,
+            }
+          : {
+              label: "Sign-in needed",
+              tone: "problem",
+              tag: "Sign-in needed",
+              short: `sign in ${afterShort}`,
+              message: `Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. Leve asks you to sign in ${after}.`,
+            },
+      };
     // Nothing covers a workout being logged here: the question waits until it ends, and says so.
     // So does replacing this phone's data for another account, which waits for the same workout.
     if (logging && (question || status.heldForWorkout))
