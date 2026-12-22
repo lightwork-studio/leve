@@ -196,11 +196,13 @@ export interface AccountPhone {
   name: string;
   model: string | null;
   addedAt: string;
-  /** Written at most once a day. */
+  /** When its key was last used, for syncing or for this list. Written at most once a day. */
   lastUsedAt: string;
   /** The phone that asks. */
   current: boolean;
 }
+
+const isDate = (value: unknown) => typeof value === "string" && !Number.isNaN(Date.parse(value));
 
 function isAccountPhone(value: unknown): value is AccountPhone {
   const v = value as Partial<AccountPhone> | null;
@@ -209,8 +211,8 @@ function isAccountPhone(value: unknown): value is AccountPhone {
     typeof v.id === "string" &&
     typeof v.name === "string" &&
     (v.model === null || typeof v.model === "string") &&
-    typeof v.addedAt === "string" &&
-    typeof v.lastUsedAt === "string" &&
+    isDate(v.addedAt) &&
+    isDate(v.lastUsedAt) &&
     typeof v.current === "boolean"
   );
 }
@@ -233,14 +235,22 @@ export async function listPhones(
 }
 
 /**
- * Signs another phone of the account out. Unlike for this phone's own sign-out, only a yes counts:
- * a refusal is about this phone's key and leaves the other one signed in.
+ * Signs another phone of the account out. Resolves to whether it is: unlike for this phone's own
+ * sign-out, a refusal is about this phone's key and leaves the other one signed in. Throws without a
+ * usable answer.
  */
 export async function signOutOtherPhone(
   { server, key }: PhoneKey,
   phone: string,
   fetchFn: Fetch = defaultFetch,
-): Promise<void> {
-  const { status } = await post(`${server}/account/phones/sign-out`, key, { phone }, fetchFn);
-  if (status !== 200) throw new Error(`the server didn't sign the phone out (${status})`);
+): Promise<boolean> {
+  const answer = await post(`${server}/account/phones/sign-out`, key, { phone }, fetchFn);
+  if (answer.status === 401 || answer.status === 410) return false;
+  if (
+    answer.status !== 200 ||
+    (answer.body as { signedOut?: unknown } | null)?.signedOut !== true
+  ) {
+    throw new Error(`the server didn't sign the phone out (${answer.status})`);
+  }
+  return true;
 }

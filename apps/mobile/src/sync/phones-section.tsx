@@ -13,9 +13,9 @@ import { type AccountPhone, listPhones, type PhoneKey, signOutOtherPhone } from 
 
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
 const ABOUT = [
-  "These iPhones sync with your Leve account. An iPhone that still runs an older version of Leve isn't listed until it is updated.",
+  "These iPhones are signed in to your Leve account. An iPhone that still runs an older version of Leve isn't listed until it is updated.",
   "Signing one out ends its access to your account. The workouts already on it stay there, and it syncs again once someone signs in on it with your Apple ID.",
-  "When an iPhone last synced can be up to a day behind. One that hasn't synced for a year is signed out by itself.",
+  "An iPhone is active when it syncs or shows this list. The day shown can be one day behind. An iPhone that isn't active for a year is signed out by itself.",
   "AI assistants you connected aren't listed. Signing out an iPhone doesn't disconnect them.",
 ];
 
@@ -27,9 +27,12 @@ function phoneTitle({ name, model }: AccountPhone): string {
 function phoneDetail(phone: AccountPhone): string {
   const model = phone.model && phone.model !== phoneTitle(phone) ? [phone.model] : [];
   const day = relativeDayLabel(phone.lastUsedAt, Date.now());
-  const synced = day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
-  return [...model, phone.current ? "This iPhone" : `Last synced ${synced}`].join(" · ");
+  const active = day === "Today" || day === "Yesterday" ? day.toLowerCase() : day;
+  return [...model, phone.current ? "This iPhone" : `Last active ${active}`].join(" · ");
 }
+
+const refusedToSignOut = (phone: AccountPhone) =>
+  `This iPhone was signed out itself, so it can't sign out ${phoneTitle(phone)}. Sign in again first.`;
 
 /**
  * The phones signed in to the Leve account, for a phone with a key of its own. Any other one can be
@@ -38,7 +41,9 @@ function phoneDetail(phone: AccountPhone): string {
  */
 export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
   const styles = useStyles(sheet);
-  const [phones, setPhones] = useState<AccountPhone[] | "loading" | "failed" | null>("loading");
+  const [phones, setPhones] = useState<AccountPhone[] | "loading" | "failed" | "refused">(
+    "loading",
+  );
   /** Counts what changes the list, so an answer from before the newest change isn't shown. */
   const change = useRef(0);
   const [about, setAbout] = useState(false);
@@ -51,11 +56,16 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
     const asked = change.current;
     try {
       const listed = await listPhones(phoneKey);
-      if (asked === change.current) setPhones(listed);
+      if (asked !== change.current) return;
+      setPhones(listed ?? "refused");
+      // Signed out after all, or from another phone: nothing is left to ask.
+      if (listed) {
+        setAsking((phone) => (listed.some(({ id }) => id === phone?.id) ? phone : null));
+      }
     } catch {
       if (asked !== change.current) return;
       // A list that is there already stays: coming back without a connection takes nothing away.
-      setPhones((current) => (Array.isArray(current) ? current : "failed"));
+      setPhones((current) => (current === "loading" ? "failed" : current));
     }
   }, [phoneKey]);
   useEffect(() => {
@@ -76,8 +86,14 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
     setBusy(true);
     setProblem(null);
     try {
-      await signOutOtherPhone(phoneKey, phone.id);
+      const signedOut = await signOutOtherPhone(phoneKey, phone.id);
       change.current += 1;
+      if (!signedOut) {
+        haptic.warning();
+        announce(refusedToSignOut(phone));
+        setPhones("refused");
+        return;
+      }
       haptic.success();
       announce(`${phoneTitle(phone)} is signed out`);
       setPhones((current) =>
@@ -88,15 +104,13 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
       haptic.warning();
       announce(SIGN_OUT_FAILED);
       setProblem(SIGN_OUT_FAILED);
-      // Perhaps this phone was signed out itself.
+      // Only the answer may have been lost.
       void load();
     } finally {
       setBusy(false);
     }
   };
 
-  // Signed out from another phone, or the account is gone: syncing says so (see SyncHost).
-  if (phones === null) return null;
   return (
     <Group
       label="Phones"
@@ -104,6 +118,13 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
     >
       {phones === "loading" ? (
         <SettingRow label="Loading your phones…">{null}</SettingRow>
+      ) : phones === "refused" ? (
+        <SettingRow
+          label="This iPhone was signed out"
+          hint="Leve asks you to sign in again when it next syncs with your account"
+        >
+          {null}
+        </SettingRow>
       ) : phones === "failed" ? (
         <>
           <SettingRow label="Your phones couldn't be loaded">{null}</SettingRow>
@@ -138,19 +159,30 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
           eyebrow="Sign out"
           label={`Sign out ${phoneTitle(asking)}`}
           onClose={close}
-          confirm={{
-            label: busy ? "Signing out…" : "Sign out",
-            accessibilityLabel: `Sign out ${phoneTitle(asking)}`,
-            onPress: () => void signOut(asking),
-          }}
+          {...(phones === "refused"
+            ? {}
+            : {
+                confirm: {
+                  label: busy ? "Signing out…" : "Sign out",
+                  accessibilityLabel: `${busy ? "Signing out" : "Sign out"} ${phoneTitle(asking)}`,
+                  onPress: () => void signOut(asking),
+                },
+              })}
         >
           <Text accessibilityRole="header" style={styles.heading}>
             {`Sign out ${phoneTitle(asking)}?`}
           </Text>
-          <Text style={styles.body}>
-            {`Signed in on ${shortDay(Date.parse(asking.addedAt))}. It stops syncing with your account. Workouts already on it stay there.`}
+          <Text style={styles.detail}>
+            {`${phoneDetail(asking)} · Added ${shortDay(Date.parse(asking.addedAt))}`}
           </Text>
-          {problem ? <Text style={styles.problem}>{problem}</Text> : null}
+          <Text style={styles.body}>
+            It stops syncing with your account. Workouts already on it stay there.
+          </Text>
+          {phones === "refused" || problem ? (
+            <Text style={styles.problem}>
+              {phones === "refused" ? refusedToSignOut(asking) : problem}
+            </Text>
+          ) : null}
         </Dialog>
       ) : null}
       {about ? (
@@ -162,6 +194,7 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
 
 const sheet = themedStyles((c) => ({
   heading: { ...type.heading, color: c.fg, marginTop: space.sm },
+  detail: { ...type.meta, color: c.fg3, marginTop: space.sm },
   body: { ...type.body, color: c.fg2, marginTop: space.sm },
   problem: { ...type.caption, color: c.alert, marginTop: space.sm },
 }));

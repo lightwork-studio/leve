@@ -158,6 +158,8 @@ function Section({
   const signInNeeded = destination === "leve" && !leve?.signedIn;
   const deletion = useAccountDeletionState(destination === "leve" ? (leve?.userId ?? null) : null);
   const phoneKey = leve?.byKey ? readPhoneKey() : null;
+  // Also while a paired server syncs, when `deletion` looks at no account.
+  const keyDeletion = useAccountDeletionState(phoneKey?.account ?? null);
   const deletionStatus =
     deletion === "deleted"
       ? "Account deleted"
@@ -649,7 +651,7 @@ function Section({
           onSignOut={() => open("signOut")}
         />
       ) : null}
-      {!checking && destination !== "local" && phoneKey && deletion === null ? (
+      {!checking && destination !== "local" && phoneKey && keyDeletion === null ? (
         <PhonesSection key={phoneKey.key} phoneKey={phoneKey} />
       ) : null}
       {/* Assistants read the Leve account's synced data: only while that is where the phone syncs. */}
