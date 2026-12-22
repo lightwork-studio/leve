@@ -1008,3 +1008,38 @@ it("explains the list behind its info button", async () => {
   await act(async () => about?.click());
   expect(screen()).toContain("AI assistants you connected aren't listed.");
 });
+
+it("keeps to why its own key was refused when that comes in during a sign-out", async () => {
+  const start = async () => {
+    answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+    await reopen();
+    await tap("Alice's old iPhone");
+    let answer = (_: Response) => {};
+    answers[SIGN_OUT] = () => new Promise<Response>((resolve) => (answer = resolve));
+    await tap("Sign out", dialog());
+    answers[LIST] = () => Response.json({ error: {} }, { status: 401 });
+    said.length = 0;
+    await comeBack();
+    expect(said).toEqual([expect.stringContaining("it can't sign out Alice's old iPhone")]);
+    return async (response: Response) => {
+      await act(async () => answer(response));
+      await settle();
+    };
+  };
+  const failing = await start();
+  await failing(Response.json({ error: {} }, { status: 503 }));
+  expect(said).toHaveLength(1);
+  expect(dialog().textContent).toContain("it can't sign out Alice's old iPhone");
+
+  // The server took the sign-out before it refused this phone.
+  const working = await start();
+  await working(Response.json({ signedOut: true }));
+  expect(said.at(-1)).toBe("Alice's old iPhone is signed out");
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  expect(screen()).toContain("This iPhone was signed out");
+
+  // Nobody has to wait for the answer.
+  await start();
+  await act(async () => dialog().querySelector<HTMLElement>("[aria-label=Cancel]")?.click());
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+});

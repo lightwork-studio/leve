@@ -66,6 +66,7 @@ function SignOutQuestion({
   const styles = useStyles(sheet);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
   const title = phoneTitle(phone);
   const endedText = {
     signedOut: `This iPhone was signed out itself, so it can't sign out ${title}. Sign in again first.`,
@@ -81,14 +82,17 @@ function SignOutQuestion({
       open.current = false;
     };
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: said and closed once, when it is gone
+  const signedOut = gone || confirmed;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: said and closed once, when it is known
   useEffect(() => {
-    if (!gone) return;
+    if (!signedOut) return;
     haptic.success();
     announce(`${title} is signed out`);
     onClose();
-  }, [gone]);
+  }, [signedOut]);
+  const refused = useRef(false);
   useEffect(() => {
+    refused.current = !!endedNow;
     if (!endedNow) return;
     haptic.warning();
     announce(endedNow);
@@ -100,10 +104,14 @@ function SignOutQuestion({
     try {
       const why = await signOutOtherPhone(phoneKey, phone.id);
       if (why) onEnded(why);
-      else onSignedOut();
+      else {
+        // The list can't show it once this phone's own key was refused.
+        setConfirmed(true);
+        onSignedOut();
+      }
     } catch {
-      // Closed meanwhile: a newer list had shown that it is signed out.
-      if (!open.current) return;
+      // Closed meanwhile, or already told why trying again is no use.
+      if (!open.current || refused.current) return;
       haptic.warning();
       announce(failedText);
       setFailed(true);
@@ -117,7 +125,7 @@ function SignOutQuestion({
       eyebrow="Sign out"
       label={`Sign out ${title}`}
       onClose={() => {
-        if (!busy) onClose();
+        if (!busy || ended) onClose();
       }}
       {...(ended
         ? {}
