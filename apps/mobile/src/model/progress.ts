@@ -400,6 +400,50 @@ export function liveRecords(
   return found;
 }
 
+/** An exercise's session in the workout in progress. */
+export interface LiveSession {
+  /** With every open set logged as entered. */
+  planned: ExerciseSession;
+  /** With only the sets logged so far. */
+  logged: ExerciseSession | null;
+  /** Sets logged, of all its sets. */
+  done: number;
+  sets: number;
+}
+
+/** Where the workout in progress would leave one of an exercise's metrics. */
+export interface LiveStanding {
+  value: number;
+  /** The sets logged so far already reach the value, so it no longer depends on the open ones. */
+  earned: boolean;
+  /** The latest earlier session with a value. */
+  last: { time: number; value: number } | null;
+  /** The record it would beat. Null when it beats none, or there is no earlier value to beat. */
+  beaten: number | null;
+}
+
+/** A live session's standing against the finished ones. Null when it has no value for the metric. */
+export function liveStanding(
+  history: ExerciseHistory,
+  live: LiveSession,
+  metric: ExerciseMetric,
+): LiveStanding | null {
+  const value = metricValue(live.planned, metric);
+  if (value === null) return null;
+  const logged = live.logged && metricValue(live.logged, metric);
+  const record = exerciseRecords(history).find((held) => held.metric === metric);
+  // Sessions are newest first.
+  const last = history.sessions.find(
+    (session) => session.time < live.planned.time && metricValue(session, metric) !== null,
+  );
+  return {
+    value,
+    earned: logged !== null && !beats(value, logged),
+    last: last ? { time: last.time, value: metricValue(last, metric) as number } : null,
+    beaten: record && beats(value, record.value) ? record.value : null,
+  };
+}
+
 /** A workout's records, and the exercises it was the first session of. */
 export interface HeldRecords {
   records: readonly WorkoutRecord[];
