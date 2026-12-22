@@ -5,11 +5,13 @@ import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } fro
 import { Platform, Text, View } from "react-native";
 import Svg, { Line, Path, Rect } from "react-native-svg";
 import { DeletionProblem, useAccountDeletionState } from "../account/account-deletion.ts";
+import { useAccountKnown } from "../account/account-known.ts";
 import { AccountSection } from "../account/account-section";
 import {
   signInProblem,
   useAppleSignIn,
   useAppleSignInToExistingAccount,
+  useEndSession,
 } from "../account/apple-sign-in.ts";
 import { AppleSignInButton } from "../account/apple-sign-in-button.tsx";
 import {
@@ -44,7 +46,7 @@ import {
   readServerChoice,
 } from "./own-server-store.ts";
 import { leveSyncAvailable, ownServerAvailable, syncServerUrl } from "./sync-config.ts";
-import { turnSyncOff, withLeveAccount } from "./sync-destination.ts";
+import { turnSyncOff, useLeveAccountBusy, withLeveAccount } from "./sync-destination.ts";
 import { useSyncNote } from "./sync-note.tsx";
 import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "./sync-preferences.ts";
 import { unsyncedChanges } from "./sync-session.ts";
@@ -94,17 +96,19 @@ function ManagedSection({
   link: PairingLink | null;
   ownAvailable: boolean;
 }) {
-  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
+  const { isSignedIn, userId } = useAuth();
+  const known = useAccountKnown();
   const { user } = useUser();
   const clerk = useClerk();
   const signIn = useAppleSignIn();
   const signInToExisting = useAppleSignInToExistingAccount();
+  const endSession = useEndSession();
   return (
     <Section
       link={ownAvailable ? link : null}
       ownAvailable={ownAvailable}
       leve={{
-        loaded: isLoaded,
+        loaded: known,
         signedIn: !!isSignedIn,
         userId: userId ?? null,
         email: user?.primaryEmailAddress?.emailAddress,
@@ -114,12 +118,12 @@ function ManagedSection({
           // Read once the session is active: the rendered userId is still the one before.
           const account = clerk.user?.id;
           if (!account) {
-            await signOut().catch(() => {});
+            await endSession().catch(() => {});
             throw new Error("signed in without an account");
           }
           return account;
         },
-        signOut: () => signOut(),
+        signOut: endSession,
       }}
     />
   );
@@ -180,9 +184,11 @@ function Section({
   const pairing = typeof entry === "string" ? parsePairingLink(entry) : entry;
   /** Deleting the account from local mode: its sign-in isn't one the app is signing out. */
   const [deletingAccount, setDeletingAccount] = useState(false);
-  const localAccount = localChoice && leve?.signedIn;
+  /** The app signs out of Leve by itself. Clerk doesn't say who is signed in meanwhile. */
+  const signingOut = useLeveAccountBusy() && !busy;
+  const localAccount = localChoice && (leve?.signedIn || signingOut);
   const retryLocalSignOut =
-    localAccount && syncNote?.reason === "local-sign-out-failed" ? syncNote.action : null;
+    localChoice && syncNote?.reason === "local-sign-out-failed" ? syncNote.action : null;
 
   useEffect(() => {
     if (!link || link === lastLink.current || busy) return;
@@ -520,7 +526,12 @@ function Section({
         </>
       ),
     };
-  } else if (step === "signOut" && leve?.signedIn && destination === "server") {
+  } else if (
+    step === "signOut" &&
+    destination === "server" &&
+    // Clerk stops saying who is signed in while it signs out, and when that fails.
+    (leve?.signedIn || (leve && (busy || problem)))
+  ) {
     dialog = {
       label: "Sign out of Leve",
       title: "Sign out of Leve?",
@@ -627,6 +638,7 @@ function Section({
         <LeveAccountGroup
           leve={leve}
           idle={destination !== "leve"}
+          signingOut={signingOut}
           {...(destination === "local" ? { signInToDelete, onDeleting: setDeletingAccount } : {})}
           working={working}
           onSignOut={() => open("signOut")}
@@ -663,6 +675,7 @@ function Section({
 function LeveAccountGroup({
   leve,
   idle,
+  signingOut,
   signInToDelete,
   onDeleting,
   working,
@@ -670,6 +683,7 @@ function LeveAccountGroup({
 }: {
   leve: LeveAccount;
   idle: boolean;
+  signingOut: boolean;
   signInToDelete?: () => Promise<string | null>;
   onDeleting?: (deleting: boolean) => void;
   working: RefObject<boolean>;
@@ -716,7 +730,7 @@ function LeveAccountGroup({
     }
     // Signed in outside a deletion: the app signs that out (or offers retrying it) first. Why a
     // deletion just failed stays in view meanwhile.
-    if (leve.signedIn && !busy) {
+    if ((leve.signedIn || signingOut) && !busy) {
       return problem ? (
         <Group label="Leve account" footnote={problem}>
           <SettingRow label="Account not deleted">{null}</SettingRow>

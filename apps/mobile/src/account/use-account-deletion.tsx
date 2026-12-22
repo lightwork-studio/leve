@@ -167,8 +167,8 @@ export function useAccountDeletion({
             await deleteSignedIn(account);
           } finally {
             // Dismissed, failed or done: the sign-in was only for this, and sync stays off. If
-            // signing out fails (offline), the app tries again once the hold ends and says so if
-            // it can't.
+            // signing out fails, the app tries again once the hold ends and says so if it can't, or
+            // when it next starts if Clerk no longer says who is signed in.
             if (signedIn) {
               setSignedOutOnPurpose(true);
               await signOut().catch(() => {});

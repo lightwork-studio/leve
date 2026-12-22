@@ -679,13 +679,10 @@ describe("signing in during a workout", () => {
     expect(screen()).toContain(dialog);
     expect(screen()).not.toContain("Sign-in didn't work.");
 
-    // Each try signs out first: Clerk may still hold a session whose sign-out never reached it.
+    // Signed out once: later tries find no session to end.
     clerk.appleFlow = async () => ({ createdSessionId: "sess_2" });
     await tap("Sign in with Apple");
-    expect(clerk.calls).toEqual([
-      ...["signOut", "apple", "signOut", "apple", "signOut", "apple"],
-      "setActive sess_2",
-    ]);
+    expect(clerk.calls).toEqual(["signOut", "apple", "apple", "apple", "setActive sess_2"]);
     await render();
     expect(line()).toBe("");
     expect(document.querySelector("[role=dialog]")).toBeNull();
@@ -772,7 +769,7 @@ describe("signing in during a workout", () => {
     // Asked again, it signs in.
     await tapLine("button");
     await tap("Sign in with Apple");
-    expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
   });
 
   it("signs in after a sign-out that was lost to the network", async () => {
@@ -782,7 +779,7 @@ describe("signing in during a workout", () => {
     await render();
     await drawLive();
     expect(clerk.signedIn).toBe(false);
-    expect(screen()).toContain("You're already signed in.");
+    expect(screen()).toContain("Check the connection and try again.");
     clerk.signOutLost = false;
     await tap("Sign in with Apple");
     expect(clerk.signedIn).toBe(true);
@@ -861,7 +858,7 @@ describe("signing in during a workout", () => {
     await render();
     expect(clerk.calls).toEqual(["signOut"]);
     await tap("Sign in with Apple");
-    expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
   });
 
   it("still asks, and still waits to hear about a deletion, after a restart or a pause", async () => {

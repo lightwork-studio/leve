@@ -2,7 +2,13 @@ import { ClerkProvider } from "@clerk/expo";
 import { resourceCache } from "@clerk/expo/resource-cache";
 import { tokenCache } from "@clerk/expo/token-cache";
 import type { ReactNode } from "react";
+import { useAccountKnown } from "./account-known.ts";
 import { clerkPublishableKey } from "./clerk-key.ts";
+
+function KeepAccountKnown() {
+  useAccountKnown();
+  return null;
+}
 
 /**
  * Makes the signed-in account available to the screens. It never holds them back: the app opens
@@ -22,6 +28,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       __experimental_disableNativeClientSync
       updateRequiredViewEnabled={false}
     >
+      <KeepAccountKnown />
       {children}
     </ClerkProvider>
   );

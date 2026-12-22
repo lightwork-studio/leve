@@ -1,12 +1,27 @@
-import { createElement, type ReactNode } from "react";
+import { createElement, type ReactNode, useSyncExternalStore } from "react";
 
 // Node stand-in for @clerk/expo, its Apple sign-in and expo-apple-authentication in tests: the real
 // modules need the phone's native code and Clerk's servers. Tests drive `clerk` directly.
 
 type Flow = () => Promise<{ createdSessionId: string | null; signUp?: { status: string } }>;
 
+/** As the real hooks do, components render again whenever Clerk's session changes. */
+const listeners = new Set<() => void>();
+let version = 0;
+function changed() {
+  version += 1;
+  for (const listener of listeners) listener();
+}
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
 export const clerk = {
+  /** Clerk says whether anyone is signed in. Not before it starts, nor from a sign-out until it is done. */
   loaded: true,
+  /** A sign-out runs, or failed: Clerk doesn't say who is signed in, but takes a sign-in. */
+  ending: false,
   signedIn: false,
   userId: "user_1",
   /** Signed in, but Clerk can't hand out a token (it can't be reached). */
@@ -65,6 +80,7 @@ export const clerk = {
     clerk.signOutHold = null;
     clerk.providerProps = null;
     clerk.loaded = true;
+    clerk.ending = false;
     clerk.signedIn = false;
     clerk.userId = "user_1";
     clerk.noToken = false;
@@ -103,7 +119,24 @@ export const ClerkProvider = ({ children, ...props }: { children: ReactNode }) =
 export const tokenCache = { name: "tokenCache" };
 export const resourceCache = () => ({ name: "resourceCache" });
 
+/** What Apple's sign-in meets while Clerk keeps an old session: no network, or a refusal. */
+function refuseWhileKept() {
+  if (!clerk.sessionKept) return;
+  if (clerk.signOutLost) throw new TypeError("Network request failed");
+  throw new ClerkAPIResponseError([{ message: "You're already signed in." }]);
+}
+
+async function setActive({ session }: { session: string }) {
+  clerk.calls.push(`setActive ${session}`);
+  clerk.signedIn = true;
+  clerk.loaded = true;
+  clerk.ending = false;
+  changed();
+  await clerk.afterActivate?.();
+}
+
 export function useAuth() {
+  useSyncExternalStore(subscribe, () => version);
   return {
     isLoaded: clerk.loaded,
     isSignedIn: clerk.loaded && clerk.signedIn,
@@ -111,17 +144,26 @@ export function useAuth() {
     getToken: async (_options?: { skipCache?: boolean }) =>
       clerk.signedIn && !clerk.noToken ? `token-${clerk.userId}` : null,
     signOut: async () => {
+      // With no session left to end, Clerk asks nothing and answers at once.
+      if (!clerk.signedIn && !clerk.sessionKept) return;
       clerk.calls.push("signOut");
       if (clerk.signOutFails) throw new TypeError("Network request failed");
       // As the real one: until the request is answered, nobody knows who is signed in.
       clerk.loaded = false;
+      clerk.ending = true;
+      changed();
       await clerk.signOutHold;
       if (clerk.signOutUnsure) throw new Error("the server failed");
-      if (clerk.signOutRefused !== null)
+      if (clerk.signOutRefused !== null) {
+        // 401 and 404: the session is gone there, and no longer in the way of a sign-in.
+        if (clerk.signOutRefused < 500) clerk.sessionKept = false;
         throw new ClerkAPIResponseError([{ message: "Signed out" }], clerk.signOutRefused);
+      }
       clerk.sessionKept = clerk.signOutLost;
       clerk.loaded = true;
+      clerk.ending = false;
       clerk.signedIn = false;
+      changed();
     },
   };
 }
@@ -168,17 +210,12 @@ export function useSignInWithApple() {
   return {
     startAppleAuthenticationFlow: async () => {
       clerk.calls.push("apple");
-      if (clerk.sessionKept)
-        throw new ClerkAPIResponseError([{ message: "You're already signed in." }]);
+      refuseWhileKept();
       const { createdSessionId, signUp } = await clerk.appleFlow();
       return {
         createdSessionId,
         signUp,
-        setActive: async ({ session }: { session: string }) => {
-          clerk.calls.push(`setActive ${session}`);
-          clerk.signedIn = true;
-          await clerk.afterActivate?.();
-        },
+        setActive,
       };
     },
   };
@@ -197,10 +234,11 @@ export async function signInAsync(options: { requestedScopes: unknown[]; nonce?:
 /** Clerk's sign-in resource (from @clerk/expo/legacy): Apple's token signs in to an account. */
 export function useSignIn() {
   return {
-    isLoaded: clerk.loaded,
+    isLoaded: clerk.loaded || clerk.ending,
     signIn: {
       create: async ({ strategy, token }: { strategy: string; token: string }) => {
         clerk.calls.push(`clerk sign-in ${strategy}`);
+        refuseWhileKept();
         if (token !== "apple-identity") throw new ClerkAPIResponseError([{ message: "bad token" }]);
         return clerk.appleAccount
           ? {
@@ -215,11 +253,7 @@ export function useSignIn() {
             };
       },
     },
-    setActive: async ({ session }: { session: string }) => {
-      clerk.calls.push(`setActive ${session}`);
-      clerk.signedIn = true;
-      await clerk.afterActivate?.();
-    },
+    setActive,
   };
 }
 
