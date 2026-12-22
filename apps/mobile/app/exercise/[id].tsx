@@ -1,5 +1,5 @@
 import type { WeightUnit } from "@leve/core";
-import { Link, router, useLocalSearchParams } from "expo-router";
+import { Link, router, useLocalSearchParams, useNavigation } from "expo-router";
 import { memo, useMemo, useState } from "react";
 import { FlatList, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -134,6 +134,7 @@ export default function ExerciseScreen() {
   const progress = useProgress();
   const { settings, index, muscleTargets, catalog } = progress;
   const live = useLiveSession(id, progress);
+  const navigation = useNavigation();
   const { store } = useAppData();
   const styles = useStyles(sheet);
   const c = useColors();
@@ -279,10 +280,13 @@ export default function ExerciseScreen() {
       range={range}
       onRange={setRange}
       live={live}
-      // Opened from the workout, that is the screen before this one.
-      onLive={() =>
-        activeEntryId && router.canGoBack() ? router.back() : router.push("/workout/active")
-      }
+      onLive={() => {
+        // Back to the workout where it is open underneath, so it never opens a second time.
+        const routes: { name: string }[] = navigation.getState()?.routes ?? [];
+        if (routes.some(({ name }) => name === "workout/active"))
+          router.dismissTo("/workout/active");
+        else router.push("/workout/active");
+      }}
     />
   ) : null;
 
@@ -385,7 +389,8 @@ function Summary({
       ? [live.planned, ...history.sessions].sort((a, b) => b.time - a.time)
       : history.sessions;
     const points = metricPoints(sessions, metric, rangeStart(range, today));
-    const finished = points.filter((p) => p.workoutId !== live?.planned.workoutId);
+    const finished = metricPoints(history.sessions, metric, rangeStart(range, today));
+    const liveAt = points.findIndex((p) => p.workoutId === live?.planned.workoutId);
     const from = range === "All" ? (points[0]?.time ?? today) : rangeStart(range, today);
     const span = end - from || 1;
     const shown = points.map((p) => ({
@@ -401,7 +406,7 @@ function Summary({
     return {
       raw: points,
       finished,
-      live: points.findIndex((p) => p.workoutId === live?.planned.workoutId),
+      live: liveAt,
       points: shown,
       axis: lineAxis(
         shown.map((p) => p.value),
@@ -411,7 +416,13 @@ function Summary({
       lead:
         lead === null
           ? null
-          : { share: lead, label: `No sessions before ${shortDay(points[0]?.time ?? from)}` },
+          : {
+              share: lead,
+              label:
+                liveAt === 0
+                  ? `No sessions in ${RANGE_SPANS[range]}`
+                  : `No sessions before ${shortDay(points[0]?.time ?? from)}`,
+            },
       best: finished.reduce((most, p) => Math.max(most, p.value), 0),
     };
   }, [history, live, metric, range, unit, today]);

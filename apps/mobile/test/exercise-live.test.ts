@@ -5,8 +5,10 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ExerciseScreen from "../app/exercise/[id].tsx";
-import { EXERCISES } from "../src/data/exercises.ts";
-import { applyAppChange } from "../src/data/read.ts";
+import { type BuiltInExercise, EXERCISES } from "../src/data/exercises.ts";
+import { applyAppChange, readSettings } from "../src/data/read.ts";
+import { createRoutine } from "../src/data/routine-actions.ts";
+import { saveSettings } from "../src/data/settings-actions.ts";
 import {
   addExercise,
   addSet,
@@ -15,23 +17,33 @@ import {
   logSet,
 } from "../src/data/workout-actions.ts";
 import { LineChart } from "../src/ui/line-chart.tsx";
+import { writeSetStopwatch } from "../src/ui/use-set-stopwatch.ts";
 import { workoutInputs } from "../src/ui/use-workout-inputs.ts";
 
 // The exercise page while a workout is in progress. Expected values are worked out by hand:
 // estimated 1RM = weight × (1 + reps / 30).
 
-const router = vi.hoisted(() => ({ push: vi.fn(), back: vi.fn(), canGoBack: vi.fn() }));
+const router = vi.hoisted(() => ({ push: vi.fn(), dismissTo: vi.fn() }));
+/** The screens open underneath, and whether the exercise page is the one in sight. */
+const stack = vi.hoisted(() => ({ routes: [] as { name: string }[], focused: true }));
 let params: { id: string; activeEntryId?: string };
 let store: DeviceStore;
 let version = 0;
 let historyVersion = 0;
 const NOW = new Date(2026, 11, 22, 18, 30);
+let today: number;
+const PLANK: BuiltInExercise = { id: "test-plank", name: "Plank hold", type: "duration" };
 
 vi.mock("expo-router", () => ({
   Link: "Link",
   router,
   useLocalSearchParams: () => params,
-  useNavigation: () => ({ isFocused: () => true, addListener: () => () => {} }),
+  useIsFocused: () => stack.focused,
+  useNavigation: () => ({
+    isFocused: () => stack.focused,
+    addListener: () => () => {},
+    getState: () => ({ routes: stack.routes }),
+  }),
 }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
@@ -62,7 +74,7 @@ vi.mock("../src/ui/keyboard-room.tsx", () => ({ KeyboardRoom: "Room" }));
 vi.mock("../src/ui/muscle-map.tsx", () => ({ ExerciseMuscles: "Muscles" }));
 vi.mock("../src/ui/icons.tsx", () => ({ ChevronIcon: "Chevron" }));
 vi.mock("../src/ui/line-chart.tsx", () => ({ LineChart: "LineChart" }));
-vi.mock("../src/ui/use-now.ts", () => ({ useToday: () => NOW.getTime() }));
+vi.mock("../src/ui/use-now.ts", () => ({ useToday: () => today }));
 
 let screen: ReactTestRenderer | undefined;
 const change = <T>(write: (s: DeviceStore) => T, scope?: "active-workout") => {
@@ -135,6 +147,9 @@ beforeEach(async () => {
     appVersion: "test",
   });
   params = { id: EXERCISES.bench.id };
+  stack.routes = [{ name: "(tabs)" }];
+  stack.focused = true;
+  today = NOW.getTime();
   // 1RM 120, then 110: the record is the earlier one.
   trained(new Date(2026, 11, 5, 18), [
     [90, 10],
@@ -234,20 +249,21 @@ it("puts today in the tile of each record it beats, open until logged, leading t
   expect(page.text).toContain("Today · was 120");
   const tile = () =>
     page.root.findByProps({ accessibilityHint: "Goes to the workout in progress" });
-  router.canGoBack.mockReturnValue(true);
+  // The workout is open underneath, past a workout looked at on the way: it isn't opened again.
+  const under = ["(tabs)", "workout/active", "exercise/[id]", "workout/[id]", "exercise/[id]"];
+  stack.routes = under.map((name) => ({ name }));
   tile().props.onPress();
-  expect(router.back).toHaveBeenCalledOnce();
+  expect(router.dismissTo).toHaveBeenCalledExactlyOnceWith("/workout/active");
   expect(router.push).not.toHaveBeenCalled();
 
   log(ids[0] as string, 100, 8);
   page = await show();
   expect(tiles()).toEqual(["Best estimated 1RM, 126.7 kg, Today, logged, was 120 kg"]);
 
-  // Opened from elsewhere in the app, the screen before isn't the workout.
-  delete params.activeEntryId;
-  page = await show();
+  // Opened from elsewhere in the app, with the workout minimised.
+  stack.routes = [{ name: "(tabs)" }, { name: "exercise/[id]" }];
   tile().props.onPress();
-  expect(router.back).toHaveBeenCalledOnce();
+  expect(router.dismissTo).toHaveBeenCalledOnce();
   expect(router.push).toHaveBeenCalledWith("/workout/active");
 });
 
@@ -258,4 +274,76 @@ it("shows only finished sessions when the workout in progress doesn't have the e
   expect(page.values).toEqual([120, 110]);
   expect(page.chart.live).toBeNull();
   expect(page.text).not.toContain("Today");
+});
+
+it("counts both turns of an exercise done twice in the workout as one session", async () => {
+  const workout = change((db) => beginWorkout(db));
+  bench(workout, [[100, 5]]);
+  const second = bench(workout, [null]);
+  type(workout, second.ids[0] as string, "60", "10");
+  await show();
+  await pick("Session volume");
+  // 100 × 5 + 60 × 10.
+  expect((await show()).values).toEqual([1620, 840, 1100]);
+});
+
+it("counts a routine's targets, and a time once its stopwatch has stopped", async () => {
+  params = { id: PLANK.id };
+  vi.setSystemTime(new Date(2026, 11, 10, 18));
+  const before = change((db) => beginWorkout(db));
+  const held = change((db) => addExercise(db, before, PLANK, 0));
+  const first = store.list("workout_set", { parentId: held })[0]?.id as string;
+  change((db) => logSet(db, first, { durationSeconds: 60 }));
+  change((db) => finishWorkout(db, before, { title: "Core", countForRoutine: false }));
+  vi.setSystemTime(NOW);
+  // Last time doesn't count for another routine, so the target of 75 seconds leads.
+  change((db) => saveSettings(db, { previousValues: "same_routine" }));
+  const plan = [
+    { id: "plank", exercise: PLANK, sets: [{ id: "hold", values: { duration: "75" } }] },
+  ];
+  const routine = change((db) => createRoutine(db, "Core", null, plan, readSettings(db)));
+  const workout = change((db) => beginWorkout(db, routine));
+  const entry = store.list("workout_exercise", { parentId: workout })[0]?.id as string;
+  const set = store.list("workout_set", { parentId: entry })[0]?.id as string;
+  expect((await show()).values).toEqual([60, 75]);
+  writeSetStopwatch(store, workout, set, { startedAt: NOW.getTime() - 90_000 });
+  expect((await show()).values).toEqual([60]);
+  writeSetStopwatch(store, workout, set, { seconds: 90 });
+  expect((await show()).values).toEqual([60, 90]);
+});
+
+it("keeps a workout finished earlier today in what was reached so far", async () => {
+  trained(new Date(2026, 11, 22, 8), [[100, 6]]);
+  vi.setSystemTime(NOW);
+  const workout = change((db) => beginWorkout(db));
+  const { ids } = bench(workout, [null]);
+  type(workout, ids[0] as string, "100", "8");
+  const page = await show();
+  // One point a day: this evening's 126.67 takes this morning's 120 off the line.
+  expect(page.values).toEqual([120, 110, 126.67]);
+  expect(page.chart.accessibilityLabel).toContain("3 days trained");
+});
+
+it("says the range is empty, not that nothing came before, after a long break", async () => {
+  vi.setSystemTime(new Date(2027, 5, 1, 18));
+  today = new Date(2027, 5, 1, 18).getTime();
+  const workout = change((db) => beginWorkout(db));
+  const { ids } = bench(workout, [null]);
+  type(workout, ids[0] as string, "80", "5");
+  const page = await show();
+  expect(page.values).toEqual([93.33]);
+  expect(page.chart.lead.label).toBe("No sessions in the last three months");
+});
+
+it("stays as it was while out of sight under the workout", async () => {
+  const workout = change((db) => beginWorkout(db));
+  const { ids } = bench(workout, [null]);
+  type(workout, ids[0] as string, "100", "8");
+  await show();
+  stack.focused = false;
+  type(workout, ids[0] as string, "110", "8");
+  expect((await show()).values.at(-1)).toBe(126.67);
+  stack.focused = true;
+  // 110 × (1 + 8/30)
+  expect((await show()).values.at(-1)).toBe(139.33);
 });
