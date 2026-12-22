@@ -660,6 +660,22 @@ const SET_VALUES = [
 ] as const satisfies readonly (keyof WorkoutSet)[];
 
 /**
+ * Whether a swap may record the planned exercise it replaced: always without an account, and once
+ * sync settles on a release that has the field, so a signed-in swap never leaves the entry
+ * partially synced on a server without it.
+ */
+function canLinkReplacement(store: DeviceStore): boolean {
+  const { account, release, refreshFrom, restoring } = store.syncState();
+  return (
+    account === null ||
+    (!refreshFrom &&
+      !restoring &&
+      release !== null &&
+      store.contract.fieldNames("workout_exercise", release).includes("replacedPlanExercise"))
+  );
+}
+
+/**
  * Swap the exercise of an entry nothing has been logged for yet, keeping its place, rest and
  * its sets with their types. The sets' values and routine targets are cleared, even when the new
  * exercise is measured the same way: they were for the exercise replaced. `shownExerciseId` is the
@@ -689,6 +705,12 @@ export function replaceWorkoutExercise(
     throw new WorkoutActionError(
       "A set of this exercise is logged. Undo it to replace the exercise.",
     );
+  // The planned exercise the entry stands in for, so the routine update can list the swap as one
+  // replaced exercise wherever the entry has moved. Swapping it again keeps that link.
+  const planned =
+    sets
+      .map((set) => (set.content as unknown as WorkoutSet | null)?.planSlot)
+      .find((slot) => slot != null)?.exercise ?? entry.replacedPlanExercise;
   const writes: WorkoutWrite[] = [
     {
       kind: "workout_exercise",
@@ -700,6 +722,8 @@ export function replaceWorkoutExercise(
         exerciseType: exercise.type,
         // Counting dumbbells twice was a choice for the exercise replaced.
         doubleDumbbellVolume: false,
+        ...(typeof planned === "number" &&
+          canLinkReplacement(store) && { replacedPlanExercise: planned }),
       }),
     },
   ];
@@ -730,7 +754,9 @@ export function durationEnd(startedAt: string, seconds: number, now = Date.now()
  * durationEnd). Provisional rules: sets that were never logged are removed, and so are local-only
  * exercises left without sets; an untitled workout is named after the time of day it started.
  * With `routineUpdate` (see routineUpdate), the routine it started from is saved with it, refused
- * if that routine changed since the update was worked out.
+ * if that routine changed since the update was worked out. Without an account, swaps drop the link
+ * to the exercise they replaced: only the routine update reads it, and a server without the field
+ * would leave the entry partially synced once the phone signs in.
  */
 export function finishWorkout(
   store: DeviceStore,
@@ -753,6 +779,8 @@ export function finishWorkout(
       : durationEnd(workout.startedAt, details.durationSeconds);
   const entries = store.list("workout_exercise", { parentId: workoutId });
   const removals: { kind: string; id: string }[] = [];
+  const unlinked: WorkoutWrite[] = [];
+  const signedOut = store.syncState().account === null;
   let hasLoggedSet = false;
   for (const entry of entries) {
     const sets = store.list("workout_set", { parentId: entry.id });
@@ -773,6 +801,12 @@ export function finishWorkout(
       removals.push({ kind: "workout_exercise", id: entry.id });
     } else {
       for (const set of unlogged) removals.push({ kind: "workout_set", id: set.id });
+      if (signedOut && entry.content?.replacedPlanExercise != null)
+        unlinked.push({
+          kind: "workout_exercise",
+          id: entry.id,
+          content: { ...entry.content, replacedPlanExercise: null },
+        });
     }
   }
   if (!hasLoggedSet) throw new WorkoutActionError("Log at least one set, or discard the workout.");
@@ -786,7 +820,7 @@ export function finishWorkout(
     routineId: details.countForRoutine ? workout.routineId : null,
     endedAt,
   };
-  const writes = [{ kind: "workout", id: workoutId, content: asJson(finished) }];
+  const writes = [{ kind: "workout", id: workoutId, content: asJson(finished) }, ...unlinked];
   if (details.routineUpdate) writes.push(routineWrite(store, workout, details.routineUpdate));
   // Not counted for its routine, the workout has no later workouts for its pinned notes.
   if (finished.routineId === null)

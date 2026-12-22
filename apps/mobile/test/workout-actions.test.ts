@@ -417,6 +417,8 @@ it("replaces an exercise nothing is logged for, keeping its sets and their types
       exerciseId: EXERCISES.ohp.id,
       exerciseName: "Overhead Press",
       exerciseType: "weight_reps",
+      // The routine's first exercise, for the routine update to list the swap as one change.
+      replacedPlanExercise: 0,
     });
     expect(sets().map((set) => set.id)).toEqual([first.id, second.id]);
     expect(sets().map(({ content }) => [content?.type, content?.weightKg, content?.reps])).toEqual([
@@ -444,6 +446,8 @@ it("replaces an exercise nothing is logged for, keeping its sets and their types
       exerciseType: "duration",
       position: bench.content.position,
       restSeconds: bench.content.restSeconds,
+      // Swapping again keeps the link to the routine's exercise.
+      replacedPlanExercise: 0,
     });
     expect(sets().map(({ content }) => [content?.type, content?.weightKg, content?.reps])).toEqual([
       ["normal", null, null],
