@@ -460,6 +460,47 @@ it("ends a sign-in for deleting the account that was left over", async () => {
   expect(await token()).toBe(key(1));
 });
 
+it("stays signed out of a leftover session whose end the network had lost before", async () => {
+  route.path = "/settings";
+  await render();
+  // Signing in to delete comes to nothing, and ending that sign-in is lost.
+  answers[DELETE] = () => "offline";
+  clerk.signOutLost = true;
+  await tap("Delete account");
+  await tap("Delete account", dialog());
+  expect(clerk.sessionKept).toBe(true);
+  route.path = "/";
+  await render();
+  await act(async () => running()[0]?.report({ prompt: { kind: "switch", reason: "account" } }));
+  await tap("Keep them and sign out", dialog());
+  expect(readPhoneKey()).toBeNull();
+
+  clerk.signedIn = true;
+  clerk.signOutLost = false;
+  await reopen();
+  expect(running()).toEqual([]);
+  expect(readPhoneKey()).toBeNull();
+  expect(clerk.signedIn).toBe(false);
+});
+
+it("is signed out once the server said so, however long Clerk takes", async () => {
+  await render();
+  clerk.signedIn = true;
+  clerk.sessionId = "sess_left";
+  let answer = () => {};
+  clerk.signOutHold = new Promise((resolve) => {
+    answer = resolve;
+  });
+  await tap("Change destination");
+  await tap("On this iPhone", dialog());
+  await tap("Turn sync off", dialog());
+  expect(readPhoneKey()).toBeNull();
+  expect(screen()).not.toContain("Signing out of Leve");
+  await act(async () => answer());
+  await settle();
+  expect(clerk.signedIn).toBe(false);
+});
+
 it("says to try again, not to sign in, when the server refuses the sign-in for deleting", async () => {
   await render();
   answers[DELETE] = () => Response.json({}, { status: 401 });

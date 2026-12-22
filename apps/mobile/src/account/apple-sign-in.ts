@@ -1,4 +1,4 @@
-import { isClerkAPIResponseError, useAuth } from "@clerk/expo";
+import { isClerkAPIResponseError, useAuth, type useClerk } from "@clerk/expo";
 import { useSignInWithApple } from "@clerk/expo/apple";
 import { useSignIn } from "@clerk/expo/legacy";
 import { signInAsync } from "expo-apple-authentication";
@@ -29,6 +29,14 @@ export function signInProblem(error: unknown): string {
  */
 function alreadySignedOut(error: unknown): boolean {
   return isClerkAPIResponseError(error) && (error.status === 401 || error.status === 404);
+}
+
+/**
+ * The session Clerk holds, also when nobody counts as signed in: after a sign-out the network lost,
+ * Clerk has no active session but still lists that one after a restart.
+ */
+export function heldClerkSession(clerk: ReturnType<typeof useClerk>): string | null {
+  return clerk.session?.id ?? clerk.client?.lastActiveSessionId ?? null;
 }
 
 /** The sign-out that is running. Another one waits for it, so it can't end a sign-in made since. */

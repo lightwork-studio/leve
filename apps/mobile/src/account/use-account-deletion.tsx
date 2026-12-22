@@ -29,7 +29,7 @@ import {
   SIGN_IN_AGAIN,
   setAccountDeletionState,
 } from "./account-deletion.ts";
-import { signInProblem, useEndSession } from "./apple-sign-in.ts";
+import { heldClerkSession, signInProblem, useEndSession } from "./apple-sign-in.ts";
 
 export const DELETED_NOTE =
   "Your Leve account is deleted. Your workouts stay on this phone, and nothing syncs until you sign in again.";
@@ -176,7 +176,7 @@ export function useAccountDeletion({
         if (account !== key.account) throw new DeletionProblem(OTHER_APPLE_ID);
         if (!(await deleteSignedIn(account))) return;
         try {
-          forgetPhoneKey(clerk.session?.id);
+          forgetPhoneKey(heldClerkSession(clerk));
         } catch {
           throw new DeletionProblem(NOT_SIGNED_OUT_HERE);
         }

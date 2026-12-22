@@ -190,6 +190,9 @@ export function useClerk() {
     get session() {
       return clerk.loaded && clerk.signedIn ? { id: clerk.sessionId } : null;
     },
+    get client() {
+      return { lastActiveSessionId: clerk.signedIn || clerk.sessionKept ? clerk.sessionId : null };
+    },
   };
 }
 

@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import { modelName } from "expo-device";
 import { useCallback, useEffect, useState } from "react";
 import { AppState } from "react-native";
-import { useAppleSignIn, useEndSession } from "../account/apple-sign-in.ts";
+import { heldClerkSession, useAppleSignIn, useEndSession } from "../account/apple-sign-in.ts";
 import {
   clerkSessionSpent,
   forgetPhoneKey,
@@ -92,7 +92,7 @@ export function useLeveSignIn(): LeveSignIn {
   const signOut = useCallback(
     ({ accountGone = false } = {}) =>
       withoutTrades(async () => {
-        const session = clerk.session?.id;
+        const session = heldClerkSession(clerk);
         const own = readPhoneKey();
         if (own === undefined) throw new Error("the keychain is unavailable");
         if (own === null) {
@@ -193,7 +193,7 @@ export function useSignInToLeve(): ReturnType<typeof useAppleSignIn> {
     withoutTrades(async () => {
       const refused = readPhoneKey();
       if (refused) {
-        forgetPhoneKey(clerk.session?.id);
+        forgetPhoneKey(heldClerkSession(clerk));
         void signOutPhoneKey(refused).catch(() => {});
       }
       return appleSignIn(wanted);
