@@ -779,7 +779,7 @@ describe("signing in during a workout", () => {
     await render();
     await drawLive();
     expect(clerk.signedIn).toBe(false);
-    expect(screen()).toContain("You're already signed in.");
+    expect(screen()).toContain("Check the connection and try again.");
     clerk.signOutLost = false;
     await tap("Sign in with Apple");
     expect(clerk.signedIn).toBe(true);

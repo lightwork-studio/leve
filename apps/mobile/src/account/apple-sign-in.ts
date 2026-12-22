@@ -3,6 +3,7 @@ import { useSignInWithApple } from "@clerk/expo/apple";
 import { useSignIn } from "@clerk/expo/legacy";
 import { signInAsync } from "expo-apple-authentication";
 import { randomUUID } from "expo-crypto";
+import { useCallback } from "react";
 
 /** Clerk wanted more than Apple gave it, so no account was made. */
 const INCOMPLETE =
@@ -30,20 +31,38 @@ function alreadySignedOut(error: unknown): boolean {
   return isClerkAPIResponseError(error) && (error.status === 401 || error.status === 404);
 }
 
+let answered = false;
+
 /**
- * Ends whatever session Clerk still holds, before a new sign-in. Even when it says nobody is signed
- * in: it keeps a session whose sign-out was lost to the network, and takes no other sign-in until
- * that is gone. Does nothing when there is none.
+ * Whether Clerk has said since the app started if anyone is signed in. Its own `isLoaded` turns
+ * false again from a sign-out until that is done, and stays so when the server fails it. Someone
+ * may sign in by then, so what is on screen stays, as for nobody signed in.
+ */
+export function useAccountKnown(): boolean {
+  const { isLoaded } = useAuth();
+  if (isLoaded) answered = true;
+  return answered;
+}
+
+/** For tests: as when the app starts. */
+export function forgetAccountKnown(): void {
+  answered = false;
+}
+
+/**
+ * Ends whatever session Clerk still holds, to sign out or before a new sign-in. Even when it says
+ * nobody is signed in: it keeps a session whose sign-out was lost to the network, and takes no other
+ * sign-in until that is gone. Does nothing when there is none.
  */
 export function useEndSession(): () => Promise<void> {
   const { signOut } = useAuth();
-  return async () => {
+  return useCallback(async () => {
     try {
       await signOut();
     } catch (error) {
       if (!alreadySignedOut(error)) throw error;
     }
-  };
+  }, [signOut]);
 }
 
 /**

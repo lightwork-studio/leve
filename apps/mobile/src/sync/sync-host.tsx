@@ -9,7 +9,7 @@ import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
 import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
-import { signInProblem, useAppleSignIn } from "../account/apple-sign-in.ts";
+import { signInProblem, useAppleSignIn, useEndSession } from "../account/apple-sign-in.ts";
 import {
   ConsentNeedsUpdate,
   ConsentSlowDown,
@@ -172,7 +172,8 @@ function useElsewhereNote(
 
 /** A saved local choice also signs out of Leve on launch, even before Settings opens. */
 function ClerkDisconnected() {
-  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId } = useAuth();
+  const endSession = useEndSession();
   const busy = useLeveAccountBusy();
   // Clerk can publish its new session after signOut resolves. Only try once for each session
   // unless the person retries explicitly.
@@ -186,13 +187,13 @@ function ClerkDisconnected() {
         const previouslySignedOut = signedOutOnPurpose();
         setSignedOutOnPurpose(true);
         try {
-          await signOut();
+          await endSession();
         } catch {
           setSignedOutOnPurpose(previouslySignedOut);
           setFailed(account);
         }
       }),
-    [signOut],
+    [endSession],
   );
   useEffect(() => {
     if (!isLoaded) return;
@@ -207,7 +208,8 @@ function ClerkDisconnected() {
   return (
     <Disconnected
       local
-      {...(failed !== null && failed === userId
+      // Clerk may no longer say who is signed in once a sign-out failed.
+      {...(failed !== null && (failed === userId || !isLoaded)
         ? { retrySignOut: () => void signOutHere(failed) }
         : {})}
     />

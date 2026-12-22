@@ -19,7 +19,7 @@ import { announce } from "../ui/focus.ts";
 import { Group } from "../ui/group.tsx";
 import { haptic } from "../ui/haptics.ts";
 import { themedStyles, useStyles } from "../ui/themed.ts";
-import { signInProblem, useAppleSignIn } from "./apple-sign-in.ts";
+import { signInProblem, useAccountKnown, useAppleSignIn, useEndSession } from "./apple-sign-in.ts";
 import { AppleSignInButton } from "./apple-sign-in-button.tsx";
 import { clerkPublishableKey } from "./clerk-key.ts";
 import { hasHealthDataConsent } from "./health-data-consent.ts";
@@ -55,7 +55,9 @@ export function AccountSection() {
 
 function Account() {
   const styles = useStyles(sheet);
-  const { isLoaded, isSignedIn, userId, signOut } = useAuth();
+  const { isSignedIn, userId } = useAuth();
+  const known = useAccountKnown();
+  const endSession = useEndSession();
   const { user } = useUser();
   const { store } = useAppData();
   const appleSignIn = useAppleSignIn();
@@ -103,7 +105,7 @@ function Account() {
         // Set first, so the question can't flash up between signing out and this.
         setSignedOutOnPurpose(true);
         try {
-          await signOut();
+          await endSession();
         } catch (error) {
           setSignedOutOnPurpose(false);
           throw error;
@@ -116,7 +118,7 @@ function Account() {
   const deletion = useAccountDeletion({ run, busy, working, resumeSync: true });
   const { deleted } = deletion;
 
-  if (!isLoaded) {
+  if (!known) {
     // Only for a moment: offline, Clerk starts from what it saved last time.
     return (
       <Group label="Account">
