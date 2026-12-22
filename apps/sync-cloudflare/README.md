@@ -5,14 +5,15 @@ account.
 
 ## Sign-in
 
-- **Sync** (`/sync/*`) needs a Clerk session token as `Authorization: Bearer …`. The Worker checks
-  it without a network call against the instance's public key, and the account is the signed-in
+- **Sync** (`/sync/*`) needs a phone's own key (see [Phones](#phones)) or a Clerk session token as
+  `Authorization: Bearer …`. The Worker checks a session token without a network call against the
+  instance's public key, and the account is the signed-in
   Clerk user: a request can't name any other account. Only session tokens of an active session
   count: JWT templates and access tokens signed by the same instance, a session with steps left to
   finish, and a web origin not listed in `CLERK_AUTHORIZED_PARTIES` are refused.
-- **Consent** (`POST /account/consent`) needs a Clerk session token like sync, and records the
+- **Consent** (`POST /account/consent`) needs a key or a Clerk session token like sync, and records the
   signed-in user's own agreement to keep their data here (see [Consent](#consent)).
-- **Account deletion** (`POST /account/delete`) needs a Clerk session token like sync, and
+- **Account deletion** (`POST /account/delete`) needs a Clerk session token, never a key, and
   deletes only the signed-in user's own account (see [Account deletion](#account-deletion)).
 - **Admin** (`/admin/*`) needs the operator token (`ADMIN_TOKEN`, at least 32 characters) and names
   the account in the `x-leve-account` header. Without it the admin endpoints are closed.
@@ -29,8 +30,8 @@ A valid key from the wrong instance, an issuer with a trailing `/`, or a token v
 Wrangler commands in this README run from `apps/sync-cloudflare`, after `pnpm install` at the
 repository root.
 
-**Turning it off:** `pnpm exec wrangler secret delete CLERK_JWT_KEY` stops all sync (503), and
-`secret delete ADMIN_TOKEN` closes the admin endpoints. `pnpm exec wrangler rollback` returns to
+**Turning it off:** `pnpm exec wrangler secret delete CLERK_JWT_KEY` stops all sync (503), also with
+phones' keys, and `secret delete ADMIN_TOKEN` closes the admin endpoints. `pnpm exec wrangler rollback` returns to
 an earlier version; never deploy a build from before Clerk sign-in, which let the client name its
 account. Each version keeps the secrets it was deployed with, so rolling back past a
 `secret delete` brings the deleted secret back. So does the next CI deploy (see
@@ -96,6 +97,43 @@ secret is unset.
 
 [clerk-mcp]: https://clerk.com/docs/guides/ai/mcp/build-mcp-server
 
+## Phones
+
+Clerk says once who someone is. The phone can then trade that session for a key of its own, which
+signs its syncs in from then on, so sync doesn't depend on how long Clerk keeps a session.
+
+- **Getting a key:** `POST /account/phones/add` with a Clerk session token and
+  `{ "name": "…", "model": "…" }` (`model` is optional) answers `{ account, phone, key }`. The key is
+  shown only here. Asking again with the same session replaces that phone's key, so a lost answer
+  can be retried. An account holds up to 50 phones; the next one signs out the one unused longest.
+- **Using it:** `Authorization: Bearer <key>` on `/sync/*` and `/account/consent`. The key names its
+  account, so the gate asks that account's marker object about it. A good key counts against the
+  account's request limit; a refused one against the client's address.
+- **The list:** `POST /account/phones/list` with a key and `{}` answers
+  `{ phones: [{ id, name, model, addedAt, lastUsedAt, current }] }`. `lastUsedAt` is written at most
+  once a day.
+- **Signing out:** `POST /account/phones/sign-out` with a key and `{ "phone": "<id>" }` removes that
+  phone or the one asking. Any phone of the account may remove any other: someone holding a stolen
+  phone can sign the others out, but the owner signs in with Clerk again and removes it, and a key can't
+  make another key. The key stops working at once (a request already waiting for changes is still
+  answered), and so does the Clerk session it was traded for.
+- **Ending by itself:** a key unused for 365 days, by the server's clock, stops working. Deleting the
+  account removes all phones; their keys then hear `account_deleted`.
+
+A key can't delete the account, make another key or reach MCP. Phones that sync with a Clerk session,
+as app builds from before keys do, aren't in the list and end with that session.
+
+The list is in the account's marker object, outside its database, so a point-in-time restore doesn't
+sign a removed phone back in. It keeps each phone's name, model, when it was added and last used, the
+Clerk session it signed in with and a SHA-256 hash of the key's 256 random bits, never the key. For
+removed phones it keeps only the Clerk session id, until the account is deleted.
+
+**Turning it off:** `pnpm exec wrangler secret put PHONE_KEYS` with the value `off` pauses keys: phones
+wait (503) and nobody is signed out. After a leak, set `PHONE_KEYS_NOT_BEFORE` to a UTC time such as
+`2027-01-31T12:00:00Z`: keys made before it are refused, and those phones sign in again. A value the
+Worker can't read pauses keys. Rolling back to a version without keys refuses them all (401), so
+phones ask to sign in again; use the switches instead.
+
 ## Limits
 
 What one account or client can cost is bounded, and every limit tells the phone why.
@@ -138,8 +176,8 @@ What one account or client can cost is bounded, and every limit tells the phone 
 - **MCP writes:** 30 write tool calls a minute per account (`HOSTED_LIMITS` in `@leve/sync`), each
   refused one answered with a tool error naming the limit.
 
-Sessions aren't limited here: Clerk signs phones in, and the Worker keeps no list of devices or
-sessions. Clerk's own session settings apply.
+Clerk sessions aren't limited here: Clerk's own session settings apply. An account's phones with a
+key are (see [Phones](#phones)).
 
 **Changing them:** edit the limits above and deploy. To turn a rate limiter off, remove its entry
 from both environments' `ratelimits` and deploy: without the binding, the Worker doesn't limit.
@@ -319,7 +357,8 @@ release's App Store run is re-run; re-running it also queues another store build
 - `src/account-object.ts` holds one account: it runs the sync service, deletes the account when
   its owner asks, and has admin endpoints for stats, export, point-in-time restore and deletion.
   A small marker object per account remembers a restore in progress, so the restored account
-  starts a new lineage before it answers anything, and that the account was deleted.
+  starts a new lineage before it answers anything, that the account was deleted, and its phones.
+- `src/phones.ts` holds the phones signed in to an account and their keys.
 - `src/account-deletion.ts` revokes the Sign in with Apple grant and deletes the Clerk user.
 - `src/account-db.ts` creates the account database and turns service replies into responses.
 - `src/do-sql.ts` adapts the object's SQLite database to the storage packages. Objects refuse

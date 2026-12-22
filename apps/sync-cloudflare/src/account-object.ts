@@ -43,6 +43,7 @@ import {
   mcpResource,
   SCOPES_HEADER,
 } from "./gate.ts";
+import { PhoneList, type PhoneRegistry } from "./phones.ts";
 
 const ROUTES = { "/sync/hello": "hello", "/sync/push": "push", "/sync/pull": "pull" } as const;
 
@@ -72,10 +73,13 @@ const CONSENT_LOOKUP_MS = 60_000;
  * Remembers, outside the account's own database, what that database can't keep itself: that the
  * account is being restored to an earlier point in time (a restore rolls back everything in it, so
  * the note that a new lineage is due can't live there), that the account was deleted (deleting
- * it removes the whole database), and its owner's consent to keep their data here (see consent.ts),
- * which a restore mustn't undo. One marker object per account.
+ * it removes the whole database), its owner's consent to keep their data here (see consent.ts) and
+ * the phones signed in to it (see phones.ts), which a restore mustn't undo. One marker object per
+ * account.
  */
-export class RestoreMarker extends DurableObject<Env> {
+export class RestoreMarker extends DurableObject<Env> implements PhoneRegistry {
+  readonly #phones = new PhoneList(this.ctx.storage);
+
   async mark(): Promise<void> {
     await this.ctx.storage.put("pending", true);
   }
@@ -87,11 +91,13 @@ export class RestoreMarker extends DurableObject<Env> {
   }
   /**
    * For good: the account's id never holds data again. Only the time of the deletion is kept; the
-   * consent goes with the account.
+   * consent and the phones go with the account.
    */
   async markDeleted(): Promise<void> {
     // The consent goes first: once `deleted` is set, nothing records consent again (see below).
     await this.ctx.storage.delete("consent");
+    // Likewise the phones. Should it stop right here, they only have to sign in again.
+    await this.#phones.clear();
     if ((await this.ctx.storage.get<string>("deleted")) === undefined) {
       await this.ctx.storage.put("deleted", new Date().toISOString());
     }
@@ -111,6 +117,27 @@ export class RestoreMarker extends DurableObject<Env> {
     if (kept) return kept;
     await this.ctx.storage.put("consent", record);
     return record;
+  }
+  async #isDeleted(): Promise<boolean> {
+    return (await this.ctx.storage.get<string>("deleted")) !== undefined;
+  }
+  // The account's phones, for the gate. A deleted account says so, so its phones can too.
+  async usePhone(id: string, keyHash: string, notBefore: number) {
+    if (await this.#isDeleted()) return "deleted" as const;
+    return (await this.#phones.use(id, keyHash, notBefore)) ?? ("refused" as const);
+  }
+  async addPhone(phone: Parameters<PhoneList["add"]>[0]) {
+    if (await this.#isDeleted()) return "deleted" as const;
+    return (await this.#phones.add(phone)) ?? ("refused" as const);
+  }
+  listPhones() {
+    return this.#phones.list();
+  }
+  signOutPhone(id: string) {
+    return this.#phones.signOut(id);
+  }
+  sessionEnded(session: string) {
+    return this.#phones.sessionEnded(session);
   }
   async status(): Promise<{ pending: boolean; deleted: boolean; consent: ConsentRecord | null }> {
     const [pending, deleted, consent] = await Promise.all([

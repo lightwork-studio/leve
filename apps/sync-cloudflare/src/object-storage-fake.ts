@@ -9,6 +9,32 @@ import type { ObjectSqlStorage } from "./do-sql.ts";
 // transactions through transactionSync. Its key-value calls and deleteAll work on the same
 // database, as on a SQLite-backed object.
 
+/**
+ * A stand-in for a Durable Object's key-value storage, on `entries`. Like the real one it copies
+ * what goes in and out, takes one key or several, and writes several at once or not at all.
+ */
+export function fakeKeyValues(entries = new Map<string, unknown>(), beforePut = () => {}) {
+  return {
+    async get<T>(key: string): Promise<T | undefined> {
+      return structuredClone(entries.get(key)) as T | undefined;
+    },
+    async put(key: string | Record<string, unknown>, value?: unknown): Promise<void> {
+      beforePut();
+      for (const [name, item] of Object.entries(typeof key === "string" ? { [key]: value } : key)) {
+        entries.set(name, structuredClone(item));
+      }
+    },
+    async delete(key: string | string[]): Promise<number> {
+      const keys = typeof key === "string" ? [key] : key;
+      if (keys.length > 128) throw new Error("at most 128 keys at once");
+      return keys.filter((name) => entries.delete(name)).length;
+    },
+    async list({ prefix }: { prefix: string }) {
+      return new Map([...entries].filter(([key]) => key.startsWith(prefix)));
+    },
+  };
+}
+
 type Value = ArrayBuffer | string | number | null;
 
 export function fakeObjectStorage(path = ":memory:") {

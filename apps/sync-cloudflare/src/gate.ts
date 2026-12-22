@@ -4,7 +4,21 @@
 import { RATE_LIMITED_STATUS } from "@leve/contract";
 import { allows, authenticateBearer, bearerToken, errorReply, SCOPES } from "@leve/sync/server";
 import { clerkAgents } from "./access-token.ts";
+import { readSyncBody, syncResponse } from "./account-db.ts";
 import { CONSENT_PATH } from "./consent.ts";
+import {
+  addPhone,
+  hashPhoneSecret,
+  listPhones,
+  PHONE_ADD_PATH,
+  PHONE_LIST_PATH,
+  PHONE_SIGN_OUT_PATH,
+  type PhoneKeySettings,
+  type PhoneRegistry,
+  parsePhoneKey,
+  phoneKeysFrom,
+  signOutPhone,
+} from "./phones.ts";
 import { clerkSessions } from "./session-token.ts";
 
 /** Names the account inside the Worker. Set by the gate, never taken from the client. */
@@ -29,8 +43,13 @@ export interface RateLimiter {
 export const RETRY_AFTER_SECONDS = 60;
 
 /** What the gate needs from the Worker's environment. */
-export interface GateEnv {
+export interface GateEnv extends PhoneKeySettings {
   ACCOUNTS: Pick<DurableObjectNamespace, "idFromName" | "get">;
+  /** The accounts' marker objects, which hold the phones signed in to each (see phones.ts). */
+  RESTORES: {
+    idFromName(name: string): DurableObjectId;
+    get(id: DurableObjectId): PhoneRegistry;
+  };
   /** The Clerk instance's Frontend API URL. */
   CLERK_ISSUER?: string;
   /** The Clerk instance's PEM public key, or several one after another. */
@@ -81,6 +100,8 @@ interface Admitted {
   extra?: Record<string, string>;
   /** The limiter and key it counts under, or null for the operator's requests. */
   limit: { binding: "ACCOUNT_RATE_LIMIT" | "DELETE_RATE_LIMIT"; key: string } | null;
+  /** Answers here instead of in the account's object. */
+  answer?: () => Promise<Response>;
 }
 
 /** Where the signed-in person deletes their own account (see account-object.ts). */
@@ -108,8 +129,11 @@ function sameSecret(given: string, expected: string): boolean {
 /**
  * Decides which account a request may touch and hands it to that account's Durable Object.
  *
- * - `/sync/*`, `/account/consent` and `/account/delete` need a Clerk session token; the account is
- *   the signed-in user, so a user can only ever reach (agree for, or delete) their own account.
+ * - `/sync/*` and `/account/consent` need a phone's key or a Clerk session token; the account is
+ *   the key's or the signed-in user, so a user can only ever reach (or agree for) their own.
+ * - `/account/delete` and `/account/phones/add` need a Clerk session token: a key can neither delete
+ *   the account nor make another key.
+ * - `/account/phones/list` and `/account/phones/sign-out` need a phone's key.
  * - `/admin/*` needs the operator's token and names the account in `x-leve-account`.
  *
  * A request for an account counts against that account's rate limit. A phone's request (sync,
@@ -127,9 +151,9 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   // verification. MCP isn't counted here: a hosted client's first request has no token by design
   // (its answer is the sign-in challenge), and many share an address.
   const path = new URL(request.url).pathname;
+  const authorization = request.headers.get("authorization");
   const unreadable =
-    (path.startsWith("/sync/") || path === ACCOUNT_DELETE_PATH || path === CONSENT_PATH) &&
-    !readableJwt(request.headers.get("authorization"));
+    isPhonePath(path) && !parsePhoneKey(bearerToken(authorization)) && !readableJwt(authorization);
   if (unreadable && !(await allowed(env.IP_RATE_LIMIT, address))) return tooManyRequests();
   const admitted = await admit(request, env);
   if (admitted instanceof Response) {
@@ -140,8 +164,20 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
   if (limit && !(await allowed(env[limit.binding], limit.key))) {
     return tooManyRequests();
   }
+  if (admitted.answer) return admitted.answer();
   return forward(request, env, admitted.account, admitted.extra);
 }
+
+/** What only an account's own phones ask for. */
+const isPhonePath = (path: string) =>
+  path.startsWith("/sync/") ||
+  [
+    ACCOUNT_DELETE_PATH,
+    CONSENT_PATH,
+    PHONE_ADD_PATH,
+    PHONE_LIST_PATH,
+    PHONE_SIGN_OUT_PATH,
+  ].includes(path);
 
 /** Whether the bearer token is shaped like a JWT whose header reads as a JSON object. */
 function readableJwt(authorization: string | null): boolean {
@@ -191,74 +227,163 @@ async function admit(request: Request, env: GateEnv): Promise<Admitted | Respons
   if (request.method !== "POST") return reply(400, errorReply("invalid_request", "use POST").body);
   const authorization = request.headers.get("authorization");
 
-  let account: string;
-  let limited = true;
-  const extra: Record<string, string> = {};
-  if (
-    url.pathname.startsWith("/sync/") ||
-    url.pathname === ACCOUNT_DELETE_PATH ||
-    url.pathname === CONSENT_PATH
-  ) {
-    if (!env.CLERK_ISSUER || !env.CLERK_JWT_KEY) {
-      console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
-      return reply(503, errorReply("unavailable", "sync is temporarily unavailable").body);
-    }
-    const sessions = clerkSessions({
-      issuer: env.CLERK_ISSUER,
-      publicKeyPem: env.CLERK_JWT_KEY,
-      authorizedParties: (env.CLERK_AUTHORIZED_PARTIES ?? "")
-        .split(",")
-        .map((party) => party.trim())
-        .filter(Boolean),
-    });
-    // A broken key would otherwise send every client back to sign in, again and again.
-    const outcome = await authenticateBearer(sessions, authorization, (error) =>
-      console.error("CLERK_JWT_KEY can't be used", error),
-    );
-    if ("unavailable" in outcome) {
-      return reply(503, errorReply("unavailable", "sync is temporarily unavailable").body);
-    }
-    // Only the lifter's own devices sync; agents get their own, scoped endpoints.
-    if ("refused" in outcome || outcome.principal.client.kind !== "device") return unauthorized();
-    account = outcome.principal.account;
-    // Consent is recorded with the session it came from, which Clerk keeps the details of.
-    if (url.pathname === CONSENT_PATH) {
-      extra[CLIENT_HEADER] = encodeURIComponent(outcome.principal.client.id);
-    }
-    const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-    if (type !== "application/json") {
-      return reply(400, errorReply("invalid_request", "send application/json").body);
-    }
-  } else if (url.pathname.startsWith("/admin/")) {
-    const operator = env.ADMIN_TOKEN ?? "";
-    // Any characters, as before: the operator chose the token.
-    const given = authorization?.match(/^Bearer (.+)$/i)?.[1] ?? "";
-    if (operator.length < 32 || !sameSecret(given, operator)) return unauthorized();
-    account = request.headers.get(ACCOUNT_HEADER) ?? "";
-    limited = false;
-    if (!ACCOUNT_ID.test(account)) {
-      return reply(
-        400,
-        errorReply("invalid_request", `name the account in ${ACCOUNT_HEADER}`).body,
-      );
-    }
-  } else {
+  if (isPhonePath(url.pathname)) return admitPhone(request, env, url.pathname, authorization);
+  if (!url.pathname.startsWith("/admin/")) {
     return reply(400, errorReply("invalid_request", "unknown endpoint").body);
   }
+  const operator = env.ADMIN_TOKEN ?? "";
+  // Any characters, as before: the operator chose the token.
+  const given = authorization?.match(/^Bearer (.+)$/i)?.[1] ?? "";
+  if (operator.length < 32 || !sameSecret(given, operator)) return unauthorized();
+  const account = request.headers.get(ACCOUNT_HEADER) ?? "";
+  if (!ACCOUNT_ID.test(account)) {
+    return reply(400, errorReply("invalid_request", `name the account in ${ACCOUNT_HEADER}`).body);
+  }
+  return { account, limit: null };
+}
 
-  if (!limited) return { account, extra, limit: null };
-  return {
-    account,
-    extra,
-    // Deleting the account and recording consent reach Clerk (and Apple) with the Worker's keys:
-    // they have their own small allowance, which a busy phone or agent can't use up.
-    limit:
-      url.pathname === ACCOUNT_DELETE_PATH
-        ? { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` }
-        : url.pathname === CONSENT_PATH
-          ? { binding: "DELETE_RATE_LIMIT", key: `consent:${account}` }
-          : { binding: "ACCOUNT_RATE_LIMIT", key: account },
-  };
+/** Who a phone's request comes from: `phone` when it signed in with its key. */
+interface SignedInPhone {
+  account: string;
+  /** The Clerk session of the token, or the one the phone traded for its key. */
+  session: string;
+  phone: string | null;
+}
+
+const markerOf = (env: GateEnv, account: string) =>
+  env.RESTORES.get(env.RESTORES.idFromName(account));
+
+const syncUnavailable = () =>
+  reply(503, errorReply("unavailable", "sync is temporarily unavailable").body);
+
+function clerkConfigured(
+  env: GateEnv,
+): env is GateEnv & { CLERK_ISSUER: string; CLERK_JWT_KEY: string } {
+  if (env.CLERK_ISSUER && env.CLERK_JWT_KEY) return true;
+  console.error("sign-in is not configured: set CLERK_ISSUER and CLERK_JWT_KEY");
+  return false;
+}
+
+/** The phone a key signs in, or the answer to a key that doesn't. */
+async function phoneByKey(token: string, env: GateEnv): Promise<SignedInPhone | Response> {
+  const key = parsePhoneKey(token);
+  if (!key) return unauthorized();
+  // Taking Clerk's settings away stops all sync, as it did before phones had keys.
+  if (!clerkConfigured(env)) return syncUnavailable();
+  // Paused, or a switch that can't be read: phones wait and keep their keys.
+  const notBefore = phoneKeysFrom(env);
+  if (notBefore === null) return syncUnavailable();
+  const { account, phone, secret } = key;
+  const used = await markerOf(env, account).usePhone(
+    phone,
+    await hashPhoneSecret(secret),
+    notBefore,
+  );
+  if (used === "deleted") {
+    return reply(410, errorReply("account_deleted", "This account was deleted").body);
+  }
+  return used === "refused" ? unauthorized() : { account, session: used.session, phone };
+}
+
+/** The phone a Clerk session token signs in, or the answer to a token that doesn't. */
+async function phoneBySession(
+  authorization: string | null,
+  env: GateEnv,
+): Promise<SignedInPhone | Response> {
+  if (!clerkConfigured(env)) return syncUnavailable();
+  const sessions = clerkSessions({
+    issuer: env.CLERK_ISSUER,
+    publicKeyPem: env.CLERK_JWT_KEY,
+    authorizedParties: (env.CLERK_AUTHORIZED_PARTIES ?? "")
+      .split(",")
+      .map((party) => party.trim())
+      .filter(Boolean),
+  });
+  // A broken key would otherwise send every client back to sign in, again and again.
+  const outcome = await authenticateBearer(sessions, authorization, (error) =>
+    console.error("CLERK_JWT_KEY can't be used", error),
+  );
+  if ("unavailable" in outcome) return syncUnavailable();
+  // Only the lifter's own devices sync; agents get their own, scoped endpoints.
+  if ("refused" in outcome || outcome.principal.client.kind !== "device") return unauthorized();
+  const { account, client } = outcome.principal;
+  // A phone that was signed out can't come back with the session it once traded for its key.
+  if (await markerOf(env, account).sessionEnded(client.id)) return unauthorized();
+  return { account, session: client.id, phone: null };
+}
+
+/** Admits a phone's request with what its endpoint asks for: a key, a Clerk session, or either. */
+async function admitPhone(
+  request: Request,
+  env: GateEnv,
+  path: string,
+  authorization: string | null,
+): Promise<Admitted | Response> {
+  const token = bearerToken(authorization);
+  const byKey = parsePhoneKey(token) !== null;
+  // A key is for syncing and for the list of phones: it can't delete the account or make a key.
+  const needsSession = path === ACCOUNT_DELETE_PATH || path === PHONE_ADD_PATH;
+  const needsKey = path === PHONE_LIST_PATH || path === PHONE_SIGN_OUT_PATH;
+  if (byKey ? needsSession : needsKey) return unauthorized();
+  let from: SignedInPhone | Response;
+  try {
+    from = await (byKey ? phoneByKey(token, env) : phoneBySession(authorization, env));
+  } catch (error) {
+    // The marker can't be asked: never a way in, and no reason to sign in again.
+    console.error("the account's phones can't be read", error);
+    return syncUnavailable();
+  }
+  if (from instanceof Response) return from;
+  const { account, session } = from;
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    return reply(400, errorReply("invalid_request", "send application/json").body);
+  }
+  const limit: Admitted["limit"] = { binding: "ACCOUNT_RATE_LIMIT", key: account };
+  // Deleting the account and recording consent reach Clerk (and Apple) with the Worker's keys:
+  // they have their own small allowance, which a busy phone or agent can't use up.
+  if (path === ACCOUNT_DELETE_PATH) {
+    return { account, limit: { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` } };
+  }
+  if (path === CONSENT_PATH) {
+    return {
+      account,
+      // Consent is recorded with the session it came from, which Clerk keeps the details of.
+      extra: { [CLIENT_HEADER]: encodeURIComponent(session) },
+      limit: { binding: "DELETE_RATE_LIMIT", key: `consent:${account}` },
+    };
+  }
+  if (!path.startsWith("/sync/")) {
+    return { account, limit, answer: () => answerPhones(request, env, path, from) };
+  }
+  return { account, limit };
+}
+
+/** The endpoints about the account's phones themselves (see phones.ts). */
+async function answerPhones(
+  request: Request,
+  env: GateEnv,
+  path: string,
+  { account, session, phone }: SignedInPhone,
+): Promise<Response> {
+  if (phoneKeysFrom(env) === null) return syncUnavailable();
+  const read = await readSyncBody(request);
+  if ("refused" in read) return syncResponse(read.refused);
+  const registry = markerOf(env, account);
+  try {
+    const { status, body } =
+      path === PHONE_ADD_PATH
+        ? await addPhone(registry, account, session, read.body)
+        : path === PHONE_LIST_PATH
+          ? await listPhones(registry, phone as string)
+          : await signOutPhone(registry, read.body);
+    const response = reply(status, body);
+    response.headers.set("cache-control", "no-store");
+    return response;
+  } catch (error) {
+    console.error("the account's phones can't be read", error);
+    return syncUnavailable();
+  }
 }
 
 /**

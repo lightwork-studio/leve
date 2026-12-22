@@ -6,7 +6,7 @@ import { APPLE_AUTH, CLERK_API } from "./account-deletion.ts";
 import { AccountObject, RestoreMarker } from "./account-object.ts";
 import { CONSENT_PATH } from "./consent.ts";
 import { ACCOUNT_DELETE_PATH, ACCOUNT_HEADER, CLIENT_HEADER } from "./gate.ts";
-import { fakeObjectStorage } from "./object-storage-fake.ts";
+import { fakeKeyValues, fakeObjectStorage } from "./object-storage-fake.ts";
 
 // The account object on Node (cloudflare:workers is a stand-in, see vitest.config.ts) with its
 // storage on Node's SQLite, its marker object in memory, and Clerk and Apple faked at fetch.
@@ -114,14 +114,9 @@ function account(env: Record<string, string> = SECRETS) {
   const faults = Object.assign(fake.faults, { marker: false });
   const marker = new RestoreMarker(
     {
-      storage: {
-        get: async (key: string) => markerStorage.get(key),
-        put: async (key: string, value: unknown) => {
-          if (faults.marker) throw new Error("the marker object was reset");
-          markerStorage.set(key, value);
-        },
-        delete: async (key: string) => markerStorage.delete(key),
-      },
+      storage: fakeKeyValues(markerStorage, () => {
+        if (faults.marker) throw new Error("the marker object was reset");
+      }),
     } as never,
     {} as never,
   );
@@ -192,6 +187,22 @@ describe("deleting an account from the phone", () => {
     const object = one.start();
     const lineage = await withData(object);
     expect(one.tables()).toContain("records");
+
+    await one.marker.addPhone({
+      id: "phone",
+      session: "sess_phone",
+      name: "iPhone",
+      model: null,
+      keyHash: "h",
+    });
+    await one.marker.addPhone({
+      id: "gone",
+      session: "sess_gone",
+      name: "Old iPhone",
+      model: null,
+      keyHash: "g",
+    });
+    await one.marker.signOutPhone("gone");
 
     const reply = await post(object, ACCOUNT_DELETE_PATH, { appleAuthorizationCode: "code" });
     expect(reply).toEqual({ status: 200, body: { deleted: true } });

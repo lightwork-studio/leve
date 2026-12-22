@@ -3,6 +3,7 @@
 
 import { errorResponseSchema, validate } from "@leve/contract";
 import { describe, expect, it } from "vitest";
+import { RestoreMarker } from "./account-object.ts";
 import { CONSENT_PATH } from "./consent.ts";
 import {
   ACCOUNT_DELETE_PATH,
@@ -14,6 +15,7 @@ import {
   RETRY_AFTER_SECONDS,
   SCOPES_HEADER,
 } from "./gate.ts";
+import { fakeKeyValues } from "./object-storage-fake.ts";
 import { verifySessionToken } from "./session-token.ts";
 
 const ISSUER = "https://leve-test.clerk.accounts.dev";
@@ -106,10 +108,30 @@ function fakeAccounts() {
   return { accounts, reached };
 }
 
+/** The accounts' marker objects, as real ones on storage in memory. */
+function fakeMarkers() {
+  const markers = new Map<string, RestoreMarker>();
+  const RESTORES: GateEnv["RESTORES"] = {
+    idFromName: (name: string) => ({ name }) as unknown as DurableObjectId,
+    get: (id) => {
+      const { name } = id as unknown as { name: string };
+      let marker = markers.get(name);
+      if (!marker) {
+        marker = new RestoreMarker({ storage: fakeKeyValues() } as never, {} as never);
+        markers.set(name, marker);
+      }
+      return marker;
+    },
+  };
+  return { RESTORES, markers };
+}
+
 function setup(overrides: Partial<GateEnv> = {}) {
   const { accounts, reached } = fakeAccounts();
+  const { RESTORES, markers } = fakeMarkers();
   const env: GateEnv = {
     ACCOUNTS: accounts,
+    RESTORES,
     CLERK_ISSUER: ISSUER,
     CLERK_JWT_KEY: trusted.pem,
     ADMIN_TOKEN,
@@ -120,6 +142,7 @@ function setup(overrides: Partial<GateEnv> = {}) {
     token: string | null,
     headers: Record<string, string> = {},
     method = "POST",
+    body: unknown = { releases: ["1.0"] },
   ) =>
     handleRequest(
       new Request(`https://sync.test${path}`, {
@@ -129,11 +152,11 @@ function setup(overrides: Partial<GateEnv> = {}) {
           ...(token === null ? {} : { authorization: `Bearer ${token}` }),
           ...headers,
         },
-        ...(method === "POST" ? { body: '{"releases":["1.0"]}' } : {}),
+        ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
       }),
       env,
     );
-  return { send, reached, env };
+  return { send, reached, env, markers };
 }
 
 describe("signing in to sync", () => {
@@ -274,7 +297,12 @@ describe("signing in to sync", () => {
         headers: { "content-type": "application/json", authorization: `bearer ${token}` },
         body: "{}",
       }),
-      { ACCOUNTS: fakeAccounts().accounts, CLERK_ISSUER: ISSUER, CLERK_JWT_KEY: trusted.pem },
+      {
+        ACCOUNTS: fakeAccounts().accounts,
+        RESTORES: fakeMarkers().RESTORES,
+        CLERK_ISSUER: ISSUER,
+        CLERK_JWT_KEY: trusted.pem,
+      },
     );
     expect(response.status).toBe(200);
     expect((await send("/sync/hello", token)).status).toBe(200);
@@ -456,6 +484,7 @@ function mcpSetup(overrides: Partial<GateEnv> = {}) {
           },
         }) as unknown as DurableObjectStub,
     },
+    RESTORES: fakeMarkers().RESTORES,
     CLERK_ISSUER: ISSUER,
     CLERK_JWT_KEY: trusted.pem,
     ADMIN_TOKEN,
@@ -900,5 +929,259 @@ describe("rate limits", () => {
     for (let i = 0; i < 5; i++)
       expect((await send("/sync/hello", await sign({}))).status).toBe(200);
     expect(reached).toHaveLength(5);
+  });
+});
+
+// ——— Phones' own keys ———
+
+describe("a phone's own key", () => {
+  const ADD = "/account/phones/add";
+  const LIST = "/account/phones/list";
+  const SIGN_OUT = "/account/phones/sign-out";
+  type Env = ReturnType<typeof setup>;
+  type Added = { account: string; phone: string; key: string };
+
+  const json = async (response: Response) => (await response.json()) as Record<string, unknown>;
+  const statuses = async (responses: Promise<Response>[]) =>
+    (await Promise.all(responses)).map(({ status }) => status);
+  /** Signs a phone in with Clerk and trades that for a key. */
+  async function addPhone(env: Env, claims: Record<string, unknown> = {}, name = "Alice's iPhone") {
+    const response = await env.send(ADD, await sign(claims), {}, "POST", {
+      name,
+      model: "iPhone 17 Pro",
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    return (await response.json()) as Added;
+  }
+  /** `key` with its secret swapped for another of the same shape. */
+  const otherSecret = (key: string) => `${key.slice(0, -43)}${"A".repeat(43)}`;
+
+  it("signs syncs in to the account that got it, whatever the client names", async () => {
+    const env = setup();
+    const { account, key } = await addPhone(env, { sub: "user_alice" });
+    expect(account).toBe("user_alice");
+    expect(env.reached).toEqual([]);
+    for (const path of ["/sync/hello", "/sync/push", "/sync/pull"]) {
+      const response = await env.send(path, key, { [ACCOUNT_HEADER]: "user_bob" });
+      expect([path, response.status]).toEqual([path, 200]);
+    }
+    // The key itself goes no further than the gate.
+    expect(env.reached.map((r) => [r.account, r.header, r.auth])).toEqual(
+      Array(3).fill(["user_alice", "user_alice", null]),
+    );
+  });
+
+  it("reaches no other account: neither with a changed account nor with another phone's id", async () => {
+    const env = setup();
+    const alice = await addPhone(env, { sub: "user_alice", sid: "sess_a" });
+    const bob = await addPhone(env, { sub: "user_bob", sid: "sess_b" });
+    const [version, , , secret] = alice.key.split(".");
+    for (const key of [
+      `${version}.user_bob.${alice.phone}.${secret}`,
+      `${version}.user_bob.${bob.phone}.${secret}`,
+      `${version}.user_carol.${alice.phone}.${secret}`,
+      `${version}.user_alice.${bob.phone}.${secret}`,
+      otherSecret(alice.key),
+      `${alice.key}A`,
+      alice.key.slice(0, -1),
+    ]) {
+      for (const path of ["/sync/pull", CONSENT_PATH, LIST, SIGN_OUT]) {
+        expect((await env.send(path, key)).status, `${path} ${key}`).toBe(401);
+      }
+    }
+    expect(env.reached).toEqual([]);
+  });
+
+  it("can't delete the account, make another key, or reach MCP or the operator's endpoints", async () => {
+    const env = setup({ MCP_RESOURCE_URL: "https://sync.test/mcp" });
+    const { key } = await addPhone(env);
+    for (const path of [ACCOUNT_DELETE_PATH, ADD, "/mcp", "/admin/export"]) {
+      const response = await env.send(path, key, { [ACCOUNT_HEADER]: "user_alice" }, "POST", {
+        name: "x",
+      });
+      expect([path, response.status]).toEqual([path, 401]);
+    }
+    expect(env.reached).toEqual([]);
+  });
+
+  it("is only given for a valid Clerk session", async () => {
+    const env = setup();
+    for (const token of [
+      null,
+      "not-a-jwt",
+      ADMIN_TOKEN,
+      await sign({}, { key: stranger.privateKey }),
+      await sign({ iat: now() - 120, nbf: now() - 120, exp: now() - 60 }),
+      await sign({ sts: "pending" }),
+      await signAccess(),
+    ]) {
+      expect((await env.send(ADD, token, {}, "POST", { name: "x" })).status).toBe(401);
+    }
+    expect(env.markers.size).toBe(0);
+  });
+
+  it("lists the account's phones to a key, marking the one asking, and to no Clerk session", async () => {
+    const env = setup();
+    const one = await addPhone(env, { sid: "sess_1" }, "Alice's\u0007 iPhone");
+    const two = await addPhone(env, { sid: "sess_2" }, "");
+    await addPhone(env, { sub: "user_bob", sid: "sess_3" });
+    const response = await env.send(LIST, two.key);
+    expect(response.status).toBe(200);
+    const { phones } = (await json(response)) as { phones: Record<string, unknown>[] };
+    expect(phones).toHaveLength(2);
+    expect(phones.find(({ id }) => id === one.phone)).toMatchObject({
+      name: "Alice's iPhone",
+      model: "iPhone 17 Pro",
+      current: false,
+    });
+    expect(phones.find(({ id }) => id === two.phone)).toMatchObject({
+      name: "Phone",
+      current: true,
+    });
+    expect(JSON.stringify(phones)).not.toMatch(/sess_|hash/i);
+    expect(await statuses([env.send(LIST, await sign({})), env.send(LIST, null)])).toEqual([
+      401, 401,
+    ]);
+  });
+
+  it("signs out another phone at once: neither its key nor its old Clerk session works again", async () => {
+    const env = setup();
+    const lost = await addPhone(env, { sid: "sess_lost" });
+    const kept = await addPhone(env, { sid: "sess_kept" });
+    const response = await env.send(SIGN_OUT, kept.key, {}, "POST", { phone: lost.phone });
+    expect([response.status, await json(response)]).toEqual([200, { signedOut: true }]);
+
+    const session = await sign({ sid: "sess_lost" });
+    expect(
+      await statuses([
+        env.send("/sync/pull", lost.key),
+        env.send(LIST, lost.key),
+        env.send("/sync/pull", session),
+        env.send(CONSENT_PATH, session),
+        env.send(ACCOUNT_DELETE_PATH, session),
+        env.send(ADD, session, {}, "POST", { name: "x" }),
+      ]),
+    ).toEqual([401, 401, 401, 401, 401, 401]);
+    expect(env.reached).toEqual([]);
+    // The other phone, and a Clerk session that never had a key, go on.
+    expect((await env.send("/sync/pull", kept.key)).status).toBe(200);
+    expect((await env.send("/sync/pull", await sign({ sid: "sess_older_app" }))).status).toBe(200);
+    // Repeating it, after a lost answer, is fine.
+    expect((await env.send(SIGN_OUT, kept.key, {}, "POST", { phone: lost.phone })).status).toBe(
+      200,
+    );
+  });
+
+  it("signs itself out, and only phones of its own account", async () => {
+    const env = setup();
+    const alice = await addPhone(env, { sub: "user_alice", sid: "sess_a" });
+    const bob = await addPhone(env, { sub: "user_bob", sid: "sess_b" });
+    await env.send(SIGN_OUT, alice.key, {}, "POST", { phone: bob.phone });
+    expect((await env.send("/sync/pull", bob.key)).status).toBe(200);
+    for (const body of [{}, null, { phone: 1 }, { phone: "../x" }]) {
+      expect((await env.send(SIGN_OUT, alice.key, {}, "POST", body)).status).toBe(400);
+    }
+    expect((await env.send(SIGN_OUT, alice.key, {}, "POST", { phone: alice.phone })).status).toBe(
+      200,
+    );
+    expect((await env.send("/sync/pull", alice.key)).status).toBe(401);
+  });
+
+  it("records consent with the Clerk session the phone signed in with", async () => {
+    const env = setup();
+    const { key } = await addPhone(env, { sid: "sess_phone" });
+    const response = await env.send(CONSENT_PATH, key, { [CLIENT_HEADER]: "sess_forged" });
+    expect(response.status).toBe(200);
+    expect(env.reached.map((r) => [r.account, r.client])).toEqual([["user_alice", "sess_phone"]]);
+  });
+
+  it("hears that the account was deleted, from every endpoint a key can use", async () => {
+    const env = setup();
+    const { key } = await addPhone(env);
+    await env.markers.get("user_alice")?.markDeleted();
+    for (const path of ["/sync/pull", CONSENT_PATH, LIST, SIGN_OUT]) {
+      const response = await env.send(path, key);
+      expect([path, response.status]).toEqual([path, 410]);
+      expect(await json(response)).toMatchObject({ error: { code: "account_deleted" } });
+    }
+    const again = await env.send(ADD, await sign({ sid: "sess_new" }), {}, "POST", { name: "x" });
+    expect(again.status).toBe(410);
+    expect(env.reached).toEqual([]);
+  });
+
+  it("waits, and signs nobody out, while the operator pauses keys or a setting is unreadable", async () => {
+    const env = setup();
+    const { key } = await addPhone(env);
+    for (const overrides of [
+      { PHONE_KEYS: "off" },
+      { PHONE_KEYS_NOT_BEFORE: "soon" },
+      // Taking Clerk's settings away still stops all sync.
+      { CLERK_JWT_KEY: "" },
+      { CLERK_ISSUER: "" },
+    ]) {
+      const before = { ...env.env };
+      Object.assign(env.env, overrides);
+      expect((await env.send("/sync/pull", key)).status, JSON.stringify(overrides)).toBe(503);
+      expect((await env.send(ADD, await sign({}), {}, "POST", { name: "x" })).status).toBe(503);
+      Object.assign(env.env, { PHONE_KEYS: "", PHONE_KEYS_NOT_BEFORE: "" }, before);
+    }
+    expect(env.reached).toEqual([]);
+    expect((await env.send("/sync/pull", key)).status).toBe(200);
+  });
+
+  it("is refused once the operator refuses keys made until now", async () => {
+    const env = setup();
+    const { key } = await addPhone(env);
+    env.env.PHONE_KEYS_NOT_BEFORE = new Date(Date.now() + 60_000).toISOString();
+    expect((await env.send("/sync/pull", key)).status).toBe(401);
+    env.env.PHONE_KEYS_NOT_BEFORE = new Date(Date.now() - 60_000).toISOString();
+    expect((await env.send("/sync/pull", key)).status).toBe(200);
+  });
+
+  it("is unavailable, not open and not refused, while the marker can't be asked", async () => {
+    const env = setup();
+    const { key } = await addPhone(env);
+    const { RESTORES } = env.env;
+    env.env.RESTORES = {
+      ...RESTORES,
+      get: () => {
+        throw new Error("the marker object was reset");
+      },
+    };
+    const session = await sign({});
+    expect(
+      await statuses([
+        env.send("/sync/pull", key),
+        env.send("/sync/pull", session),
+        env.send(LIST, key),
+        env.send(ADD, session, {}, "POST", { name: "x" }),
+      ]),
+    ).toEqual([503, 503, 503, 503]);
+    expect(env.reached).toEqual([]);
+  });
+
+  it("counts against its account once it is good, and against the address while it isn't", async () => {
+    const accounts = fakeLimiter(2);
+    const addresses = fakeLimiter(0);
+    const publics = fakeLimiter(2);
+    const env = setup();
+    const { key } = await addPhone(env);
+    Object.assign(env.env, {
+      ACCOUNT_RATE_LIMIT: accounts.limiter,
+      IP_RATE_LIMIT: addresses.limiter,
+      PUBLIC_RATE_LIMIT: publics.limiter,
+    });
+    const from = { "cf-connecting-ip": "203.0.113.80" };
+    // Someone who only knows the account's id can't use up its allowance.
+    expect((await env.send("/sync/pull", otherSecret(key), from)).status).toBe(401);
+    expect((await env.send("/sync/pull", otherSecret(key), from)).status).toBe(401);
+    await expectTooMany(await env.send("/sync/pull", otherSecret(key), from));
+    expect(accounts.keys).toEqual([]);
+    expect((await env.send("/sync/pull", key, from)).status).toBe(200);
+    expect((await env.send(LIST, key, from)).status).toBe(200);
+    await expectTooMany(await env.send("/sync/pull", key, from));
+    expect(new Set(accounts.keys)).toEqual(new Set(["user_alice"]));
+    expect(addresses.keys).toEqual([]);
   });
 });
