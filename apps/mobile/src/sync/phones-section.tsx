@@ -17,7 +17,6 @@ import {
   signOutOtherPhone,
 } from "./phone-key.ts";
 
-const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
 const ABOUT = [
   "These iPhones are signed in to your Leve account. An iPhone that still runs an older version of Leve isn't listed until it is updated.",
   "Signing one out ends its access to your account. The workouts already on it stay there, and it syncs again once someone signs in on it with your Apple ID.",
@@ -38,12 +37,14 @@ function phoneDetail(phone: AccountPhone): string {
 }
 
 /**
- * Asks before signing `phone` out, and says how it went. One phone's question only: what became of
- * it never shows on another's.
+ * Asks before signing `phone` out, and says how it went. It is over once the list no longer has the
+ * phone, whichever answer showed that. One phone's question only: what became of it never shows on
+ * another's.
  */
 function SignOutQuestion({
   phoneKey,
   phone,
+  gone,
   ended,
   onSignedOut,
   onEnded,
@@ -52,12 +53,14 @@ function SignOutQuestion({
 }: {
   phoneKey: PhoneKey;
   phone: AccountPhone;
+  /** The phone isn't on the list any more. */
+  gone: boolean;
   /** Set when this phone's own key can't sign any other out any more. */
   ended: KeyEnded | null;
   onSignedOut: () => void;
   onEnded: (why: KeyEnded) => void;
-  /** Without an answer. Resolves to whether the phone turned out to be signed out all the same. */
-  onFailed: () => Promise<boolean>;
+  /** Without a usable answer: the phone may be signed out all the same. */
+  onFailed: () => void;
   onClose: () => void;
 }) {
   const styles = useStyles(sheet);
@@ -68,26 +71,43 @@ function SignOutQuestion({
     signedOut: `This iPhone was signed out itself, so it can't sign out ${title}. Sign in again first.`,
     accountDeleted: "This Leve account was deleted, so no iPhone is signed in to it any more.",
   };
-  const problem = ended ? endedText[ended] : failed ? SIGN_OUT_FAILED : null;
+  const failedText = `Leve couldn't confirm that ${title} is signed out. Check the connection and try again.`;
+  const endedNow = ended && endedText[ended];
+  const problem = endedNow ?? (failed ? failedText : null);
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: said and closed once, when it is gone
+  useEffect(() => {
+    if (!gone) return;
+    haptic.success();
+    announce(`${title} is signed out`);
+    onClose();
+  }, [gone]);
+  useEffect(() => {
+    if (!endedNow) return;
+    haptic.warning();
+    announce(endedNow);
+  }, [endedNow]);
   const signOut = async () => {
     if (busy) return;
     setBusy(true);
     setFailed(false);
     try {
       const why = await signOutOtherPhone(phoneKey, phone.id);
-      if (why) {
-        haptic.warning();
-        announce(endedText[why]);
-        onEnded(why);
-      } else {
-        haptic.success();
-        announce(`${title} is signed out`);
-        onSignedOut();
-      }
+      if (why) onEnded(why);
+      else onSignedOut();
     } catch {
+      // Closed meanwhile: a newer list had shown that it is signed out.
+      if (!open.current) return;
       haptic.warning();
+      announce(failedText);
       setFailed(true);
-      void onFailed().then((gone) => announce(gone ? `${title} is signed out` : SIGN_OUT_FAILED));
+      onFailed();
     } finally {
       setBusy(false);
     }
@@ -135,31 +155,18 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
   const [about, setAbout] = useState(false);
   const [asking, setAsking] = useState<AccountPhone | null>(null);
 
-  /** Closes the question about a phone, unless it is about another one by now. */
-  const settle = useCallback(
-    (settled: (id: string) => boolean) =>
-      setAsking((phone) => (phone && settled(phone.id) ? null : phone)),
-    [],
-  );
-  /** Resolves to the phones, when their list came in and still counts. */
-  const load = useCallback(async (): Promise<AccountPhone[] | null> => {
+  const load = useCallback(async () => {
     change.current += 1;
     const asked = change.current;
     try {
       const listed = await listPhones(phoneKey);
-      if (asked !== change.current) return null;
-      setPhones(listed);
-      if (!Array.isArray(listed)) return null;
-      // Signed out from another phone meanwhile, or only the answer was lost: nothing left to ask.
-      settle((phone) => !listed.some(({ id }) => id === phone));
-      return listed;
+      if (asked === change.current) setPhones(listed);
     } catch {
-      if (asked !== change.current) return null;
+      if (asked !== change.current) return;
       // A list that is there already stays: coming back without a connection takes nothing away.
       setPhones((current) => (current === "loading" ? "failed" : current));
-      return null;
     }
-  }, [phoneKey, settle]);
+  }, [phoneKey]);
   useEffect(() => {
     void load();
     const watch = AppState.addEventListener("change", (state) => {
@@ -223,22 +230,19 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
           key={asking.id}
           phoneKey={phoneKey}
           phone={asking}
+          gone={Array.isArray(phones) && !phones.some(({ id }) => id === asking.id)}
           ended={phones === "signedOut" || phones === "accountDeleted" ? phones : null}
           onSignedOut={() => {
             change.current += 1;
             setPhones((current) =>
               Array.isArray(current) ? current.filter(({ id }) => id !== asking.id) : current,
             );
-            settle((id) => id === asking.id);
           }}
           onEnded={(why) => {
             change.current += 1;
             setPhones(why);
           }}
-          onFailed={async () => {
-            const listed = await load();
-            return !!listed && !listed.some(({ id }) => id === asking.id);
-          }}
+          onFailed={() => void load()}
           onClose={() => setAsking(null)}
         />
       ) : null}
