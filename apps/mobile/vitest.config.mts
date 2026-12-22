@@ -9,6 +9,8 @@ export default defineProject({
       { find: "node:sqlite", replacement: support("node-sqlite.ts") },
       // Native-only modules get Node stand-ins in tests.
       { find: "expo/fetch", replacement: support("expo-fetch.ts") },
+      { find: "expo-constants", replacement: support("expo-constants.ts") },
+      { find: "expo-device", replacement: support("expo-device.ts") },
       { find: "expo-crypto", replacement: support("expo-crypto.ts") },
       { find: "expo-file-system", replacement: support("expo-file-system.ts") },
       { find: "expo-updates", replacement: support("expo-updates.ts") },

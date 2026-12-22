@@ -6,7 +6,7 @@ import { APPLE_AUTH, CLERK_API } from "./account-deletion.ts";
 import { AccountObject, RestoreMarker } from "./account-object.ts";
 import { CONSENT_PATH } from "./consent.ts";
 import { ACCOUNT_DELETE_PATH, ACCOUNT_HEADER, CLIENT_HEADER } from "./gate.ts";
-import { fakeObjectStorage } from "./object-storage-fake.ts";
+import { fakeKeyValues, fakeObjectStorage } from "./object-storage-fake.ts";
 
 // The account object on Node (cloudflare:workers is a stand-in, see vitest.config.ts) with its
 // storage on Node's SQLite, its marker object in memory, and Clerk and Apple faked at fetch.
@@ -114,14 +114,9 @@ function account(env: Record<string, string> = SECRETS) {
   const faults = Object.assign(fake.faults, { marker: false });
   const marker = new RestoreMarker(
     {
-      storage: {
-        get: async (key: string) => markerStorage.get(key),
-        put: async (key: string, value: unknown) => {
-          if (faults.marker) throw new Error("the marker object was reset");
-          markerStorage.set(key, value);
-        },
-        delete: async (key: string) => markerStorage.delete(key),
-      },
+      storage: fakeKeyValues(markerStorage, () => {
+        if (faults.marker) throw new Error("the marker object was reset");
+      }),
     } as never,
     {} as never,
   );
@@ -192,6 +187,23 @@ describe("deleting an account from the phone", () => {
     const object = one.start();
     const lineage = await withData(object);
     expect(one.tables()).toContain("records");
+
+    await one.marker.addPhone({
+      id: "phone",
+      session: "sess_phone",
+      name: "iPhone",
+      model: null,
+      keyHash: "h",
+    });
+    await one.marker.addPhone({
+      id: "gone",
+      session: "sess_gone",
+      name: "Old iPhone",
+      model: null,
+      keyHash: "g",
+    });
+    await one.marker.signOutPhone({ id: "phone", keyHash: "h", notBefore: 0 }, "gone");
+    expect([...one.markerStorage.keys()].sort()).toEqual(["consent", "ended:sess_gone", "phones"]);
 
     const reply = await post(object, ACCOUNT_DELETE_PATH, { appleAuthorizationCode: "code" });
     expect(reply).toEqual({ status: 200, body: { deleted: true } });
@@ -644,5 +656,89 @@ describe("consent to keep the account's data here", () => {
       status: "accepted",
     });
     expect(await titles()).toBe(true);
+  });
+});
+
+describe("an account's phones", () => {
+  const phone = (n: number) => ({
+    id: `phone_${n}`,
+    session: `sess_${n}`,
+    name: "iPhone",
+    model: null,
+    keyHash: `hash_${n}`,
+  });
+  const key = (n: number) => ({ id: `phone_${n}`, keyHash: `hash_${n}`, notBefore: 0 });
+
+  it("forget everything with the account, however many were signed out", async () => {
+    const one = account();
+    for (let i = 0; i < 200; i++) await one.marker.addPhone(phone(i));
+    expect(one.markerStorage.size).toBeGreaterThan(128);
+    await one.marker.markDeleted();
+    expect([...one.markerStorage.keys()]).toEqual(["deleted"]);
+    expect(await one.marker.usePhone(key(199))).toBe("deleted");
+    expect(await one.marker.addPhone(phone(500))).toBe("deleted");
+  });
+
+  it("are forgotten together with recording the deletion, or not at all", async () => {
+    const one = account();
+    for (let i = 0; i < 200; i++) await one.marker.addPhone(phone(i));
+    // As the object commits: what is written without awaiting anything in between goes together.
+    // The deletion is noted before the first of its writes is done.
+    const { storage } = (one.marker as unknown as { ctx: { storage: object } }).ctx;
+    const started: string[] = [];
+    let finished = 0;
+    for (const name of ["put", "delete"] as const) {
+      const write = Reflect.get(storage, name) as (...args: unknown[]) => Promise<unknown>;
+      Object.assign(storage, {
+        [name]: async (...args: unknown[]) => {
+          started.push(`${name} after ${finished}`);
+          const result = await write(...args);
+          finished += 1;
+          return result;
+        },
+      });
+    }
+    await one.marker.markDeleted();
+    expect(started).toEqual(["delete after 0", "delete after 0", "put after 0"]);
+  });
+
+  it("stay signed out after the account's database goes back in time", async () => {
+    const one = account();
+    await one.marker.addPhone(phone(1));
+    await one.marker.addPhone(phone(2));
+    await withData(one.start());
+    await one.marker.signOutPhone(key(2), "phone_1");
+    // A restore: the marker notes it, and the restarted object answers with an older database.
+    await one.marker.mark();
+    expect((await post(one.start(), "/sync/hello", { releases: ["1.0"], app: "t" })).status).toBe(
+      200,
+    );
+    expect(await one.marker.usePhone(key(1))).toBe("refused");
+    expect(await one.marker.sessionEnded("sess_1")).toBe(true);
+    expect(await one.marker.usePhone(key(2))).toEqual({ session: "sess_2" });
+  });
+
+  it("are signed out by the operator, alone or with the account's data", async () => {
+    const one = account();
+    const object = one.start();
+    await one.marker.addPhone(phone(1));
+    // Before the account has any data, too.
+    expect(await post(object, "/admin/sign-out", {})).toEqual({
+      status: 200,
+      body: { signedOut: 1 },
+    });
+    expect(await one.marker.usePhone(key(1))).toBe("refused");
+
+    await withData(object);
+    await one.marker.addPhone(phone(2));
+    expect((await post(object, "/admin/delete", {})).status).toBe(200);
+    expect(await one.marker.usePhone(key(2))).toBe("refused");
+    expect(await one.marker.sessionEnded("sess_2")).toBe(true);
+
+    // Without any data there is no account to delete, but its phones still go.
+    const empty = account();
+    await empty.marker.addPhone(phone(3));
+    expect((await post(empty.start(), "/admin/delete", {})).status).toBe(404);
+    expect(await empty.marker.usePhone(key(3))).toBe("refused");
   });
 });

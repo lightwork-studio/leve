@@ -369,7 +369,7 @@ describe("settings", () => {
   });
 });
 
-describe("partially synced records (synthetic release 1.1)", () => {
+describe("partially synced records (synthetic release 1.2)", () => {
   it("become conflicts when a newer copy or a deletion is downloaded", async () => {
     const server = world.server({ releases: ["1.0"] });
     const phone = await world.phone("phone", {
@@ -377,7 +377,7 @@ describe("partially synced records (synthetic release 1.1)", () => {
       server: "s",
       transport: server.transport("alice"),
       contract: rehearsalContract,
-      releases: ["1.0", "1.1"],
+      releases: ["1.0", "1.2"],
     });
     phone.store.put("workout", "w1", workout("Run", { effortRating: 6 }));
     phone.store.put("workout", "w2", workout("Walk", { effortRating: 3 }));

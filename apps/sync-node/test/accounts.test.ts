@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createNodeSqliteEngine } from "@leve/storage/node";
+import { cleanDeviceName } from "@leve/sync/server";
 import { afterAll, describe, expect, it } from "vitest";
-import { Accounts, cleanDeviceName, deviceAuthenticator, PAIRING_MS } from "../src/accounts.ts";
+import { Accounts, deviceAuthenticator, PAIRING_MS } from "../src/accounts.ts";
 
 const dirs: string[] = [];
 afterAll(() => {

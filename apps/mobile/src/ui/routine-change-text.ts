@@ -71,8 +71,11 @@ const SUPERSET = {
 export function changeDetail(change: ExerciseChange, settings: Settings): string {
   switch (change.kind) {
     case "added":
-    case "replaced":
       return planLabel(change.after, settings);
+    case "replaced":
+      return [planLabel(change.after, settings), change.moved && "moved"]
+        .filter(Boolean)
+        .join(" · ");
     case "removed":
       return "Removed in this workout · leaves the routine";
     case "changed": {

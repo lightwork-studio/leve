@@ -28,7 +28,7 @@ it("folds the week for the tab on show, and gives each tab its own state back", 
   const app = () =>
     h(
       WeekBarFoldContext.Provider,
-      { value: { height: 140, covered: 90, setFolded } },
+      { value: { height: 140, covered: 90, spans: 34, setFolded } },
       h(Tab, { name: "train" }),
       h(Tab, { name: "history" }),
     );

@@ -83,18 +83,46 @@ export function syncResponse(reply: Reply<unknown>): Response {
   return new Response(JSON.stringify(reply.body), { status: reply.status, headers });
 }
 
-/** Reads a sync request's JSON body, refusing more than the protocol's request size in bytes. */
-export async function readSyncBody(
+/** Reads a request's body, refusing more than the protocol's request size in bytes. */
+export async function readBodyBytes(
   request: Request,
-): Promise<{ body: unknown } | { refused: Reply<never> }> {
+): Promise<{ bytes: Uint8Array<ArrayBuffer> } | { refused: Reply<never> }> {
   const declared = Number(request.headers.get("content-length") ?? 0);
   if (declared > MAX_REQUEST_BYTES) {
     return { refused: errorReply("invalid_request", "request body too large") };
   }
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.byteLength > MAX_REQUEST_BYTES) {
-    return { refused: errorReply("invalid_request", "request body too large") };
+  // Counted as it arrives: a body that doesn't declare its size must not fill the memory first.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_REQUEST_BYTES) {
+      await reader.cancel().catch(() => {});
+      return { refused: errorReply("invalid_request", "request body too large") };
+    }
+    chunks.push(value);
   }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return { bytes };
+}
+
+/** Reads a sync request's JSON body, within the same size. */
+export async function readSyncBody(
+  request: Request,
+): Promise<{ body: unknown } | { refused: Reply<never> }> {
+  const read = await readBodyBytes(request);
+  return "refused" in read ? read : parseBody(read.bytes);
+}
+
+export function parseBody(bytes: Uint8Array): { body: unknown } | { refused: Reply<never> } {
   try {
     return { body: JSON.parse(new TextDecoder().decode(bytes)) };
   } catch {

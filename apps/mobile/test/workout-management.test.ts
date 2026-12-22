@@ -4820,7 +4820,15 @@ it("shows an exercise's image at the top of its screen, before its notes", async
   expect(host.textContent).not.toContain("[video ");
   expect(order()).toBe("muscles first");
   await act(() => root.render(h("div")));
-  detailId = "builtin:plank-shoulder-tap";
+  // An exercise of the user's own never has an image.
+  detailId = createCustomExercise(store, {
+    name: "Landmine row",
+    type: "weight_reps",
+    equipment: "plate",
+    primaryMuscle: "lats",
+    secondaryMuscles: [],
+    usesBodyweight: false,
+  }).id;
   await act(() => root.render(h(ExerciseScreen)));
   expect(host.textContent).toContain("[muscles with figure]");
   expect(host.textContent).not.toContain("[video ");

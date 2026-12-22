@@ -12,6 +12,7 @@ import { groupByMonth, summarize, type WorkoutTree } from "../model/past-workout
 import {
   buildProgress,
   type ExerciseHistory,
+  type ExerciseSession,
   liveRecords,
   recordsByWorkout,
   workoutRecords,
@@ -508,6 +509,30 @@ export function liveWorkoutRecords(store: DeviceStore, progress: ProgressData, t
     countWarmups: progress.settings.countWarmups,
     bodyweightKg: bodyweightLookup(store, progress.measurements)(start),
   });
+}
+
+/**
+ * One exercise's session in a workout, finished or not, with the figures it would have once saved.
+ * Null when the workout has no sets of it.
+ */
+export function exerciseSessionOf(
+  store: DeviceStore,
+  progress: ProgressData,
+  tree: WorkoutTree,
+  exerciseId: string,
+): ExerciseSession | null {
+  const { content } = tree.workout;
+  const saved: WorkoutTree = {
+    ...tree,
+    workout: { ...tree.workout, content: { ...content, endedAt: content.startedAt } },
+    entries: tree.entries.filter(({ entry }) => entry.content.exerciseId === exerciseId),
+  };
+  const { byExercise } = buildProgress([saved], {
+    countWarmups: progress.settings.countWarmups,
+    bodyweightAt: bodyweightLookup(store, progress.measurements),
+    usesBodyweight: bodyweightFlags(store),
+  });
+  return byExercise.get(exerciseId)?.sessions[0] ?? null;
 }
 
 /**

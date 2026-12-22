@@ -171,24 +171,24 @@ const workoutWithPlan = (title: string, extra: JsonObject = {}) =>
   workout(title, { initialPlan: null, ...extra });
 
 /**
- * Rehearsal (synthetic 1.1): an archived 1.0 peer editing a workout keeps a stored effortRating,
- * a 1.1 writer clears it with null, and fields a release lacks are left out of its answers.
+ * Rehearsal (synthetic 1.2): an archived 1.0 peer editing a workout keeps a stored effortRating,
+ * a 1.2 writer clears it with null, and fields a release lacks are left out of its answers.
  */
 export function checkOmissionRule(variant: Variant = {}): Promise<void> {
   return inWorld(async (world) => {
     const service = variant.serviceContract?.(rehearsalContract);
     const server = world.server({
       contract: rehearsalContract,
-      releases: ["1.0", "1.1"],
+      releases: ["1.0", "1.2"],
       ...(service ? { serviceContract: service } : {}),
     });
     const { phone: current } = await phone(world, server, "new", variant, {
       contract: rehearsalContract,
-      releases: ["1.0", "1.1"],
+      releases: ["1.0", "1.2"],
     });
     current.store.put("workout", "w1", workoutWithPlan("Legs", { effortRating: 0 }));
     expect(await current.sync()).toMatchObject({ state: "synced", pushed: 1 });
-    expect(current.store.syncState().release).toBe("1.1");
+    expect(current.store.syncState().release).toBe("1.2");
     expect(current.client.featureAvailable(REHEARSAL_FEATURE)).toBe(true);
     expect((await server.row("alice", "workout", "w1"))?.content).toEqual(
       workoutWithPlan("Legs", { effortRating: 0 }),
@@ -239,7 +239,7 @@ export function checkOmissionRule(variant: Variant = {}): Promise<void> {
       workoutWithPlan("Legs again", { effortRating: null }),
     );
 
-    // A 1.1 writer must send the field: missing is invalid, null clears, bounds apply.
+    // A 1.2 writer must send the field: missing is invalid, null clears, bounds apply.
     const newer = new Peer1(server.transport("alice"), "p11", rehearsalFrozen());
     await newer.pull();
     const put = newer.put("workout", "w1", workoutWithPlan("v11", { effortRating: 10 }));
@@ -262,9 +262,9 @@ export function checkOmissionRule(variant: Variant = {}): Promise<void> {
 }
 
 /**
- * Rehearsal (synthetic 1.1): a 1.1 client on a 1.0-only server negotiates 1.0, disables the new
+ * Rehearsal (synthetic 1.2): a 1.2 client on a 1.0-only server negotiates 1.0, disables the new
  * feature, keeps the value it holds, reports the upload as partial (never synced), and resends it
- * in full once the server supports 1.1.
+ * in full once the server supports 1.2.
  */
 export function checkPartialUpload(variant: Variant = {}): Promise<void> {
   return inWorld(async (world) => {
@@ -272,7 +272,7 @@ export function checkPartialUpload(variant: Variant = {}): Promise<void> {
     const clientContract = variant.clientContract?.(rehearsalContract) ?? rehearsalContract;
     const { phone: device, net } = await phone(world, server, "new", variant, {
       contract: clientContract,
-      releases: ["1.0", "1.1"],
+      releases: ["1.0", "1.2"],
     });
     expect(device.client.featureAvailable(REHEARSAL_FEATURE)).toBe(true);
     device.store.put("workout", "w1", workoutWithPlan("Run", { effortRating: 6 }));
@@ -304,12 +304,12 @@ export function checkPartialUpload(variant: Variant = {}): Promise<void> {
     await device.sync();
     expectPartial();
 
-    await server.restart({ contract: rehearsalContract, releases: ["1.0", "1.1"] });
+    await server.restart({ contract: rehearsalContract, releases: ["1.0", "1.2"] });
     expect(await device.sync()).toMatchObject({ state: "synced", pushed: 1 });
-    expect(device.store.syncState().release).toBe("1.1");
+    expect(device.store.syncState().release).toBe("1.2");
     expect(device.client.featureAvailable(REHEARSAL_FEATURE)).toBe(true);
     expect(net.log.filter((e) => e.path === "/sync/push").at(-1)?.request).toEqual({
-      release: "1.1",
+      release: "1.2",
       lineage: device.store.syncState().lineage,
       submissions: [
         {
@@ -336,15 +336,15 @@ export function checkPartialUpload(variant: Variant = {}): Promise<void> {
 /** Without a common release the answer is update_required naming the side behind; data stays. */
 export function checkNoCommonRelease(): Promise<void> {
   return inWorld(async (world) => {
-    // A server that only speaks 1.1, an archived 1.0 peer and a current 1.0-only client.
-    const newOnly = world.server({ contract: rehearsalContract, releases: ["1.1"] });
+    // A server that only speaks 1.2, an archived 1.0 peer and a current 1.0-only client.
+    const newOnly = world.server({ contract: rehearsalContract, releases: ["1.2"] });
     const old = new Peer1(newOnly.transport("alice"));
     expect(await old.hello()).toEqual({
       error: {
         code: "update_required",
         message: expect.any(String),
         update: "client",
-        serverReleases: ["1.1"],
+        serverReleases: ["1.2"],
       },
     });
     const { phone: oldApp } = await phone(world, newOnly, "old-app", {}, { releases: ["1.0"] });
@@ -356,7 +356,7 @@ export function checkNoCommonRelease(): Promise<void> {
     expect(oldApp.store.summary()).toMatchObject({ pending: 2 });
     expect(await newOnly.rows("alice")).toEqual([]);
 
-    // A current client that only speaks 1.1 against a 1.0-only server: the server is behind.
+    // A current client that only speaks 1.2 against a 1.0-only server: the server is behind.
     const oldServer = world.server({ releases: ["1.0"] });
     const { phone: newApp } = await phone(
       world,
@@ -365,7 +365,7 @@ export function checkNoCommonRelease(): Promise<void> {
       {},
       {
         contract: rehearsalContract,
-        releases: ["1.1"],
+        releases: ["1.2"],
       },
     );
     newApp.store.put("workout", "w1", workoutWithPlan("Kept", { effortRating: 4 }));
@@ -377,8 +377,8 @@ export function checkNoCommonRelease(): Promise<void> {
     expect(newApp.store.summary()).toMatchObject({ pending: 1, inFlight: 0 });
     expect(await oldServer.rows("alice")).toEqual([]);
 
-    // Once the server speaks 1.1 the paused work goes through.
-    await oldServer.restart({ contract: rehearsalContract, releases: ["1.0", "1.1"] });
+    // Once the server speaks 1.2 the paused work goes through.
+    await oldServer.restart({ contract: rehearsalContract, releases: ["1.0", "1.2"] });
     expect(await newApp.sync()).toMatchObject({ state: "synced", pushed: 1 });
     expect((await oldServer.row("alice", "workout", "w1"))?.content).toEqual(
       workoutWithPlan("Kept", { effortRating: 4 }),

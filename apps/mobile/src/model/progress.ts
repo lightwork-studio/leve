@@ -400,6 +400,50 @@ export function liveRecords(
   return found;
 }
 
+/** An exercise's session in the workout in progress. */
+export interface LiveSession {
+  /** With every open set logged as entered. */
+  planned: ExerciseSession;
+  /** With only the sets logged so far. */
+  logged: ExerciseSession | null;
+  /** Sets logged, of all its sets. */
+  done: number;
+  sets: number;
+}
+
+/** Where the workout in progress would leave one of an exercise's metrics. */
+export interface LiveStanding {
+  value: number;
+  /** The sets logged so far already reach the value, so it no longer depends on the open ones. */
+  earned: boolean;
+  /** The latest earlier session with a value. */
+  last: { time: number; value: number } | null;
+  /** The record it would beat. Null when it beats none, or there is no earlier value to beat. */
+  beaten: number | null;
+}
+
+/** A live session's standing against the finished ones. Null when it has no value for the metric. */
+export function liveStanding(
+  history: ExerciseHistory,
+  live: LiveSession,
+  metric: ExerciseMetric,
+): LiveStanding | null {
+  const value = metricValue(live.planned, metric);
+  if (value === null) return null;
+  const logged = live.logged && metricValue(live.logged, metric);
+  const record = exerciseRecords(history).find((held) => held.metric === metric);
+  // Sessions are newest first.
+  const last = history.sessions.find(
+    (session) => session.time < live.planned.time && metricValue(session, metric) !== null,
+  );
+  return {
+    value,
+    earned: logged !== null && !beats(value, logged),
+    last: last ? { time: last.time, value: metricValue(last, metric) as number } : null,
+    beaten: record && beats(value, record.value) ? record.value : null,
+  };
+}
+
 /** A workout's records, and the exercises it was the first session of. */
 export interface HeldRecords {
   records: readonly WorkoutRecord[];
@@ -463,48 +507,4 @@ export function recentRecords(
     }
   }
   return Number.isFinite(limit) ? found.slice(0, limit) : found;
-}
-
-/** One of the lifts trained most, with its main measure over its latest sessions. */
-export interface MainLift {
-  history: ExerciseHistory;
-  metric: ExerciseMetric;
-  /** The measure in up to 12 latest sessions, oldest first. */
-  values: number[];
-  latest: number;
-  /** Latest minus the first of those sessions. */
-  change: number;
-}
-
-/**
- * The exercises trained most in the three months to `now` (then most overall, then most recently),
- * each with the first measure its type charts (estimated 1RM for weight and reps).
- */
-export function mainLifts(index: ProgressIndex, now: number, limit: number): MainLift[] {
-  const since = rangeStart("3M", now);
-  const recent = (history: ExerciseHistory) =>
-    history.sessions.filter((session) => session.time >= since).length;
-  const ranked = index.exercises
-    .map((history) => ({ history, recent: recent(history) }))
-    .sort(
-      (a, b) =>
-        b.recent - a.recent ||
-        b.history.sessions.length - a.history.sessions.length ||
-        (b.history.sessions[0]?.time ?? 0) - (a.history.sessions[0]?.time ?? 0),
-    );
-  const lifts: MainLift[] = [];
-  for (const { history } of ranked) {
-    if (lifts.length >= limit) break;
-    const metric = exerciseMetrics(history.type, history.usesBodyweight)[0];
-    if (!metric) continue;
-    const values = history.sessions
-      .slice(0, 12)
-      .map((session) => metricValue(session, metric))
-      .filter((value): value is number => value !== null)
-      .reverse();
-    const latest = values.at(-1);
-    if (latest === undefined) continue;
-    lifts.push({ history, metric, values, latest, change: latest - (values[0] as number) });
-  }
-  return lifts;
 }

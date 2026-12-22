@@ -223,7 +223,7 @@ describe("HTTP boundary", () => {
         error: {
           code: "unsupported_release",
           message: expect.any(String),
-          serverReleases: ["1.0"],
+          serverReleases: ["1.0", "1.1"],
         },
       },
     });
@@ -277,7 +277,7 @@ describe("HTTP boundary", () => {
           code: "update_required",
           message: expect.any(String),
           update: "server",
-          serverReleases: ["1.0"],
+          serverReleases: ["1.0", "1.1"],
         },
       },
     });

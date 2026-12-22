@@ -43,6 +43,7 @@ import {
   mcpResource,
   SCOPES_HEADER,
 } from "./gate.ts";
+import { type KeyCheck, PhoneList, type PhoneRegistry } from "./phones.ts";
 
 const ROUTES = { "/sync/hello": "hello", "/sync/push": "push", "/sync/pull": "pull" } as const;
 
@@ -72,10 +73,13 @@ const CONSENT_LOOKUP_MS = 60_000;
  * Remembers, outside the account's own database, what that database can't keep itself: that the
  * account is being restored to an earlier point in time (a restore rolls back everything in it, so
  * the note that a new lineage is due can't live there), that the account was deleted (deleting
- * it removes the whole database), and its owner's consent to keep their data here (see consent.ts),
- * which a restore mustn't undo. One marker object per account.
+ * it removes the whole database), its owner's consent to keep their data here (see consent.ts) and
+ * the phones signed in to it (see phones.ts), which a restore mustn't undo. One marker object per
+ * account.
  */
-export class RestoreMarker extends DurableObject<Env> {
+export class RestoreMarker extends DurableObject<Env> implements PhoneRegistry {
+  readonly #phones = new PhoneList(this.ctx.storage);
+
   async mark(): Promise<void> {
     await this.ctx.storage.put("pending", true);
   }
@@ -87,14 +91,22 @@ export class RestoreMarker extends DurableObject<Env> {
   }
   /**
    * For good: the account's id never holds data again. Only the time of the deletion is kept; the
-   * consent goes with the account.
+   * consent and the phones go with the account.
    */
   async markDeleted(): Promise<void> {
-    // The consent goes first: once `deleted` is set, nothing records consent again (see below).
-    await this.ctx.storage.delete("consent");
-    if ((await this.ctx.storage.get<string>("deleted")) === undefined) {
-      await this.ctx.storage.put("deleted", new Date().toISOString());
+    const deleted = await this.ctx.storage.get<string>("deleted");
+    const keys = ["consent", ...(await this.#phones.storedKeys())];
+    // Written with nothing awaited in between, so all of it happens or none: a marker that forgot
+    // which phones were signed out but not that the account is gone would let them back in.
+    const writes: Promise<unknown>[] = [];
+    // A storage call takes at most 128 keys.
+    for (let i = 0; i < keys.length; i += 128) {
+      writes.push(this.ctx.storage.delete(keys.slice(i, i + 128)));
     }
+    if (deleted === undefined) {
+      writes.push(this.ctx.storage.put("deleted", new Date().toISOString()));
+    }
+    await Promise.all(writes);
   }
   /**
    * Keeps the owner's agreement, unless one to the current wording is already on record: that one
@@ -111,6 +123,34 @@ export class RestoreMarker extends DurableObject<Env> {
     if (kept) return kept;
     await this.ctx.storage.put("consent", record);
     return record;
+  }
+  async #isDeleted(): Promise<boolean> {
+    return (await this.ctx.storage.get<string>("deleted")) !== undefined;
+  }
+  // The account's phones, for the gate. A deleted account says so, so its phones can too.
+  async usePhone(key: KeyCheck) {
+    if (await this.#isDeleted()) return "deleted" as const;
+    return (await this.#phones.use(key)) ?? ("refused" as const);
+  }
+  async addPhone(phone: Parameters<PhoneList["add"]>[0]) {
+    if (await this.#isDeleted()) return "deleted" as const;
+    return (await this.#phones.add(phone)) ?? ("refused" as const);
+  }
+  async listPhones(own: KeyCheck) {
+    const asking = await this.usePhone(own);
+    return typeof asking === "string" ? asking : this.#phones.list(own.notBefore);
+  }
+  async signOutPhone(own: KeyCheck, id: string) {
+    const asking = await this.usePhone(own);
+    if (typeof asking === "string") return asking;
+    await this.#phones.signOut(id);
+    return "done" as const;
+  }
+  signOutAllPhones() {
+    return this.#phones.signOutAll();
+  }
+  sessionEnded(session: string) {
+    return this.#phones.sessionEnded(session);
   }
   async status(): Promise<{ pending: boolean; deleted: boolean; consent: ConsentRecord | null }> {
     const [pending, deleted, consent] = await Promise.all([
@@ -425,6 +465,12 @@ export class AccountObject extends DurableObject<Env> {
       const reply: Reply<unknown> = await this.#service[route](account, read.body);
       return syncResponse(reply);
     }
+    // Works without any synced data too: phones sign in before they first sync.
+    if (path === "/admin/sign-out") {
+      return json(200, { signedOut: await this.#marker(account).signOutAllPhones() });
+    }
+    // The phones of a deleted account go first: their keys would otherwise sync it back into being.
+    if (path === "/admin/delete") await this.#marker(account).signOutAllPhones();
     // Admin requests never create an account.
     const store = this.#store;
     if (!store) return json(404, errorReply("invalid_request", "no such account").body);

@@ -342,7 +342,10 @@ synced is not enough when there is nothing the person can do about it.
   the sync that is running ends it: an upload waiting for its answer, the download after a server
   restore or one filling in a server copy, a connection still being made, or unsynced work on its
   way to the server and back. Being offline or a server that is briefly down needs no decision:
-  the app keeps trying, and a day without syncing shows a note.
+  the app keeps trying, and a day without syncing shows a note. A sign-in the server refused is
+  asked about at once, and while the app is in use it is also tried again on its own with a fresh
+  token (after a minute, then every five minutes), so a refusal that passes doesn't hold changes
+  back until the app next opens.
 - **Every question that stops sync can't be put off.** Combining with an account, switching accounts
   or servers, signing in again (or connecting a paired server again), updating the app and each
   conflict are asked until answered. No answer may hide a question while sync stays stopped (no "Not
@@ -362,7 +365,11 @@ synced is not enough when there is nothing the person can do about it.
 - **A workout being logged is never interrupted.** Questions wait while a workout is logged on
   this phone (started or logged here, or open on its live or finish screen; one already running
   when a version with this rule first opens counts too), and come up as soon as it ends;
-  meanwhile every screen says a question is waiting. A workout running on another phone, which
+  meanwhile every screen says a question is waiting. When that question is to sign in again (or
+  connect a paired server again), the note says so instead, as a problem: nothing syncs until
+  then, and the workout's changes stay on the phone. For the sign-in, the note also opens it
+  during the workout, only when tapped; closing it leaves the note, and the question still comes up
+  when the workout ends. A workout running on another phone, which
   syncs here and shows as in progress, doesn't hold questions back. Replacing this phone's data for
   another account waits for the same workout only, with the same note.
 
@@ -426,6 +433,16 @@ returns the current copy so the client can read again. MCP has no saved rejected
 A workout syncs from the moment it starts, so other devices and MCP can see and edit it. It counts
 towards history, statistics, records and exports only once finished, and is never discarded
 automatically. A device runs at most one workout at a time.
+
+Swapping a planned exercise for another records, on the workout entry, which exercise of the
+workout's initial plan it took the place of (`replacedPlanExercise`, release 1.1). The routine
+update then lists the swap as one replaced exercise wherever the entry has moved; without it, the
+update pairs a removed and an added exercise only by place. A signed-in phone writes it only once
+sync has settled on a release that has the field. Finishing a workout without an account clears it,
+after the routine update has used it, so signing in later to a server without the field leaves
+nothing partially synced. One still set when the phone signs in mid-workout, or moves to a server
+without the field, follows the rule for partially synced records: the entry is sent without it and
+again in full once the server supports it.
 
 ## Storage upgrades
 

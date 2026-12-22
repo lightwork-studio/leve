@@ -103,6 +103,17 @@ App Store build signs in with Clerk's production instance and syncs with the pro
 store build. Keep those keys out of the EAS `production` environment: its values would override
 them in updates but not in builds. Browsers never sync.
 
+Clerk keeps a session for days only, so it isn't what the phone syncs with for long. Once the person
+has signed in and agreed to keep their workouts on the server, the phone trades the session for a
+key of its own (`src/sync/phone-key.ts`, see [Phones](../sync-cloudflare/README.md#phones)), keeps
+it in the keychain for this phone only, and signs out of Clerk. Until it has a key, because the
+server can't be reached, say, it syncs with the Clerk session and asks again every few minutes.
+A Clerk session that is left over, such as the one from deleting the account, is ended.
+Signing out takes a connection, since the server has to stop accepting the key; pausing sync and
+turning it off don't. `useLeveSignIn` says who is signed in, whichever way: don't ask Clerk.
+With a key, Settings lists the account's phones and can sign out any other one
+(`src/sync/phones-section.tsx`).
+
 Every build can also sync with a server the person runs
 ([apps/sync-node](../sync-node/README.md)), whatever server the build has. Under Settings, Sync
 server, they paste the pairing link its operator gives them, or open it on the phone; the app
@@ -122,8 +133,9 @@ for an endpoint on the sync server's own HTTPS origin. Servers people run themse
 MCP yet, so the group stays hidden while the phone syncs with one, or with nothing.
 
 **Deleting the account.** Settings, Leve account, Delete account (signed in, on a build with its own
-server, whichever destination the phone syncs with) explains what goes and asks once. Then the Apple sheet asks for a fresh authorization code,
-which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
+server, whichever destination the phone syncs with) explains what goes and asks once. A phone with
+its own key then signs in with Apple for this alone, to the same account, as the server takes no key
+for it. Then the Apple sheet asks for a fresh authorization code, which the server needs to revoke Sign in with Apple. The server deletes the account's synced data,
 the Sign in with Apple grant and the Clerk user. The phone keeps every workout it shows as data
 that never synced, then signs out. If no answer arrives, the next sync tells: the phone forgets
 the account once the server says it was deleted or its sign-in ends (other than by signing out), and otherwise carries on. Other phones signed in to the account show
