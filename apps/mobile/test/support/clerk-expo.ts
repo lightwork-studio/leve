@@ -43,11 +43,14 @@ export const clerk = {
     identityToken: string | null;
   }>,
   signOutFails: false,
+  /** The server fails the sign-out, after which Clerk no longer says who is signed in. */
+  signOutUnsure: false,
   /** Signing out finishes only once this settles. */
   signOutHold: null as Promise<void> | null,
   providerProps: null as Record<string, unknown> | null,
   reset() {
     clerk.signOutFails = false;
+    clerk.signOutUnsure = false;
     clerk.signOutHold = null;
     clerk.providerProps = null;
     clerk.loaded = true;
@@ -99,6 +102,7 @@ export function useAuth() {
       // As the real one: until the request is answered, nobody knows who is signed in.
       clerk.loaded = false;
       await clerk.signOutHold;
+      if (clerk.signOutUnsure) throw new Error("the server failed");
       clerk.loaded = true;
       clerk.signedIn = false;
     },

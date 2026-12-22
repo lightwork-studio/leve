@@ -26,6 +26,23 @@ export function signedOutOnPurpose(): boolean {
 
 export function setSignedOutOnPurpose(value: boolean): void {
   writeDevicePreference(SIGNED_OUT, value);
+  if (value) setSigningInAgain(false);
+}
+
+const SIGNING_IN_AGAIN = "sync.signingInAgain";
+
+/**
+ * Whether a sign-in the server refused was signed out here to start a new one, and nobody has signed
+ * in since: it is under way, failed or was dismissed, perhaps before the app last closed. The app
+ * still asks for it then, even on a phone that never synced, and that sign-out says nothing about
+ * an account deletion that wasn't answered.
+ */
+export function signingInAgain(): boolean {
+  return readDevicePreference(SIGNING_IN_AGAIN) === true;
+}
+
+export function setSigningInAgain(value: boolean): void {
+  if (signingInAgain() !== value) writeDevicePreference(SIGNING_IN_AGAIN, value);
 }
 
 /**

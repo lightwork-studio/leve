@@ -746,6 +746,97 @@ describe("signing in during a workout", () => {
     expect(accountBeingDeleted()).toBe("user_1");
   });
 
+  it("never brings Apple's sheet up over the workout after the dialog was closed", async () => {
+    let release = () => {};
+    clerk.signOutHold = new Promise((resolve) => {
+      release = resolve;
+    });
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    await drawLive();
+    await tap("Close");
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    await drawLive();
+    expect(clerk.calls).toEqual(["signOut"]);
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    // Asked again, it goes straight to Apple.
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("still asks, and still waits to hear about a deletion, after a restart or a pause", async () => {
+    data.account = null;
+    setAccountBeingDeleted("user_1");
+    await render();
+    await tapLine("button");
+    await dismissApple();
+    // The app closes and opens again: Clerk starts out signed out.
+    await act(() => root.unmount());
+    root = createRoot(host);
+    clerk.loaded = false;
+    await render();
+    expect(line()).toBe("");
+    clerk.loaded = true;
+    await render();
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    // Pausing says so, with the way back, and concludes nothing about the deletion either.
+    await act(async () => setSyncPaused(true));
+    expect(line()).toBe("Sync pausedResume");
+    expect(accountBeingDeleted()).toBe("user_1");
+    await act(async () => setSyncPaused(false));
+    expect(line()).toContain("Sign-in needed · not syncing");
+    expect(accountBeingDeleted()).toBe("user_1");
+
+    // Signing out on purpose later isn't a sign-in left undone.
+    clerk.signedIn = true;
+    await render();
+    clerk.signedIn = false;
+    await act(async () => setSignedOutOnPurpose(true));
+    await render();
+    expect(line()).toBe("");
+  });
+
+  it("asks nothing once someone is signed in, even if Apple never answers", async () => {
+    clerk.appleFlow = () => new Promise(() => {});
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    expect(line()).toContain("Sign-in needed · not syncing");
+    clerk.signedIn = true;
+    await render();
+    expect(line()).toBe("");
+  });
+
+  it("signs the refused session out again when that failed and left Clerk unsure", async () => {
+    let answer = () => {};
+    clerk.signOutUnsure = true;
+    clerk.signOutHold = new Promise((resolve) => {
+      answer = resolve;
+    });
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    await render();
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    await drawLive();
+    expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
+    expect(line()).toContain("Sign-in needed · not syncing");
+    clerk.signOutUnsure = false;
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+  });
+
   it("opens it from the week bar's tag while the workout is minimised", async () => {
     route.path = "/";
     await act(async () => modal.render(null));

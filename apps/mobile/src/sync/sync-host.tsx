@@ -52,8 +52,10 @@ import {
   setAccountBeingDeleted,
   setConsentRecorded,
   setSignedOutOnPurpose,
+  setSigningInAgain,
   setSyncPaused,
   signedOutOnPurpose,
+  signingInAgain,
   syncPaused,
   syncPauseIsTemporary,
   writeLastSynced,
@@ -383,15 +385,15 @@ function Sync({
   } | null>(null);
   /** Settings, opened from "Connect again": on its way, or there. Leaving it asks again. */
   const [reconnecting, setReconnecting] = useState<"going" | "there" | null>(null);
-  /**
-   * Signing in again from its question, which first signs the refused session out: `running`, or
-   * `unfinished` when it failed or was dismissed. Clerk forgets whether anyone is signed in while it
-   * signs out, and a phone that never synced has no account to ask for, so without this the question
-   * would go away with nobody signed in.
-   */
-  const [renewal, setRenewal] = useState<"running" | "unfinished" | null>(null);
-  if (renewal === "unfinished" && isSignedIn) setRenewal(null);
+  /** The sign-in running from its question, if any (see `renewSignIn`). */
   const renewing = useRef<Promise<void> | null>(null);
+  const [renewalRuns, setRenewalRuns] = useState(false);
+  useEffect(() => {
+    if (isSignedIn && !renewalRuns) setSigningInAgain(false);
+  }, [isSignedIn, renewalRuns]);
+  /** Clerk has said whether anyone is signed in. It forgets again while it signs someone out. */
+  const clerkLoaded = useRef(false);
+  if (isLoaded) clerkLoaded.current = true;
   const pathname = usePathname();
   useEffect(() => {
     if (pathname !== SETTINGS) setSettingsConsentFor(null);
@@ -418,8 +420,9 @@ function Sync({
   const logging = LOGGING_PATHS.has(pathname) || workoutHere(store) !== null;
   // The session outlives renders: it reaches these through refs, and restarts only for another
   // account or store, or when sync is paused or resumed.
-  const latest = useRef({ getToken, change, reset, userId, logging });
-  latest.current = { getToken, change, reset, userId, logging };
+  const signedIn = isLoaded ? isSignedIn : undefined;
+  const latest = useRef({ getToken, change, reset, userId, logging, signedIn });
+  latest.current = { getToken, change, reset, userId, logging, signedIn };
 
   // An account deleted from this phone (or being deleted) never syncs again, even while Clerk still
   // lists its session.
@@ -433,14 +436,14 @@ function Sync({
     if (asked === null || !isLoaded || (isSignedIn && userId === asked)) return;
     // Signed out on purpose, or to sign in again, says nothing about the deletion: wait for the
     // next sign-in.
-    if (!isSignedIn && (signedOutOnPurpose() || renewal !== null)) return;
+    if (!isSignedIn && (signedOutOnPurpose() || signingInAgain())) return;
     const data = store.syncState();
     if (data.server === server && data.account === asked) {
       latest.current.change(forgetAccount);
       writeLastSynced(null);
     }
     setAccountBeingDeleted(null);
-  }, [own, isLoaded, isSignedIn, userId, store, server, renewal]);
+  }, [own, isLoaded, isSignedIn, userId, store, server]);
 
   useEffect(() => {
     // Paused: nothing syncs until the person resumes (every screen says so, see below).
@@ -526,28 +529,34 @@ function Sync({
       throw error;
     }
   };
-  const pause = () => {
-    setRenewal(null);
-    setSyncPaused(true);
-  };
+  const pause = () => setSyncPaused(true);
+  /** Signed out here to sign in again, which hasn't happened yet: its question stays. */
+  const signInLeft = !own && !isSignedIn && clerkLoaded.current && signingInAgain();
 
   /**
-   * Runs a sign-in from the question (`work` resolves to whether someone signed in), one at a time:
-   * asked again meanwhile, say from the dialog closed and reopened, it waits for the same one.
+   * Runs a sign-in from its question, one at a time: asked again meanwhile, say from the dialog
+   * closed and reopened, it waits for the same one. `signInAnew` resolves to whether someone signed
+   * in; it runs once the refused session is signed out.
    */
-  const renewSignIn = (work: () => Promise<boolean>): Promise<void> => {
+  const renewSignIn = (signInAnew: () => Promise<boolean>): Promise<void> => {
     renewing.current ??= (async () => {
-      setRenewal("running");
-      let signedIn = false;
+      setRenewalRuns(true);
       try {
-        signedIn = await work();
-        if (signedIn) {
+        // The server refused this sign-in: start a new one. Unless Clerk knows nobody is signed in:
+        // a sign-out that failed can leave it unsure.
+        if (latest.current.signedIn !== false) {
+          setSigningInAgain(true);
+          await signOut();
+        }
+        // Closed meanwhile: Apple's sheet doesn't come up over whatever the person went back to.
+        if (openSignInPrompts > 0 && (await signInAnew())) {
           setSignedOutOnPurpose(false);
+          setSigningInAgain(false);
           session.current?.retry();
         }
       } finally {
         renewing.current = null;
-        setRenewal(signedIn ? null : "unfinished");
+        setRenewalRuns(false);
       }
     })();
     return renewing.current;
@@ -657,7 +666,7 @@ function Sync({
     // The sign-in ran out (or the server refused it): asked every time, never set aside.
     if (
       !own &&
-      (prompt?.kind === "sign_in" || renewal !== null || (isLoaded && !isSignedIn && accountData))
+      (prompt?.kind === "sign_in" || signInLeft || (isLoaded && !isSignedIn && accountData))
     ) {
       askedFor.signIn = true;
       return <SignInPrompt onSignIn={renewSignIn} onPause={pause} />;
@@ -708,7 +717,7 @@ function Sync({
           },
         },
       };
-    if (paused && (isSignedIn || accountData))
+    if (paused && (isSignedIn || accountData || signInLeft))
       return {
         question: null,
         note: {
@@ -1313,6 +1322,9 @@ function DeletedPrompt({
   );
 }
 
+/** How many sign-in questions are open: the app's own, or one opened from the note. */
+let openSignInPrompts = 0;
+
 /**
  * The sign-in ran out, or the server refused it. It can't be put off: the way out without signing
  * in is pausing sync, which every screen then shows. Opened from the note during a workout, it
@@ -1324,14 +1336,18 @@ function SignInPrompt({
   ...way
 }: {
   message?: string;
-  /** Runs the sign-in, which resolves to whether someone signed in. */
-  onSignIn: (work: () => Promise<boolean>) => Promise<void>;
+  /** Signs the refused session out, then runs the sign-in (see `renewSignIn`). */
+  onSignIn: (signInAnew: () => Promise<boolean>) => Promise<void>;
 } & ({ onPause: () => void } | { onClose: () => void })) {
-  // Read here, not passed in: the note keeps the dialog it was published with.
-  const { isSignedIn, signOut } = useAuth();
   const styles = useStyles(sheet);
   const appearance = useAppearance();
   const appleSignIn = useAppleSignIn();
+  useEffect(() => {
+    openSignInPrompts += 1;
+    return () => {
+      openSignInPrompts -= 1;
+    };
+  }, []);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const signIn = async () => {
@@ -1339,11 +1355,7 @@ function SignInPrompt({
     setBusy(true);
     setProblem(null);
     try {
-      await onSignIn(async () => {
-        // The server refused this sign-in: start a new one.
-        if (isSignedIn) await signOut();
-        return appleSignIn();
-      });
+      await onSignIn(appleSignIn);
     } catch (error) {
       setProblem(signInProblem(error));
     } finally {
