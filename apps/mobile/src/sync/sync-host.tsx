@@ -9,7 +9,6 @@ import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
 import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
-import { useAccountKnown } from "../account/account-known.ts";
 import { signInProblem, useAppleSignIn, useEndSession } from "../account/apple-sign-in.ts";
 import {
   ConsentNeedsUpdate,
@@ -171,12 +170,9 @@ function useElsewhereNote(
   };
 }
 
-const UNKNOWN_ACCOUNT = "unknown";
-
 /** A saved local choice also signs out of Leve on launch, even before Settings opens. */
 function ClerkDisconnected() {
   const { isLoaded, isSignedIn, userId } = useAuth();
-  const known = useAccountKnown();
   const endSession = useEndSession();
   const busy = useLeveAccountBusy();
   // Clerk can publish its new session after signOut resolves. Only try once for each session
@@ -200,12 +196,7 @@ function ClerkDisconnected() {
     [endSession],
   );
   useEffect(() => {
-    if (!isLoaded) {
-      // A sign-out from elsewhere failed, as after deleting an account: nobody knows whose session
-      // is left, so try once more.
-      if (known && !busy && attempted.current === null) void signOutHere(UNKNOWN_ACCOUNT);
-      return;
-    }
+    if (!isLoaded) return;
     if (!isSignedIn || !userId) {
       attempted.current = null;
       setFailed(null);
@@ -213,7 +204,7 @@ function ClerkDisconnected() {
     }
     // A sign-in can activate a session before Settings finishes saving the Leve destination.
     if (!busy && attempted.current !== userId) void signOutHere(userId);
-  }, [busy, known, isLoaded, isSignedIn, userId, signOutHere]);
+  }, [busy, isLoaded, isSignedIn, userId, signOutHere]);
   return (
     <Disconnected
       local
