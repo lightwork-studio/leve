@@ -575,7 +575,7 @@ function Section({
             </View>
             {destination === "local" ? (
               <>
-                {retryLocalSignOut ? (
+                {retryLocalSignOut?.onPress ? (
                   <ActionRow
                     label={retryLocalSignOut.label}
                     divider

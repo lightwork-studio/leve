@@ -27,15 +27,24 @@ export interface SyncNote {
   /** What is blocking sync, even when its action must wait. */
   reason?: "consent" | "local-sign-out-failed";
   /** The way back: "Resume", "Sign in", "Pause". `opensSettings` when that is all it does. */
-  action?: {
-    label: string;
-    hint: string;
-    onPress: () => void;
-    opensSettings?: boolean;
-    /** Open the question directly, without presenting the details dialog first. */
-    opensPrompt?: boolean;
-  };
+  action?: NoteAction;
 }
+
+type NoteAction = {
+  label: string;
+  hint: string;
+  opensSettings?: boolean;
+  /** Open the question directly, without presenting the details dialog first. */
+  opensPrompt?: boolean;
+} & (
+  | { onPress: () => void; dialog?: undefined }
+  /**
+   * A dialog the action opens, in place of the details. The tag or line that was tapped draws it,
+   * so it also opens above a native modal such as the live workout, where iOS can't present one
+   * from SyncHost. It closes with the note.
+   */
+  | { dialog: (onClose: () => void) => ReactElement; onPress?: undefined }
+);
 
 // SyncHost decides the note. The week bar shows it as a tag on the tabs, SyncLineLayout as a line on
 // every other screen, and screens the system draws above the app (the live workout and finishing
@@ -55,15 +64,16 @@ const same = (a: SyncNote | null, b: SyncNote | null) =>
   a?.action?.label === b?.action?.label &&
   a?.action?.hint === b?.action?.hint &&
   a?.action?.opensSettings === b?.action?.opensSettings &&
-  a?.action?.opensPrompt === b?.action?.opensPrompt;
+  a?.action?.opensPrompt === b?.action?.opensPrompt &&
+  !a?.action?.dialog === !b?.action?.dialog;
 
 export function publishSyncNote(note: SyncNote | null): void {
   // The same note keeps its snapshot (nothing draws again) but always acts with the latest handler.
   press = note?.action?.onPress ?? (() => {});
   if (same(current, note)) return;
-  current = note
-    ? { ...note, ...(note.action ? { action: { ...note.action, onPress: () => press() } } : {}) }
-    : null;
+  current = note?.action?.onPress
+    ? { ...note, action: { ...note.action, onPress: () => press() } }
+    : note;
   for (const listener of listeners) listener();
 }
 
@@ -117,6 +127,7 @@ function SyncDetails({
   const outOfReach = settingsOutOfReach(usePathname(), overModal);
   const last = readLastSynced();
   const action = reachableAction(note, outOfReach);
+  const onAction = action?.onPress;
   const settings = !outOfReach && !note.action?.opensSettings;
   return (
     <Dialog
@@ -124,14 +135,14 @@ function SyncDetails({
       onClose={onClose}
       closeLabel="Close"
       bottom
-      {...(action
+      {...(action && onAction
         ? {
             confirm: {
               label: action.label,
               accessibilityLabel: action.label,
               onPress: () => {
                 onClose();
-                action.onPress();
+                onAction();
               },
             },
           }
@@ -176,24 +187,46 @@ const spoken = (note: SyncNote) => `${note.label}. ${note.message}`;
 const DETAILS_HINT = "Shows what this means and what you can do";
 
 /**
+ * What tapping the note (`press`) and its action (`act`) do, and the sheet either has opened: the
+ * details, or the action's own dialog.
+ */
+function useNoteSheet(note: SyncNote | null, action: SyncNote["action"], overModal = false) {
+  const [open, setOpen] = useState<"details" | "dialog" | null>(null);
+  // Once the note has gone, its sheet is closed: it doesn't come back by itself with the next. Nor
+  // does one stay open that the note now shown doesn't have.
+  if (open !== null && (!note || (open === "dialog") !== !!action?.dialog)) setOpen(null);
+  const close = () => setOpen(null);
+  const act = action?.dialog ? () => setOpen("dialog") : action?.onPress;
+  const direct = action?.dialog || action?.opensPrompt ? action : undefined;
+  return {
+    act,
+    press: direct ? act : () => setOpen("details"),
+    hint: direct ? direct.hint : DETAILS_HINT,
+    sheet:
+      open === "dialog" ? (
+        (action?.dialog?.(close) ?? null)
+      ) : open === "details" && note ? (
+        <SyncDetails note={note} onClose={close} overModal={overModal} />
+      ) : null,
+  };
+}
+
+/**
  * The note as a small tag, for the week bar over the tabs: a dot and a word or two. Tapping it
- * opens the details. Nothing while sync has nothing to say.
+ * opens the details, or its action's own dialog. Nothing while sync has nothing to say.
  */
 export function SyncTag() {
   const styles = useStyles(sheet);
   const note = useSyncNote();
-  const [open, setOpen] = useState(false);
-  // Once the note has gone, its details are closed: they don't come back by themselves with the next.
-  if (!note && open) setOpen(false);
+  const { press, hint, sheet: opened } = useNoteSheet(note, note?.action);
   if (!note) return null;
-  const { action } = note;
   return (
     <>
       <Tap
         accessibilityRole="button"
         accessibilityLabel={spoken(note)}
-        accessibilityHint={action?.opensPrompt ? action.hint : DETAILS_HINT}
-        onPress={action?.opensPrompt ? action.onPress : () => setOpen(true)}
+        accessibilityHint={hint}
+        onPress={press}
         scaleTo={0.94}
         hitSlop={TAG_SLOP}
         style={[styles.tag, note.tone === "problem" && styles.tagProblem]}
@@ -206,7 +239,7 @@ export function SyncTag() {
           {note.tag}
         </Text>
       </Tap>
-      {open ? <SyncDetails note={note} onClose={() => setOpen(false)} /> : null}
+      {opened}
     </>
   );
 }
@@ -216,7 +249,8 @@ const TAG_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
 
 /**
  * The note as one line, for every screen without the week bar: a dot, the label and why, with the
- * action beside it. Tapping the line opens the details. `note` defaults to the published one.
+ * action beside it. Tapping the line opens the details, or its action's own dialog. `note`
+ * defaults to the published one.
  * `overModal` when the screen is presented above a modal, where Settings is out of reach.
  * `caption` draws it as a quiet centred caption instead, for the line above the live workout.
  */
@@ -233,17 +267,16 @@ export function SyncLine({
   const published = useSyncNote();
   const pathname = usePathname();
   const note = given === undefined ? published : given;
-  const [open, setOpen] = useState(false);
-  if (!note && open) setOpen(false);
+  const action = note ? reachableAction(note, settingsOutOfReach(pathname, overModal)) : undefined;
+  const { act, press, hint, sheet: opened } = useNoteSheet(note, action, overModal);
   if (!note) return null;
-  const action = reachableAction(note, settingsOutOfReach(pathname, overModal));
   return (
     <View style={caption ? styles.caption : styles.line}>
       <Tap
         accessibilityRole="button"
         accessibilityLabel={spoken(note)}
-        accessibilityHint={action?.opensPrompt ? action.hint : DETAILS_HINT}
-        onPress={action?.opensPrompt ? action.onPress : () => setOpen(true)}
+        accessibilityHint={hint}
+        onPress={press}
         scaleTo={0.98}
         {...(caption ? { hitSlop: CAPTION_SLOP } : {})}
         style={caption ? styles.captionText : styles.lineText}
@@ -275,7 +308,7 @@ export function SyncLine({
           accessibilityRole="button"
           accessibilityLabel={action.label}
           accessibilityHint={action.hint}
-          onPress={action.onPress}
+          onPress={act}
           scaleTo={0.94}
           hitSlop={caption ? PILL_CAPTION_SLOP : 8}
           style={styles.pill}
@@ -283,9 +316,7 @@ export function SyncLine({
           <Text style={styles.pillText}>{action.label}</Text>
         </Tap>
       ) : null}
-      {open ? (
-        <SyncDetails note={note} onClose={() => setOpen(false)} overModal={overModal} />
-      ) : null}
+      {opened}
     </View>
   );
 }

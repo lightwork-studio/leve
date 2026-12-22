@@ -546,16 +546,16 @@ it("says it is signed out during a workout logged here, and asks to sign in once
   await report({ prompt: { kind: "sign_in" } });
   expect(screen()).not.toContain("Your sign-in has run out. Until you sign in again");
   expect(screen()).not.toContain("Sync waits");
-  expect(screen()).toContain("Sign-in needed · sign in after this workout");
+  expect(screen()).toContain("Sign-in needed · not syncing");
   expect(screen()).toContain(
-    "Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. Leve asks you to sign in when this workout ends.",
+    "Your sign-in has run out, so changes aren't syncing. This workout and your changes are saved on this phone and sync once you sign in again. You can do it now or when this workout ends.",
   );
   expect(document.querySelector("output")?.dataset.tone).toBe("problem");
 
   // Clerk ended the session altogether (no session runs): the same note.
   clerk.signedIn = false;
   await render();
-  expect(screen()).toContain("Sign-in needed · sign in after this workout");
+  expect(screen()).toContain("Sign-in needed · not syncing");
   expect(document.querySelector("output")?.dataset.tone).toBe("problem");
 
   // The tabs' week bar tags it too.
@@ -569,8 +569,8 @@ it("says it is signed out during a workout logged here, and asks to sign in once
   writeDevicePreference("sync.workoutHere", "");
   route.path = "/workout/finish";
   await render();
-  expect(screen()).toContain("Sign-in needed · sign in after this screen");
-  expect(screen()).toContain("Leve asks you to sign in when you leave this screen.");
+  expect(screen()).toContain("Sign-in needed · not syncing");
+  expect(screen()).toContain("You can do it now or when you leave this screen.");
 
   // Ended: the sign-in question comes up straight away.
   data.workout = false;
@@ -578,7 +578,119 @@ it("says it is signed out during a workout logged here, and asks to sign in once
   route.path = "/";
   await render();
   expect(screen()).toContain("Your sign-in has run out. Until you sign in again");
-  expect(screen()).not.toContain("Sign-in needed · sign in after this workout");
+  expect(screen()).not.toContain("Sign-in needed · not syncing");
+});
+
+describe("signing in during a workout", () => {
+  let above: HTMLDivElement;
+  let modal: Root;
+  /** The live workout's native modal: the line there is drawn apart from SyncHost. */
+  const drawLive = () => act(async () => modal.render(h(SyncLineOverSheet, { top: 47 })));
+  const line = () => above.textContent;
+  const dialog = "Sign in again";
+  /** Taps the line above the live workout: the note itself, or its Sign in button. */
+  const tapLine = (part: "note" | "button") =>
+    act(async () => {
+      const [note, button] = above.querySelectorAll<HTMLElement>("[role=button]");
+      const target = part === "note" ? note : button;
+      if (!target) throw Error(`Missing the line's ${part}`);
+      target.click();
+    });
+  beforeEach(async () => {
+    above = document.createElement("div");
+    document.body.append(above);
+    modal = createRoot(above);
+    data.account = "user_1";
+    data.workout = true;
+    writeDevicePreference("sync.workoutHere", "w");
+    route.path = "/workout/active";
+    await render();
+    await drawLive();
+    await report({ prompt: { kind: "sign_in" } });
+  });
+  afterEach(async () => {
+    await act(async () => modal.unmount());
+    above.remove();
+  });
+
+  it("signs in from the line above the live workout, and only when asked", async () => {
+    expect(line()).toBe("Sign-in needed · not syncingSign in");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+
+    await tapLine("button");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    expect(screen()).toContain(dialog);
+    expect(screen()).not.toContain("Pause sync");
+    // Closing it goes back to the workout, with the line still there.
+    await tap("Close");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(line()).toBe("Sign-in needed · not syncingSign in");
+
+    await tapLine("note");
+    // The server takes the new sign-in: a session reports no question any more.
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+    expect(session().calls).toContain("retry");
+    await report({ prompt: null });
+    expect(line()).toBe("");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    // The workout was never left.
+    expect(route.pushed).toEqual([]);
+  });
+
+  it("draws the dialog from the line that was tapped, not from below the live workout", async () => {
+    await tapLine("button");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    await act(async () => modal.render(null));
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("keeps the dialog and the line when signing in fails or is dismissed", async () => {
+    await tapLine("button");
+    clerk.appleFlow = async () => {
+      throw new TypeError("Network request failed");
+    };
+    await tap("Sign in with Apple");
+    expect(screen()).toContain("Sign-in didn't work. Check the connection and try again.");
+    // The refused sign-in is gone by now, as Clerk reports.
+    await render();
+    await drawLive();
+    expect(screen()).toContain(dialog);
+    expect(line()).toContain("Sign-in needed · not syncing");
+
+    clerk.appleFlow = async () => ({ createdSessionId: null });
+    await tap("Sign in with Apple");
+    expect(screen()).toContain(dialog);
+    expect(screen()).not.toContain("Sign-in didn't work.");
+
+    // Signed out once, not again on each try.
+    clerk.appleFlow = async () => ({ createdSessionId: "sess_2" });
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "apple", "apple", "apple", "setActive sess_2"]);
+    await render();
+    expect(line()).toBe("");
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+  });
+
+  it("opens it from the week bar's tag while the workout is minimised", async () => {
+    route.path = "/";
+    await act(async () => modal.render(null));
+    await renderWithTag();
+    await report({ prompt: { kind: "sign_in" } });
+    expect(header()).toBe("Sign-in needed");
+    await tap("Sign-in needed");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    expect(screen()).toContain("Sign in with Apple");
+  });
+
+  it("closes details left open when the note turns into the sign-in one", async () => {
+    await report({ prompt: { kind: "update" } });
+    await tapLine("note");
+    expect(document.querySelectorAll("[role=dialog]")).toHaveLength(1);
+    await report({ prompt: { kind: "sign_in" } });
+    expect(document.querySelector("[role=dialog]")).toBeNull();
+    expect(line()).toBe("Sign-in needed · not syncingSign in");
+  });
 });
 
 it("still says only that a question waits for other questions during a workout", async () => {
