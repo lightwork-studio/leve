@@ -91,9 +91,25 @@ export async function readBodyBytes(
   if (declared > MAX_REQUEST_BYTES) {
     return { refused: errorReply("invalid_request", "request body too large") };
   }
-  const bytes = new Uint8Array(await request.arrayBuffer());
-  if (bytes.byteLength > MAX_REQUEST_BYTES) {
-    return { refused: errorReply("invalid_request", "request body too large") };
+  // Counted as it arrives: a body that doesn't declare its size must not fill the memory first.
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body?.getReader() as ReadableStreamDefaultReader<Uint8Array> | undefined;
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_REQUEST_BYTES) {
+      await reader.cancel().catch(() => {});
+      return { refused: errorReply("invalid_request", "request body too large") };
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.byteLength;
   }
   return { bytes };
 }

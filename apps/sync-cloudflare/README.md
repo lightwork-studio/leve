@@ -164,7 +164,9 @@ What one account or client can cost is bounded, and every limit tells the phone 
     clients and phones behind carrier NAT share addresses, so their 401 must stay a 401 for them
     to sign in again.
   - Another 600 a minute per client address for requests with a phone's key, good or not (`key:` with
-    the address), counted before the key is checked: checking it asks the account's marker object.
+    the address), and 600 per Clerk session (`session:` with the account and the session). Both are
+    counted before the account's marker object is asked, and apart from the account's allowance, so
+    neither made-up keys nor a removed phone use that up. Phones behind one address share the first.
 
   Over any of them, the Worker answers 429 with `Retry-After: 60` and the protocol's `unavailable`
   error, which every app build retries; current builds wait as long as `Retry-After` says.

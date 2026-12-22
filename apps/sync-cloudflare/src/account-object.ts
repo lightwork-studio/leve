@@ -469,6 +469,8 @@ export class AccountObject extends DurableObject<Env> {
     if (path === "/admin/sign-out") {
       return json(200, { signedOut: await this.#marker(account).signOutAllPhones() });
     }
+    // The phones of a deleted account go first: their keys would otherwise sync it back into being.
+    if (path === "/admin/delete") await this.#marker(account).signOutAllPhones();
     // Admin requests never create an account.
     const store = this.#store;
     if (!store) return json(404, errorReply("invalid_request", "no such account").body);
@@ -499,8 +501,6 @@ export class AccountObject extends DurableObject<Env> {
         return json(200, { undo });
       }
       case "/admin/delete":
-        // Its phones go first: their keys would otherwise sync the account back into being.
-        await this.#marker(account).signOutAllPhones();
         // Removes every row and the object's storage. Aborting here would throw away the not yet
         // confirmed delete, so the object just stops answering instead.
         await this.ctx.storage.deleteAll();

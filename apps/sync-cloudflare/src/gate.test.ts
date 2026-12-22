@@ -780,12 +780,16 @@ describe("rate limits", () => {
     expect((await send("/sync/hello", await sign({}), from("203.0.113.7"))).status).toBe(200);
     expect(reached.map((r) => r.account)).toEqual(["user_alice"]);
     expect(addresses.keys).toEqual(["203.0.113.7", "203.0.113.7", "203.0.113.7"]);
-    expect(publics.keys).toEqual([
+    expect(publics.keys.filter((key) => !key.startsWith("session:"))).toEqual([
       "203.0.113.7",
       "203.0.113.7",
       "203.0.113.7",
       "203.0.113.7",
       "198.51.100.4",
+    ]);
+    // The one signed-in request counts for its own session, not for the address.
+    expect(publics.keys.filter((key) => key.startsWith("session:"))).toEqual([
+      "session:user_alice:sess_1",
     ]);
   });
 
@@ -1201,10 +1205,10 @@ describe("a phone's own key", () => {
     expect((await env.send("/sync/pull", key, home)).status).toBe(200);
     await expectTooMany(await env.send("/sync/pull", key, home));
     expect(new Set(accounts.keys)).toEqual(new Set(["user_alice"]));
-    // A Clerk session over the account's limit doesn't reach the marker either.
+    // Nor does one Clerk session ask it without end.
     calls.length = 0;
-    await expectTooMany(await env.send("/sync/pull", await sign({}), home));
-    expect(calls).toEqual([]);
+    for (let i = 0; i < 20; i++) await env.send("/sync/pull", await sign({}), home);
+    expect(calls).toHaveLength(5);
   });
 
   it("can still be signed out while it syncs without end", async () => {
@@ -1222,6 +1226,50 @@ describe("a phone's own key", () => {
     expect((await env.send(SIGN_OUT, owner.key, {}, "POST", { phone: stolen.phone })).status).toBe(
       200,
     );
+  });
+
+  it("uses up none of the account's allowances once signed out, with its Clerk session either", async () => {
+    const env = setup();
+    const removed = await addPhone(env, { sid: "sess_removed" });
+    const owner = await addPhone(env, { sid: "sess_owner" });
+    await env.send(SIGN_OUT, owner.key, {}, "POST", { phone: removed.phone });
+    env.env.ACCOUNT_RATE_LIMIT = fakeLimiter(3).limiter;
+    env.env.DELETE_RATE_LIMIT = fakeLimiter(3).limiter;
+    const session = await sign({ sid: "sess_removed" });
+    for (let i = 0; i < 5; i++) {
+      for (const path of ["/sync/pull", CONSENT_PATH, ACCOUNT_DELETE_PATH]) {
+        expect((await env.send(path, session)).status).toBe(401);
+      }
+      expect((await env.send("/sync/pull", removed.key)).status).toBe(401);
+    }
+    expect((await env.send("/sync/pull", owner.key)).status).toBe(200);
+    expect((await env.send(CONSENT_PATH, owner.key)).status).toBe(200);
+    const fresh = await sign({ sid: "sess_fresh" });
+    expect((await env.send(ACCOUNT_DELETE_PATH, fresh)).status).toBe(200);
+  });
+
+  it("stops reading a body past the size limit, whether or not it says how long it is", async () => {
+    const env = setup();
+    const { key } = await addPhone(env);
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(new Uint8Array(256 * 1024));
+      },
+    });
+    const response = await handleRequest(
+      new Request("https://sync.test/sync/push", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+        body: endless,
+        duplex: "half",
+      } as RequestInit),
+      env.env,
+    );
+    expect(response.status).toBe(400);
+    expect(sent).toBeLessThan(10);
+    expect(env.reached).toEqual([]);
   });
 
   it("does nothing more for a phone signed out while its request was still arriving", async () => {
@@ -1260,8 +1308,8 @@ describe("a phone's own key", () => {
       hold(ADD, session, { name: "x" }),
       hold(ACCOUNT_DELETE_PATH, session, {}),
     ];
-    // Long enough for each to be let in and to count as slow.
-    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    // Long enough for each to be let in as far as it gets without its body.
+    await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await env.send(SIGN_OUT, owner.key, {}, "POST", { phone: stolen.phone })).status).toBe(
       200,
     );

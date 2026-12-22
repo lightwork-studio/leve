@@ -679,6 +679,29 @@ describe("an account's phones", () => {
     expect(await one.marker.addPhone(phone(500))).toBe("deleted");
   });
 
+  it("are forgotten together with recording the deletion, or not at all", async () => {
+    const one = account();
+    for (let i = 0; i < 200; i++) await one.marker.addPhone(phone(i));
+    // As the object commits: what is written without awaiting anything in between goes together.
+    // The deletion is noted before the first of its writes is done.
+    const { storage } = (one.marker as unknown as { ctx: { storage: object } }).ctx;
+    const started: string[] = [];
+    let finished = 0;
+    for (const name of ["put", "delete"] as const) {
+      const write = Reflect.get(storage, name) as (...args: unknown[]) => Promise<unknown>;
+      Object.assign(storage, {
+        [name]: async (...args: unknown[]) => {
+          started.push(`${name} after ${finished}`);
+          const result = await write(...args);
+          finished += 1;
+          return result;
+        },
+      });
+    }
+    await one.marker.markDeleted();
+    expect(started).toEqual(["delete after 0", "delete after 0", "put after 0"]);
+  });
+
   it("stay signed out after the account's database goes back in time", async () => {
     const one = account();
     await one.marker.addPhone(phone(1));
@@ -711,5 +734,11 @@ describe("an account's phones", () => {
     expect((await post(object, "/admin/delete", {})).status).toBe(200);
     expect(await one.marker.usePhone(key(2))).toBe("refused");
     expect(await one.marker.sessionEnded("sess_2")).toBe(true);
+
+    // Without any data there is no account to delete, but its phones still go.
+    const empty = account();
+    await empty.marker.addPhone(phone(3));
+    expect((await post(empty.start(), "/admin/delete", {})).status).toBe(404);
+    expect(await empty.marker.usePhone(key(3))).toBe("refused");
   });
 });

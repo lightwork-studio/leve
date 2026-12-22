@@ -81,7 +81,8 @@ export interface GateEnv extends PhoneKeySettings {
    * Other requests that reach no account (refused tokens, MCP without a token, OAuth discovery,
    * unknown endpoints),
    * keyed on the client's address, with a much higher limit: many clients can share an address.
-   * Requests with a phone's key count on `key:` and the address, before the key is checked.
+   * Requests with a phone's key count on `key:` and the address, and those with a Clerk session on
+   * `session:`, the account and the session, before the account's marker object is asked about them.
    * Without the binding, they aren't limited.
    */
   PUBLIC_RATE_LIMIT?: RateLimiter;
@@ -104,23 +105,9 @@ interface Admitted {
   extra?: Record<string, string>;
   /** The limiter and key it counts under, or null for the operator's requests. */
   limit: { binding: "ACCOUNT_RATE_LIMIT" | "DELETE_RATE_LIMIT"; key: string } | null;
-  /** For a phone's request, once its body is here: see AdmittedPhone. */
-  phone?: AdmittedPhone;
+  /** Answers here, with the request's JSON body, instead of in the account's object. */
+  answer?: (body: unknown) => Promise<Response>;
 }
-
-/**
- * What is left to do for a phone's request once it is within its allowance. Its body is read first,
- * which can take as long as the client likes, so a phone signed out meanwhile is still turned away.
- */
-interface AdmittedPhone {
-  /** Null when the phone is still signed in; `tookMs` is how long the body took. */
-  recheck(tookMs: number): Promise<Response | null>;
-  /** Answers here instead of in the account's object. */
-  answer?(body: unknown): Promise<Response>;
-}
-
-/** A key is checked again when the body took longer than this to arrive. */
-const SLOW_BODY_MS = 1_000;
 
 /** Where the signed-in person deletes their own account (see account-object.ts). */
 export const ACCOUNT_DELETE_PATH = "/account/delete";
@@ -188,22 +175,31 @@ export async function handleRequest(request: Request, env: GateEnv): Promise<Res
     if (!unreadable && !(await allowed(env.PUBLIC_RATE_LIMIT, address))) return tooManyRequests();
     return admitted;
   }
-  const { limit } = admitted;
-  if (limit && !(await allowed(env[limit.binding], limit.key))) {
-    return tooManyRequests();
+  if (!("signIn" in admitted)) {
+    if (!(await withinLimit(env, admitted))) return tooManyRequests();
+    return forward(request, env, admitted.account, admitted.extra);
   }
-  if (!admitted.phone) return forward(request, env, admitted.account, admitted.extra);
-  const started = Date.now();
+  // A phone's request: whether it is still signed in is asked once the whole body is here. The body
+  // takes as long as its sender likes, and the phone may have been signed out meanwhile.
   const read = await readBodyBytes(request);
   if ("refused" in read) return syncResponse(read.refused);
-  const { recheck, answer } = admitted.phone;
-  const refused = await recheck(Date.now() - started);
-  if (refused) return refused;
-  if (answer) {
+  const phone = await admitted.signIn();
+  if (phone instanceof Response) return phone;
+  if (!(await withinLimit(env, phone))) return tooManyRequests();
+  if (phone.answer) {
     const parsed = parseBody(read.bytes);
-    return "refused" in parsed ? syncResponse(parsed.refused) : answer(parsed.body);
+    return "refused" in parsed ? syncResponse(parsed.refused) : phone.answer(parsed.body);
   }
-  return forward(new Request(request, { body: read.bytes }), env, admitted.account, admitted.extra);
+  return forward(new Request(request, { body: read.bytes }), env, phone.account, phone.extra);
+}
+
+const withinLimit = async (env: GateEnv, { limit }: Admitted) =>
+  !limit || (await allowed(env[limit.binding], limit.key));
+
+/** A phone's request that names its account, but whose account hasn't been asked yet. */
+interface PhoneRequest {
+  /** Asks the account whether it takes the phone. */
+  signIn(): Promise<Admitted | Response>;
 }
 
 /** What only an account's own phones ask for. */
@@ -255,7 +251,7 @@ function tooManyRequests(): Response {
 }
 
 /** The account a request may reach, or the gate's own answer when it reaches none. */
-async function admit(request: Request, env: GateEnv): Promise<Admitted | Response> {
+async function admit(request: Request, env: GateEnv): Promise<Admitted | PhoneRequest | Response> {
   const url = new URL(request.url);
   if (url.pathname === METADATA_PATH || url.pathname === `${METADATA_PATH}${MCP_PATH}`) {
     return protectedResourceMetadata(request, env);
@@ -295,7 +291,7 @@ function clerkConfigured(
 }
 
 /** Asks an account's marker object. One that can't be asked is no way in, and no reason to sign in. */
-async function asked<T extends Response | null>(ask: () => Promise<T>): Promise<T | Response> {
+async function asked<T>(ask: () => Promise<T>): Promise<T | Response> {
   try {
     return await ask();
   } catch (error) {
@@ -319,7 +315,7 @@ async function admitPhone(
   env: GateEnv,
   path: string,
   authorization: string | null,
-): Promise<Admitted | Response> {
+): Promise<PhoneRequest | Response> {
   const token = bearerToken(authorization);
   const byKey = parsePhoneKey(token) !== null;
   const needsSession = path === ACCOUNT_DELETE_PATH || path === PHONE_ADD_PATH;
@@ -343,27 +339,31 @@ async function admitPhone(
  * recorded with the Clerk session it came from, which Clerk keeps the details of. `caller` names the
  * phone or session asking.
  */
-function phoneRequest(path: string, account: string, session: string, caller: string) {
+function phoneRequest(path: string, account: string, session: string, caller: string): Admitted {
   // Deleting the account and recording consent reach Clerk (and Apple) with the Worker's keys:
   // they have their own small allowance, which a busy phone or agent can't use up.
   if (path === ACCOUNT_DELETE_PATH) {
-    return { account, limit: { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` } } as const;
+    return { account, limit: { binding: "DELETE_RATE_LIMIT", key: `delete:${account}` } };
   }
   if (path === CONSENT_PATH) {
     return {
       account,
       extra: { [CLIENT_HEADER]: encodeURIComponent(session) },
       limit: { binding: "DELETE_RATE_LIMIT", key: `consent:${account}` },
-    } as const;
+    };
   }
   // The list of phones counts per caller: a stolen phone that syncs without end can't use up what
   // the owner needs to sign it out.
   const key = path.startsWith("/sync/") ? account : `phones:${account}:${caller}`;
-  return { account, limit: { binding: "ACCOUNT_RATE_LIMIT", key } } as const;
+  return { account, limit: { binding: "ACCOUNT_RATE_LIMIT", key } };
 }
 
 /** Admits a request signed in with a phone's own key. */
-async function admitKey(env: GateEnv, path: string, token: string): Promise<Admitted | Response> {
+async function admitKey(
+  env: GateEnv,
+  path: string,
+  token: string,
+): Promise<PhoneRequest | Response> {
   const key = parsePhoneKey(token);
   if (!key) return unauthorized();
   // Paused, or a switch that can't be read: phones wait and keep their keys.
@@ -371,36 +371,28 @@ async function admitKey(env: GateEnv, path: string, token: string): Promise<Admi
   if (notBefore === null) return syncUnavailable();
   const { account, phone, secret } = key;
   const own: KeyCheck = { id: phone, keyHash: await hashPhoneSecret(secret), notBefore };
-  let session = "";
-  const check = () =>
-    asked(async () => {
-      const used = await markerOf(env, account).usePhone(own);
-      if (typeof used === "string") return answered(refusal(used));
-      session = used.session;
-      return null;
-    });
-  const refused = await check();
-  if (refused) return refused;
-  const listing = path === PHONE_LIST_PATH || path === PHONE_SIGN_OUT_PATH;
   return {
-    ...phoneRequest(path, account, session, phone),
-    phone: {
-      // Listing and signing out check the key themselves, in the same step.
-      recheck: async (tookMs) => (listing || tookMs < SLOW_BODY_MS ? null : check()),
-      ...(listing
-        ? {
-            answer: (body) =>
-              asked(async () => {
-                const registry = markerOf(env, account);
-                return answered(
-                  await (path === PHONE_LIST_PATH
-                    ? listPhones(registry, own)
-                    : signOutPhone(registry, own, body)),
-                );
-              }),
-          }
-        : {}),
-    },
+    signIn: () =>
+      asked(async () => {
+        const registry = markerOf(env, account);
+        const used = await registry.usePhone(own);
+        if (typeof used === "string") return answered(refusal(used));
+        const admitted = phoneRequest(path, account, used.session, phone);
+        // Both check the key again themselves, in the same step as what they do.
+        if (path === PHONE_LIST_PATH) {
+          return {
+            ...admitted,
+            answer: () => asked(async () => answered(await listPhones(registry, own))),
+          };
+        }
+        if (path === PHONE_SIGN_OUT_PATH) {
+          return {
+            ...admitted,
+            answer: (body) => asked(async () => answered(await signOutPhone(registry, own, body))),
+          };
+        }
+        return admitted;
+      }),
   };
 }
 
@@ -409,7 +401,7 @@ async function admitSession(
   env: GateEnv & { CLERK_ISSUER: string; CLERK_JWT_KEY: string },
   path: string,
   authorization: string | null,
-): Promise<Admitted | Response> {
+): Promise<PhoneRequest | Response> {
   const sessions = clerkSessions({
     issuer: env.CLERK_ISSUER,
     publicKeyPem: env.CLERK_JWT_KEY,
@@ -428,25 +420,28 @@ async function admitSession(
   const { account, client } = outcome.principal;
   const session = client.id;
   return {
-    ...phoneRequest(path, account, session, session),
-    phone: {
-      // A phone that was signed out can't come back with the session it once traded for its key.
-      // Asked only within the account's allowance, so this adds no unbounded work.
-      recheck: () =>
-        asked(async () =>
-          (await markerOf(env, account).sessionEnded(session)) ? unauthorized() : null,
-        ),
-      ...(path === PHONE_ADD_PATH
-        ? {
-            answer: (body) =>
-              asked(async () =>
-                phoneKeysFrom(env) === null
-                  ? syncUnavailable()
-                  : answered(await addPhone(markerOf(env, account), account, session, body)),
-              ),
-          }
-        : {}),
-    },
+    signIn: () =>
+      asked(async () => {
+        // On its own allowance: a phone that was signed out may keep its Clerk session, and must
+        // neither ask the marker without end nor use up what the account's other phones need.
+        if (!(await allowed(env.PUBLIC_RATE_LIMIT, `session:${account}:${session}`))) {
+          return tooManyRequests();
+        }
+        const registry = markerOf(env, account);
+        // A phone that was signed out can't come back with the session it traded for its key.
+        if (await registry.sessionEnded(session)) return unauthorized();
+        const admitted = phoneRequest(path, account, session, session);
+        if (path !== PHONE_ADD_PATH) return admitted;
+        return {
+          ...admitted,
+          answer: (body) =>
+            asked(async () =>
+              phoneKeysFrom(env) === null
+                ? syncUnavailable()
+                : answered(await addPhone(registry, account, session, body)),
+            ),
+        };
+      }),
   };
 }
 
