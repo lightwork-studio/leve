@@ -455,13 +455,28 @@ it("lets the person try again after the server failed to end the session", async
   expect(readServerChoice()).toBe("leve");
 });
 
+/** Taps a button of the dialog, not the row behind it with the same label. */
+const tapInDialog = (label: string) =>
+  act(async () => {
+    const target = [
+      ...document.querySelectorAll<HTMLElement>(
+        "[role=dialog] button, [role=dialog] [role=button]",
+      ),
+    ].find((element) => element.textContent?.trim() === label);
+    if (!target) throw Error(`Missing ${label} in the dialog`);
+    target.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+
 it("keeps offering to sign in to Leve after the dialog is closed on a failed sign-out", async () => {
   chooseBuiltInServer();
   clerk.sessionKept = true;
   clerk.signOutUnsure = true;
   await render();
   await tap("Sign in with Apple");
-  await tap("Sign in with Apple");
+  await tapInDialog("Sign in with Apple");
+  expect(clerk.calls).toEqual(["signOut"]);
+  expect(document.querySelector("[role=dialog]")?.textContent).toContain("Sign-in didn't work.");
   await tap("Close");
   expect(screen()).not.toContain("Checking sync settings…");
   expect(screen()).toContain("Sign in with Apple");
@@ -494,13 +509,7 @@ it("says why signing out of an idle Leve account failed, and tries again", async
   const dialog = () => document.querySelector("[role=dialog]");
   await render();
   await tap("Sign out of Leve");
-  const confirm = () =>
-    act(async () => {
-      [...(dialog()?.querySelectorAll<HTMLElement>("[role=button]") ?? [])]
-        .find((element) => element.textContent?.trim() === "Sign out of Leve")
-        ?.click();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+  const confirm = () => tapInDialog("Sign out of Leve");
   await confirm();
   expect(dialog()?.textContent).toContain("Signing out didn't work");
 
