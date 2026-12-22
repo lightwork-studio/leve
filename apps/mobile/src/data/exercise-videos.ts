@@ -14,17 +14,14 @@ import declineDumbbellTricepsExtension from "../../media/exercise-videos/decline
 import dragCurl from "../../media/exercise-videos/drag-curl.mp4";
 import dumbbellInclineRow from "../../media/exercise-videos/dumbbell-incline-row.mp4";
 import dumbbellInclineYRaise from "../../media/exercise-videos/dumbbell-incline-y-raise.mp4";
-import dumbbellLunges from "../../media/exercise-videos/dumbbell-lunges.mp4";
 import dumbbellShoulderPress from "../../media/exercise-videos/dumbbell-shoulder-press.mp4";
 import dumbbellSideBend from "../../media/exercise-videos/dumbbell-side-bend.mp4";
 import dumbbellSqueezePress from "../../media/exercise-videos/dumbbell-squeeze-press.mp4";
 import ezBarCurl from "../../media/exercise-videos/ez-bar-curl.mp4";
-import frontBarbellSquat from "../../media/exercise-videos/front-barbell-squat.mp4";
 import frontDumbbellRaise from "../../media/exercise-videos/front-dumbbell-raise.mp4";
 import inclineDumbbellPress from "../../media/exercise-videos/incline-dumbbell-press.mp4";
 import inclineHammerCurls from "../../media/exercise-videos/incline-hammer-curls.mp4";
 import kettlebellSwing from "../../media/exercise-videos/kettlebell-swing.mp4";
-import lateralLunge from "../../media/exercise-videos/lateral-lunge.mp4";
 import lateralRaise from "../../media/exercise-videos/lateral-raise.mp4";
 import legCurl from "../../media/exercise-videos/leg-curl.mp4";
 import legExtensions from "../../media/exercise-videos/leg-extensions.mp4";
@@ -39,7 +36,6 @@ import romanianDeadlift from "../../media/exercise-videos/romanian-deadlift.mp4"
 import seatedBentOverRearDeltRaise from "../../media/exercise-videos/seated-bent-over-rear-delt-raise.mp4";
 import seatedCableRows from "../../media/exercise-videos/seated-cable-rows.mp4";
 import seatedSideLateralRaise from "../../media/exercise-videos/seated-side-lateral-raise.mp4";
-import sitUp from "../../media/exercise-videos/sit-up.mp4";
 import standingBentOverTwoArmDumbbellTricepsExtension from "../../media/exercise-videos/standing-bent-over-two-arm-dumbbell-triceps-extension.mp4";
 import standingDumbbellPress from "../../media/exercise-videos/standing-dumbbell-press.mp4";
 import standingMilitaryPress from "../../media/exercise-videos/standing-military-press.mp4";
@@ -69,17 +65,14 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:drag-curl": dragCurl,
   "builtin:dumbbell-incline-row": dumbbellInclineRow,
   "builtin:dumbbell-incline-y-raise": dumbbellInclineYRaise,
-  "builtin:dumbbell-lunges": dumbbellLunges,
   "builtin:dumbbell-shoulder-press": dumbbellShoulderPress,
   "builtin:dumbbell-side-bend": dumbbellSideBend,
   "builtin:dumbbell-squeeze-press": dumbbellSqueezePress,
   "builtin:ez-bar-curl": ezBarCurl,
-  "builtin:front-barbell-squat": frontBarbellSquat,
   "builtin:front-dumbbell-raise": frontDumbbellRaise,
   "builtin:incline-dumbbell-press": inclineDumbbellPress,
   "builtin:incline-hammer-curls": inclineHammerCurls,
   "builtin:kettlebell-swing": kettlebellSwing,
-  "builtin:lateral-lunge": lateralLunge,
   "builtin:lateral-raise": lateralRaise,
   "builtin:leg-curl": legCurl,
   "builtin:leg-extensions": legExtensions,
@@ -94,7 +87,6 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:seated-bent-over-rear-delt-raise": seatedBentOverRearDeltRaise,
   "builtin:seated-cable-rows": seatedCableRows,
   "builtin:seated-side-lateral-raise": seatedSideLateralRaise,
-  "builtin:sit-up": sitUp,
   "builtin:standing-bent-over-two-arm-dumbbell-triceps-extension":
     standingBentOverTwoArmDumbbellTricepsExtension,
   "builtin:standing-dumbbell-press": standingDumbbellPress,
