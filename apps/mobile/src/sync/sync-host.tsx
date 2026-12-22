@@ -388,9 +388,12 @@ function Sync({
   /** The sign-in running from its question, if any (see `renewSignIn`). */
   const renewing = useRef<Promise<void> | null>(null);
   const [renewalRuns, setRenewalRuns] = useState(false);
+  /** Whether each question that asked for it is still open. */
+  const renewalAskers = useRef<(() => boolean)[]>([]);
   useEffect(() => {
-    if (isSignedIn && !renewalRuns) setSigningInAgain(false);
-  }, [isSignedIn, renewalRuns]);
+    // A paired server always counts as signed in, which says nothing about Leve's sign-in.
+    if (!own && isSignedIn && !renewalRuns) setSigningInAgain(false);
+  }, [own, isSignedIn, renewalRuns]);
   /** Clerk has said whether anyone is signed in. It forgets again while it signs someone out. */
   const clerkLoaded = useRef(false);
   if (isLoaded) clerkLoaded.current = true;
@@ -420,9 +423,8 @@ function Sync({
   const logging = LOGGING_PATHS.has(pathname) || workoutHere(store) !== null;
   // The session outlives renders: it reaches these through refs, and restarts only for another
   // account or store, or when sync is paused or resumed.
-  const signedIn = isLoaded ? isSignedIn : undefined;
-  const latest = useRef({ getToken, change, reset, userId, logging, signedIn });
-  latest.current = { getToken, change, reset, userId, logging, signedIn };
+  const latest = useRef({ getToken, change, reset, userId, logging });
+  latest.current = { getToken, change, reset, userId, logging };
 
   // An account deleted from this phone (or being deleted) never syncs again, even while Clerk still
   // lists its session.
@@ -531,31 +533,35 @@ function Sync({
   };
   const pause = () => setSyncPaused(true);
   /** Signed out here to sign in again, which hasn't happened yet: its question stays. */
-  const signInLeft = !own && !isSignedIn && clerkLoaded.current && signingInAgain();
+  const signInLeft =
+    !own && !isSignedIn && clerkLoaded.current && signingInAgain() && !signedOutOnPurpose();
 
   /**
    * Runs a sign-in from its question, one at a time: asked again meanwhile, say from the dialog
    * closed and reopened, it waits for the same one. `signInAnew` resolves to whether someone signed
-   * in; it runs once the refused session is signed out.
+   * in; it runs once the refused session is signed out, if a question that asked for it is still
+   * open (`isOpen`): Apple's sheet doesn't come up over whatever the person went back to.
    */
-  const renewSignIn = (signInAnew: () => Promise<boolean>): Promise<void> => {
+  const renewSignIn = (
+    signInAnew: () => Promise<boolean>,
+    isOpen: () => boolean,
+  ): Promise<void> => {
+    renewalAskers.current.push(isOpen);
     renewing.current ??= (async () => {
       setRenewalRuns(true);
       try {
-        // The server refused this sign-in: start a new one. Unless Clerk knows nobody is signed in:
-        // a sign-out that failed can leave it unsure.
-        if (latest.current.signedIn !== false) {
-          setSigningInAgain(true);
-          await signOut();
-        }
-        // Closed meanwhile: Apple's sheet doesn't come up over whatever the person went back to.
-        if (openSignInPrompts > 0 && (await signInAnew())) {
+        // The server refused this sign-in: start a new one. Even when Clerk says nobody is signed in:
+        // it keeps a session whose sign-out never reached it, and does nothing when it has none.
+        setSigningInAgain(true);
+        await signOut();
+        if (renewalAskers.current.some((open) => open()) && (await signInAnew())) {
           setSignedOutOnPurpose(false);
           setSigningInAgain(false);
           session.current?.retry();
         }
       } finally {
         renewing.current = null;
+        renewalAskers.current = [];
         setRenewalRuns(false);
       }
     })();
@@ -1322,9 +1328,6 @@ function DeletedPrompt({
   );
 }
 
-/** How many sign-in questions are open: the app's own, or one opened from the note. */
-let openSignInPrompts = 0;
-
 /**
  * The sign-in ran out, or the server refused it. It can't be put off: the way out without signing
  * in is pausing sync, which every screen then shows. Opened from the note during a workout, it
@@ -1337,15 +1340,16 @@ function SignInPrompt({
 }: {
   message?: string;
   /** Signs the refused session out, then runs the sign-in (see `renewSignIn`). */
-  onSignIn: (signInAnew: () => Promise<boolean>) => Promise<void>;
+  onSignIn: (signInAnew: () => Promise<boolean>, isOpen: () => boolean) => Promise<void>;
 } & ({ onPause: () => void } | { onClose: () => void })) {
   const styles = useStyles(sheet);
   const appearance = useAppearance();
   const appleSignIn = useAppleSignIn();
+  const open = useRef(true);
   useEffect(() => {
-    openSignInPrompts += 1;
+    open.current = true;
     return () => {
-      openSignInPrompts -= 1;
+      open.current = false;
     };
   }, []);
   const [problem, setProblem] = useState<string | null>(null);
@@ -1355,7 +1359,7 @@ function SignInPrompt({
     setBusy(true);
     setProblem(null);
     try {
-      await onSignIn(appleSignIn);
+      await onSignIn(appleSignIn, () => open.current);
     } catch (error) {
       setProblem(signInProblem(error));
     } finally {

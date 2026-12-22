@@ -678,10 +678,13 @@ describe("signing in during a workout", () => {
     expect(screen()).toContain(dialog);
     expect(screen()).not.toContain("Sign-in didn't work.");
 
-    // Signed out once, not again on each try.
+    // Each try signs out first: Clerk may still hold a session whose sign-out never reached it.
     clerk.appleFlow = async () => ({ createdSessionId: "sess_2" });
     await tap("Sign in with Apple");
-    expect(clerk.calls).toEqual(["signOut", "apple", "apple", "apple", "setActive sess_2"]);
+    expect(clerk.calls).toEqual([
+      ...["signOut", "apple", "signOut", "apple", "signOut", "apple"],
+      "setActive sess_2",
+    ]);
     await render();
     expect(line()).toBe("");
     expect(document.querySelector("[role=dialog]")).toBeNull();
@@ -765,10 +768,33 @@ describe("signing in during a workout", () => {
     expect(clerk.calls).toEqual(["signOut"]);
     expect(line()).toContain("Sign-in needed · not syncing");
 
-    // Asked again, it goes straight to Apple.
+    // Asked again, it signs in.
     await tapLine("button");
     await tap("Sign in with Apple");
-    expect(clerk.calls).toEqual(["signOut", "apple", "setActive sess_1"]);
+    expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
+  });
+
+  it("opens Apple's sheet only for the question that was tapped", async () => {
+    let release = () => {};
+    clerk.signOutHold = new Promise((resolve) => {
+      release = resolve;
+    });
+    await tapLine("button");
+    await tap("Sign in with Apple");
+    // The workout ends meanwhile: the app's own question takes over, and nobody tapped it yet.
+    data.workout = false;
+    writeDevicePreference("sync.workoutHere", "");
+    route.path = "/";
+    await render();
+    expect(screen()).toContain("Pause sync");
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await render();
+    expect(clerk.calls).toEqual(["signOut"]);
+    await tap("Sign in with Apple");
+    expect(clerk.calls).toEqual(["signOut", "signOut", "apple", "setActive sess_1"]);
   });
 
   it("still asks, and still waits to hear about a deletion, after a restart or a pause", async () => {
@@ -780,6 +806,7 @@ describe("signing in during a workout", () => {
     // The app closes and opens again: Clerk starts out signed out.
     await act(() => root.unmount());
     root = createRoot(host);
+    forgetDevicePreferences();
     clerk.loaded = false;
     await render();
     expect(line()).toBe("");

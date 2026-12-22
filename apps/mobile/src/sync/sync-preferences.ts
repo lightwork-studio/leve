@@ -42,7 +42,9 @@ export function signingInAgain(): boolean {
 }
 
 export function setSigningInAgain(value: boolean): void {
-  if (signingInAgain() !== value) writeDevicePreference(SIGNING_IN_AGAIN, value);
+  // An earlier write that couldn't be saved is tried again.
+  if (signingInAgain() !== value || hasUnsavedDevicePreference(SIGNING_IN_AGAIN))
+    writeDevicePreference(SIGNING_IN_AGAIN, value);
 }
 
 /**
