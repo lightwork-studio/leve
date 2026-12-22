@@ -238,3 +238,96 @@ it.each([
     }
   },
 );
+
+it.each([{ pages: 1 }, { pages: 2 }])(
+  "combines independent edits once the download for a newer release ends, in $pages page(s)",
+  async ({ pages }) => {
+    const store = await openRoutineDatabase();
+    try {
+      store.applyPull([version(15, routine(30, 60))], 15);
+      store.put("routine", "r", routine(35, 60));
+      store.setNegotiated("1.1", [], "lineage");
+      expect(store.syncState()).toMatchObject({ refreshFrom: "1.0", cursor: 0 });
+      const page = { lineage: "lineage", release: "1.1" as const };
+      store.applyPull([version(20, routine(30, 70))], 20, {
+        ...page,
+        cursor: 0,
+        lastPage: pages === 1,
+      });
+      if (pages === 2) {
+        // Nothing is combined against a download that is still running.
+        expect(store.get("routine", "r")?.status).toBe("conflict");
+        store.applyPull([], 21, { ...page, cursor: 20, lastPage: true });
+      }
+      expect(store.syncState().refreshFrom).toBeNull();
+      expect(store.get("routine", "r")).toMatchObject({
+        status: "pending",
+        content: routine(35, 70),
+      });
+      expect(store.prepareSubmissions("1.1")[0]?.submission).toMatchObject({
+        baseRevision: 20,
+        content: routine(35, 70),
+      });
+    } finally {
+      store.close();
+    }
+  },
+);
+
+it("keeps a clash found by the download for a newer release for review", async () => {
+  const store = await openRoutineDatabase();
+  try {
+    store.applyPull([version(15, routine(30, 60))], 15);
+    store.put("routine", "r", routine(35, 60));
+    store.setNegotiated("1.1", [], "lineage");
+    store.applyPull([version(20, routine(40, 70))], 20, {
+      cursor: 0,
+      lineage: "lineage",
+      release: "1.1",
+      lastPage: true,
+    });
+    expect(store.get("routine", "r")).toMatchObject({
+      status: "conflict",
+      problem: { reason: "stale" },
+    });
+    expect(store.routineConflictVersions("r")).toEqual({
+      phone: routine(35, 70),
+      account: routine(40, 70),
+    });
+  } finally {
+    store.close();
+  }
+});
+
+it("settles an edit saved before the app knew a field when the server has the same edit", async () => {
+  const store = await openRoutineDatabase();
+  try {
+    const entry = (restSeconds: number): JsonObject => ({
+      workoutId: "w",
+      position: 1,
+      exerciseId: "bench",
+      exerciseName: "bench",
+      exerciseType: "weight_reps",
+      supersetId: null,
+      restSeconds,
+      doubleDumbbellVolume: false,
+    });
+    const change = (revision: number, restSeconds: number): Change => ({
+      kind: "workout_exercise",
+      id: "e",
+      revision,
+      state: "live",
+      content: entry(restSeconds),
+    });
+    store.applyPull([change(15, 90)], 15);
+    store.put("workout_exercise", "e", entry(120));
+    // As the 1.0 app stored it: without the field release 1.1 added.
+    store.db.run(
+      "UPDATE records SET local_content = json_remove(local_content, '$.replacedPlanExercise') WHERE id = 'e'",
+    );
+    store.applyPull([change(20, 120)], 20);
+    expect(store.get("workout_exercise", "e")).toMatchObject({ status: "synced", problem: null });
+  } finally {
+    store.close();
+  }
+});

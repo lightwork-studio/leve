@@ -2585,7 +2585,9 @@ export class DeviceStore {
           change.state === "live" &&
           row.localState === "live" &&
           row.partialFields.every((field) => Object.hasOwn(change.content, field)) &&
-          jsonEqual(row.localContent, row.serverContent)
+          row.localContent &&
+          // An edit saved before the app knew a field lacks it, where the server's copy has null.
+          jsonEqual(this.contract.normalize(row.kind, row.localContent), row.serverContent)
         ) {
           // Someone else already made exactly this change.
           this.#write({
@@ -2621,10 +2623,25 @@ export class DeviceStore {
       }
       this.#settleUntouchedImports();
       this.db.run("UPDATE sync_state SET cursor = ? WHERE id = 1", [cursor]);
-      if (refreshFrom && requested?.lastPage)
+      if (refreshFrom && requested?.lastPage) {
         this.db.run("UPDATE sync_state SET refresh_from = NULL WHERE id = 1");
+        this.#combineRefreshedRoutines();
+      }
       return true;
     });
+  }
+
+  /**
+   * Routine edits aren't combined while the account downloads again in a newer release. Once that
+   * finishes, a clash left by it settles here when the two sides only have independent edits.
+   */
+  #combineRefreshedRoutines(): void {
+    for (const raw of this.db.all(
+      "SELECT * FROM records WHERE kind = 'routine' AND status = 'conflict'",
+    )) {
+      const row = toRecordRow(raw);
+      if (!this.#submissionFor(row.kind, row.id)) this.#writeConflict(row);
+    }
   }
 
   /** A shared-ID tombstone proves its owner was deleted, even if the next page never arrived. */
