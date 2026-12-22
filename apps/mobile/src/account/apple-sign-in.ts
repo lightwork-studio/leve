@@ -1,4 +1,4 @@
-import { isClerkAPIResponseError, useAuth } from "@clerk/expo";
+import { isClerkAPIResponseError, useAuth, type useClerk } from "@clerk/expo";
 import { useSignInWithApple } from "@clerk/expo/apple";
 import { useSignIn } from "@clerk/expo/legacy";
 import { signInAsync } from "expo-apple-authentication";
@@ -32,18 +32,32 @@ function alreadySignedOut(error: unknown): boolean {
 }
 
 /**
+ * The session Clerk holds, also when nobody counts as signed in: after a sign-out the network lost,
+ * Clerk has no active session but still lists that one after a restart.
+ */
+export function heldClerkSession(clerk: ReturnType<typeof useClerk>): string | null {
+  return clerk.session?.id ?? clerk.client?.lastActiveSessionId ?? null;
+}
+
+/** The sign-out that is running. Another one waits for it, so it can't end a sign-in made since. */
+let ending: Promise<void> | null = null;
+
+/**
  * Ends whatever session Clerk still holds, to sign out or before a new sign-in. Even when it says
  * nobody is signed in: it keeps a session whose sign-out was lost to the network, and takes no other
  * sign-in until that is gone. Does nothing when there is none.
  */
 export function useEndSession(): () => Promise<void> {
   const { signOut } = useAuth();
-  return useCallback(async () => {
-    try {
-      await signOut();
-    } catch (error) {
-      if (!alreadySignedOut(error)) throw error;
-    }
+  return useCallback(() => {
+    ending ??= signOut()
+      .catch((error: unknown) => {
+        if (!alreadySignedOut(error)) throw error;
+      })
+      .finally(() => {
+        ending = null;
+      });
+    return ending;
   }, [signOut]);
 }
 

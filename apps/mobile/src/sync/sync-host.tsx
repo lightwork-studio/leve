@@ -9,7 +9,7 @@ import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
 import { setAccountDeletionState, useAccountDeletionState } from "../account/account-deletion.ts";
-import { signInProblem, useAppleSignIn, useEndSession } from "../account/apple-sign-in.ts";
+import { signInProblem, useEndSession } from "../account/apple-sign-in.ts";
 import {
   ConsentNeedsUpdate,
   ConsentSlowDown,
@@ -37,6 +37,7 @@ import {
   restorePairedServer,
   switchBack,
 } from "./own-server-store.ts";
+import { clerkSessionSpent } from "./phone-key.ts";
 import {
   builtInServerConfigured,
   ownServerAvailable,
@@ -61,6 +62,7 @@ import {
   writeLastSynced,
 } from "./sync-preferences.ts";
 import { SyncSession, type SyncStatus, unsyncedChanges } from "./sync-session.ts";
+import { useLeveSignIn, usePhoneKey, useSignInToLeve } from "./use-leve-sign-in.ts";
 import { useServerChoice } from "./use-server-choice.ts";
 
 /** The path expo-router reports while `target` is open. */
@@ -72,6 +74,8 @@ function reviewPath(target: ReviewTarget): string {
 export const STALE_AFTER_MS = 24 * 60 * 60_000;
 /** How often the time of the last sync is saved, so the note survives a restart. */
 const SAVE_SYNCED_MS = 5 * 60_000;
+/** How long after a failed try this phone asks for its own key again, while the app is open. */
+export const PHONE_KEY_RETRY_MS = 5 * 60_000;
 
 const IDLE: SyncStatus = { prompt: null, lastSynced: null, failingSince: null };
 /** How this build names itself to the sync server. */
@@ -104,6 +108,36 @@ const SETTINGS = "/settings";
  * note, until it ends.
  */
 export function SyncHost() {
+  return (
+    <>
+      <ChosenSync />
+      {builtInServerConfigured() && syncEnabled() ? <LeftoverClerkSession /> : null}
+    </>
+  );
+}
+
+/**
+ * Ends a Clerk session this phone has no more use for: the one it traded for its own key or signed
+ * out of, and any other while it has a key, such as one from deleting the account that didn't end.
+ * Tried once for each session, and again when the app next starts.
+ */
+function LeftoverClerkSession() {
+  const { isSignedIn, sessionId } = useAuth();
+  const endSession = useEndSession();
+  // Deleting the account signs in only for that, and ends that session itself.
+  const busy = useLeveAccountBusy();
+  const tried = useRef<string | null>(null);
+  const key = usePhoneKey();
+  useEffect(() => {
+    if (busy || !isSignedIn || !sessionId || tried.current === sessionId) return;
+    if (!key && !clerkSessionSpent(sessionId)) return;
+    tried.current = sessionId;
+    void endSession().catch(() => {});
+  });
+  return null;
+}
+
+function ChosenSync() {
   const pairing = ownServerAvailable();
   const builtIn = builtInServerConfigured();
   const choice = useServerChoice(pairing || (builtIn && syncEnabled()));
@@ -172,8 +206,7 @@ function useElsewhereNote(
 
 /** A saved local choice also signs out of Leve on launch, even before Settings opens. */
 function ClerkDisconnected() {
-  const { isLoaded, isSignedIn, userId } = useAuth();
-  const endSession = useEndSession();
+  const { isLoaded, isSignedIn, userId, signOut } = useLeveSignIn();
   const busy = useLeveAccountBusy();
   // Clerk can publish its new session after signOut resolves. Only try once for each session
   // unless the person retries explicitly.
@@ -187,13 +220,13 @@ function ClerkDisconnected() {
         const previouslySignedOut = signedOutOnPurpose();
         setSignedOutOnPurpose(true);
         try {
-          await endSession();
+          await signOut();
         } catch {
           setSignedOutOnPurpose(previouslySignedOut);
           setFailed(account);
         }
       }),
-    [endSession],
+    [signOut],
   );
   useEffect(() => {
     if (!isLoaded) return;
@@ -270,7 +303,10 @@ interface Connection {
   isSignedIn: boolean;
   userId: string | null;
   getToken(fresh: boolean): Promise<string | null>;
-  signOut(): Promise<void>;
+  /** `accountGone`: the server said the account is deleted, so there is nothing to ask it. */
+  signOut(options?: { accountGone?: boolean }): Promise<void>;
+  /** The build's own server: gets this phone a key of its own (see use-leve-sign-in.ts). */
+  trade?: (() => Promise<void>) | null;
   /**
    * The build's own server: whether the signed-in person agreed to keep their workouts on it
    * (undefined while Clerk hasn't loaded the account), and a way to agree. Nothing syncs before.
@@ -309,7 +345,7 @@ function ownConnection(own: OwnServer): Connection {
 }
 
 function PairedSyncWithClerk({ own }: { own: OwnServer }) {
-  const { isSignedIn, userId } = useAuth();
+  const { isSignedIn, userId } = useLeveSignIn();
   const signInRequired = leveSignInRequired();
   return (
     <Sync
@@ -320,25 +356,29 @@ function PairedSyncWithClerk({ own }: { own: OwnServer }) {
 }
 
 function ClerkSync() {
-  const { isLoaded, isSignedIn, userId, getToken, signOut } = useAuth();
+  const { isLoaded, isSignedIn, userId, email, byKey, getToken, signOut, trade } = useLeveSignIn();
   const { user } = useUser();
   return (
     <Sync
       connection={{
         kind: "built_in",
         server: syncServerUrl,
-        accountName: user?.primaryEmailAddress?.emailAddress ?? userId ?? undefined,
+        accountName: email ?? userId ?? undefined,
         isLoaded,
-        isSignedIn: !!isSignedIn,
-        userId: userId ?? null,
-        getToken: (fresh) => getToken(fresh ? { skipCache: true } : undefined),
-        signOut: () => signOut(),
+        isSignedIn,
+        userId,
+        getToken,
+        signOut,
+        trade,
         consent: {
-          given: user
-            ? hasHealthDataConsent(user) || consentRecordedFor(userId ?? null)
-            : undefined,
+          // A phone gets its key only once the person agreed. The server still has the final say.
+          given: byKey
+            ? true
+            : user
+              ? hasHealthDataConsent(user) || consentRecordedFor(userId)
+              : undefined,
           give: async () => {
-            const token = await getToken();
+            const token = await getToken(false);
             if (!token || !userId) throw new Error("no session token");
             // The server records it, by its own clock, and keeps a copy with the account.
             await recordHealthDataConsent({ server: syncServerUrl, token, app: SYNC_APP });
@@ -425,8 +465,9 @@ function Sync({
   const logging = LOGGING_PATHS.has(pathname) || workoutHere(store) !== null;
   // The session outlives renders: it reaches these through refs, and restarts only for another
   // account or store, or when sync is paused or resumed.
-  const latest = useRef({ getToken, change, reset, userId, logging });
-  latest.current = { getToken, change, reset, userId, logging };
+  const { trade } = connection;
+  const latest = useRef({ getToken, change, reset, userId, logging, trade });
+  latest.current = { getToken, change, reset, userId, logging, trade };
 
   // An account deleted from this phone (or being deleted) never syncs again, even while Clerk still
   // lists its session.
@@ -511,6 +552,30 @@ function Sync({
     };
   }, [isLoaded, isSignedIn, userId, store, server, paused, deletion, own, consented]);
 
+  // Signed in with Clerk, which lasts days: this phone gets a key of its own, and syncs as before
+  // until it has one. Failing needs no word: whatever is wrong with the sign-in, sync says.
+  // Also while sync is paused: resuming weeks later shouldn't ask to sign in again.
+  const tradable = !!trade && isLoaded && isSignedIn && deletion === null && consented;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another account is another trade
+  useEffect(() => {
+    if (!tradable) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const attempt = async () => {
+      try {
+        await latest.current.trade?.();
+      } catch (error) {
+        console.warn("this phone has no key of its own yet", error);
+      }
+      if (!stopped) timer = setTimeout(() => void attempt(), PHONE_KEY_RETRY_MS);
+    };
+    void attempt();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [tradable, userId]);
+
   // Every change to the data passes here; the session sends it shortly, if there is any to send.
   useEffect(() => {
     if (version > 0) session.current?.nudge();
@@ -580,7 +645,7 @@ function Sync({
             // Stops this account's sync even if signing out fails (offline): nothing is left of it.
             if (userId) setAccountDeletionState(userId, "deleted");
             setSignedOutOnPurpose(false);
-            void signOut().catch(() => {});
+            void signOut({ accountGone: true }).catch(() => {});
           }}
           onSettings={() => router.push(SETTINGS)}
         />
@@ -1347,7 +1412,7 @@ function SignInPrompt({
 } & ({ onPause: () => void } | { onClose: () => void })) {
   const styles = useStyles(sheet);
   const appearance = useAppearance();
-  const appleSignIn = useAppleSignIn();
+  const appleSignIn = useSignInToLeve();
   const open = useRef(true);
   useEffect(() => {
     open.current = true;

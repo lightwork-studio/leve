@@ -1,4 +1,4 @@
-import { useAuth, useClerk, useUser } from "@clerk/expo";
+import { useClerk } from "@clerk/expo";
 import { fetch as expoFetch } from "expo/fetch";
 import Constants from "expo-constants";
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -9,7 +9,6 @@ import { useAccountKnown } from "../account/account-known.ts";
 import { AccountSection } from "../account/account-section";
 import {
   signInProblem,
-  useAppleSignIn,
   useAppleSignInToExistingAccount,
   useEndSession,
 } from "../account/apple-sign-in.ts";
@@ -50,6 +49,7 @@ import { turnSyncOff, useLeveAccountBusy, withLeveAccount } from "./sync-destina
 import { useSyncNote } from "./sync-note.tsx";
 import { setSignedOutOnPurpose, setSyncPaused, syncPaused } from "./sync-preferences.ts";
 import { unsyncedChanges } from "./sync-session.ts";
+import { useLeveSignIn, useSignInToLeve } from "./use-leve-sign-in.ts";
 import { useServerChoice } from "./use-server-choice.ts";
 
 /** What Leve calls the device it runs on. */
@@ -68,6 +68,8 @@ interface LeveAccount {
   signedIn: boolean;
   userId: string | null;
   email?: string | undefined;
+  /** Signed in with the phone's own key: deleting the account signs in with Apple first. */
+  byKey: boolean;
   signIn(): Promise<boolean>;
   /**
    * Signs in with Apple to the existing account to delete it, never making one. Resolves to the
@@ -96,11 +98,10 @@ function ManagedSection({
   link: PairingLink | null;
   ownAvailable: boolean;
 }) {
-  const { isSignedIn, userId } = useAuth();
+  const { isLoaded, isSignedIn, userId, email, byKey, signOut } = useLeveSignIn();
   const known = useAccountKnown();
-  const { user } = useUser();
   const clerk = useClerk();
-  const signIn = useAppleSignIn();
+  const signIn = useSignInToLeve();
   const signInToExisting = useAppleSignInToExistingAccount();
   const endSession = useEndSession();
   return (
@@ -108,10 +109,11 @@ function ManagedSection({
       link={ownAvailable ? link : null}
       ownAvailable={ownAvailable}
       leve={{
-        loaded: known,
-        signedIn: !!isSignedIn,
-        userId: userId ?? null,
-        email: user?.primaryEmailAddress?.emailAddress,
+        loaded: isLoaded || known,
+        signedIn: isSignedIn,
+        userId,
+        email,
+        byKey,
         signIn,
         signInToDelete: async () => {
           if (!(await signInToExisting())) return null;
@@ -123,7 +125,7 @@ function ManagedSection({
           }
           return account;
         },
-        signOut: endSession,
+        signOut,
       }}
     />
   );
@@ -716,6 +718,7 @@ function LeveAccountGroup({
     // Sync off is a choice of its own: its pause stays.
     resumeSync: !idle && !signInToDelete,
     ...(signInToDelete ? { signIn: signInToDelete } : {}),
+    confirmSignIn: leve.signInToDelete,
   });
 
   useEffect(() => onDeleting?.(busy), [onDeleting, busy]);

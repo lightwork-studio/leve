@@ -20,6 +20,7 @@ import {
   previousServer,
   readServerChoice,
 } from "../src/sync/own-server-store.ts";
+import { forgetCachedPhoneKey } from "../src/sync/phone-key.ts";
 import { turnSyncOff, withLeveAccount } from "../src/sync/sync-destination.ts";
 import { SyncHost } from "../src/sync/sync-host.tsx";
 import {
@@ -133,6 +134,8 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   keychain.reset();
   forgetServerChoice();
+  forgetCachedPhoneKey();
+  vi.spyOn(console, "warn").mockImplementation(() => {});
   files.clear();
   forgetDevicePreferences();
   clerk.reset();
@@ -163,6 +166,8 @@ beforeEach(() => {
         ? new Response(JSON.stringify(discovery))
         : new Response(JSON.stringify({ error: { code: "unavailable" } }), { status: 503 });
     }
+    // These phones get no key of their own (see phone-key.test.ts): they sync with Clerk.
+    if (url.endsWith("/account/phones/add")) return new Response(null, { status: 503 });
     requests.push({ url, body: JSON.parse(String(init?.body)) });
     return answer();
   });
