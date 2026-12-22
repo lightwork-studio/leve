@@ -202,6 +202,12 @@ export interface AccountPhone {
   current: boolean;
 }
 
+/** Why a key opens nothing any more: its phone was signed out, or the account was deleted. */
+export type KeyEnded = "signedOut" | "accountDeleted";
+
+const keyEnded = (status: number): KeyEnded | null =>
+  status === 401 ? "signedOut" : status === 410 ? "accountDeleted" : null;
+
 const isDate = (value: unknown) => typeof value === "string" && !Number.isNaN(Date.parse(value));
 
 function isAccountPhone(value: unknown): value is AccountPhone {
@@ -218,15 +224,16 @@ function isAccountPhone(value: unknown): value is AccountPhone {
 }
 
 /**
- * The phones signed in to the key's account, this one first, or null when the key opens nothing any
- * more. Throws without a usable answer.
+ * The phones signed in to the key's account, this one first, or why the key can't ask any more.
+ * Throws without a usable answer.
  */
 export async function listPhones(
   { server, key }: PhoneKey,
   fetchFn: Fetch = defaultFetch,
-): Promise<AccountPhone[] | null> {
+): Promise<AccountPhone[] | KeyEnded> {
   const { status, body } = await post(`${server}/account/phones/list`, key, {}, fetchFn);
-  if (status === 401 || status === 410) return null;
+  const ended = keyEnded(status);
+  if (ended) return ended;
   const phones = (body as { phones?: unknown } | null)?.phones;
   if (status !== 200 || !Array.isArray(phones) || !phones.every(isAccountPhone)) {
     throw new Error(`the server didn't list the phones (${status})`);
@@ -235,22 +242,23 @@ export async function listPhones(
 }
 
 /**
- * Signs another phone of the account out. Resolves to whether it is: unlike for this phone's own
- * sign-out, a refusal is about this phone's key and leaves the other one signed in. Throws without a
- * usable answer.
+ * Signs another phone of the account out. Resolves to null once it is, or to why the key can't ask
+ * any more: unlike for this phone's own sign-out, a refusal leaves the other one signed in. Throws
+ * without a usable answer.
  */
 export async function signOutOtherPhone(
   { server, key }: PhoneKey,
   phone: string,
   fetchFn: Fetch = defaultFetch,
-): Promise<boolean> {
+): Promise<KeyEnded | null> {
   const answer = await post(`${server}/account/phones/sign-out`, key, { phone }, fetchFn);
-  if (answer.status === 401 || answer.status === 410) return false;
+  const ended = keyEnded(answer.status);
+  if (ended) return ended;
   if (
     answer.status !== 200 ||
     (answer.body as { signedOut?: unknown } | null)?.signedOut !== true
   ) {
     throw new Error(`the server didn't sign the phone out (${answer.status})`);
   }
-  return true;
+  return null;
 }

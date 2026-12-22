@@ -86,7 +86,8 @@ vi.mock("../src/data/conflicts.ts", () => ({ conflicts: () => [] }));
 vi.mock("../src/ui/haptics.ts", () => ({
   haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
 }));
-vi.mock("../src/ui/focus.ts", () => ({ announce: () => {} }));
+const said = vi.hoisted(() => [] as string[]);
+vi.mock("../src/ui/focus.ts", () => ({ announce: (text: string) => said.push(text) }));
 vi.mock("react-native-reanimated", () => ({
   default: {
     createAnimatedComponent: (component: unknown) => component,
@@ -829,41 +830,85 @@ it("offers to load the list again when it couldn't be, and keeps the one it has"
   expect(screen()).toContain("Bob");
 });
 
-it("says so when this phone was signed out itself, and that the other one is still signed in", async () => {
-  for (const status of [401, 410]) {
+it("says why this phone can't sign another out when its own key was refused", async () => {
+  for (const [status, inDialog, inList] of [
+    [401, "it can't sign out Alice's old iPhone", "This iPhone was signed out"],
+    [410, "no iPhone is signed in to it any more", "This Leve account was deleted"],
+  ] as const) {
     answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
     await reopen();
     await tap("Alice's old iPhone");
     // The list still answers: what counts is the answer to signing out.
     answers[SIGN_OUT] = () => Response.json({ error: {} }, { status });
     await tap("Sign out", dialog());
-    expect(dialog().textContent).toContain("it can't sign out Alice's old iPhone");
+    expect(dialog().textContent).toContain(inDialog);
     expect(buttons()).not.toContain("Sign out");
     await act(async () => dialog().querySelector<HTMLElement>("[aria-label=Cancel]")?.click());
-    expect(screen()).toContain("This iPhone was signed out");
+    expect(screen()).toContain(inList);
     expect(screen()).not.toContain("Alice's old iPhone");
+
+    // The list alone being refused says it too, and still does without a connection.
+    answers[LIST] = () => Response.json({ error: {} }, { status });
+    await reopen();
+    expect(screen()).toContain(inList);
+    answers[LIST] = () => "offline";
+    await comeBack();
+    expect(screen()).toContain(inList);
+    expect(screen()).not.toContain("couldn't be loaded");
   }
-  // The list alone being refused says it too, and still does without a connection.
-  answers[LIST] = () => Response.json({ error: {} }, { status: 401 });
-  await reopen();
-  expect(screen()).toContain("This iPhone was signed out");
-  answers[LIST] = () => "offline";
-  await comeBack();
-  expect(screen()).toContain("This iPhone was signed out");
-  expect(screen()).not.toContain("couldn't be loaded");
 });
 
+const BOB = listed("phone9", { name: "Bob's iPhone" });
+
 it("takes a phone off the list when only the answer to signing it out was lost", async () => {
-  answers[LIST] = listing(THIS_PHONE, OLD_PHONE);
+  answers[LIST] = listing(THIS_PHONE, OLD_PHONE, BOB);
   await render();
   await tap("Alice's old iPhone");
+  // What tells two alike phones apart.
+  expect(dialog().textContent).toContain("iPhone 15 · Last active yesterday · Added ");
   answers[SIGN_OUT] = () => {
-    answers[LIST] = listing(THIS_PHONE);
+    answers[LIST] = listing(THIS_PHONE, BOB);
     return "offline";
   };
+  said.length = 0;
   await tap("Sign out", dialog());
   expect(document.querySelector("[role=dialog]")).toBeNull();
   expect(screen()).not.toContain("Alice's old iPhone");
+  expect(said).toEqual(["Alice's old iPhone is signed out"]);
+  // Nothing of it is left on the next phone's question.
+  await tap("Bob's iPhone");
+  expect(dialog().textContent).not.toContain("didn't work");
+});
+
+it("keeps one phone's sign-out apart from the question about another", async () => {
+  for (const late of [
+    Response.json({ signedOut: true }),
+    Response.json({ error: {} }, { status: 503 }),
+  ]) {
+    answers[LIST] = listing(THIS_PHONE, OLD_PHONE, BOB);
+    await reopen();
+    await tap("Alice's old iPhone");
+    let answer = (_: Response) => {};
+    answers[SIGN_OUT] = () => new Promise<Response>((resolve) => (answer = resolve));
+    const sent = to(SIGN_OUT).length;
+    await tap("Sign out", dialog());
+    const waiting = dialog().querySelector('[aria-label="Signing out Alice\'s old iPhone"]');
+    expect(waiting).not.toBeNull();
+    await act(async () => (waiting as HTMLElement).click());
+    expect(to(SIGN_OUT)).toHaveLength(sent + 1);
+    // Coming back shows it is gone before its own answer is in.
+    answers[LIST] = listing(THIS_PHONE, BOB);
+    await comeBack();
+    await tap("Bob's iPhone");
+    expect(dialog().textContent).toContain("Sign out Bob's iPhone?");
+    expect(dialog().textContent).not.toContain("Signing out…");
+    await act(async () => answer(late));
+    await settle();
+    expect(dialog().textContent).toContain("Sign out Bob's iPhone?");
+    expect(dialog().textContent).not.toContain("didn't work");
+    expect(screen()).not.toContain("Alice's old iPhone");
+    expect(to(SIGN_OUT)).toHaveLength(sent + 1);
+  }
 });
 
 it("doesn't take another server's answer for a sign-out", async () => {

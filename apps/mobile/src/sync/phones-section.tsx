@@ -9,7 +9,13 @@ import { relativeDayLabel, shortDay } from "../ui/format.ts";
 import { Group, InfoAside, Row } from "../ui/group.tsx";
 import { haptic } from "../ui/haptics.ts";
 import { themedStyles, useStyles } from "../ui/themed.ts";
-import { type AccountPhone, listPhones, type PhoneKey, signOutOtherPhone } from "./phone-key.ts";
+import {
+  type AccountPhone,
+  type KeyEnded,
+  listPhones,
+  type PhoneKey,
+  signOutOtherPhone,
+} from "./phone-key.ts";
 
 const SIGN_OUT_FAILED = "Signing out didn't work. Check the connection and try again.";
 const ABOUT = [
@@ -31,8 +37,91 @@ function phoneDetail(phone: AccountPhone): string {
   return [...model, phone.current ? "This iPhone" : `Last active ${active}`].join(" · ");
 }
 
-const refusedToSignOut = (phone: AccountPhone) =>
-  `This iPhone was signed out itself, so it can't sign out ${phoneTitle(phone)}. Sign in again first.`;
+/**
+ * Asks before signing `phone` out, and says how it went. One phone's question only: what became of
+ * it never shows on another's.
+ */
+function SignOutQuestion({
+  phoneKey,
+  phone,
+  ended,
+  onSignedOut,
+  onEnded,
+  onFailed,
+  onClose,
+}: {
+  phoneKey: PhoneKey;
+  phone: AccountPhone;
+  /** Set when this phone's own key can't sign any other out any more. */
+  ended: KeyEnded | null;
+  onSignedOut: () => void;
+  onEnded: (why: KeyEnded) => void;
+  /** Without an answer. Resolves to whether the phone turned out to be signed out all the same. */
+  onFailed: () => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const styles = useStyles(sheet);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const title = phoneTitle(phone);
+  const endedText = {
+    signedOut: `This iPhone was signed out itself, so it can't sign out ${title}. Sign in again first.`,
+    accountDeleted: "This Leve account was deleted, so no iPhone is signed in to it any more.",
+  };
+  const problem = ended ? endedText[ended] : failed ? SIGN_OUT_FAILED : null;
+  const signOut = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const why = await signOutOtherPhone(phoneKey, phone.id);
+      if (why) {
+        haptic.warning();
+        announce(endedText[why]);
+        onEnded(why);
+      } else {
+        haptic.success();
+        announce(`${title} is signed out`);
+        onSignedOut();
+      }
+    } catch {
+      haptic.warning();
+      setFailed(true);
+      void onFailed().then((gone) => announce(gone ? `${title} is signed out` : SIGN_OUT_FAILED));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      eyebrow="Sign out"
+      label={`Sign out ${title}`}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      {...(ended
+        ? {}
+        : {
+            confirm: {
+              label: busy ? "Signing out…" : "Sign out",
+              accessibilityLabel: `${busy ? "Signing out" : "Sign out"} ${title}`,
+              onPress: () => void signOut(),
+            },
+          })}
+    >
+      <Text accessibilityRole="header" style={styles.heading}>
+        {`Sign out ${title}?`}
+      </Text>
+      <Text style={styles.detail}>
+        {`${phoneDetail(phone)} · Added ${shortDay(Date.parse(phone.addedAt))}`}
+      </Text>
+      <Text style={styles.body}>
+        It stops syncing with your account. Workouts already on it stay there.
+      </Text>
+      {problem ? <Text style={styles.problem}>{problem}</Text> : null}
+    </Dialog>
+  );
+}
 
 /**
  * The phones signed in to the Leve account, for a phone with a key of its own. Any other one can be
@@ -40,34 +129,37 @@ const refusedToSignOut = (phone: AccountPhone) =>
  * it syncs (see SyncServerSection).
  */
 export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
-  const styles = useStyles(sheet);
-  const [phones, setPhones] = useState<AccountPhone[] | "loading" | "failed" | "refused">(
-    "loading",
-  );
+  const [phones, setPhones] = useState<AccountPhone[] | "loading" | "failed" | KeyEnded>("loading");
   /** Counts what changes the list, so an answer from before the newest change isn't shown. */
   const change = useRef(0);
   const [about, setAbout] = useState(false);
   const [asking, setAsking] = useState<AccountPhone | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
+  /** Closes the question about a phone, unless it is about another one by now. */
+  const settle = useCallback(
+    (settled: (id: string) => boolean) =>
+      setAsking((phone) => (phone && settled(phone.id) ? null : phone)),
+    [],
+  );
+  /** Resolves to the phones, when their list came in and still counts. */
+  const load = useCallback(async (): Promise<AccountPhone[] | null> => {
     change.current += 1;
     const asked = change.current;
     try {
       const listed = await listPhones(phoneKey);
-      if (asked !== change.current) return;
-      setPhones(listed ?? "refused");
-      // Signed out after all, or from another phone: nothing is left to ask.
-      if (listed) {
-        setAsking((phone) => (listed.some(({ id }) => id === phone?.id) ? phone : null));
-      }
+      if (asked !== change.current) return null;
+      setPhones(listed);
+      if (!Array.isArray(listed)) return null;
+      // Signed out from another phone meanwhile, or only the answer was lost: nothing left to ask.
+      settle((phone) => !listed.some(({ id }) => id === phone));
+      return listed;
     } catch {
-      if (asked !== change.current) return;
+      if (asked !== change.current) return null;
       // A list that is there already stays: coming back without a connection takes nothing away.
       setPhones((current) => (current === "loading" ? "failed" : current));
+      return null;
     }
-  }, [phoneKey]);
+  }, [phoneKey, settle]);
   useEffect(() => {
     void load();
     const watch = AppState.addEventListener("change", (state) => {
@@ -76,41 +168,6 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
     return () => watch.remove();
   }, [load]);
 
-  const close = () => {
-    if (busy) return;
-    setAsking(null);
-    setProblem(null);
-  };
-  const signOut = async (phone: AccountPhone) => {
-    if (busy) return;
-    setBusy(true);
-    setProblem(null);
-    try {
-      const signedOut = await signOutOtherPhone(phoneKey, phone.id);
-      change.current += 1;
-      if (!signedOut) {
-        haptic.warning();
-        announce(refusedToSignOut(phone));
-        setPhones("refused");
-        return;
-      }
-      haptic.success();
-      announce(`${phoneTitle(phone)} is signed out`);
-      setPhones((current) =>
-        Array.isArray(current) ? current.filter(({ id }) => id !== phone.id) : current,
-      );
-      setAsking(null);
-    } catch {
-      haptic.warning();
-      announce(SIGN_OUT_FAILED);
-      setProblem(SIGN_OUT_FAILED);
-      // Only the answer may have been lost.
-      void load();
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <Group
       label="Phones"
@@ -118,10 +175,17 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
     >
       {phones === "loading" ? (
         <SettingRow label="Loading your phones…">{null}</SettingRow>
-      ) : phones === "refused" ? (
+      ) : phones === "signedOut" ? (
         <SettingRow
           label="This iPhone was signed out"
           hint="Leve asks you to sign in again when it next syncs with your account"
+        >
+          {null}
+        </SettingRow>
+      ) : phones === "accountDeleted" ? (
+        <SettingRow
+          label="This Leve account was deleted"
+          hint="The workouts on this iPhone are still here"
         >
           {null}
         </SettingRow>
@@ -155,35 +219,28 @@ export function PhonesSection({ phoneKey }: { phoneKey: PhoneKey }) {
         ))
       )}
       {asking ? (
-        <Dialog
-          eyebrow="Sign out"
-          label={`Sign out ${phoneTitle(asking)}`}
-          onClose={close}
-          {...(phones === "refused"
-            ? {}
-            : {
-                confirm: {
-                  label: busy ? "Signing out…" : "Sign out",
-                  accessibilityLabel: `${busy ? "Signing out" : "Sign out"} ${phoneTitle(asking)}`,
-                  onPress: () => void signOut(asking),
-                },
-              })}
-        >
-          <Text accessibilityRole="header" style={styles.heading}>
-            {`Sign out ${phoneTitle(asking)}?`}
-          </Text>
-          <Text style={styles.detail}>
-            {`${phoneDetail(asking)} · Added ${shortDay(Date.parse(asking.addedAt))}`}
-          </Text>
-          <Text style={styles.body}>
-            It stops syncing with your account. Workouts already on it stay there.
-          </Text>
-          {phones === "refused" || problem ? (
-            <Text style={styles.problem}>
-              {phones === "refused" ? refusedToSignOut(asking) : problem}
-            </Text>
-          ) : null}
-        </Dialog>
+        <SignOutQuestion
+          key={asking.id}
+          phoneKey={phoneKey}
+          phone={asking}
+          ended={phones === "signedOut" || phones === "accountDeleted" ? phones : null}
+          onSignedOut={() => {
+            change.current += 1;
+            setPhones((current) =>
+              Array.isArray(current) ? current.filter(({ id }) => id !== asking.id) : current,
+            );
+            settle((id) => id === asking.id);
+          }}
+          onEnded={(why) => {
+            change.current += 1;
+            setPhones(why);
+          }}
+          onFailed={async () => {
+            const listed = await load();
+            return !!listed && !listed.some(({ id }) => id === asking.id);
+          }}
+          onClose={() => setAsking(null)}
+        />
       ) : null}
       {about ? (
         <AboutSheet title="Phones" paragraphs={ABOUT} onClose={() => setAbout(false)} />
