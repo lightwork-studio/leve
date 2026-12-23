@@ -122,6 +122,7 @@ const { pushRoute, replaceRoute, backRoute, canGoBack, navigateRoute, blurListen
   }),
 );
 const navigation = {
+  isFocused: () => true,
   addListener: (event: string, listener: () => void) => {
     if (event !== "blur") return () => {};
     blurListeners.add(listener);
