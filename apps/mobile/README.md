@@ -139,7 +139,7 @@ for it. Then the Apple sheet asks for a fresh authorization code, which the serv
 the Sign in with Apple grant and the Clerk user. The phone keeps every workout it shows as data
 that never synced, then signs out. If no answer arrives, the next sync tells: the phone forgets
 the account once the server says it was deleted or its sign-in ends (other than by signing out), and otherwise carries on. Another account signing in
-tells nothing, so Leve asks what to do with the data (see below). Other phones signed in to the account show
+tells nothing, nor does that sign-in ending, so Leve asks what to do with the data (see below). Other phones signed in to the account show
 **Account deleted** if they still reach the server, or otherwise ask to sign in again.
 
 With sync off (On this iPhone), Settings offers **Delete my Leve account** instead. It saves sync

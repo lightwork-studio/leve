@@ -528,7 +528,7 @@ to them are released.
   copies, deletions and the sync state go. Only deletions of readings from Apple Health stay, since
   reading it again would bring those back. A phone that gets no answer remembers the request and
   settles it from what it learns next. A different account signing in says nothing about it (see
-  above). `account_deleted`, or a sign-in that ended other than by signing out, means the
+  above), nor does that sign-in ending later. `account_deleted`, or the account's own sign-in that ended other than by signing out, means the
   account is deleted and the phone keeps its data; a completed sync means nothing was deleted.
   Other phones whose sign-in ended with the account ask to sign in again, as for any lapsed
   sign-in. Their copy stays bound to the deleted account until another account signs in there
@@ -537,7 +537,9 @@ to them are released.
 - When the app is pointed at another server, the device asks first, whether or not all of its data
   synced, and never while a workout is being logged on it. It can bring its data to the new
   server, start from what the new server holds (dropping its copy, which the old server still has;
-  unsynced work only after saying how many changes would be lost and offering an export), or keep
+  unsynced work only after saying how many changes would be lost and offering an export; after a
+  deletion without an answer its copy may be the only one, so dropping it takes a second
+  confirmation), or keep
   it by going back to the server the data belongs to, signing out, or pausing sync. The question
   can't be put off. Bringing it along adds it to the new account. If the phone holds records the
   current build can't read, it needs an update before it can move them. The old server keeps its

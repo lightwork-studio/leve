@@ -80,6 +80,29 @@ export function setAccountBeingDeleted(account: string | null): void {
   writeDevicePreference(DELETING, account ?? "");
 }
 
+/** Whether the phone couldn't save that note: it would be forgotten once the app closes. */
+export function accountBeingDeletedUnsaved(): boolean {
+  return hasUnsavedDevicePreference(DELETING);
+}
+
+const OTHER_SIGNED_IN = "sync.deletingAccountOtherSignedIn";
+
+/**
+ * Whether another account signed in after this phone asked to delete `account` without an answer.
+ * From then on a sign-in that ends is that other one's, and no proof that the deletion happened.
+ */
+export function otherSignedInSince(account: string): boolean {
+  return readDevicePreference(OTHER_SIGNED_IN) === account;
+}
+
+export function setOtherSignedInSince(account: string | null): void {
+  if (
+    (readDevicePreference(OTHER_SIGNED_IN) ?? "") !== (account ?? "") ||
+    hasUnsavedDevicePreference(OTHER_SIGNED_IN)
+  )
+    writeDevicePreference(OTHER_SIGNED_IN, account ?? "");
+}
+
 export function readLastSynced(): number | null {
   const value = readDevicePreference(LAST_SYNCED);
   const time = typeof value === "string" ? Date.parse(value) : Number.NaN;

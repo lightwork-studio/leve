@@ -1144,11 +1144,68 @@ describe("another account signing in after a deletion nobody heard back about", 
     expect(accountBeingDeleted()).toBeNull();
   });
 
+  /** Opens the app again: only what was saved is left. */
+  async function reopen() {
+    await act(() => root.unmount());
+    root = createRoot(host);
+    forgetDevicePreferences();
+    await render();
+    await render();
+  }
+
+  it.each(["while the question shows", "before consent", "while paused"])(
+    "takes the other account's sign-in ending %s as no proof either, also after a restart",
+    async (when) => {
+      if (when === "before consent") clerk.metadata = {};
+      if (when === "while paused") await act(async () => setSyncPaused(true));
+      if (when === "while the question shows") await asks();
+      await render();
+      clerk.signedIn = false;
+      await render();
+      await reopen();
+      expect(data.forgotten).toBe(0);
+      expect(data.account).toBe("user_1");
+      expect(accountBeingDeleted()).toBe("user_1");
+      await act(async () => setSyncPaused(false));
+      await render();
+      // Not silent: the data is an account's, and nobody is signed in to sync it.
+      expect(screen()).toContain("Your sign-in has run out");
+    },
+  );
+
+  it("counts the first account's own sign-in again once it is back", async () => {
+    clerk.userId = "user_1";
+    await render();
+    clerk.signedIn = false;
+    await render();
+    await render();
+    expect(data.forgotten).toBe(1);
+    expect(accountBeingDeleted()).toBeNull();
+  });
+
+  it("says so, and asks once more before deleting, on another server too", async () => {
+    chooseOwnServer({
+      server: "https://sync.home.example",
+      account: "acc-home",
+      device: "dev-1",
+      token: "device-token",
+    });
+    await render();
+    await report({ prompt: { kind: "switch", reason: "server" } });
+    expect(screen()).toContain("belong to your Leve account. You asked to delete that account");
+    expect(screen()).not.toContain("keeps its copy");
+    await tap("Delete them and start over");
+    expect(session().calls).not.toContain("replace");
+    await tap("Delete and start over");
+    expect(session().calls).toContain("replace");
+  });
+
   it("offers no adding while the phone holds records this version can't read", async () => {
     data.unavailableRecords = true;
     await asks();
     expect(screen()).not.toContain("Add them to this account");
-    expect(screen()).toContain("Update Leve before moving.");
+    expect(screen()).toContain("Update Leve before adding them.");
+    expect(screen()).toContain("signing out keeps everything on this phone");
   });
 });
 

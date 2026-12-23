@@ -8,6 +8,7 @@ import { builtInServerConfigured, syncServerUrl } from "../sync/sync-config.ts";
 import { withLeveAccount } from "../sync/sync-destination.ts";
 import {
   accountBeingDeleted,
+  accountBeingDeletedUnsaved,
   setAccountBeingDeleted,
   setSignedOutOnPurpose,
   setSyncPaused,
@@ -41,6 +42,8 @@ const NOT_SIGNED_OUT_HERE =
 /** No answer while deleting with sync off: nothing finds out while sync is off, so the person can check. */
 const NO_ANSWER_HERE =
   "Leve couldn't tell whether your account was deleted. Try again: if no Leve account uses your Apple ID any more, it's deleted.";
+const NOT_SAVED =
+  "This phone couldn't save that you're deleting your account, so nothing was deleted. Free up some space and try again.";
 /** A 401 with sync off, or for a phone with its own key: every try signs in afresh. */
 const SIGN_IN_FAILED_HERE = "Leve couldn't confirm your sign-in. Try again.";
 
@@ -134,8 +137,13 @@ export function useAccountDeletion({
       data.account === earlier;
     // A retry after the data went keeps it gone, whatever this attempt does.
     const before = accountDeletionState(account);
-    setAccountDeletionState(account, "deleting");
     setAccountBeingDeleted(keepEarlier ? earlier : account);
+    if (accountBeingDeletedUnsaved()) {
+      // Without an answer the phone couldn't tell later that its copy may be the only one.
+      setAccountBeingDeleted(earlier);
+      throw new DeletionProblem(NOT_SAVED);
+    }
+    setAccountDeletionState(account, "deleting");
     try {
       const token = await getToken({ skipCache: true });
       if (!token) throw new DeletionProblem(DELETION_FAILED);

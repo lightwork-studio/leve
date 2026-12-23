@@ -18,7 +18,7 @@ import {
   syncPaused,
 } from "../src/sync/sync-preferences.ts";
 import { ClerkAPIResponseError, clerk } from "./support/clerk-expo.ts";
-import { files } from "./support/expo-file-system.ts";
+import { File, files } from "./support/expo-file-system.ts";
 
 vi.mock("../src/health/phone-mark", () => import("../src/health/phone-mark.ios.ts"));
 const platform = vi.hoisted(() => ({ OS: "ios" }));
@@ -526,6 +526,26 @@ it("leaves it to sync to find out whether a deletion without an answer happened"
   expect(accountDeletionState("user_1")).toBeNull();
   expect(accountBeingDeleted()).toBe("user_1");
   expect(text()).toContain("Leve couldn't delete your account.");
+});
+
+it("deletes nothing while the phone can't save that it asked to", async () => {
+  clerk.signedIn = true;
+  let asked = 0;
+  deletionServer(async () => {
+    asked += 1;
+    return Response.json({ deleted: true });
+  });
+  await render();
+  await tap("Delete account");
+  const write = vi.spyOn(File.prototype, "writeSync").mockImplementation(() => {
+    throw new Error("disk full");
+  });
+  await confirmDeletion();
+  write.mockRestore();
+  expect(asked).toBe(0);
+  expect(text()).toContain("so nothing was deleted. Free up some space");
+  expect(accountDeletionState("user_1")).toBeNull();
+  expect(accountBeingDeleted()).toBeNull();
 });
 
 it("leaves another server's data alone", async () => {

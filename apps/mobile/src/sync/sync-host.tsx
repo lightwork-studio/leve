@@ -49,9 +49,11 @@ import { publishSyncNote, type SyncNote } from "./sync-note.tsx";
 import {
   accountBeingDeleted,
   consentRecordedFor,
+  otherSignedInSince,
   readLastSynced,
   setAccountBeingDeleted,
   setConsentRecorded,
+  setOtherSignedInSince,
   setSignedOutOnPurpose,
   setSigningInAgain,
   setSyncPaused,
@@ -479,20 +481,27 @@ function Sync({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` changes with whose data it is
   useEffect(() => {
     const asked = own ? null : accountBeingDeleted();
-    if (asked === null || !isLoaded || (isSignedIn && userId === asked)) return;
+    if (asked === null || !isLoaded) return;
+    if (isSignedIn && userId === asked) {
+      setOtherSignedInSince(null);
+      return;
+    }
     // Signed out on purpose, or to sign in again, says nothing about the deletion: wait for the
     // next sign-in.
     if (!isSignedIn && (signedOutOnPurpose() || signingInAgain())) return;
     const data = store.syncState();
     const here = data.server === server && data.account === asked;
-    // Another account signing in says nothing about it either. While the phone's data is still the
-    // asked account's, sync asks what becomes of it; after that, nothing is left to settle.
-    if (isSignedIn && here) return;
+    // Another account signing in says nothing about it either, nor does that sign-in ending later.
+    // While the phone's data is still the asked account's, sync asks what becomes of it; after
+    // that, nothing is left to settle.
+    if (here && isSignedIn) setOtherSignedInSince(asked);
+    if (here && (isSignedIn || otherSignedInSince(asked))) return;
     if (here) {
       latest.current.change(forgetAccount);
       writeLastSynced(null);
     }
     setAccountBeingDeleted(null);
+    setOtherSignedInSince(null);
   }, [own, isLoaded, isSignedIn, userId, store, server, version]);
 
   useEffect(() => {
@@ -699,10 +708,17 @@ function Sync({
       // build's own server, otherwise, signing this account out. With neither, pausing sync.
       const restore = switchBackToData(store.syncState(), builtInAccount);
       const keep = restore ? { onSwitchBack: restore } : own ? {} : { onSignOut: signOutHere };
+      const data = store.syncState();
       if (prompt.reason !== "account")
         return (
           <MovePrompt
-            maybeDeleted={prompt.reason === "deletion"}
+            otherServer={prompt.reason === "server"}
+            // This phone may hold the only copy, also when it moves to another server.
+            maybeDeleted={
+              data.server === syncServerUrl &&
+              data.account !== null &&
+              data.account === accountBeingDeleted()
+            }
             server={server}
             account={connection.accountName}
             unsynced={unsyncedChanges(store)}
@@ -1236,11 +1252,13 @@ function SwitchPrompt({
  * the person says so. It can't be put off: going back, signing out or pausing sync keeps the data
  * here without deciding.
  *
- * Or it belongs to another account on this server that this phone asked to delete, without hearing
- * whether that happened (`maybeDeleted`). This phone may then hold the only copy, so deleting it
- * always asks once more.
+ * It also asks this for another account on the same server, when this phone asked to delete the one
+ * the data belongs to without hearing whether that happened. With such a deletion (`maybeDeleted`),
+ * on this server or the one before, this phone may hold the only copy, so deleting it always asks
+ * once more.
  */
 function MovePrompt({
+  otherServer,
   maybeDeleted,
   server,
   account,
@@ -1253,6 +1271,7 @@ function MovePrompt({
   onPause,
   exportData,
 }: {
+  otherServer: boolean;
   maybeDeleted: boolean;
   server: string;
   account: string | undefined;
@@ -1284,7 +1303,7 @@ function MovePrompt({
         <Body
           text={
             maybeDeleted
-              ? "This deletes everything Leve holds on this phone and starts from what this account holds. If the other account was deleted, nothing brings it back."
+              ? "This deletes everything Leve holds on this phone and starts from what this account holds. If the account it belongs to was deleted, nothing brings it back."
               : `This deletes ${plural(unsynced, "unsynced change")} from this phone and starts from what ${here} holds.`
           }
         />
@@ -1293,11 +1312,11 @@ function MovePrompt({
   }
   return (
     <Dialog
-      eyebrow={maybeDeleted ? "Signed in with another account" : "This phone used another server"}
+      eyebrow={otherServer ? "This phone used another server" : "Signed in with another account"}
       {...(canMove
         ? {
             confirm: {
-              label: maybeDeleted ? "Add them to this account" : "Bring them to this server",
+              label: otherServer ? "Bring them to this server" : "Add them to this account",
               onPress: () => {
                 if (saved.busy) return;
                 try {
@@ -1345,7 +1364,7 @@ function MovePrompt({
       <Body
         text={
           maybeDeleted
-            ? "This phone's workouts belong to the account that was signed in before. You asked to delete that account, and Leve never heard whether that worked. If it did, this phone holds the only copy."
+            ? `This phone's workouts belong to ${otherServer ? "your Leve account" : "the account that was signed in before"}. You asked to delete that account, and Leve never heard whether that worked. If it did, this phone holds the only copy.`
             : unsynced > 0
               ? `This phone has ${plural(unsynced, "change")} that ${one ? "hasn't" : "haven't"} reached the previous server. Starting from what ${here} holds deletes those changes from this phone.`
               : "This phone's workouts are on the sync server it used before. That server keeps its copy."
@@ -1354,8 +1373,8 @@ function MovePrompt({
       <Body
         text={
           canMove
-            ? `${maybeDeleted ? "Adding them brings all of this phone's data" : "Bringing your data adds it"} to ${destination}. You can review conflicting records after syncing.`
-            : "Update Leve before moving. This phone holds records this version can't read. Until then, pausing sync keeps everything on this phone."
+            ? `${otherServer ? "Bringing your data adds it" : "Adding them brings all of this phone's data"} to ${destination}. You can review conflicting records after syncing.`
+            : `Update Leve before ${otherServer ? "moving" : "adding them"}. This phone holds records this version can't read. Until then, ${onSwitchBack ? "switching back" : onSignOut ? "signing out" : "pausing sync"} keeps everything on this phone.`
         }
       />
       {saved.note ? <Body text={saved.note} /> : null}
