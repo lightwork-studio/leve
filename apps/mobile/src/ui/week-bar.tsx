@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AccessibilityActionEvent,
   FlatList,
@@ -17,20 +17,11 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
-  PROGRESS_SPANS,
-  type ProgressSpan,
-  type ProgressSpanKey,
-  spanPage,
-} from "../model/progress-span.ts";
-import {
   comparedLifts,
+  type DayStrength,
   dayLifts,
   dayMonograms,
-  type LiftChange,
   liftsSplit,
-  type SpanBar,
-  type SpanColumn,
-  spanColumnLabel,
   strengthLabel,
   tickedChanges,
   tickHeight,
@@ -42,9 +33,8 @@ import {
   weekBarTitle,
 } from "../model/week-bar.ts";
 import { font, space, type } from "../theme.ts";
-import { ChartTabs } from "./chart-controls.tsx";
 import { announce, moveFocus, outOfReach } from "./focus.ts";
-import { shortDay, shortMonth, spanDates, weekLabel } from "./format.ts";
+import { shortDay, weekLabel } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { easeOut } from "./motion.ts";
@@ -61,8 +51,6 @@ const hasLifts = (d: WeekBarDay) => d.strength !== null || d.uncompared.length >
 /** The height of the marks under the dates, the same on every tab so the bar never moves. */
 const MARK_HEIGHT = 14;
 const DAY_GAP = 6;
-/** More columns than a week has days are set closer, in smaller type. */
-const DENSE_GAP = 2;
 /** A lift's tick at its widest, with the gap after it. */
 const TICK_STEP = 4;
 /** How long the week takes to fold away or come back. */
@@ -71,10 +59,16 @@ const FOLD_DURATION = 280;
 /** Reaches the pill's 26 pt height out to a 44 pt target. */
 const PILL_SLOP = { top: 9, bottom: 9, left: 4, right: 4 };
 
-const WEEK_SPAN: ProgressSpan = PROGRESS_SPANS[0];
-
-/** How much the choices of span add under the bar, until they have been measured. */
-export const SPANS_ESTIMATE = 34;
+/**
+ * Which week the bar shows, as weeks before this one, shared by every tab. A new day (the app
+ * coming back to it, say) brings the bar back to this week.
+ */
+export function useShownWeek(today: number): [number, (back: number) => void] {
+  const [shown, setShown] = useState({ today, back: 0 });
+  const back = shown.today === today ? shown.back : 0;
+  const show = useCallback((to: number) => setShown({ today, back: to }), [today]);
+  return [back, show];
+}
 
 /**
  * The week over the tabs: "This week" and its dates, the tab's action beside them (after `status`,
@@ -93,12 +87,6 @@ export const SPANS_ESTIMATE = 34;
  * away and the line on top keeps a dot per day of the shown week (on Progress, each compared day's
  * median tick). Folding only moves and fades things, so the bar's height, and where each tab's
  * content starts, never changes.
- *
- * On Progress the bar covers a `span` of one or more weeks, chosen from a line under it. Over
- * several weeks a column is a week, or a month over a year, with a tick per day trained or one for
- * the column's own change, and a swipe goes back a whole span. `back` still counts weeks: the span
- * shown is the one holding that week, so the other tabs stay on a week of it. The choices sit below
- * the bar rather than in it, so its height stays the same on every tab, and fold away with it.
  */
 export function WeekBar({
   weeks,
@@ -110,9 +98,6 @@ export function WeekBar({
   folded = false,
   onHeight,
   onExercise,
-  span: chosen = WEEK_SPAN,
-  onSpan,
-  onSpansHeight,
 }: {
   weeks: WeekBarWeeks;
   /** The week shown, as weeks before this one. */
@@ -130,12 +115,6 @@ export function WeekBar({
   onHeight?: (height: number, folded: number) => void;
   /** Opens an exercise, picked from a day's lifts on Progress. */
   onExercise?: (exerciseId: string) => void;
-  /** How much time the bar covers on Progress; a week on the other tabs. */
-  span?: ProgressSpan;
-  /** Offers the spans under the bar on Progress, and takes the one picked. */
-  onSpan?: (span: ProgressSpanKey) => void;
-  /** How much the choices of span add under the bar, whenever it changes. */
-  onSpansHeight?: (height: number) => void;
 }) {
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
@@ -173,25 +152,14 @@ export function WeekBar({
     transform: [{ translateY: -6 * fold.value }],
   }));
   const dots = useAnimatedStyle(() => ({ opacity: fold.value }));
-  const strengthMode = mode === "progress";
-  const span = strengthMode ? chosen : WEEK_SPAN;
-  const long = span.weeks > 1;
-  // Pages are spans before the one ending with this week: weeks, when the span is one.
-  const earliest = spanPage(weeks.earliest, weeks.earliest, span.weeks);
-  const back = spanPage(Math.floor(wanted), weeks.earliest, span.weeks);
-  const week = weeks.week(back * span.weeks);
-  const shownSpan = long ? weeks.span(span.weeks, back) : null;
-  const title = (at: number) => (long ? span.label : weekBarTitle(at));
+  const back = Math.max(0, Math.min(weeks.earliest, Math.floor(wanted)));
+  const week = weeks.week(back);
   // An earlier week from another year says which; this week never needs to.
-  const named = (at: number) => {
-    const now = at === 0 ? undefined : weeks.now;
-    return long
-      ? spanDates({ weeks: span.weeks, ...weeks.span(span.weeks, at) }, now)
-      : weekLabel(weeks.week(at).start, undefined, now);
-  };
+  const named = (at: number) =>
+    weekLabel(weeks.week(at).start, undefined, at === 0 ? undefined : weeks.now);
   const go = (to: number) => {
-    const next = Math.max(0, Math.min(earliest, to));
-    if (next !== back) onBack?.(next * span.weeks);
+    const next = Math.max(0, Math.min(weeks.earliest, to));
+    if (next !== back) onBack?.(next);
     return next;
   };
   // The pill goes once it has taken the bar back to this week, so focus moves on to the header,
@@ -205,35 +173,36 @@ export function WeekBar({
   }, [back]);
   // Swiping isn't there for everyone: the header pages too, as a screen reader's actions.
   const pageActions = [
-    ...(back < earliest ? [{ name: "previous", label: `Previous ${span.name}` }] : []),
-    ...(back > 0 ? [{ name: "next", label: `Next ${span.name}` }] : []),
+    ...(back < weeks.earliest ? [{ name: "previous", label: "Previous week" }] : []),
+    ...(back > 0 ? [{ name: "next", label: "Next week" }] : []),
   ];
   const onPageAction = (event: AccessibilityActionEvent) => {
     const { actionName } = event.nativeEvent;
     if (actionName !== "previous" && actionName !== "next") return;
     const next = go(actionName === "previous" ? back + 1 : back - 1);
     // The header changes under the screen reader without a word: say where it went.
-    if (next !== back) announce(`${title(next)}, ${named(next)}`);
+    if (next !== back) announce(`${weekBarTitle(next)}, ${named(next)}`);
   };
   // A pick from another week (another week shown, or the day has moved on) is forgotten. On
   // Progress a pick opens the day's lifts instead, and the line on top keeps the week's figure.
+  const strengthMode = mode === "progress";
   const day =
     !strengthMode && picked && picked.week === week.start
       ? week.days.find((d) => d.start === picked.start && d.workouts.length > 0)
       : undefined;
   const liftsDay =
-    strengthMode && !long && lifts && lifts.week === week.start
+    strengthMode && lifts && lifts.week === week.start
       ? week.days.find((d) => d.start === lifts.start && hasLifts(d))
       : undefined;
   const shownLifts = liftsDay ? dayLifts(liftsDay, lifts?.all) : null;
-  const strength = strengthMode ? (shownSpan ?? week).strength : null;
+  const strength = strengthMode ? week.strength : null;
   const pick = (start: number | null, node: HostInstance | null) => {
     if (!strengthMode) return setPicked(start === null ? null : { week: week.start, start });
     if (start === null) return setLifts(null);
     const shown = week.start;
     measureInWindow(node, (anchor) => setLifts({ week: shown, start, anchor }));
   };
-  const bar = (
+  return (
     <View
       pointerEvents="box-none"
       onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
@@ -259,34 +228,21 @@ export function WeekBar({
               </>
             ) : (
               <>
-                <Text style={styles.headStrong}>{title(back)}</Text>
+                <Text style={styles.headStrong}>{weekBarTitle(back)}</Text>
                 {` · ${named(back)}`}
               </>
             )}
           </Text>
           {/* The folded week keeps a slot per day. Progress keeps each compared day's median
-              tick, and a dim dot for the rest. Three months or a year have too many columns to
-              leave their dates room beside them. */}
-          {folded && (shownSpan?.columns.length ?? 0) <= 7 && (
+              tick, and a dim dot for the rest. */}
+          {folded && (
             <Animated.View
               aria-hidden
               importantForAccessibility="no-hide-descendants"
               pointerEvents="none"
               style={[styles.dots, dots]}
             >
-              {shownSpan?.columns.map((column) =>
-                column.strength ? (
-                  <Tick
-                    key={column.start}
-                    percent={column.strength.percent}
-                    record={column.ticks.some((tick) => tick.record)}
-                    width={3}
-                  />
-                ) : (
-                  <View key={column.start} style={styles.dot} />
-                ),
-              )}
-              {(shownSpan ? [] : week.days).map((d) =>
+              {week.days.map((d) =>
                 strengthMode && d.strength ? (
                   <Tick
                     key={d.start}
@@ -313,7 +269,7 @@ export function WeekBar({
           {back > 0 && (
             <Tap
               accessibilityRole="button"
-              accessibilityLabel={long ? `Back to the latest ${span.name}` : "Back to this week"}
+              accessibilityLabel="Back to this week"
               onPress={() => {
                 haptic.select();
                 refocus.current = true;
@@ -324,7 +280,7 @@ export function WeekBar({
               style={styles.pill}
             >
               <Text style={styles.pillText} numberOfLines={1}>
-                {long ? "Latest" : "This week"}
+                This week
               </Text>
             </Tap>
           )}
@@ -334,10 +290,10 @@ export function WeekBar({
               style={styles.strengthSummary}
               numberOfLines={1}
               accessibilityLiveRegion="polite"
-              accessibilityLabel={`Strength ${strengthLabel(strength.percent)} over the ${span.name}, ${comparedLifts(strength)}`}
+              accessibilityLabel={`Strength ${strengthLabel(strength.percent)} over the week, ${comparedLifts(strength)}`}
             >
               {/* On an earlier week the pill takes the word's room; the figure stays. */}
-              {back === 0 && !long && "Strength "}
+              {back === 0 && "Strength "}
               <Text style={styles.headStrong}>{strengthLabel(strength.percent)}</Text>
             </Text>
           )}
@@ -356,31 +312,23 @@ export function WeekBar({
         }}
         style={[styles.days, days]}
       >
-        {earliest > 0 && daysWidth > 0 ? (
+        {weeks.earliest > 0 && daysWidth > 0 ? (
           <WeekPager
-            // Another span has pages of its own.
-            key={span.value}
-            earliest={earliest}
+            weeks={weeks}
             back={back}
             width={daysWidth}
             onBack={go}
-            render={(at) =>
-              long ? (
-                <SpanColumns span={weeks.span(span.weeks, at)} />
-              ) : (
-                <WeekDays
-                  week={weeks.week(at)}
-                  mode={mode}
-                  picked={at === back ? ((day ?? liftsDay)?.start ?? null) : null}
-                  folded={folded}
-                  width={daysWidth}
-                  onPick={pick}
-                />
-              )
-            }
+            render={(shown, at) => (
+              <WeekDays
+                week={shown}
+                mode={mode}
+                picked={at === back ? ((day ?? liftsDay)?.start ?? null) : null}
+                folded={folded}
+                width={daysWidth}
+                onPick={pick}
+              />
+            )}
           />
-        ) : shownSpan ? (
-          <SpanColumns span={shownSpan} />
         ) : (
           <WeekDays
             week={week}
@@ -408,7 +356,7 @@ export function WeekBar({
             ...shownLifts.changes.map((change) => ({
               label: change.name,
               value: strengthLabel(change.percent),
-              icon: () => <Ticks ticks={[liftTick(change)]} />,
+              icon: () => <LiftTicks strength={{ changes: [change] }} />,
               ...(change.record ? { hint: "Set a record" } : {}),
               onPress: () => onExercise?.(change.exerciseId),
             })),
@@ -448,22 +396,6 @@ export function WeekBar({
       )}
     </View>
   );
-  return (
-    <>
-      {bar}
-      {strengthMode && onSpan && (
-        <Animated.View
-          testID="spans"
-          pointerEvents={folded ? "none" : "auto"}
-          {...outOfReach(folded)}
-          onLayout={(event) => onSpansHeight?.(event.nativeEvent.layout.height - SPANS_LIFT)}
-          style={[styles.spans, days]}
-        >
-          <ChartTabs quiet spread options={PROGRESS_SPANS} value={span.value} onChange={onSpan} />
-        </Animated.View>
-      )}
-    </>
-  );
 }
 
 /** Where a node is on the screen; nowhere, when it can't be measured (as in a test). */
@@ -476,26 +408,25 @@ function measureInWindow(node: HostInstance | null, then: (anchor: Anchor) => vo
 }
 
 /**
- * The weeks (or longer spans) side by side, oldest first, opening on the shown one: a page each that
- * snaps into place, with this week at the right-hand end so there is nothing to swipe to past it.
- * Only the pages on and beside the screen are drawn, so a week's marks are worked out once it comes
- * near.
+ * The weeks side by side, oldest first, opening on the shown one: a page per week that snaps into
+ * place, with this week at the right-hand end so there is nothing to swipe to past it. Only the
+ * pages on and beside the screen are drawn, so a week's marks are worked out once it comes near.
  */
 function WeekPager({
-  earliest,
+  weeks,
   back,
   width,
   onBack,
   render,
 }: {
-  /** How many pages there are before the last one. */
-  earliest: number;
+  weeks: WeekBarWeeks;
   back: number;
   width: number;
   onBack: (back: number) => void;
-  render: (back: number) => ReactNode;
+  render: (week: Week, back: number) => ReactNode;
 }) {
   const list = useRef<FlatList<number>>(null);
+  const { earliest } = weeks;
   // The week the list is on: a swipe gets there first, a change from outside (the pill, a screen
   // reader's action, a new day) moves the list to it.
   const page = useRef(back);
@@ -558,7 +489,7 @@ function WeekPager({
       scrollEventThrottle={32}
       renderItem={({ item: at }) => (
         <View style={{ width }} {...outOfReach(at !== back)}>
-          {render(at)}
+          {render(weeks.week(at), at)}
         </View>
       )}
     />
@@ -611,8 +542,8 @@ function WeekDays({
               {!strengthMode ? (
                 <Mark day={d} mode={mode} picked={on} />
               ) : d.strength ? (
-                <Ticks
-                  ticks={tickedChanges(d.strength.changes).map(liftTick)}
+                <LiftTicks
+                  strength={{ changes: tickedChanges(d.strength.changes) }}
                   picked={on}
                   room={column}
                 />
@@ -657,158 +588,35 @@ function WeekDays({
   );
 }
 
-/** A longer span's columns, each a week or a month with its ticks under it. */
-function SpanColumns({ span }: { span: SpanBar }) {
-  const styles = useStyles(sheet);
-  const { columns } = span;
-  const dense = columns.length > 7;
-  // Smaller type in narrow columns only has room to grow a little with the text size.
-  const text = dense ? { maxFontSizeMultiplier: 1.1 } : {};
-  return (
-    <View style={[styles.week, dense && styles.weekDense]}>
-      {columns.map((column, i) => {
-        const { head, name } = columnText(
-          column,
-          columns[i - 1],
-          dense ? columns[i + 1] : undefined,
-        );
-        return (
-          <View
-            key={column.start}
-            accessible
-            accessibilityLabel={spanColumnLabel(columnName(column), column)}
-            style={styles.day}
-          >
-            <Text
-              {...text}
-              numberOfLines={1}
-              style={[
-                styles.letter,
-                dense && styles.letterDense,
-                column.current && styles.letterToday,
-              ]}
-            >
-              {/* Keeps the line's height where there is nothing to say; the web drops a plain space. */}
-              {head || "\u00a0"}
-            </Text>
-            <Text
-              {...text}
-              numberOfLines={1}
-              style={[
-                styles.date,
-                dense && styles.dateDense,
-                column.workouts > 0 && styles.dateTrained,
-                column.current && styles.dateToday,
-              ]}
-            >
-              {name}
-            </Text>
-            <View style={styles.mark}>
-              {column.ticks.length > 0 ? (
-                <Ticks
-                  ticks={column.ticks.map(({ start, ...tick }) => ({
-                    key: String(start),
-                    ...tick,
-                  }))}
-                  {...(dense ? { width: 3 } : {})}
-                />
-              ) : (
-                <View style={[styles.stub, dense && styles.stubDense]} />
-              )}
-            </View>
-          </View>
-        );
-      })}
-      {dense && (
-        // No width, but as tall as a day at any text size: the bar stays as high as on other tabs.
-        <View aria-hidden importantForAccessibility="no-hide-descendants" style={styles.strut}>
-          <Text numberOfLines={1} style={styles.letter}>
-            {"\u00a0"}
-          </Text>
-          <Text numberOfLines={1} style={styles.date}>
-            {"\u00a0"}
-          </Text>
-          <View style={styles.mark} />
-        </View>
-      )}
-    </View>
-  );
-}
-
-/** Three letters of a month at most, so a year's months fit side by side ("Sept", "Dez."). */
-const monthLetters = (time: number) => shortMonth(new Date(time).getMonth()).slice(0, 3);
-
-/**
- * What a column says: a week its first day, under the month where that changes; a month its name,
- * under the year where that changes. `after` is the next column where the columns are narrow.
- */
-function columnText(
-  column: SpanColumn,
-  before: SpanColumn | undefined,
-  after: SpanColumn | undefined,
-) {
-  if (column.month !== null) {
-    const year = new Date(column.month).getFullYear();
-    const changed = !before?.month || new Date(before.month).getFullYear() !== year;
-    return {
-      head: changed ? String(year % 100).padStart(2, "0") : "",
-      name: monthLetters(column.month),
-    };
-  }
-  const start = new Date(column.start);
-  // Close together, a month with only the first column leaves the room to the next one's name.
-  const changed = before
-    ? new Date(before.start).getMonth() !== start.getMonth()
-    : !after || new Date(after.start).getMonth() === start.getMonth();
-  return { head: changed ? monthLetters(column.start) : "", name: String(start.getDate()) };
-}
-
-/** A column's name for a screen reader: its week's dates, or its month and year. */
-function columnName({ month, start }: SpanColumn): string {
-  return month === null
-    ? weekLabel(start)
-    : new Date(month).toLocaleDateString(undefined, { month: "long", year: "numeric" });
-}
-
-interface TickMark {
-  key: string;
-  percent: number;
-  record: boolean;
-}
-
-const liftTick = ({ exerciseId, percent, record }: LiftChange): TickMark => ({
-  key: exerciseId,
-  percent,
-  record,
-});
-
 /**
  * A tick per lift compared, from a hairline through the middle: up for a gain, down for a drop,
- * as tall as the change (full height at TICK_FULL_PERCENT), brass for a lift that set a record. Over
- * a longer span a tick is a day's median, or a whole column's change. The ticks narrow to fit `room`
- * when there are many.
+ * as tall as the change (full height at TICK_FULL_PERCENT), brass for a lift that set a record.
+ * The ticks narrow to fit `room` when there are many.
  */
-function Ticks({
-  ticks,
+function LiftTicks({
+  strength,
   picked = false,
   room = 0,
-  width: wanted,
 }: {
-  ticks: readonly TickMark[];
+  strength: Pick<DayStrength, "changes">;
   picked?: boolean;
   room?: number;
-  /** A tick's own width, for one that stands alone. */
-  width?: number;
 }) {
   const styles = useStyles(sheet);
-  const count = ticks.length;
+  const count = strength.changes.length;
   const step = room > 0 ? Math.min(TICK_STEP, (room - 6 + TICK_STEP / 2) / count) : TICK_STEP;
-  const width = wanted ?? Math.max(1, step / 2);
+  const width = Math.max(1, step / 2);
   return (
     <View style={[styles.ticks, { gap: Math.max(0, step - width) }]}>
       <View style={styles.tickLine} />
-      {ticks.map(({ key, percent, record }) => (
-        <Tick key={key} percent={percent} record={record} picked={picked} width={width} />
+      {strength.changes.map((change) => (
+        <Tick
+          key={change.exerciseId}
+          percent={change.percent}
+          record={change.record}
+          picked={picked}
+          width={width}
+        />
       ))}
     </View>
   );
@@ -890,11 +698,8 @@ function Mark({
   );
 }
 
-/** The space under the days, which the choices of span take on Progress. */
-const SPANS_LIFT = 10;
-
 const sheet = themedStyles((c) => ({
-  bar: { paddingHorizontal: space.lg, paddingBottom: SPANS_LIFT, gap: 4 },
+  bar: { paddingHorizontal: space.lg, paddingBottom: 10, gap: 4 },
   ground: {
     position: "absolute",
     top: 0,
@@ -912,8 +717,6 @@ const sheet = themedStyles((c) => ({
     height: 1,
     backgroundColor: c.line,
   },
-  // Drawn up over the bar's own padding. The labels take a full tap, so they need no more room.
-  spans: { marginTop: -SPANS_LIFT, paddingHorizontal: space.lg, backgroundColor: c.bg },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -948,15 +751,10 @@ const sheet = themedStyles((c) => ({
   // The days' frame, which holds this week, or the weeks paging side by side.
   days: { alignSelf: "stretch" },
   week: { flexDirection: "row", gap: DAY_GAP },
-  weekDense: { gap: DENSE_GAP },
   day: { flex: 1, minWidth: 0, alignItems: "center", gap: 2 },
-  strut: { width: 0, marginLeft: -DENSE_GAP, gap: 2, overflow: "hidden" },
   letter: { ...type.label, fontSize: 9.5, color: c.fg3 },
   letterToday: { color: c.fg },
   date: { ...font.mono, fontSize: 14, lineHeight: 16, color: c.fg3 },
-  // Wider than its column, so a month's name shows whole over the empty heads beside it.
-  letterDense: { width: 40, maxWidth: 40, textAlign: "center" },
-  dateDense: { fontSize: 10.5, letterSpacing: -0.2 },
   dateTrained: { color: c.fg },
   dateToday: { ...font.monoBold },
   dateFuture: { color: c.line2 },
@@ -968,7 +766,6 @@ const sheet = themedStyles((c) => ({
   },
   markFuture: { opacity: 0.4 },
   stub: { width: 10, height: 1.5, borderRadius: 1, backgroundColor: c.s3 },
-  stubDense: { width: 6 },
   ticks: { flexDirection: "row", alignItems: "center", height: MARK_HEIGHT },
   tickLine: {
     position: "absolute",

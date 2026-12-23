@@ -8,7 +8,7 @@ import { forgetDevicePreferences } from "../src/data/device-preference-store.ts"
 import type { MuscleTargets } from "../src/model/muscle-map.ts";
 import type { ExerciseHistory, WorkoutPoint } from "../src/model/progress.ts";
 import { palettes } from "../src/theme.ts";
-import { ChartTabs } from "../src/ui/chart-controls.tsx";
+import { ChartTabs, Segmented } from "../src/ui/chart-controls.tsx";
 import { PLATE_PRIMARY, PLATE_SECONDARY } from "../src/ui/exercise-image.tsx";
 import { FIGURE_MUSCLES } from "../src/ui/muscle-geometry.ts";
 import { ExerciseMuscles, MuscleCard, WorkoutMuscleSummary } from "../src/ui/muscle-map.tsx";
@@ -41,7 +41,7 @@ vi.mock("../src/ui/icons.tsx", () => ({
   PlayIcon: "play",
   PauseIcon: "pause",
 }));
-vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "tabs" }));
+vi.mock("../src/ui/chart-controls.tsx", () => ({ ChartTabs: "tabs", Segmented: "segmented" }));
 let focused = true;
 vi.mock("expo-router", () => ({ Link: "link-row", useIsFocused: () => focused }));
 const player = {
@@ -66,11 +66,6 @@ vi.mock("react-native-svg", () => ({ default: "svg", Path: "path" }));
 
 const TODAY = new Date(2026, 10, 22, 12).getTime();
 const DAY = 86_400_000;
-/** The span shown, up to the end of today. */
-const lastDays = (days: number) => ({
-  start: new Date(2026, 10, 23 - days).getTime(),
-  end: new Date(2026, 10, 23).getTime(),
-});
 const session = (daysAgo: number, counted: number, volumeKg: number | null) =>
   ({
     time: TODAY - daysAgo * DAY,
@@ -118,17 +113,11 @@ const bigFigure = (root: ReactTestInstance) => {
 };
 const row = (root: ReactTestInstance, label: string) =>
   root.findByProps({ accessibilityLabel: label, accessibilityRole: "button" });
-const card = (
-  secondaries = true,
-  onSecondariesChange: (on: boolean) => void = () => {},
-  days = 28,
-  periodName = "4 weeks",
-) =>
+const card = (secondaries = true, onSecondariesChange: (on: boolean) => void = () => {}) =>
   createElement(MuscleCard, {
     exercises,
     workouts: workouts as WorkoutPoint[],
-    bounds: lastDays(days),
-    periodName,
+    today: TODAY,
     lookup: (id: string) => TARGETS[id],
     unit: "kg",
     secondaries,
@@ -140,9 +129,9 @@ it("highlights the same muscle on the figure and in the list from either one", a
   try {
     const root = screen.root;
     const figure = () => bigFigure(root);
-    // Four weeks: bench 3 sets (chest 3, triceps 1.5), pushdown 2, plank 2.
+    // Thirty days: bench 3 sets (chest 3, triceps 1.5), pushdown 2, plank 2.
     expect(figure().amounts).toEqual({ chest: 3, triceps: 3.5, abdominals: 2 });
-    expect(texts(root)).toContain("4 weeks · 3 workouts");
+    expect(texts(root)).toContain("30 days · 3 workouts");
     expect(texts(root)).toContain("7");
     expect(texts(root)).toContain("Most · Triceps · Chest · Abdominals");
     // The legend's shades, bounded to the half set below each quarter of the most (3.5).
@@ -153,7 +142,7 @@ it("highlights the same muscle on the figure and in the list from either one", a
     await act(() => row(root, "Chest, 3 sets").props.onPress());
     expect(figure().selected).toBe("chest");
     expect(row(root, "Chest, 3 sets").props.accessibilityState).toEqual({ selected: true });
-    expect(texts(root)).toContain("Chest · 4 weeks");
+    expect(texts(root)).toContain("Chest · 30 days");
     expect(texts(root)).toContain("43% of all sets · step 4 of 4");
 
     // A tap on the figure's back picks the triceps, and the list follows.
@@ -171,7 +160,7 @@ it("highlights the same muscle on the figure and in the list from either one", a
     // Choosing it again clears the highlight.
     await act(() => row(root, "Triceps, 3.5 sets").props.onPress());
     expect(figure().selected).toBeNull();
-    expect(texts(root)).toContain("4 weeks · 3 workouts");
+    expect(texts(root)).toContain("30 days · 3 workouts");
   } finally {
     await act(() => screen.unmount());
     vi.unstubAllGlobals();
@@ -191,8 +180,7 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
   const element = createElement(MuscleCard, {
     exercises: many,
     workouts: workouts as WorkoutPoint[],
-    bounds: lastDays(28),
-    periodName: "4 weeks",
+    today: TODAY,
     lookup: (id: string) =>
       id === "mystery"
         ? undefined
@@ -298,14 +286,14 @@ it("lists the top five muscles and what the figure can't draw, and adds one pick
   }
 });
 
-it("measures volume and follows the span it is given, saying when a muscle had sets but no weight", async () => {
+it("measures volume and changes the period, saying when a muscle had sets but no weight", async () => {
   const screen = await mount(card());
   try {
     const root = screen.root;
     const figure = () => bigFigure(root);
     await act(() => root.findByType(ChartTabs).props.onChange("volume"));
     expect(figure().amounts).toEqual({ chest: 1200, triceps: 900 });
-    await act(() => screen.update(card(true, undefined, 91, "3 months")));
+    await act(() => root.findByType(Segmented).props.onChange("3m"));
     expect(figure().amounts).toEqual({ chest: 3200, triceps: 1900 });
     const scale = 1276 / 236;
     await act(() =>
@@ -315,8 +303,7 @@ it("measures volume and follows the span it is given, saying when a muscle had s
     );
     expect(bigFigure(root).selected).toBe("abdominals");
     expect(texts(root)).toContain("Sets logged, but no lifted weight");
-    expect(texts(root)).toContain("Abdominals · 3 months");
-    await act(() => screen.update(card(true, undefined, 7, "This week")));
+    await act(() => root.findByType(Segmented).props.onChange("7d"));
     await act(() => root.findByType(ChartTabs).props.onChange("sets"));
     expect(figure().amounts).toEqual({ chest: 3, triceps: 3.5, abdominals: 2 });
   } finally {
@@ -369,7 +356,7 @@ it("opens the exercises behind a picked muscle, each linking to its sessions", a
     if (!detail) throw Error("Missing exercise list");
     expect(texts(detail)).toEqual(
       expect.arrayContaining([
-        "3.5 sets · 4 weeks",
+        "3.5 sets · 30 days",
         "Pushdown",
         "2 counted sets · Full credit",
         "Bench Press",

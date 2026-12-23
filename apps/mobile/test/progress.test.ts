@@ -9,6 +9,7 @@ import {
   exerciseRecords,
   lineAxis,
   METRIC_AXIS,
+  mainLifts,
   metricPoints,
   monthStarts,
   type ProgressOptions,
@@ -794,5 +795,37 @@ describe("Progress lists", () => {
     expect(records[0]?.before).not.toBeNull();
     expect(recentRecords(index, 50).at(-1)?.workoutId).toBe(first.workout.id);
     expect(recentRecords(buildProgress([], options()), 5)).toEqual([]);
+  });
+
+  it("picks the lifts trained most in three months, with their first measure's recent trend", () => {
+    const w = (day: number, entries: EntrySpec[]) => tree(local(2026, 11, day), 30, entries);
+    const index = buildProgress(
+      [
+        // Long ago, many squats: they count only after the recent ones.
+        ...[1, 2, 3, 4].map((m) =>
+          tree(local(2025, m, 1), 30, [{ exerciseId: "squat", sets: [{ kg: 100, reps: 5 }] }]),
+        ),
+        w(2, [{ exerciseId: "bench", sets: [{ kg: 60, reps: 5 }] }]),
+        w(5, [
+          { exerciseId: "bench", sets: [{ kg: 65, reps: 5 }] },
+          { exerciseId: "pullup", type: "bodyweight_reps", sets: [{ reps: 8 }] },
+        ]),
+        w(9, [{ exerciseId: "bench", sets: [{ kg: 70, reps: 1 }] }]),
+      ],
+      options(),
+    );
+    const lifts = mainLifts(index, NOW, 2);
+    expect(lifts.map((l) => l.history.exerciseId)).toEqual(["bench", "pullup"]);
+    const bench = lifts[0];
+    expect(bench?.metric).toBe("oneRepMax");
+    expect(bench?.values).toEqual([70, 65 * (1 + 5 / 30), 60 * (1 + 5 / 30)].reverse());
+    expect(bench?.latest).toBe(70);
+    expect(bench?.change).toBeCloseTo(70 - 70);
+    expect(lifts[1]?.metric).toBe("mostReps");
+    expect(mainLifts(index, NOW, 5).map((l) => l.history.exerciseId)).toEqual([
+      "bench",
+      "pullup",
+      "squat",
+    ]);
   });
 });

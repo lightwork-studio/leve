@@ -4,6 +4,7 @@ import { create, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import {
   type MuscleTargets,
+  musclePeriodBounds,
   muscleSections,
   muscleStep,
   muscleSteps,
@@ -435,5 +436,17 @@ describe("a period's muscles", () => {
       lats: 4,
       biceps: 4,
     });
+  });
+
+  it("covers today and the six or twenty-nine days before it, or three months back", () => {
+    const now = new Date(2026, 10, 22, 15, 30).getTime();
+    const end = new Date(2026, 10, 23).getTime();
+    expect(musclePeriodBounds("7d", now)).toEqual({ start: new Date(2026, 10, 16).getTime(), end });
+    expect(musclePeriodBounds("30d", now)).toEqual({ start: new Date(2026, 9, 24).getTime(), end });
+    expect(musclePeriodBounds("3m", now)).toEqual({ start: new Date(2026, 7, 22).getTime(), end });
+    // A shorter month ends on its last day.
+    expect(musclePeriodBounds("3m", new Date(2026, 4, 31).getTime()).start).toBe(
+      new Date(2026, 1, 28).getTime(),
+    );
   });
 });

@@ -1,6 +1,5 @@
 import type { ExerciseHistory } from "@leve/core";
 import { describe, expect, it, vi } from "vitest";
-import { MAX_WEEKS_BACK } from "../src/model/progress-span.ts";
 import type { Routine, Workout } from "../src/model/types.ts";
 import {
   weekBarDayLabel as dayLabel,
@@ -8,10 +7,10 @@ import {
   dayMonograms,
   FOLD_PAST,
   liftsSplit,
+  MAX_WEEKS_BACK,
   monogram,
   OPEN_BELOW,
   routineMonograms,
-  spanColumnLabel,
   strengthLabel,
   tickedChanges,
   tickHeight,
@@ -228,99 +227,6 @@ describe("week bar", () => {
     expect(recordsFor.mock.calls.map(([id]) => id)).toEqual(["m2", "w1"]);
     expect(weeks.week(3)).toBe(first);
     expect(recordsFor).toHaveBeenCalledTimes(2);
-  });
-
-  it("lays out a longer span by week with a tick per trained day, or by month with its own change", () => {
-    const estimates = (times: [number, number][]) =>
-      ({
-        exerciseId: "bench",
-        name: "Bench",
-        sessions: times.map(([time, kg]) => ({
-          time,
-          workoutId: String(time),
-          best: { oneRepMaxKg: kg },
-        })),
-      }) as unknown as ExerciseHistory;
-    const bench = estimates([
-      [local(2026, 11, 11), 121],
-      [local(2026, 11, 9), 110],
-      [local(2026, 10, 26), 100],
-      [local(2026, 10, 12), 88],
-    ]);
-    const trained = [...workouts, workout("first", local(2025, 12, 3), null)];
-    const weeks = weekBarWeeks(
-      { workouts: trained, routines, now, firstWeekday: 1, exercises: [bench] },
-      () => 0,
-    );
-
-    const month = weeks.span(4, 0);
-    expect([month.start, month.last]).toEqual([local(2026, 10, 19, 0), local(2026, 11, 9, 0)]);
-    expect(month.columns.map((c) => new Date(c.start).getDate())).toEqual([19, 26, 2, 9]);
-    expect(month.columns.map((c) => c.current)).toEqual([false, false, false, true]);
-    // The workout still running isn't counted.
-    expect(month.columns.map((c) => c.workouts)).toEqual([2, 1, 2, 3]);
-    expect(month.columns.map((c) => c.ticks.map((t) => t.percent))).toEqual([
-      [],
-      [13.6],
-      [],
-      [10, 10],
-    ]);
-    // The span's own figure: its best against the last time before it, 88 to 121.
-    expect(month.strength).toEqual({ percent: 37.5, lifts: 1 });
-    // The span before starts four weeks earlier and stops where this one starts.
-    const before = weeks.span(4, 1);
-    expect([before.start, before.last]).toEqual([local(2026, 9, 21, 0), local(2026, 10, 12, 0)]);
-    expect(before.columns.at(-1)).toMatchObject({ workouts: 2, current: false, strength: null });
-    expect(before.strength).toBeNull();
-
-    // Thirteen weeks: a column a week still, with one tick for the week.
-    const quarter = weeks.span(13, 0);
-    expect(quarter.columns).toHaveLength(13);
-    expect(quarter.columns.at(-1)?.ticks).toEqual([
-      { start: local(2026, 11, 9, 0), percent: 21, record: false },
-    ]);
-    // A year: a column a month, every week in one of them.
-    const year = weeks.span(52, 0);
-    expect(year.start).toBe(local(2025, 11, 17, 0));
-    expect(year.columns.map((c) => new Date(c.month ?? 0).getMonth() + 1)).toEqual([
-      11, 12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-    ]);
-    expect(year.columns.reduce((sum, c) => sum + c.workouts, 0)).toBe(12);
-    expect(year.columns.at(-1)).toMatchObject({ current: true, start: local(2026, 11, 2, 0) });
-
-    // Worked out once, and never past the first workout's span or this one.
-    expect(weeks.span(4, 0)).toBe(month);
-    expect(weeks.span(4, 99)).toBe(weeks.span(4, Math.floor(weeks.earliest / 4)));
-    expect(weeks.span(52, 3)).toBe(year);
-    expect(weeks.span(4, -1)).toBe(month);
-  });
-
-  it("reads a span's column aloud: its workouts, how its lifts did, and a record", () => {
-    const column = {
-      start: 0,
-      last: 0,
-      month: null,
-      current: true,
-      workouts: 3,
-      ticks: [{ start: 0, percent: 2, record: true }],
-      strength: { percent: 2.1, lifts: 4 },
-    };
-    expect(spanColumnLabel("9–15 Nov", column)).toBe(
-      "9–15 Nov, this week, 3 workouts, estimated strength up 2.1%, set a record",
-    );
-    expect(
-      spanColumnLabel("March 2026", {
-        ...column,
-        month: 0,
-        current: false,
-        workouts: 1,
-        ticks: [],
-        strength: null,
-      }),
-    ).toBe("March 2026, 1 workout, no comparable lifts");
-    expect(
-      spanColumnLabel("April 2026", { ...column, current: false, workouts: 0, ticks: [] }),
-    ).toBe("April 2026, no workouts");
   });
 
   it("has nothing before this week until a workout is older", () => {

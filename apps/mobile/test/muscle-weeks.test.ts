@@ -1,15 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { MuscleTargets } from "../src/model/muscle-map.ts";
 import {
+  averageByNow,
   averagedWeeks,
   muscleWeeks,
   WEEKLY_MUSCLES,
+  weekDaysGone,
   weeklyAverage,
+  weeklyRows,
   weeklyScale,
-  weeklySpan,
 } from "../src/model/muscle-weeks.ts";
 import type { ExerciseHistory } from "../src/model/progress.ts";
-import { spanBounds } from "../src/model/progress-span.ts";
 
 const at = (month: number, day: number, hour = 12, year = 2026) =>
   new Date(year, month, day, hour).getTime();
@@ -141,100 +142,58 @@ describe("weekly averages", () => {
     expect(weeklyAverage(weeks, 52, 3)).toBe(5);
     expect(weeklyAverage(weeks, 4, 0)).toBeNull();
   });
+
+  it("orders muscles by their three-month average, then this week, then name", () => {
+    const exercises = [
+      history("bench", [session(at(10, 24), 4), session(at(11, 1), 1)]),
+      history("row", [session(at(10, 24), 3), session(at(11, 1), 6)]),
+    ];
+    const data = muscleWeeks(exercises, at(10, 24), NOW, MONDAY, lookup);
+    const rows = weeklyRows(data);
+    expect(rows.map((row) => row.group)).toEqual([
+      "chest",
+      "lats",
+      "upper_back",
+      "triceps",
+      "biceps",
+    ]);
+    expect(rows[0]).toEqual({ group: "chest", current: 1, averages: { 4: 4, 13: 4, 52: 4 } });
+    expect(rows[4]).toEqual({
+      group: "biceps",
+      current: 3,
+      averages: { 4: 1.5, 13: 1.5, 52: 1.5 },
+    });
+    // A muscle trained only this week waits for a full week before it has an average.
+    const fresh = muscleWeeks(exercises.slice(1), at(11, 1), NOW, MONDAY, lookup);
+    expect(weeklyRows(fresh)[0]?.averages).toEqual({ 4: null, 13: null, 52: null });
+  });
 });
 
-describe("weekly sets over a span", () => {
-  /** The span `page` spans before the one ending this week, as Weekly sets compares it. */
-  const over = (
-    weeks: number,
-    page: number,
-    exercises: ExerciseHistory[],
-    first: number,
+describe("this week against the average", () => {
+  it("counts the week's days begun, today included, whichever day weeks start on", () => {
     // Made here rather than at load, since an earlier test moves the time zone.
-    now = at(11, 2, 15),
-    firstWeekday = MONDAY,
-  ) =>
-    weeklySpan(exercises, first, spanBounds(weeks, page, now, firstWeekday), firstWeekday, lookup);
-  const row = (span: ReturnType<typeof over>, group: string) =>
-    span.rows.find((r) => r.group === group);
-
-  it("sets a single week against the four before, as far as the week has come", () => {
-    const exercises = [
-      // Seven sets in each of the four weeks before, and three this week.
-      history("bench", [
-        session(at(11, 1), 3),
-        ...[24, 17, 10, 3].map((day) => session(at(10, day), 7)),
-        session(at(9, 27), 70), // the fifth week back: outside the average
-      ]),
-    ];
-    const week = over(1, 0, exercises, at(9, 27));
-    expect(week).toMatchObject({ weeks: 1, days: 3, window: 4, used: 4 });
-    // By Wednesday, three of the seven days have begun.
-    expect(row(week, "chest")).toEqual({ group: "chest", sets: 3, usual: 7, expected: 3 });
-    // The last day compares with the whole average week, and so does a week that is over.
-    expect(row(over(1, 0, exercises, at(9, 27), at(11, 6, 23)), "chest")?.expected).toBe(7);
-    const last = over(1, 1, exercises, at(9, 27));
-    expect(last.days).toBe(7);
-    // (7 × 3 + 70) ÷ 4
-    expect(row(last, "chest")).toEqual({ group: "chest", sets: 7, usual: 22.75, expected: 22.75 });
-    // Weeks from Sunday: Wednesday is their fourth day.
-    expect(over(1, 0, exercises, at(9, 27), undefined, SUNDAY).days).toBe(4);
+    const wednesday = at(11, 2, 15);
+    const monday = muscleWeeks([], at(10, 24), wednesday, MONDAY, lookup);
+    expect(weekDaysGone(monday, wednesday)).toBe(3);
+    expect(weekDaysGone(monday, at(10, 30, 0))).toBe(1);
+    expect(weekDaysGone(monday, at(11, 6, 23))).toBe(7);
+    // Sunday weeks began on 29 November, so Wednesday is their fourth day.
+    const sunday = muscleWeeks([], at(10, 24), wednesday, SUNDAY, lookup);
+    expect(weekDaysGone(sunday, wednesday)).toBe(4);
   });
 
-  it("sets four weeks against the four before, the week under way counting for its days", () => {
-    const exercises = [
-      history("bench", [
-        session(at(11, 1), 3),
-        ...[24, 17, 10].map((day) => session(at(10, day), 7)),
-        // The span before: 12 October to 8 November.
-        session(at(9, 20), 8),
-        session(at(9, 13), 4),
-        session(at(9, 1), 50), // before both spans
-      ]),
-    ];
-    const span = over(4, 0, exercises, at(8, 1));
-    expect(span).toMatchObject({ weeks: 4, window: 4, used: 4 });
-    // 24 sets in three weeks and three days; dividing by four whole weeks would read as a drop.
-    expect(row(span, "chest")?.sets).toBeCloseTo(24 / (24 / 7));
-    expect(row(span, "chest")?.usual).toBe(3);
-    // A whole span back, four full weeks count as four.
-    const before = over(4, 1, exercises, at(8, 1));
-    expect(row(before, "chest")?.sets).toBe(3);
-    expect(row(before, "chest")?.usual).toBe(12.5);
+  it("spreads an average week evenly, reaching all of it on the last day", () => {
+    expect(averageByNow(14, 3)).toBe(6);
+    expect(averageByNow(10.5, 7)).toBe(10.5);
   });
 
-  it("leaves out weeks before the first workout, and compares with nothing when there are none", () => {
-    // Training began on 17 November, in the second of the four weeks shown.
-    const exercises = [history("bench", [session(at(10, 24), 6), session(at(10, 17), 6)])];
-    const young = over(4, 0, exercises, at(10, 17));
-    expect(young.used).toBe(0);
-    // Two full weeks and three days, not four weeks.
-    expect(row(young, "chest")?.sets).toBeCloseTo(12 / (17 / 7));
-    expect(row(young, "chest")).toMatchObject({ usual: null, expected: null });
-    // The first workout was this week: its six sets aren't scaled up to a week's rate.
-    const fresh = over(
-      4,
-      0,
-      [history("bench", [session(at(10, 30), 6)])],
-      at(10, 30),
-      at(10, 30, 20),
-    );
-    expect(row(fresh, "chest")?.sets).toBe(6);
-    // One week before the span is history enough to compare with, on its own.
-    const older = over(4, 0, [history("bench", [session(at(10, 3), 5)])], at(10, 3));
-    expect(older.used).toBe(1);
-    expect(row(older, "chest")).toMatchObject({ sets: 0, usual: 5 });
-  });
-
-  it("puts the biggest change first, either way, then the most sets, then by name", () => {
+  it("scales the bars to the most sets this week or on any average", () => {
     const exercises = [
-      history("bench", [session(at(10, 24), 40), session(at(9, 20), 40)]),
-      history("row", [session(at(9, 20), 24)]),
+      history("bench", [session(at(10, 24), 4), session(at(11, 1), 1)]),
+      history("row", [session(at(10, 24), 3), session(at(11, 1), 6)]),
     ];
-    // The last four full weeks: chest and triceps level, the back's lats and upper back gone.
-    const rows = over(4, 0, exercises, at(8, 1), at(10, 29, 20)).rows;
-    expect(rows.map((r) => r.group)).toEqual(["lats", "upper_back", "biceps", "chest", "triceps"]);
-    expect(weeklyScale(rows)).toBe(10);
+    const rows = weeklyRows(muscleWeeks(exercises, at(10, 24), NOW, MONDAY, lookup));
+    expect(weeklyScale(rows)).toBe(6);
     expect(weeklyScale([])).toBe(1);
   });
 });

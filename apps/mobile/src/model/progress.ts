@@ -508,3 +508,47 @@ export function recentRecords(
   }
   return Number.isFinite(limit) ? found.slice(0, limit) : found;
 }
+
+/** One of the lifts trained most, with its main measure over its latest sessions. */
+export interface MainLift {
+  history: ExerciseHistory;
+  metric: ExerciseMetric;
+  /** The measure in up to 12 latest sessions, oldest first. */
+  values: number[];
+  latest: number;
+  /** Latest minus the first of those sessions. */
+  change: number;
+}
+
+/**
+ * The exercises trained most in the three months to `now` (then most overall, then most recently),
+ * each with the first measure its type charts (estimated 1RM for weight and reps).
+ */
+export function mainLifts(index: ProgressIndex, now: number, limit: number): MainLift[] {
+  const since = rangeStart("3M", now);
+  const recent = (history: ExerciseHistory) =>
+    history.sessions.filter((session) => session.time >= since).length;
+  const ranked = index.exercises
+    .map((history) => ({ history, recent: recent(history) }))
+    .sort(
+      (a, b) =>
+        b.recent - a.recent ||
+        b.history.sessions.length - a.history.sessions.length ||
+        (b.history.sessions[0]?.time ?? 0) - (a.history.sessions[0]?.time ?? 0),
+    );
+  const lifts: MainLift[] = [];
+  for (const { history } of ranked) {
+    if (lifts.length >= limit) break;
+    const metric = exerciseMetrics(history.type, history.usesBodyweight)[0];
+    if (!metric) continue;
+    const values = history.sessions
+      .slice(0, 12)
+      .map((session) => metricValue(session, metric))
+      .filter((value): value is number => value !== null)
+      .reverse();
+    const latest = values.at(-1);
+    if (latest === undefined) continue;
+    lifts.push({ history, metric, values, latest, change: latest - (values[0] as number) });
+  }
+  return lifts;
+}
