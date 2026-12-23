@@ -11,4 +11,6 @@ const sources = [
 
 module.exports = {
   extraSources: sources.filter(({ filePath }) => existsSync(join(__dirname, filePath))),
+  // Its README isn't part of the app.
+  ignorePaths: ["media/**/*.md"],
 };

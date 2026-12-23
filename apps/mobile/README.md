@@ -226,8 +226,9 @@ The runtime version fingerprints the native layer, dependency patches in the wor
 directory and the exercise images and demos in `media/`. Updates leave `media/` out, because Expo
 takes at most 1,000 files per update, and show the files built into the app instead. That is why
 adding or changing one takes a new build, for TestFlight and the App Store alike. The patterns in
-`updates.assetPatternsToBeBundled` (`app.json`) name what updates do carry: a file from anywhere they
-don't match would be missing from an update.
+`updates.assetPatternsToBeBundled` (`app.json`) name what updates do carry: everything else. On
+Windows Expo matches none of them and publishes an update without any files, so publish from CI,
+Linux or macOS.
 
 To force a new build, run the Release workflow manually on `main` with "build" set.
 
@@ -263,7 +264,8 @@ bypass. After confirming the live version and build in App Store Connect, set
 `LEVE_APPROVED_STORE_TAG` and `LEVE_APPROVED_STORE_BUILD_NUMBER` in the GitHub environment. For
 an OTA fix, dispatch the workflow from `main` with that tag and the final commit of the merged
 fix. EAS checks that the fix matches the approved build's native runtime. Use a new store build
-for native changes, new or changed files in `media/` and changes that require App Review.
+for native changes and changes that require App Review, and once `main` has new or changed files in
+`media/` since the tag, even if the fix itself has none: updates can't carry them.
 
 Apple requires a privacy manifest that gives a reason for each required-reason API the app
 uses. When CocoaPods installs, React Native combines the manifests that the native libraries ship

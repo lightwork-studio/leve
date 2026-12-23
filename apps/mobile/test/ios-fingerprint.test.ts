@@ -70,6 +70,8 @@ it("changes the iOS runtime when a workspace dependency patch or a media file ch
     writeFileSync(join(media, "squat.webp"), "second");
     const second = runtime();
     expect(second).not.toBe(first);
+    writeFileSync(join(media, "README.md"), "Not in the app.");
+    expect(runtime()).toBe(second);
     writeFileSync(join(media, "deadlift.webp"), "added");
     expect(runtime()).not.toBe(second);
   } finally {

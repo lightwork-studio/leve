@@ -44,12 +44,21 @@ it.each(["preview", "production"])("leaves only media/ out of %s updates", (vari
   const elsewhere = [
     ...assets(join(mobile, "assets")),
     ...assets(router),
-    ...["app/icon.png", "src/ui/icon.png", "assets/media/icon.png"].map((file) =>
-      slashes(join(mobile, file)),
+    ...["icon.png", "app/(tabs)/icon.png", "assets/media/icon.png", "media-kit/icon.png"].map(
+      (file) => slashes(join(mobile, file)),
     ),
-    slashes(join(workspace, "packages", "core", "media", "icon.png")),
-    slashes(join(workspace, "node_modules", "example", "icon.png")),
+    ...["packages/core/media/icon.png", "design/icon.png", "node_modules/example/icon.png"].map(
+      (file) => slashes(join(workspace, file)),
+    ),
   ];
   expect(elsewhere.length).toBeGreaterThan(20);
   expect(elsewhere.filter((file) => !inUpdate(file))).toEqual([]);
+});
+
+it("keeps only folders in media/ whose files are all in the app", () => {
+  // An update brings no file from media/, and the runtime version counts files the app doesn't use
+  // yet. So one that the code only starts to use later would be missing. For these two folders
+  // exercise-images.test.ts checks that the app uses every file: do the same for a new one.
+  const folders = readdirSync(join(mobile, "media")).filter((name) => !name.startsWith("."));
+  expect(folders.sort()).toEqual(["exercise-videos", "exercises"]);
 });
