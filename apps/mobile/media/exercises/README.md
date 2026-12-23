@@ -15,6 +15,8 @@ The [video lookup](../../src/data/exercise-videos.ts) pairs each 1024 × 1024 MP
   prefix: `barbell-bench-press.webp` is `builtin:barbell-bench-press`. A new image also needs its
   line in [`src/data/exercise-images.ts`](../../src/data/exercise-images.ts), which the app
   bundles the images from.
+- **Releases:** a new or changed image or video reaches phones only with a new build, not with an
+  update ([why](../../README.md#testflight)).
 - **Highlights** use red for primary muscles and pink for secondary muscles. Within a listed group,
   only the parts the exercise works are coloured, such as the front deltoid for "Shoulders" on
   the bench press, or the front and side deltoids on overhead presses. Where the catalog lists

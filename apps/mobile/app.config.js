@@ -44,7 +44,9 @@ module.exports = ({ config }) => {
     ios: { ...config.ios, bundleIdentifier },
     android: { ...config.android, package: production ? "app.leve" : bundleIdentifier },
     owner: projectId ? (process.env.LEVE_EXPO_OWNER ?? config.owner) : undefined,
-    updates: projectId ? { url: `https://u.expo.dev/${projectId}` } : { enabled: false },
+    updates: projectId
+      ? { ...config.updates, url: `https://u.expo.dev/${projectId}` }
+      : { enabled: false },
     extra: { ...config.extra, eas: projectId ? { projectId } : undefined },
   };
 };
