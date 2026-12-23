@@ -92,7 +92,7 @@ type Box = Pick<LayoutRectangle, "x" | "y" | "width" | "height">;
 /** What the month card's popover needs of the list: where it can show, and room to scroll into. */
 interface Scroller {
   /** The part of the screen the bars leave uncovered, in window points. */
-  visible: { top: number; bottom: number };
+  visible: () => { top: number; bottom: number };
   /** How much further the list can scroll down. */
   room: () => number;
   /** Scrolls the list up by `dy` without closing the popover. */
@@ -163,10 +163,13 @@ export default function HistoryScreen() {
   const { paddingTop, scrollProps } = useTabScroll();
   const { height: screenHeight } = useWindowDimensions();
   const bars = useContext(MainActionHeight);
+  // Under the week bar (taken at its tallest) and over the tabs and main action. Read when a popover
+  // is placed, so the main action coming and going with the tabs doesn't draw the calendar again.
+  const visible = useRef({ top: 0, bottom: 0 });
+  visible.current = { top: paddingTop, bottom: screenHeight - bars };
   const scroller = useMemo(
     (): Scroller => ({
-      // Under the week bar (taken at its tallest) and over the tabs and main action.
-      visible: { top: paddingTop, bottom: screenHeight - bars },
+      visible: () => visible.current,
       room: () => {
         const at = scroll.current;
         return Math.max(0, at.content - at.viewport - at.y);
@@ -177,7 +180,7 @@ export default function HistoryScreen() {
         list.current?.getScrollResponder()?.scrollTo({ y: at.to, animated: !reduced });
       },
     }),
-    [paddingTop, screenHeight, bars, reduced],
+    [reduced],
   );
   // The popover's hit boxes are where it was when it opened: the list moving any other way than
   // to make room for it (a tap on the status bar, a card arriving above) closes it.
@@ -501,8 +504,11 @@ const VIEWS = [
  * follow. Browsed by swiping (right goes back in time) or with the buttons beside its name
  * (disabled at either end, so both while there is one page). In a month, a trained date opens its
  * sessions in a popover under it, which paging closes. In a year, a month opens that month.
+ *
+ * It holds hundreds of dates, so it is drawn again only when something it shows changes: History
+ * itself is also drawn again as the tabs switch, even while it is out of sight.
  */
-function CalendarCard({
+const CalendarCard = memo(function CalendarCard({
   months,
   today,
   unit,
@@ -641,7 +647,7 @@ function CalendarCard({
       anchor: { top: open.frame.y + open.top, bottom: open.frame.y + open.bottom },
       height,
       gap: POPOVER_GAP,
-      visible: scroller.visible,
+      visible: scroller.visible(),
       scrollRoom: scroller.room(),
       minHeight: POPOVER_MIN,
     });
@@ -791,6 +797,8 @@ function CalendarCard({
                       current={current}
                       onShow={showMonth}
                       onMove={() => onDay(null)}
+                      // A few months either side for quick swipes, not the ten drawn by default.
+                      windowSize={5}
                       extraData={[current, day, odometers]}
                       renderPage={(at) => {
                         const odometer = odometers[at];
@@ -842,7 +850,7 @@ function CalendarCard({
       )}
     </View>
   );
-}
+});
 
 /** Where the picked date's cell is in the card, and where its popover went. */
 interface Spot {

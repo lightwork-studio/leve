@@ -1,4 +1,4 @@
-import { useIsFocused } from "expo-router";
+import { useNavigation } from "expo-router";
 import {
   createContext,
   useCallback,
@@ -62,20 +62,24 @@ export function useFolded(store: FoldStore): boolean {
  */
 export function useWeekBarFold() {
   const { height, setFolded } = useContext(WeekBarFoldContext);
-  const focused = useIsFocused();
+  // Focus is listened to, not read with useIsFocused: that would draw the whole screen again, the
+  // one leaving and the one arriving, on every tab switch.
+  const navigation = useNavigation();
   const folded = useRef(false);
   // Coming into view, the tab puts the bar the way it left it.
   useEffect(() => {
-    if (focused) setFolded(folded.current);
-  }, [focused, setFolded]);
+    const report = () => setFolded(folded.current);
+    if (navigation.isFocused()) report();
+    return navigation.addListener("focus", report);
+  }, [navigation, setFolded]);
   const onScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const next = weekFolded(event.nativeEvent.contentOffset.y, folded.current);
       if (next === folded.current) return;
       folded.current = next;
-      if (focused) setFolded(next);
+      if (navigation.isFocused()) setFolded(next);
     },
-    [focused, setFolded],
+    [navigation, setFolded],
   );
   return { height, onScroll };
 }

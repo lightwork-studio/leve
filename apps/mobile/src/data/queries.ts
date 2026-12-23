@@ -198,7 +198,7 @@ export function useWeekBar(today: number, mode: WeekBarMode) {
   // Coming back to the tabs looks again, for changes made on a screen over them.
   const [returns, returned] = useReducer((n: number) => n + 1, 0);
   useEffect(() => navigation.addListener("focus", returned), [navigation]);
-  const cached = mode === "history" ? null : cachedProgress(store, historyVersion);
+  const cached = cachedProgress(store, historyVersion);
   const held = useRef<ReadonlyMap<string, readonly { exerciseId: string }[]> | null>(null);
   // Train marks the days with records; Progress, the lifts that set them.
   if (cached) held.current = recordsByWorkout(cached.index);
@@ -210,15 +210,10 @@ export function useWeekBar(today: number, mode: WeekBarMode) {
       refresh();
     });
   }, [store, historyVersion, mode, navigation, returns, cached]);
+  // The same weeks for every tab, so switching tabs doesn't read every workout again.
   return useWhileFocused(
-    () =>
-      weekBarData(
-        store,
-        today,
-        held.current,
-        mode === "progress" ? cached?.index.exercises : undefined,
-      ),
-    [store, historyVersion, today, cached, mode],
+    () => weekBarData(store, today, held.current, cached?.index.exercises),
+    [store, historyVersion, today, cached],
   );
 }
 
