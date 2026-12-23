@@ -65,7 +65,13 @@
     },
     "owner": "webertim",
     "updates": {
-      "url": "https://u.expo.dev/eea9c5ba-854f-4bab-af88-72a38fb8d5e2"
+      "url": "https://u.expo.dev/eea9c5ba-854f-4bab-af88-72a38fb8d5e2",
+      "assetPatternsToBeBundled": [
+        "!(media)/**",
+        "../../packages/**",
+        "../../node_modules/**",
+        "../../node_modules/.pnpm/**"
+      ]
     },
     "extra": {
       "eas": {

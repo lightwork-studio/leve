@@ -216,15 +216,20 @@ When deployment is enabled, every push to `main` runs the checks and then `scrip
 - If the newest build has the same runtime version, the change is published as an over-the-air
   update to the `preview` channel. The installed app downloads it on launch and runs it on the
   next launch.
-- If the native layer changed (new native module, app config change), the newest build doesn't
-  match, so the **build-ios** job makes one on a GitHub macOS runner (`eas build --local`, which
-  uses no EAS build credits) and uploads it to TestFlight with `eas submit`. **record-ios-build**
-  then records its runtime version as a GitHub deployment (environment `testflight`, task
-  `ios-build`), where later pushes look for it.
+- If the native layer changed (new native module, app config change) or a file in `media/` did, the
+  newest build doesn't match, so the **build-ios** job makes one on a GitHub macOS runner
+  (`eas build --local`, which uses no EAS build credits) and uploads it to TestFlight with
+  `eas submit`. **record-ios-build** then records its runtime version as a GitHub deployment
+  (environment `testflight`, task `ios-build`), where later pushes look for it.
 
-The runtime version fingerprints the native layer and dependency patches in the workspace's
-`patches/` directory. To force a new build, run the Release workflow manually on `main` with
-"build" set.
+The runtime version fingerprints the native layer, dependency patches in the workspace's `patches/`
+directory and the exercise images and demos in `media/`. Updates leave `media/` out, because Expo
+takes at most 1,000 files per update, and show the files built into the app instead. That is why
+adding or changing one takes a new build, for TestFlight and the App Store alike. The patterns in
+`updates.assetPatternsToBeBundled` (`app.json`) name what updates do carry: a file from anywhere they
+don't match would be missing from an update.
+
+To force a new build, run the Release workflow manually on `main` with "build" set.
 
 The release number adds a fixed offset to the count of commits on `main`'s first-parent history.
 Each merge adds one, and retrying the same commit keeps its number. Compare the **release** at the
@@ -258,7 +263,7 @@ bypass. After confirming the live version and build in App Store Connect, set
 `LEVE_APPROVED_STORE_TAG` and `LEVE_APPROVED_STORE_BUILD_NUMBER` in the GitHub environment. For
 an OTA fix, dispatch the workflow from `main` with that tag and the final commit of the merged
 fix. EAS checks that the fix matches the approved build's native runtime. Use a new store build
-for native changes and changes that require App Review.
+for native changes, new or changed files in `media/` and changes that require App Review.
 
 Apple requires a privacy manifest that gives a reason for each required-reason API the app
 uses. When CocoaPods installs, React Native combines the manifests that the native libraries ship

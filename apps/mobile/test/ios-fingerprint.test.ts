@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
 
-it("changes the iOS runtime when a workspace dependency patch changes", {
+it("changes the iOS runtime when a workspace dependency patch or a media file changes", {
   timeout: 120_000,
 }, () => {
   const root = mkdtempSync(join(tmpdir(), "leve-fingerprint-"));
@@ -61,6 +61,17 @@ it("changes the iOS runtime when a workspace dependency patch changes", {
 
     rmSync(patches, { recursive: true });
     expect(runtime()).not.toBe(after);
+
+    // Updates leave media/ out, so one must not reach a build that holds other files.
+    const media = join(mobile, "media", "exercises");
+    mkdirSync(media, { recursive: true });
+    writeFileSync(join(media, "squat.webp"), "first");
+    const first = runtime();
+    writeFileSync(join(media, "squat.webp"), "second");
+    const second = runtime();
+    expect(second).not.toBe(first);
+    writeFileSync(join(media, "deadlift.webp"), "added");
+    expect(runtime()).not.toBe(second);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
