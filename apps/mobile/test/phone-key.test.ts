@@ -18,6 +18,7 @@ import { forgetCachedPhoneKey, keepPhoneKey, readPhoneKey } from "../src/sync/ph
 import { PHONE_KEY_RETRY_MS, SyncHost } from "../src/sync/sync-host.tsx";
 import { useSyncNote } from "../src/sync/sync-note.tsx";
 import {
+  accountBeingDeleted,
   setAccountBeingDeleted,
   setSyncPaused,
   signedOutOnPurpose,
@@ -676,6 +677,23 @@ it("deletes nothing, and syncs on, when Apple signs in to another account or the
   expect(screen()).toContain("No Leve account uses this Apple ID");
   // None of these sign-ins got the phone another key.
   expect(to(ADD)).toHaveLength(1);
+});
+
+it("keeps another account's data its own when the signed-in account is deleted", async () => {
+  // This phone asked to delete user_1, whose workouts it holds, and never heard back.
+  setAccountBeingDeleted("user_1");
+  clerk.userId = "user_2";
+  await render();
+  expect(readPhoneKey()?.account).toBe("user_2");
+  await tap("Delete account");
+  await tap("Delete account", dialog());
+  expect(to(DELETE).map(({ bearer }) => bearer)).toEqual(["token-user_2"]);
+  expect(accountDeletionState("user_2")).toBe("deleted");
+  expect(readPhoneKey()).toBeNull();
+  await reopen();
+  expect(running()).toEqual([]);
+  expect(bound.account).toBe("user_1");
+  expect(accountBeingDeleted()).toBe("user_1");
 });
 
 it("keeps syncing with the key when deleting didn't work", async () => {

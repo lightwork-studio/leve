@@ -23,10 +23,12 @@ export type SyncPrompt =
   | { kind: "combine"; sampleData?: true }
   /**
    * This phone's data belongs to another account and some of it hasn't synced, or it belongs to
-   * another server (whether or not all of it synced: the person may want to bring it along). The
-   * app counts the changes when it asks, as they can grow meanwhile.
+   * another server (whether or not all of it synced: the person may want to bring it along), or to
+   * an account this phone asked to delete without hearing whether that happened (`deletion`: then
+   * this phone may hold the only copy). The app counts the changes when it asks, as they can grow
+   * meanwhile.
    */
-  | { kind: "switch"; reason: "account" | "server" }
+  | { kind: "switch"; reason: "account" | "server" | "deletion" }
   /** The server no longer accepts the sign-in. */
   | { kind: "sign_in" }
   /** The server no longer syncs with this version of the app. */
@@ -84,6 +86,11 @@ export interface SyncSessionOptions {
    */
   startOver(): void;
   lastSynced?: number | null;
+  /**
+   * Whether this phone asked to delete `account` on this server and doesn't know if that happened.
+   * Its data here is then never dropped as a copy the server still has.
+   */
+  deletionUnsettled?: (account: string) => boolean;
   /**
    * Whether a workout is being logged on this phone, which replacing its data must never take
    * away. Defaults to any workout in progress; the app counts only one logged here, since another
@@ -156,7 +163,8 @@ export function unsyncedChanges(store: DeviceStore): number {
  *
  * Before the phone's data joins an account it checks whose it is: data that never synced and an
  * account that already has data ask first (combine); data that belongs to another account is
- * replaced right away when all of it synced, and otherwise only once the person agrees.
+ * replaced right away when all of it synced, and otherwise only once the person agrees. It also
+ * asks when that account may have been deleted.
  */
 export class SyncSession {
   readonly #options: SyncSessionOptions;
@@ -310,12 +318,13 @@ export class SyncSession {
   }
 
   /**
-   * The answer to "switch" when the phone used another server: bring this phone's data to this
-   * server and account instead of deleting it. The old server keeps its copy.
+   * The answer to "switch" when the phone used another server, or an account that may be deleted:
+   * bring this phone's data to this server and account instead of deleting it. The old server or
+   * account keeps its copy, if it has one.
    */
   moveLocalData(): void {
     const prompt = this.#status.prompt;
-    if (this.#stopped || prompt?.kind !== "switch" || prompt.reason !== "server") return;
+    if (this.#stopped || prompt?.kind !== "switch" || prompt.reason === "account") return;
     this.#options.store.moveTo(this.#options.server, this.#options.account);
     this.#options.onStoreChanged();
     this.#resume();
@@ -517,11 +526,13 @@ export class SyncSession {
       if (this.#status.heldForWorkout) this.#setStatus({ heldForWorkout: false });
       const otherServer = state.server !== this.#options.server;
       // Another server: ask, even with everything synced, since the person may want to bring the
-      // phone's data along rather than start from what the new server holds.
-      if (unsyncedChanges(store) > 0 || (otherServer && hasLocalData(store))) {
+      // phone's data along rather than start from what the new server holds. Likewise after a
+      // deletion without an answer: the account's copy may be gone.
+      const unsettled = !otherServer && !!this.#options.deletionUnsettled?.(state.account);
+      if (unsyncedChanges(store) > 0 || ((otherServer || unsettled) && hasLocalData(store))) {
         this.#ask({
           kind: "switch",
-          reason: otherServer ? "server" : "account",
+          reason: otherServer ? "server" : unsettled ? "deletion" : "account",
         });
         return null;
       }

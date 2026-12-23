@@ -1082,6 +1082,157 @@ it("keeps the data of a deletion it never heard back about once the sign-in is g
   expect(screen()).not.toContain("Your sign-in has run out.");
 });
 
+describe("another account signing in after a deletion nobody heard back about", () => {
+  beforeEach(async () => {
+    data.account = "user_1";
+    data.server = "https://sync.test";
+    setAccountBeingDeleted("user_1");
+    clerk.userId = "user_2";
+  });
+  /** user_2 is signed in, agreed to sync and isn't paused. */
+  async function signedInAsTheOther() {
+    await render();
+    await render();
+  }
+  const asks = () => report({ prompt: { kind: "switch", reason: "deletion" } });
+
+  it("proves nothing: the data stays the first account's, and sync is told to ask", async () => {
+    await signedInAsTheOther();
+    expect(data.forgotten).toBe(0);
+    expect(data.account).toBe("user_1");
+    expect(accountBeingDeleted()).toBe("user_1");
+    expect(session().options.account).toBe("user_2");
+    expect(session().options.deletionUnsettled?.("user_1")).toBe(true);
+    expect(session().options.deletionUnsettled?.("user_0")).toBe(false);
+  });
+
+  it("adds the data to the new account only when the person says so, and is settled then", async () => {
+    await signedInAsTheOther();
+    await asks();
+    expect(screen()).toContain("Leve never heard whether that worked");
+    expect(screen()).not.toContain("another server");
+    expect(session().calls).not.toContain("move");
+    await tap("Add them to this account");
+    expect(session().calls).toContain("move");
+    data.account = "user_2";
+    data.version += 1;
+    await render();
+    expect(accountBeingDeleted()).toBeNull();
+    expect(data.forgotten).toBe(0);
+  });
+
+  it("asks once more before deleting what may be the only copy, even when all of it synced", async () => {
+    await signedInAsTheOther();
+    data.unsyncedCount = 0;
+    await asks();
+    await tap("Delete them and start over");
+    expect(session().calls).not.toContain("replace");
+    expect(screen()).toContain("nothing brings it back");
+    await tap("Delete and start over");
+    expect(session().calls).toContain("replace");
+  });
+
+  it("keeps the data and the open deletion for the first account when signed out instead", async () => {
+    await signedInAsTheOther();
+    await asks();
+    await tap("Keep them and sign out");
+    await render();
+    expect(clerk.signedIn).toBe(false);
+    expect(data.forgotten).toBe(0);
+    expect(data.account).toBe("user_1");
+    expect(accountBeingDeleted()).toBe("user_1");
+    // Back in the first account, sync finds out.
+    clerk.userId = "user_1";
+    clerk.sessionId = "sess_1";
+    clerk.signedIn = true;
+    await render();
+    expect(session().options.account).toBe("user_1");
+    await report({ lastSynced: Date.now() + 1 });
+    expect(accountBeingDeleted()).toBeNull();
+  });
+
+  /** Opens the app again: only what was saved is left. */
+  async function reopen() {
+    await act(() => root.unmount());
+    root = createRoot(host);
+    forgetDevicePreferences();
+    await render();
+    await render();
+  }
+
+  it.each(["while the question shows", "before consent", "while paused"])(
+    "takes the other account's sign-in ending %s as no proof either, also after a restart",
+    async (when) => {
+      if (when === "before consent") clerk.metadata = {};
+      if (when === "while paused") setSyncPaused(true);
+      await signedInAsTheOther();
+      if (when === "while the question shows") await asks();
+      await render();
+      clerk.signedIn = false;
+      await render();
+      await reopen();
+      expect(data.forgotten).toBe(0);
+      expect(data.account).toBe("user_1");
+      expect(accountBeingDeleted()).toBe("user_1");
+      await act(async () => setSyncPaused(false));
+      await render();
+      // Not silent: the data is an account's, and nobody is signed in to sync it.
+      expect(screen()).toContain("Your sign-in has run out");
+    },
+  );
+
+  it("saves that another account was signed in on a later try when it couldn't at first", async () => {
+    const write = vi.spyOn(File.prototype, "writeSync").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    await signedInAsTheOther();
+    write.mockRestore();
+    clerk.signedIn = false;
+    await render();
+    await reopen();
+    expect(data.forgotten).toBe(0);
+    expect(accountBeingDeleted()).toBe("user_1");
+  });
+
+  it("counts the first account's own sign-in again once it is back", async () => {
+    await signedInAsTheOther();
+    clerk.userId = "user_1";
+    await render();
+    clerk.signedIn = false;
+    await render();
+    await render();
+    expect(data.forgotten).toBe(1);
+    expect(accountBeingDeleted()).toBeNull();
+  });
+
+  it("says so, and asks once more before deleting, on another server too", async () => {
+    await signedInAsTheOther();
+    chooseOwnServer({
+      server: "https://sync.home.example",
+      account: "acc-home",
+      device: "dev-1",
+      token: "device-token",
+    });
+    await render();
+    await report({ prompt: { kind: "switch", reason: "server" } });
+    expect(screen()).toContain("belong to your Leve account. You asked to delete that account");
+    expect(screen()).not.toContain("keeps its copy");
+    await tap("Delete them and start over");
+    expect(session().calls).not.toContain("replace");
+    await tap("Delete and start over");
+    expect(session().calls).toContain("replace");
+  });
+
+  it("offers no adding while the phone holds records this version can't read", async () => {
+    await signedInAsTheOther();
+    data.unavailableRecords = true;
+    await asks();
+    expect(screen()).not.toContain("Add them to this account");
+    expect(screen()).toContain("Update Leve before adding them.");
+    expect(screen()).toContain("signing out keeps everything on this phone");
+  });
+});
+
 it("carries on syncing when a deletion it never heard back about didn't happen", async () => {
   data.account = "user_1";
   data.server = "https://sync.test";

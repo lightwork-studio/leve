@@ -8,7 +8,7 @@ import { createSqlJsEngine } from "@leve/storage/sqljs";
 import { type Transport, TransportError } from "@leve/sync";
 import { SyncService, serviceTransport } from "@leve/sync/server";
 import initSqlJs from "sql.js";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { entry, set, workout } from "../../../packages/sync/test/support/content.ts";
 import { forgetHealth, readHealthState, turnOnHealth } from "../src/health/health-state.ts";
 import {
@@ -189,6 +189,7 @@ function start(
     timing?: Partial<SyncTiming>;
     loggingHere?: () => boolean;
     server?: string;
+    deletionUnsettled?: (account: string) => boolean;
   } = {},
 ) {
   const events = { storeChanges: 0, startedOver: 0, statuses: [] as SyncStatus[] };
@@ -207,6 +208,7 @@ function start(
     },
     connect: connect as (server: string, headers: unknown) => Transport,
     ...(options.loggingHere ? { loggingHere: options.loggingHere } : {}),
+    ...(options.deletionUnsettled ? { deletionUnsettled: options.deletionUnsettled } : {}),
     timing: {
       offline: [20],
       error: 20,
@@ -1077,6 +1079,61 @@ it("still starts over on another server when the person chooses that", async () 
   session.replaceLocalData();
   expect(events.startedOver).toBe(1);
   expect(await serverFolders("bob")).toEqual([]);
+});
+
+describe("when another account signs in after a deletion nobody heard back about", () => {
+  const deletionUnsettled = (account: string) => account === "alice";
+  /** A phone whose data all synced with alice's account, then bob signs in. */
+  async function bobSignsIn(edited: boolean) {
+    const store = await phone();
+    folder(store, "f-alice", "Alice's");
+    const alice = start(store, "alice").session;
+    await until(() => alice.status.lastSynced !== null);
+    alice.stop();
+    if (edited) folder(store, "f-alice", "Alice's, edited");
+    const bob = start(store, "bob", { deletionUnsettled });
+    await until(() => bob.session.status.prompt !== null || bob.events.startedOver > 0);
+    return { store, ...bob };
+  }
+
+  it.each([false, true])("asks, sending and deleting nothing (unsynced: %s)", async (edited) => {
+    const { store, session, events } = await bobSignsIn(edited);
+    expect(session.status.prompt).toEqual({ kind: "switch", reason: "deletion" });
+    expect(events.startedOver).toBe(0);
+    expect(store.get("routine_folder", "f-alice")).not.toBeNull();
+    expect(store.syncState()).toMatchObject({ server: SERVER, account: "alice" });
+    expect(requests.filter((line) => line.startsWith("bob"))).toEqual([]);
+  });
+
+  it("adds the phone's data to the new account when the person says so", async () => {
+    const { store, session } = await bobSignsIn(false);
+    session.moveLocalData();
+    await until(() => session.status.lastSynced !== null);
+    expect(await serverFolders("bob")).toEqual(["f-alice"]);
+    expect(await serverFolders("alice")).toEqual(["f-alice"]);
+    expect(store.syncState()).toMatchObject({ server: SERVER, account: "bob" });
+    expect(store.problems()).toEqual([]);
+  });
+
+  it("starts over only when the person says so", async () => {
+    const { session, events } = await bobSignsIn(false);
+    session.replaceLocalData();
+    expect(events.startedOver).toBe(1);
+    expect(await serverFolders("bob")).toEqual([]);
+  });
+
+  it("switches as ever when the deletion was another account's", async () => {
+    const store = await phone();
+    folder(store, "f-alice", "Alice's");
+    const alice = start(store, "alice").session;
+    await until(() => alice.status.lastSynced !== null);
+    alice.stop();
+    const { session, events } = start(store, "bob", {
+      deletionUnsettled: (account) => account === "carol",
+    });
+    await until(() => events.startedOver > 0);
+    expect(session.status.prompt).toBeNull();
+  });
 });
 
 it("doesn't offer to move another account's data on the same server", async () => {
