@@ -172,7 +172,7 @@ it.each([false, true])(
     let screen: ReactTestRenderer | undefined;
     try {
       // The folded week bar still covers the top 90 pt of the screen.
-      const fold = { height: 140, covered: 90, spans: 34, setFolded: () => {} };
+      const fold = { height: 140, covered: 90, setFolded: () => {} };
       await act(() => {
         screen = create(
           createElement(WeekBarFoldContext.Provider, { value: fold }, createElement(TrainScreen)),

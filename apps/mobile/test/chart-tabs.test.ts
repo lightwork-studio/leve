@@ -61,7 +61,7 @@ it("holds a card heading's tabs still in a row, where a drag can't scroll them",
   const { root, list, tab, picked } = await tabs(true);
   expect(list.type).toBe("View");
   expect(root.findAllByType("ScrollView" as never)).toHaveLength(0);
-  expect(Object.assign({}, ...list.props.style)).toMatchObject({ flexDirection: "row" });
+  expect(list.props.style).toMatchObject({ flexDirection: "row" });
   expect(list.findAll((n) => n.props.accessibilityRole === "tab")).toHaveLength(2);
 
   await act(() => tab("Year")?.props.onPress());

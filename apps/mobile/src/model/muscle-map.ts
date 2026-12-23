@@ -275,3 +275,27 @@ export function usualSections<T extends { id: string } & MuscleTargets>(
     { key: "all", title: "All exercises", data: items.filter((item) => !first.has(item)) },
   ].filter((section) => section.data.length > 0);
 }
+
+/** How far back the muscle breakdown looks. */
+export type MusclePeriod = "7d" | "30d" | "3m";
+export const MUSCLE_PERIODS: readonly { value: MusclePeriod; label: string }[] = [
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "3m", label: "3 months" },
+];
+
+/**
+ * A period's bounds, given `now`: from the start of the day 6 or 29 days earlier (so today is the
+ * seventh or thirtieth day), or of the same day three months earlier, to the end of today.
+ */
+export function musclePeriodBounds(period: MusclePeriod, now: number) {
+  const d = new Date(now);
+  const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+  if (period === "3m") {
+    const month = d.getMonth() - 3;
+    const days = new Date(d.getFullYear(), month + 1, 0).getDate();
+    return { start: new Date(d.getFullYear(), month, Math.min(d.getDate(), days)).getTime(), end };
+  }
+  const back = period === "7d" ? 6 : 29;
+  return { start: new Date(d.getFullYear(), d.getMonth(), d.getDate() - back).getTime(), end };
+}
