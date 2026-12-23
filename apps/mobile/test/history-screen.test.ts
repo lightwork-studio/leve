@@ -1098,6 +1098,51 @@ it("scrolls the list up to make room for a popover that would run under the tabs
   }
 });
 
+it("leaves the calendar as drawn when the main action comes or goes with the tabs, and still keeps its popover clear of it", async () => {
+  historyMonths = [monthOf(2026, 10, [session("Push", [2026, 10, 30, 18])])];
+  screenHeight = 667;
+  const scrollTo = vi.fn();
+  sessionList.getScrollResponder.mockReturnValue({ scrollTo });
+  const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard }, 80);
+  let page: ReactTestRenderer | undefined;
+  try {
+    await layout(CARD.width);
+    await act(() => {
+      listProps.current?.onLayout?.({ nativeEvent: { layout: { height: 667 } } });
+      listProps.current?.onContentSizeChange?.(390, 2000);
+    });
+    const pager = () => root.findByType(FlatList);
+    const drawn = pager().props;
+    // A tab with a main action comes on show, so more of every tab is covered. The card holds
+    // hundreds of dates: drawing them again on each switch is what made the tabs lag.
+    await act(() =>
+      screen.update(
+        createElement(MainActionHeight.Provider, { value: 140 }, createElement(HistoryScreen)),
+      ),
+    );
+    expect(pager().props).toBe(drawn);
+    // The popover keeps clear of the 140 pt covered now, not the 80 pt when the card was drawn.
+    const label = `${longDate(2026, 10, 30)}, 1 workout`;
+    await act(() => {
+      page = create(pager().props.renderItem({ item: pager().props.data[0], index: 0 }), {
+        createNodeMock: measuredCells({ [label]: { x: 33, y: 480 } }),
+      });
+    });
+    await act(() => page?.root.findByProps({ accessibilityLabel: label }).props.onPress());
+    await measurePopover(root, 160);
+    expect(scrollTo).toHaveBeenCalledWith({ y: 174, animated: true });
+  } finally {
+    await act(() => {
+      page?.unmount();
+      screen.unmount();
+    });
+    screenHeight = 2000;
+    sessionList.getScrollResponder.mockReset();
+    historyMonths = [];
+    vi.unstubAllGlobals();
+  }
+});
+
 it("places the popover again when a synced workout makes it taller, so its new row counts as inside", async () => {
   historyMonths = [monthOf(2026, 10, [session("Push", [2026, 10, 9, 18])])];
   const { screen, root, layout } = await mountHistory({ createNodeMock: measuredCard });

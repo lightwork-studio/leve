@@ -2,10 +2,35 @@ import { act, createElement as h } from "react";
 import { create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
 
-// Which tab is on show: each stand-in tab asks by its name.
+// Which tab is on show. Each stand-in tab has its own navigation, which tells it when it comes
+// into view, as the router's does.
 let shown = "train";
 let rendering = "train";
-vi.mock("expo-router", () => ({ useIsFocused: () => shown === rendering }));
+const focusListeners: Record<string, Set<() => void>> = { train: new Set(), history: new Set() };
+const navigations = Object.fromEntries(
+  Object.entries(focusListeners).map(([name, listeners]) => [
+    name,
+    {
+      isFocused: () => shown === name,
+      addListener: (type: string, listener: () => void) => {
+        if (type === "focus") listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  ]),
+);
+vi.mock("expo-router", () => ({
+  useNavigation: () => navigations[rendering],
+  // Reading focus this way would draw the whole screen again on every tab switch.
+  useIsFocused: () => {
+    throw new Error("the fold follows focus without drawing the tab again");
+  },
+}));
+const show = (name: string) =>
+  act(() => {
+    shown = name;
+    for (const listener of focusListeners[name] ?? []) listener();
+  });
 
 const { createFoldStore, WeekBarFoldContext, useWeekBarFold } = await import(
   "../src/ui/week-bar-fold.ts"
@@ -13,8 +38,10 @@ const { createFoldStore, WeekBarFoldContext, useWeekBarFold } = await import(
 
 type Fold = ReturnType<typeof useWeekBarFold>;
 const tabs: Record<string, Fold> = {};
+const draws: Record<string, number> = {};
 function Tab({ name }: { name: string }) {
   rendering = name;
+  draws[name] = (draws[name] ?? 0) + 1;
   tabs[name] = useWeekBarFold();
   return null;
 }
@@ -58,12 +85,13 @@ it("folds the week for the tab on show, and gives each tab its own state back", 
     expect(folded()).toBe(false);
 
     // Switching to History, scrolled down, folds the week; back on Train, at its top, it opens.
-    shown = "history";
-    await act(() => tree?.update(app()));
+    const before = { ...draws };
+    await show("history");
     expect(folded()).toBe(true);
-    shown = "train";
-    await act(() => tree?.update(app()));
+    await show("train");
     expect(folded()).toBe(false);
+    // And neither tab is drawn again for it: a screen of workouts is slow to draw.
+    expect(draws).toEqual(before);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();

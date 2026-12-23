@@ -12,6 +12,8 @@ const sharedProgress = vi.fn((_store: unknown, version: number) => {
   return data;
 });
 const idle: (() => void)[] = [];
+// How often the bar's weeks were read, which goes through every workout.
+let reads = 0;
 
 // Whether the tabs are on show, and what to tell when they come back.
 let focused = true;
@@ -48,7 +50,10 @@ vi.mock("../src/data/read.ts", () => ({
     _today: number,
     held: Map<string, number[]> | null,
     exercises: string[] | undefined,
-  ) => ({ records: held?.get("w") ?? null, exercises }),
+  ) => {
+    reads += 1;
+    return { records: held?.get("w") ?? null, exercises };
+  },
 }));
 
 const { useWeekBar } = await import("../src/data/queries.ts");
@@ -125,6 +130,15 @@ it("never reads the whole history in the render that follows an edit", async () 
     expect(shownStrength).toBe(warmed.index.exercises);
     // Progress reads the records too, to mark the lifts that set them.
     expect(shown).toEqual([5]);
+
+    // Switching tabs reads nothing again: every tab draws its marks from the same weeks.
+    const before = reads;
+    for (const mode of ["train", "history", "progress"] as const) {
+      await act(() => tree?.update(h(Bar, { mode })));
+      expect(shown).toEqual([5]);
+      expect(shownStrength).toBe(warmed.index.exercises);
+    }
+    expect(reads).toBe(before);
   } finally {
     await act(() => tree?.unmount());
     vi.unstubAllGlobals();
