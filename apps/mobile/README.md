@@ -181,7 +181,8 @@ A workout running on another phone, which shows here as in progress too, doesn't
   server (the old one keeps its copy), start from this server's data (deleting unsynced changes
   only on confirmation, after an offer to save a copy), or keep it by switching back to where it
   belongs, signing out, or pausing sync. Moving adds the phone's data to the new account and asks
-  you to review conflicts. If the phone holds records this build can't read, update Leve before
+  you to review conflicts. After a deletion of the Leve account without an answer, the phone may hold
+  the only copy: Leve says so, and starting from the server's data is asked twice. If the phone holds records this build can't read, update Leve before
   moving them.
 - **Sign in again:** the sign-in ran out, or the server refused it. Sign in, or pause sync until
   you can. On a paired server, this is **Connect again**: the server no longer accepts the phone,

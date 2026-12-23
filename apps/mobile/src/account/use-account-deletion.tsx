@@ -43,7 +43,7 @@ const NOT_SIGNED_OUT_HERE =
 const NO_ANSWER_HERE =
   "Leve couldn't tell whether your account was deleted. Try again: if no Leve account uses your Apple ID any more, it's deleted.";
 const NOT_SAVED =
-  "This phone couldn't save that you're deleting your account, so nothing was deleted. Free up some space and try again.";
+  "This phone couldn't save that you're deleting your account, so Leve didn't ask the server to. Free up some space and try again.";
 /** A 401 with sync off, or for a phone with its own key: every try signs in afresh. */
 const SIGN_IN_FAILED_HERE = "Leve couldn't confirm your sign-in. Try again.";
 

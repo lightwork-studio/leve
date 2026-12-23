@@ -1088,12 +1088,16 @@ describe("another account signing in after a deletion nobody heard back about", 
     data.server = "https://sync.test";
     setAccountBeingDeleted("user_1");
     clerk.userId = "user_2";
-    await render();
-    await render();
   });
+  /** user_2 is signed in, agreed to sync and isn't paused. */
+  async function signedInAsTheOther() {
+    await render();
+    await render();
+  }
   const asks = () => report({ prompt: { kind: "switch", reason: "deletion" } });
 
   it("proves nothing: the data stays the first account's, and sync is told to ask", async () => {
+    await signedInAsTheOther();
     expect(data.forgotten).toBe(0);
     expect(data.account).toBe("user_1");
     expect(accountBeingDeleted()).toBe("user_1");
@@ -1103,6 +1107,7 @@ describe("another account signing in after a deletion nobody heard back about", 
   });
 
   it("adds the data to the new account only when the person says so, and is settled then", async () => {
+    await signedInAsTheOther();
     await asks();
     expect(screen()).toContain("Leve never heard whether that worked");
     expect(screen()).not.toContain("another server");
@@ -1117,6 +1122,7 @@ describe("another account signing in after a deletion nobody heard back about", 
   });
 
   it("asks once more before deleting what may be the only copy, even when all of it synced", async () => {
+    await signedInAsTheOther();
     data.unsyncedCount = 0;
     await asks();
     await tap("Delete them and start over");
@@ -1127,6 +1133,7 @@ describe("another account signing in after a deletion nobody heard back about", 
   });
 
   it("keeps the data and the open deletion for the first account when signed out instead", async () => {
+    await signedInAsTheOther();
     await asks();
     await tap("Keep them and sign out");
     await render();
@@ -1157,7 +1164,8 @@ describe("another account signing in after a deletion nobody heard back about", 
     "takes the other account's sign-in ending %s as no proof either, also after a restart",
     async (when) => {
       if (when === "before consent") clerk.metadata = {};
-      if (when === "while paused") await act(async () => setSyncPaused(true));
+      if (when === "while paused") setSyncPaused(true);
+      await signedInAsTheOther();
       if (when === "while the question shows") await asks();
       await render();
       clerk.signedIn = false;
@@ -1173,7 +1181,21 @@ describe("another account signing in after a deletion nobody heard back about", 
     },
   );
 
+  it("saves that another account was signed in on a later try when it couldn't at first", async () => {
+    const write = vi.spyOn(File.prototype, "writeSync").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    await signedInAsTheOther();
+    write.mockRestore();
+    clerk.signedIn = false;
+    await render();
+    await reopen();
+    expect(data.forgotten).toBe(0);
+    expect(accountBeingDeleted()).toBe("user_1");
+  });
+
   it("counts the first account's own sign-in again once it is back", async () => {
+    await signedInAsTheOther();
     clerk.userId = "user_1";
     await render();
     clerk.signedIn = false;
@@ -1184,6 +1206,7 @@ describe("another account signing in after a deletion nobody heard back about", 
   });
 
   it("says so, and asks once more before deleting, on another server too", async () => {
+    await signedInAsTheOther();
     chooseOwnServer({
       server: "https://sync.home.example",
       account: "acc-home",
@@ -1201,6 +1224,7 @@ describe("another account signing in after a deletion nobody heard back about", 
   });
 
   it("offers no adding while the phone holds records this version can't read", async () => {
+    await signedInAsTheOther();
     data.unavailableRecords = true;
     await asks();
     expect(screen()).not.toContain("Add them to this account");

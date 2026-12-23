@@ -494,8 +494,11 @@ function Sync({
     // Another account signing in says nothing about it either, nor does that sign-in ending later.
     // While the phone's data is still the asked account's, sync asks what becomes of it; after
     // that, nothing is left to settle.
-    if (here && isSignedIn) setOtherSignedInSince(asked);
-    if (here && (isSignedIn || otherSignedInSince(asked))) return;
+    if (here && (isSignedIn || otherSignedInSince(asked))) {
+      // Again once it is noted already: that may not have been saved.
+      setOtherSignedInSince(asked);
+      return;
+    }
     if (here) {
       latest.current.change(forgetAccount);
       writeLastSynced(null);

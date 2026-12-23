@@ -543,7 +543,7 @@ it("deletes nothing while the phone can't save that it asked to", async () => {
   await confirmDeletion();
   write.mockRestore();
   expect(asked).toBe(0);
-  expect(text()).toContain("so nothing was deleted. Free up some space");
+  expect(text()).toContain("so Leve didn't ask the server to. Free up some space");
   expect(accountDeletionState("user_1")).toBeNull();
   expect(accountBeingDeleted()).toBeNull();
 });
