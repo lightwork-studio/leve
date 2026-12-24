@@ -3289,14 +3289,22 @@ function EntryCard({
                 {problem.message}
               </Text>
             )}
-            <View style={styles.cardFoot}>
+            <View style={[styles.cardFoot, place && styles.footJoined]}>
               <Tap
                 accessibilityRole="button"
                 onPress={() => interact(onAddSet)}
-                style={[styles.addSet, place && styles.addSetJoined]}
+                style={place ? [styles.footAction, styles.addSetJoined] : styles.addSet}
               >
-                <PlusIcon color={c.fg2} size={15} />
-                <Text style={styles.addSetLabel}>Add set</Text>
+                {place ? (
+                  <View style={[styles.setCol, styles.center]}>
+                    <View style={styles.addSetChip}>
+                      <PlusIcon color={c.fg2} size={13} />
+                    </View>
+                  </View>
+                ) : (
+                  <PlusIcon color={c.fg2} size={15} />
+                )}
+                <Text style={place ? styles.footLabel : styles.addSetLabel}>Add set</Text>
               </Tap>
               {/* A finished exercise opened again folds back from its foot. */}
               {complete && opened && !inUse && (
@@ -3309,13 +3317,17 @@ function EntryCard({
                     refocus.current = true;
                     setOpened(false);
                   }}
-                  style={[
-                    styles.addSet,
-                    place ? [styles.addSetJoined, styles.foldJoined] : styles.foldButton,
-                  ]}
+                  style={
+                    place
+                      ? [styles.footAction, styles.foldJoined]
+                      : [styles.addSet, styles.foldButton]
+                  }
                 >
-                  <ChevronIcon direction="up" color={c.fg2} size={15} strokeWidth={2.2} />
-                  <Text style={styles.addSetLabel}>Fold</Text>
+                  {place && <Text style={styles.footLabel}>Fold</Text>}
+                  <View style={place && [styles.doneCol, styles.center, styles.foldArrow]}>
+                    <ChevronIcon direction="up" color={c.fg2} size={15} strokeWidth={2.2} />
+                  </View>
+                  {!place && <Text style={styles.addSetLabel}>Fold</Text>}
                 </Tap>
               )}
             </View>
@@ -4109,9 +4121,26 @@ const sheet = themedStyles((c) => ({
   },
   addSetLabel: { ...type.action, color: c.fg2 },
   foldButton: { borderLeftWidth: 1, borderLeftColor: c.line },
-  // Quieter in a superset's card, where the hairlines part its exercises.
-  addSetJoined: { borderTopWidth: 0, justifyContent: "flex-start", paddingHorizontal: 14 },
-  foldJoined: { justifyContent: "flex-end" },
+  // In a superset's card, where the hairlines part its exercises, the foot reads as the table's
+  // next row: the plus under the set numbers, the arrow under the checks.
+  footJoined: { paddingHorizontal: 8, marginBottom: 6 },
+  footAction: { minHeight: 44, flexDirection: "row", alignItems: "center" },
+  footLabel: { ...font.bodyMedium, fontSize: 13, color: c.fg2 },
+  addSetJoined: { flex: 1, gap: 4 },
+  // The size of a set's number chip.
+  addSetChip: {
+    width: 32,
+    height: 28,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: c.line2,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  foldJoined: { paddingLeft: 14 },
+  // Its column is wider than the arrow, so the word moves in beside it.
+  foldArrow: { marginLeft: -6 },
   secondary: {
     minHeight: 52,
     borderRadius: radius.button,
