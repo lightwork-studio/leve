@@ -5325,6 +5325,45 @@ it("keeps what is open on a card when it joins and leaves a superset, and change
   expect(fold()).not.toBeNull();
 });
 
+it("folds a finished superset exercise and adds a set to it from its part of the card", async () => {
+  const workout = beginWorkout(store);
+  const ids = [EXERCISES.bench, EXERCISES.row].map((exercise) => {
+    const id = addExercise(store, workout, exercise, 60);
+    const row = store.get("workout_exercise", id);
+    if (!row?.content) throw Error("Missing entry");
+    store.put("workout_exercise", id, { ...row.content, supersetId: 0 });
+    const set = store.list("workout_set", { parentId: id })[0];
+    if (!set) throw Error("Missing set");
+    logSet(store, set.id, { weightKg: 50, reps: 8 });
+    return id;
+  });
+  const render = () => act(() => root.render(h(ActiveWorkoutScreen)));
+  const button = (label: string) => host.querySelector(`button[aria-label="${label}"]`);
+  const setCounts = () => ids.map((id) => store.list("workout_set", { parentId: id }).length);
+  await render();
+  expect(host.textContent).toContain("Superset · done");
+
+  // Only the exercise opened again offers Fold, by name and in words.
+  await press("Barbell Row, done");
+  expect(button("Fold Bench Press")).toBeNull();
+  expect(button("Fold Barbell Row")?.textContent).toBe("Fold");
+  await press("Fold Barbell Row");
+  expect(button("Barbell Row, done")).not.toBeNull();
+  expect(button("Fold Barbell Row")).toBeNull();
+
+  // Its Add set adds to it, not to its partner, and leaves nothing to fold.
+  await press("Barbell Row, done");
+  const add = Array.from(host.querySelectorAll("button")).find(
+    (el) => el.textContent === "Add set" && !el.closest("[hidden]"),
+  );
+  await act(() => add?.click());
+  await render();
+  expect(setCounts()).toEqual([1, 2]);
+  expect(button("Fold Barbell Row")).toBeNull();
+  expect(button("Barbell Row, done")).toBeNull();
+  expect(button("Bench Press, done")).not.toBeNull();
+});
+
 it("jumps between exercises from the progress bar without checking off sets", async () => {
   const workout = beginWorkout(store);
   const first = addExercise(store, workout, EXERCISES.bench, 60);
