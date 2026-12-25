@@ -72,7 +72,11 @@ vi.mock("../src/sync/sync-session.ts", () => ({
   },
 }));
 const route = vi.hoisted(() => ({ path: "/settings" }));
-vi.mock("expo-router", () => ({ router: { push: () => {} }, usePathname: () => route.path }));
+vi.mock("expo-router", () => ({
+  router: { push: () => {} },
+  usePathname: () => route.path,
+  useGlobalSearchParams: () => ({}),
+}));
 vi.mock("react-native", () => vi.importActual("react-native-web"));
 const bound = vi.hoisted(() => ({ server: null as string | null, account: null as string | null }));
 const store = {

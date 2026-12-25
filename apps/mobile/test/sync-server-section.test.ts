@@ -57,7 +57,11 @@ vi.mock("../src/sync/sync-config.ts", () => ({
 }));
 vi.mock("react-native", () => vi.importActual("react-native-web"));
 vi.mock("expo-constants", () => ({ default: { deviceName: "Alice's iPhone" } }));
-vi.mock("expo-router", () => ({ router: {}, usePathname: () => "/settings" }));
+vi.mock("expo-router", () => ({
+  router: {},
+  usePathname: () => "/settings",
+  useGlobalSearchParams: () => ({}),
+}));
 vi.mock("../src/data/app-data.tsx", () => ({
   useAppData: () => ({ store, change: (fn: (s: typeof store) => unknown) => fn(store) }),
 }));

@@ -46,7 +46,7 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("expo-router", () => ({
   useLocalSearchParams: () => ({ id, ...(aboveModal ? { aboveModal } : {}) }),
-  router: { push: vi.fn(), replace: vi.fn() },
+  router: { push: vi.fn(), replace: vi.fn(), dismissTo: vi.fn() },
   useIsFocused: () => useContext(OnTop),
 }));
 vi.mock("../src/ui/back-link.tsx", () => ({ BackLink: "BackLink" }));
@@ -595,10 +595,11 @@ it.each(["save", "delete"])(
         while (!button.props.onPress && button.parent) button = button.parent;
         await act(() => button.props.onPress());
       };
+      vi.mocked(router.replace).mockClear();
+      // Reviewed above the live workout, what follows stays above it or goes back to it.
+      aboveModal = "1";
+      await act(() => screen?.update(createElement(WorkoutNotesScreen)));
       if (decision === "save") {
-        // Reviewed above the live workout, the copy opens above it too.
-        aboveModal = "1";
-        await act(() => screen?.update(createElement(WorkoutNotesScreen)));
         await press("Save workout as new");
         const copies = store.list("workout");
         expect(copies).toHaveLength(1);
@@ -634,6 +635,9 @@ it.each(["save", "delete"])(
         await press("Accept workout deletion");
         await press("Delete workout and its local changes");
         await b.sync();
+        // Never the tabs over the live workout, with their way to Settings.
+        expect(router.replace).not.toHaveBeenCalled();
+        expect(router.dismissTo).toHaveBeenCalledExactlyOnceWith("/workout/active");
         expect(b.store.list("workout_note")).toHaveLength(0);
         expect(b.store.list("workout_note_comment")).toHaveLength(0);
         expect(b.store.list("workout")).toHaveLength(0);

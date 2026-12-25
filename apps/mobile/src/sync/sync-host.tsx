@@ -4,7 +4,7 @@ import {
   AppleAuthenticationButtonStyle,
   AppleAuthenticationButtonType,
 } from "expo-apple-authentication";
-import { router, usePathname } from "expo-router";
+import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import { channel } from "expo-updates";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { AppState, Linking, Text, View } from "react-native";
@@ -25,6 +25,7 @@ import { startNotingWorkoutHere, workoutHere } from "../data/workout-here.ts";
 import { bodyweightEdited } from "../health/health-state.ts";
 import { forgetAccount } from "../health/health-sync.ts";
 import { radius, space, type } from "../theme.ts";
+import { isAboveModal } from "../ui/above-modal.ts";
 import { Button } from "../ui/buttons.tsx";
 import { Dialog } from "../ui/dialog.tsx";
 import { themedStyles, useAppearance, useStyles } from "../ui/themed.ts";
@@ -463,8 +464,9 @@ function Sync({
   useEffect(() => subscribeDevicePreferences(() => setPreferences((n) => n + 1)), []);
   const paused = syncPaused();
   // A workout runs on every phone of the account once it syncs. Only one logged here (or open on
-  // its live screen here) holds questions back; another phone's never does.
-  const logging = LOGGING_PATHS.has(pathname) || workoutHere(store) !== null;
+  // its live screen here, or on a screen above that) holds questions back; another phone's never does.
+  const aboveLive = isAboveModal({ params: useGlobalSearchParams() });
+  const logging = LOGGING_PATHS.has(pathname) || aboveLive || workoutHere(store) !== null;
   // The session outlives renders: it reaches these through refs, and restarts only for another
   // account or store, or when sync is paused or resumed.
   const { trade } = connection;
