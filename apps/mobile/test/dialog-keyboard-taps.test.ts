@@ -33,8 +33,9 @@ vi.mock("../src/ui/enter.tsx", () => ({
   Enter: ({ children }: { children: ReactElement }) => children,
   StillOnOpen: ({ children }: { children: ReactElement }) => children,
 }));
+const foldBar = vi.hoisted(() => vi.fn());
 vi.mock("../src/ui/week-bar-fold.ts", () => ({
-  useWeekBarFold: () => ({ height: 0, onScroll: () => {} }),
+  useWeekBarFold: () => ({ height: 0, onScroll: foldBar }),
 }));
 vi.mock("../src/ui/tap.tsx", () => ({ Tap: "Tap" }));
 vi.mock("../src/ui/haptics.ts", () => ({
@@ -80,6 +81,18 @@ it("creates a folder on the first tap while naming it on a tab with no field of 
   act(() => root.findByType(TextInput).props.onChangeText("Push"));
   expect(tapWithKeyboardUp(root, "Create folder")).toBe(true);
   expect(finish).toHaveBeenCalledWith("Push");
+});
+
+it("keeps where a tab is scrolled to for what scrolls it, and still folds the week bar", () => {
+  const place = { current: { y: 0, viewport: 0, content: 0 } };
+  const props = { place, children: null };
+  const page = render(h(TabScreen, props)).findByType(ScrollView).props;
+  page.onLayout({ nativeEvent: { layout: { height: 600 } } });
+  page.onContentSizeChange(390, 1400);
+  const event = { nativeEvent: { contentOffset: { x: 0, y: 120 } } };
+  page.onScroll(event);
+  expect(place.current).toEqual({ y: 120, viewport: 600, content: 1400 });
+  expect(foldBar).toHaveBeenCalledExactlyOnceWith(event);
 });
 
 it("confirms a scrolling dialog's value on the first tap", () => {

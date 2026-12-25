@@ -70,6 +70,8 @@ export function DragBlock({
       onPanResponderTerminationRequest: () => false,
       // Start fires once the grip has acquired the responder, even on a scrolling page.
       onPanResponderStart: () => {
+        // Another finger landing mid-drag starts nothing new.
+        if (held) return;
         held = true;
         finger = 0;
         handlers.current.edge?.start();

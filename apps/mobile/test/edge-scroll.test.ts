@@ -101,7 +101,7 @@ async function page(y: number, content: number) {
 }
 
 it("carries a held block on as the page scrolls, to the end of the page and no further", async () => {
-  const { scrollTo, moves, onEnd, grip, move } = await page(50, 1000);
+  const { place, scrollTo, moves, onEnd, grip, move } = await page(50, 1000);
   await act(() => grip.onPanResponderStart());
   await move(500, 100);
   await draw(5);
@@ -120,6 +120,9 @@ it("carries a held block on as the page scrolls, to the end of the page and no f
   expect(scrollTo.mock.lastCall?.[0].y).toBe(400);
   expect(moves.at(-1)).toBe(300 + 350);
   const calls = scrollTo.mock.calls.length;
+  // Another finger touching the screen starts nothing over.
+  place.current.y = 400;
+  await act(() => grip.onPanResponderStart());
   // Away from the edge the page rests, and what it scrolled still counts.
   await move(400, 0);
   await draw(5);
