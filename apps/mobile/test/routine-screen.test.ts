@@ -2363,18 +2363,11 @@ it("rests once per superset round in the editor, set from its card's header", as
     expect(labelled("Plank rest, 0:30. Change it").length).toBeGreaterThan(0);
     await setRest(root, "Rest 2:00 after each round of Superset 1. Change it", 45);
     await tapText(root, "Save routine");
-    expect(
-      store
-        .get("routine", "routine")
-        ?.content?.exercises.map(({ id, restSeconds }: { id: string; restSeconds: number }) => [
-          id,
-          restSeconds,
-        ]),
-    ).toEqual([
-      ["squat", 45],
-      ["row", 45],
-      ["curl", 45],
-      ["plank", 30],
+    expect(store.get("routine", "routine")?.content?.exercises).toMatchObject([
+      { id: "squat", restSeconds: 45 },
+      { id: "row", restSeconds: 45 },
+      { id: "curl", restSeconds: 45 },
+      { id: "plank", restSeconds: 30 },
     ]);
   } finally {
     await act(() => rendered?.unmount());
@@ -2425,17 +2418,10 @@ it("shows a superset split by another exercise apart, each member setting the ro
       labelled("Row rest, 1:15 after each round of Superset 1. Change it").length,
     ).toBeGreaterThan(0);
     await tapText(root, "Save routine");
-    expect(
-      store
-        .get("routine", "routine")
-        ?.content?.exercises.map(({ id, restSeconds }: { id: string; restSeconds: number }) => [
-          id,
-          restSeconds,
-        ]),
-    ).toEqual([
-      ["squat", 75],
-      ["plank", 30],
-      ["row", 75],
+    expect(store.get("routine", "routine")?.content?.exercises).toMatchObject([
+      { id: "squat", restSeconds: 75 },
+      { id: "plank", restSeconds: 30 },
+      { id: "row", restSeconds: 75 },
     ]);
   } finally {
     await act(() => rendered?.unmount());
@@ -2476,16 +2462,10 @@ it("puts an exercise that leaves the middle of a superset after the members that
       .map((node) => node.props.children);
     expect(names).toEqual(["Squat", "Curl", "Row"]);
     await tapText(root, "Save routine");
-    expect(
-      store
-        .get("routine", "routine")
-        ?.content?.exercises.map(
-          ({ id, supersetId }: { id: string; supersetId: number | null }) => [id, supersetId],
-        ),
-    ).toEqual([
-      ["squat", 3],
-      ["curl", 3],
-      ["row", null],
+    expect(store.get("routine", "routine")?.content?.exercises).toMatchObject([
+      { id: "squat", supersetId: 3 },
+      { id: "curl", supersetId: 3 },
+      { id: "row", supersetId: null },
     ]);
   } finally {
     await act(() => rendered?.unmount());
