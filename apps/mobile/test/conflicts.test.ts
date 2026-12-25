@@ -1194,3 +1194,41 @@ it("leaves out a routine's renumbered superset beside a real difference", async 
   expect(conflict?.phone.lines).toEqual([{ label: "Name", value: "Push" }]);
   expect(conflict?.account.lines).toEqual([{ label: "Name", value: "Pull" }]);
 });
+
+it("reads the account's superset partners from copies kept from before a restore", async () => {
+  const exercise = (id: string, name: string, position: number, supersetId: number | null) => ({
+    ...entry("w1"),
+    exerciseId: id,
+    exerciseName: name,
+    position,
+    supersetId,
+  });
+  const { b } = await twoPhones((store) => {
+    store.put("workout", "w1", workout("Push Day"));
+    store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, 5));
+    store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 5));
+  });
+  b.store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, null));
+  b.store.put("workout_exercise", "e2", {
+    ...exercise("bent-over-row-barbell", "Row", 2, null),
+    restSeconds: 60,
+  });
+  // A restored server that never had the exercises: this phone keeps their last account copies.
+  await storage.close();
+  directory = mkdtempSync(join(tmpdir(), "leve-conflicts-restored-"));
+  storage = new ServerStorage({ engine: createNodeSqliteEngine(), directory, appVersion: "test" });
+  service = new SyncService({ storage });
+  const c = await phone("c");
+  c.store.put("workout", "w1", workout("Push Day"));
+  await c.sync();
+  // The restored server turns down this phone's edits, so they stay unsynced over the kept copies.
+  refuse = new Set(["workout_exercise:e1", "workout_exercise:e2"]);
+  await b.sync();
+
+  const bench = b.store.get("workout_exercise", "e1")!;
+  const row = b.store.get("workout_exercise", "e2")!;
+  expect(bench.server).toBeNull();
+  expect(row.server).toBeNull();
+  expect(workoutEntrySuperset(b.store, bench, bench.keptContent!, "account")).toBe("With Row");
+  expect(workoutEntrySuperset(b.store, bench, bench.content!, "phone")).toBe("None");
+});
