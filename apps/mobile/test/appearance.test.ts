@@ -240,7 +240,7 @@ it("matches the native transition background to Settings even when the system st
 it("covers the screen with everything that can open above the live workout", async () => {
   const app = await mount(createElement(RootLayout));
   // The app's own list of screens; its data never opens here, so the stack isn't drawn.
-  const shown = app.root.find((n) => !!n.props.failed).props.children as ReactElement[];
+  const shown = app.root.find((n) => !!n.props.failed).props.children as ReactElement<object>[];
   const stack = shown.find((child) => child.type === AppStack);
   if (!stack) throw Error("Missing the stack");
   const screen = await mount(stack);
