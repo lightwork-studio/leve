@@ -264,7 +264,7 @@ beforeEach(() => {
   forgetAccountDeletionStates();
   setAccountBeingDeleted(null);
   Object.assign(pending, { conflicts: [], settled: [], refuse: null });
-  Object.assign(route, { path: "/exercises", pushed: [] });
+  Object.assign(route, { path: "/exercises", params: {}, pushed: [] });
   sessions.created.length = 0;
   updates.channel = null;
   opened.length = 0;
