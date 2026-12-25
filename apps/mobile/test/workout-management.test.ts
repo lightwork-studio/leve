@@ -9183,3 +9183,56 @@ it("lists records an exercise reached for the first time after earlier sessions 
   expect(host.textContent).toContain("First time logged");
   expect(labels().some((label) => label?.startsWith("Heaviest weight"))).toBe(false);
 });
+
+it("shows a superset as one card on a completed workout, with its rounds and rest once", async () => {
+  const exercises = [
+    ["Press", 4, 60],
+    ["Row", 4, 90],
+    ["Curl", null, 30],
+  ] as const;
+  const plan = exercises.map(([name, supersetId, restSeconds], i) => ({
+    id: `entry-${i}`,
+    exerciseId: EXERCISES.bench.id,
+    exerciseName: name,
+    exerciseType: "weight_reps",
+    supersetId,
+    restSeconds,
+    useRepRange: false,
+    sets: [0, 1].map((n) => ({
+      id: `target-${i}-${n}`,
+      type: "normal",
+      weightKg: 30,
+      reps: 6,
+      durationSeconds: null,
+      distanceMeters: null,
+      count: null,
+      rpe: null,
+      repRangeMin: null,
+      repRangeMax: null,
+    })),
+  }));
+  store.put("routine", "joined", { title: "Joined", folderId: null, position: 0, exercises: plan });
+  detailId = beginWorkout(store, "joined");
+  for (const entry of store.list("workout_exercise", { parentId: detailId }))
+    for (const set of store.list("workout_set", { parentId: entry.id }))
+      logSet(store, set.id, { weightKg: 30, reps: 6 });
+  finishWorkout(store, detailId, { title: "Joined", countForRoutine: false });
+  await act(() => root.render(h(WorkoutDetailScreen)));
+
+  // One header for the pair: its rounds and the rest after each, the last member's.
+  const header = host.querySelector('[aria-label="Superset 1, 2 rounds, rest 1:30: Press, Row"]');
+  expect(header?.textContent).toBe("Superset · 2 roundsrest 1:30");
+  // Each member lettered under it, without a tag of its own; the exercise on its own unchanged.
+  const links = Array.from(host.querySelectorAll('[aria-label$="trend and history"]'));
+  expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+    "Press, A in Superset 1, trend and history",
+    "Row, B in Superset 1, trend and history",
+    "Curl, trend and history",
+  ]);
+  expect(links.map((link) => link.textContent)).toEqual([
+    "APressTrend ›",
+    "BRowTrend ›",
+    "CurlTrend ›",
+  ]);
+  expect(host.textContent).not.toContain("Superset 1");
+});
