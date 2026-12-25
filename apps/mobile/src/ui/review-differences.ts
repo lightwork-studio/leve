@@ -89,7 +89,6 @@ export function reviewDifferences(local: JsonObject, remote: JsonObject): Differ
     const other = list(remote)[index];
     if (!other || jsonEqual(exercise.supersetId ?? null, other.supersetId ?? null)) return [];
     const partners = (content: JsonObject) => String(list(content)[index]?.supersetId ?? "None");
-    if (partners(here) === "None" && partners(there) === "None") return [];
     return [
       {
         path: `${labels.exercises} ${index + 1} · ${labels.supersetId}`,

@@ -40,11 +40,11 @@ it("shows no number when the same exercises share a superset under another numbe
   expect(reviewDifferences({ ...here, title: "Pull" }, there)).toEqual([
     { path: "Name", local: '"Pull"', remote: '"Push"' },
   ]);
-  // A lone number is no superset, as none is.
+  // A lone number is no superset, as none is: said as such rather than leaving the review blank.
   expect(
     reviewDifferences(
       routine([exercise("x1", "Bench Press", 4)]),
       routine([exercise("x1", "Bench Press", null)]),
     ),
-  ).toEqual([]);
+  ).toEqual([{ path: "Exercise 1 · Superset", local: "None", remote: "None" }]);
 });

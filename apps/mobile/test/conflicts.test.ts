@@ -1024,9 +1024,10 @@ it("leaves out a renumbered superset beside a real difference in a workout", asy
 
   const conflict = conflicts(b.store).find((item) => item.key === "workout:w1")!;
   const shown = [...conflict.phone.lines, ...conflict.account.lines];
-  expect(shown.some((line) => line.label === "Bench Press · Superset")).toBe(false);
   expect(shown.some((line) => /\b(5|9)\b/.test(line.value))).toBe(false);
-  expect(conflict.phone.lines).toContainEqual({ label: "Bench Press · Rest", value: "1:00" });
+  // Row, only renumbered, is left out beside the real difference.
+  expect(conflict.phone.lines).toEqual([{ label: "Bench Press · Rest", value: "1:00" }]);
+  expect(conflict.account.lines).toEqual([{ label: "Bench Press · Rest", value: "1:30" }]);
 });
 
 it("says who a routine's exercise does its superset with when only membership differs", async () => {
@@ -1163,4 +1164,33 @@ it("says who renumbered exercises are with when only superset numbers differ, no
   const routineConflict = all.find((item) => item.key === "routine:r1");
   expect(routineConflict?.phone.lines).toEqual(same);
   expect(routineConflict?.account.lines).toEqual(same);
+});
+
+it("leaves out a routine's renumbered superset beside a real difference", async () => {
+  const planned = (id: string, name: string, supersetId: number | null) => ({
+    id,
+    exerciseId: `${id}-exercise`,
+    exerciseName: name,
+    exerciseType: "weight_reps",
+    supersetId,
+    restSeconds: 90,
+    useRepRange: false,
+    sets: [],
+  });
+  const routine = (title: string, number: number | null) => ({
+    title,
+    folderId: null,
+    position: 1,
+    effortScale: null,
+    exercises: [planned("x1", "Bench Press", number), planned("x2", "Row", number)],
+  });
+  const { a, b } = await twoPhones((store) => store.put("routine", "r1", routine("Push", null)));
+  a.store.put("routine", "r1", routine("Pull", 5));
+  b.store.put("routine", "r1", routine("Push", 9));
+  await a.sync();
+  await b.sync();
+
+  const conflict = conflicts(b.store).find((item) => item.key === "routine:r1");
+  expect(conflict?.phone.lines).toEqual([{ label: "Name", value: "Push" }]);
+  expect(conflict?.account.lines).toEqual([{ label: "Name", value: "Pull" }]);
 });

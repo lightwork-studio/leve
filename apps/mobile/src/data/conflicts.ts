@@ -774,17 +774,23 @@ function routineExerciseLines(store: DeviceStore, mine: unknown, theirs: unknown
       label: String(exercise.exerciseName ?? "Exercise"),
       value: "Not in this version",
     });
-  // Only superset numbers differ: say who each renumbered exercise is with, so neither side reads
-  // as just "Changed".
-  if (!lines.length)
-    for (const exercise of own) {
-      const match = others.find((other) => other.id === exercise.id);
-      if (!match || jsonEqual(exercise.supersetId ?? null, match.supersetId ?? null)) continue;
-      lines.push({
+  // Renumbered with the same partners: said only if nothing else differs (see RENUMBERED).
+  for (const exercise of own) {
+    const match = others.find((other) => other.id === exercise.id);
+    const partnersHere = ownPartners.get(String(exercise.id)) ?? "None";
+    if (
+      !match ||
+      jsonEqual(exercise.supersetId ?? null, match.supersetId ?? null) ||
+      partnersHere !== (otherPartners.get(String(exercise.id)) ?? "None")
+    )
+      continue;
+    lines.push(
+      renumbered({
         label: `${String(exercise.exerciseName ?? "Exercise")} · ${LABELS.supersetId}`,
-        value: ownPartners.get(String(exercise.id)) ?? "None",
-      });
-    }
+        value: partnersHere,
+      }),
+    );
+  }
   return lines;
 }
 
@@ -830,6 +836,24 @@ function recordLabel(store: DeviceStore, row: DeviceRecord): string {
     default:
       return "";
   }
+}
+
+/**
+ * Lines that only say who a renumbered exercise is with: superset numbers are random, so a
+ * different number with the same partners is no real difference. They show only when nothing else
+ * in the conflict differs, so neither side reads as just "Changed" (see describe).
+ */
+const RENUMBERED = new WeakSet<ConflictLine>();
+function renumbered(line: ConflictLine): ConflictLine {
+  RENUMBERED.add(line);
+  return line;
+}
+
+/** Leaves out renumbered lines (see RENUMBERED) when anything else in the conflict differs. */
+function withoutRenumbered(lines: ConflictLine[], all: readonly ConflictLine[]): ConflictLine[] {
+  if (all.every((line) => RENUMBERED.has(line))) return lines;
+  const kept = lines.filter((line) => !RENUMBERED.has(line));
+  return kept.length ? kept : lines;
 }
 
 /** One side's lines for one record: what differs from the other side, or what it is when the other side has none. */
@@ -892,13 +916,13 @@ function sideLines(
         lines.push(...routineExerciseLines(store, mine.exercises, theirs.exercises));
       else if (entrySuperset(name)) {
         const value = partners(mine, side);
-        // The same partners under another number: said only when nothing else differs, so
-        // neither side reads as just "Changed".
-        if (
-          value !== partners(theirs, side === "phone" ? "account" : "phone") ||
-          shown.length === 1
-        )
-          lines.push({ label: prefix(name), value });
+        const line = { label: prefix(name), value };
+        // The same partners under another number: said only if nothing else differs.
+        lines.push(
+          value === partners(theirs, side === "phone" ? "account" : "phone")
+            ? renumbered(line)
+            : line,
+        );
       } else lines.push({ label: prefix(name), value: valueLabel(store, name, mine[name]) });
     }
   }
@@ -1068,7 +1092,7 @@ function describe(
     records,
     ...(accountLabel ? { accountLabel } : {}),
     phone: {
-      lines: phone,
+      lines: withoutRenumbered(phone, [...phone, ...account]),
       choosable: phoneOk,
       ...(phoneOk
         ? {}
@@ -1107,7 +1131,7 @@ function describe(
                 : "Keep this version",
     },
     account: {
-      lines: account,
+      lines: withoutRenumbered(account, [...phone, ...account]),
       choosable: !unplaced,
       ...(unplaced ? { why: "This version of Leve can't settle it." } : {}),
       // Work kept nowhere else goes with this choice: asked once more, with a copy offered.
