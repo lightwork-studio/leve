@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { type EdgeInsets, useSafeAreaInsets } from "react-native-safe-area-context";
 import { radius, touch, type } from "../theme.ts";
 import { Enter } from "./enter.tsx";
 import { haptic } from "./haptics.ts";
@@ -51,45 +52,51 @@ const MENU_WIDTH = 290;
 const ROW_HEIGHT = 50;
 const HEAD_HEIGHT = 62;
 const BAND_HEIGHT = 6;
+/** The menu's outline, top and bottom. */
+const BORDERS = 2;
 const EDGE = 12;
+/** The space between a menu and its anchor. */
+const GAP = 6;
+
+/** What the status bar (or Dynamic Island) and the home indicator take of the screen. */
+type Insets = Pick<EdgeInsets, "top" | "bottom">;
+const NO_INSETS: Insets = { top: 0, bottom: 0 };
 
 /**
  * Where a menu sits: under its anchor, right edges aligned, or above it when it would run off the
- * bottom of the screen. Kept on screen either way, and moved right when an anchor near the left
- * edge would push it off.
+ * bottom of the screen. When it fits neither way it covers its anchor, or with `keepBelow` stays
+ * under it, no taller than the room there. Always inside the safe area, and moved right when an
+ * anchor near the left edge would push it off.
  */
 export function menuPlacement(
   anchor: Anchor,
   screen: { width: number; height: number },
   menuHeight: number,
+  { insets = NO_INSETS, keepBelow = false }: { insets?: Insets; keepBelow?: boolean } = {},
 ): {
   top?: number;
   bottom?: number;
   right: number;
   width: number;
   up: boolean;
-  /** How tall its list of rows can be before it scrolls. */
+  /** How tall it can be, its heading included, before its rows scroll. */
   maxHeight: number;
 } {
   const width = Math.min(MENU_WIDTH, screen.width - EDGE * 2);
-  const maxHeight = screen.height - EDGE * 2 - HEAD_HEIGHT;
   const right = Math.min(
     Math.max(EDGE, screen.width - (anchor.x + anchor.width)),
     screen.width - EDGE - width,
   );
-  const below = anchor.y + anchor.height + 6;
-  const fitsBelow = below + menuHeight <= screen.height - EDGE;
-  const fitsAbove = anchor.y - 6 - menuHeight >= EDGE;
-  if (fitsBelow || !fitsAbove) {
-    return {
-      top: Math.max(EDGE, Math.min(below, screen.height - EDGE - menuHeight)),
-      right,
-      width,
-      up: false,
-      maxHeight,
-    };
-  }
-  return { bottom: screen.height - anchor.y + 6, right, width, up: true, maxHeight };
+  const ceiling = Math.max(EDGE, insets.top);
+  const floor = screen.height - Math.max(EDGE, insets.bottom);
+  const below = Math.max(ceiling, anchor.y + anchor.height + GAP);
+  if (keepBelow || below + menuHeight <= floor)
+    return { top: below, right, width, up: false, maxHeight: Math.max(0, floor - below) };
+  const above = Math.min(floor, anchor.y - GAP);
+  if (above - menuHeight >= ceiling)
+    return { bottom: screen.height - above, right, width, up: true, maxHeight: above - ceiling };
+  const top = Math.max(ceiling, floor - menuHeight);
+  return { top, right, width, up: false, maxHeight: floor - top };
 }
 
 /** A ref for a menu's tile or row, and a way to find where it is when it is tapped. */
@@ -118,6 +125,7 @@ export function PopoverMenu({
   onClose,
   label,
   maxRows,
+  keepBelow = false,
 }: {
   anchor: Anchor;
   title?: string;
@@ -128,16 +136,19 @@ export function PopoverMenu({
   label?: string;
   /** How many rows show before the list scrolls, such as 7.5 to show a row cut off. */
   maxRows?: number;
+  /** Never covers its anchor or opens above it: its rows scroll in the room under it. */
+  keepBelow?: boolean;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
   const screen = useWindowDimensions();
+  const insets = useSafeAreaInsets();
   const ordered = [...items.filter((i) => !i.destructive), ...items.filter((i) => i.destructive)];
   const bands = ordered.filter((item, i) => item.apart && i > 0).length;
   const rows = ordered.length * ROW_HEIGHT + bands * BAND_HEIGHT;
   const cap = maxRows === undefined ? Infinity : maxRows * ROW_HEIGHT;
-  const height = (title ? HEAD_HEIGHT : 0) + Math.min(rows, cap);
-  const place = menuPlacement(anchor, screen, height);
+  const height = (title ? HEAD_HEIGHT : 0) + Math.min(rows, cap) + BORDERS;
+  const place = menuPlacement(anchor, screen, height, { insets, keepBelow });
   const choosing = ordered.some((item) => item.checked !== undefined);
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose} aria-label={title ?? label}>
@@ -158,6 +169,7 @@ export function PopoverMenu({
             {
               width: place.width,
               right: place.right,
+              maxHeight: place.maxHeight,
               ...(place.top !== undefined ? { top: place.top } : { bottom: place.bottom }),
             },
           ]}
@@ -174,7 +186,8 @@ export function PopoverMenu({
               ) : null}
             </View>
           ) : null}
-          <ScrollView style={{ maxHeight: Math.min(place.maxHeight, cap) }} bounces={false}>
+          {/* A ScrollView shrinks to the menu's room, whatever height the text size gives it. */}
+          <ScrollView style={cap < Infinity && { maxHeight: cap }} bounces={false}>
             {ordered.map((item, i) => {
               const ink = item.destructive ? c.danger : c.fg;
               const band = !!item.apart && i > 0;
