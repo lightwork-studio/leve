@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, createElement, Fragment, type ReactNode } from "react";
+import { act, createElement, Fragment, type ReactElement, type ReactNode } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import RootLayout from "../app/_layout.tsx";
@@ -235,6 +235,25 @@ it("matches the native transition background to Settings even when the system st
   expect(background()).toBe(palettes.paper.bg);
   await act(() => system.set("dark"));
   expect(background()).toBe(palettes.dark.bg);
+});
+
+it("covers the screen with everything that can open above the live workout", async () => {
+  const app = await mount(createElement(RootLayout));
+  // The app's own list of screens; its data never opens here, so the stack isn't drawn.
+  const shown = app.root.find((n) => !!n.props.failed).props.children as ReactElement[];
+  const stack = shown.find((child) => child.type === AppStack);
+  if (!stack) throw Error("Missing the stack");
+  const screen = await mount(stack);
+  for (const name of ["exercise/[id]", "workout/[id]", "workout/notes/[id]", "routine/new"]) {
+    const { options } = screen.root.findByProps({ name }).props;
+    const route = { key: name, name };
+    expect(options({ route: { ...route, params: { aboveModal: "1" } } })).toEqual({
+      presentation: "fullScreenModal",
+      animation: "slide_from_bottom",
+      gestureEnabled: false,
+    });
+    expect(options({ route })).toEqual({ animation: "default", gestureEnabled: true });
+  }
 });
 
 it("updates the whole app for an explicit appearance, until System is selected again", async () => {

@@ -18,6 +18,7 @@ import {
 } from "../data/workout-review.ts";
 import type { WorkoutSet } from "../model/types.ts";
 import { radius, space, type } from "../theme.ts";
+import { useAboveModal } from "./above-modal.ts";
 import { DestructiveButton } from "./action-sheet.tsx";
 import { Button } from "./buttons.tsx";
 import { FieldError } from "./field.tsx";
@@ -115,6 +116,7 @@ export function WorkoutSyncReview({
 }) {
   const styles = useStyles(sheet);
   const { change, store } = useAppData();
+  const aboveModal = useAboveModal();
   const [error, setError] = useState("");
   const rest = record.kind === "workout_rest";
   const withheld =
@@ -145,7 +147,7 @@ export function WorkoutSyncReview({
       if (restoreWorkout && resolved?.content) {
         router.replace(
           resolved.content.endedAt
-            ? { pathname: "/workout/[id]", params: { id: workoutId } }
+            ? { pathname: "/workout/[id]", params: { id: workoutId, ...aboveModal } }
             : "/workout/active",
         );
       }
@@ -176,7 +178,7 @@ export function WorkoutSyncReview({
       if (choice === "save_as_new" && saved?.content) {
         router.replace(
           saved.content.endedAt
-            ? { pathname: "/workout/[id]", params: { id: saved.id } }
+            ? { pathname: "/workout/[id]", params: { id: saved.id, ...aboveModal } }
             : "/workout/active",
         );
       } else router.replace("/(tabs)/history");

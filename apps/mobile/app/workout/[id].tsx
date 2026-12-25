@@ -19,6 +19,7 @@ import {
 } from "../../src/model/supersets.ts";
 import type { ExerciseNote, WithId, WorkoutEntry, WorkoutSet } from "../../src/model/types.ts";
 import { font, radius, space, touch, type } from "../../src/theme.ts";
+import { useAboveModal } from "../../src/ui/above-modal.ts";
 import { ActionSheet, useConfirmation } from "../../src/ui/action-sheet.tsx";
 import { AddPastExercises, AddPastSets } from "../../src/ui/add-past-exercises.tsx";
 import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
@@ -60,6 +61,7 @@ export default function WorkoutDetailScreen() {
     back?: string;
     fromExercise?: string;
   }>();
+  const aboveModal = useAboveModal();
   const data = useWorkoutDetail(id);
   const insets = useSafeAreaInsets();
   const [editing, setEditing] = useState(false);
@@ -141,13 +143,15 @@ export default function WorkoutDetailScreen() {
     { label: "Edit name and duration", onPress: () => setEditing(true) },
     {
       label: "Workout notes",
-      onPress: () => router.push({ pathname: "/workout/notes/[id]", params: { id } }),
+      onPress: () =>
+        router.push({ pathname: "/workout/notes/[id]", params: { id, ...aboveModal } }),
     },
     ...(logged
       ? [
           {
             label: "Save as routine",
-            onPress: () => router.push({ pathname: "/routine/new", params: { fromWorkout: id } }),
+            onPress: () =>
+              router.push({ pathname: "/routine/new", params: { fromWorkout: id, ...aboveModal } }),
           },
         ]
       : []),
@@ -451,6 +455,7 @@ function ExerciseCard({
   onAddSets?: () => void;
 }) {
   const styles = useStyles(sheet);
+  const aboveModal = useAboveModal();
   const { exerciseId, exerciseName, exerciseType } = entry.content;
   const ownSets =
     recordSets &&
@@ -472,7 +477,13 @@ function ExerciseCard({
         ]}
       >
         {group && !place && <Text style={styles.label}>{group}</Text>}
-        <Link href={{ pathname: "/exercise/[id]", params: { id: exerciseId, workoutId } }} asChild>
+        <Link
+          href={{
+            pathname: "/exercise/[id]",
+            params: { id: exerciseId, workoutId, ...aboveModal },
+          }}
+          asChild
+        >
           <Tap
             accessibilityRole="link"
             accessibilityLabel={`${exerciseName}${place ? `, ${place.letter} in ${group}` : ""}, trend and history`}
