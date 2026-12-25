@@ -512,7 +512,7 @@ function ExerciseBlock({
               style={styles.meta}
               numberOfLines={1}
               role="group"
-              accessibilityLabel={`${setCount}, ${place.letter} in ${group}`}
+              accessibilityLabel={`${setCount}${useRepRange && repBased ? ", rep range" : ""}, ${place.letter} in ${group}`}
             >
               {setCount}
               {useRepRange && repBased ? " · rep range" : ""}

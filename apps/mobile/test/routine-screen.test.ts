@@ -1242,8 +1242,8 @@ it("marks only paired template exercises and hides the group after its partner i
     expect(headings()).toEqual(["Old press", "Second press"]);
     expect(groupLabels()).toEqual([
       "Superset 1, 2 rounds: Old press, Second press",
-      "2 sets, A in Superset 1",
-      "2 sets, B in Superset 1",
+      "2 sets, rep range, A in Superset 1",
+      "2 sets, rep range, B in Superset 1",
     ]);
     await menuItem(root, "Old press", "Leave superset");
     expect(groupLabels()).toEqual([]);
