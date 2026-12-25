@@ -811,6 +811,8 @@ it("keeps a busy day's column and popover to five lifts, its worst drops among t
     const menu = () => root.find((n) => isType(n, "PopoverMenu"));
     const labels = () => menu().props.items.map((i: { label: string }) => i.label);
     expect(menu().props.meta).toBe("5 up · 1 level · 3 down · +2%");
+    // However many it lists, it never covers the day.
+    expect(menu().props.keepBelow).toBe(true);
     expect(labels()).toEqual(["A", "B", "C", "H", "I", "Show all 9 lifts"]);
     const showAll = menu().props.items[5];
     expect([showAll.keepOpen, showAll.apart, showAll.hint]).toEqual([true, true, "Lists 4 more"]);

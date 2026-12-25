@@ -349,8 +349,10 @@ export function WeekBar({
               ? `${liftsSplit(liftsDay.strength)} · ${strengthLabel(liftsDay.strength.percent)}`
               : "Nothing to compare yet"
           }
+          // The day stays in sight over its lifts.
+          keepBelow
           // Every lift can run long: the list scrolls, a row cut off to show there is more. The
-          // short list never scrolls, so Show all stays in sight at any text size.
+          // short list only scrolls when the screen has no room for it, so Show all stays in sight.
           {...(lifts.all ? { maxRows: 7.5 } : {})}
           items={[
             ...shownLifts.changes.map((change) => ({
