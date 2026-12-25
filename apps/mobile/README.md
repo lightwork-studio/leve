@@ -245,6 +245,19 @@ and writes it to a file just for the upload. That guards against accidental capt
 hostile dependency: the build runs dependency code (install scripts, CocoaPods, Xcode phases) on
 the same runner, with `EXPO_TOKEN` and the signing certificate it needs anyway.
 
+So `pod install` may not choose native code itself. Left alone, it takes a pod that a native module
+asks for without an exact version (ReachabilitySwift for `expo-updates`, PostHog for PostHog's React
+Native plugin) from CocoaPods' public repository, at its newest matching release and from a git
+tag that can be moved. When React Native's or Hermes' prebuilt download looks unavailable, it builds
+them from source with more of those. `plugins/pinned-pods.js` pins such pods to the commit of a
+release, and makes `pod install` stop instead of building React Native or Hermes from source. App
+Store builds leave PostHog out, so they don't get its pin. The iOS simulator check runs
+`test/ios/pod-pins.mts` on the `Podfile.lock` its `pod install` generates. It fails on a pod from
+that repository, a pod from git without a commit, a download from a URL and a pin nothing needs.
+When a dependency update brings such a pod or needs a newer release, review the release, then pin
+its commit (`git ls-remote <repository> <tag>`, and the podspec at that commit). Each change to
+the pins changes the runtime version, like any native change.
+
 A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
 push builds again; running the workflow manually with "build" set retries at once. If only
 **record-ios-build** fails, TestFlight already has the build: re-run that job before the next build is
