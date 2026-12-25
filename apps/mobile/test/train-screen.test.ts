@@ -29,7 +29,7 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 30 }) }));
 vi.mock("../src/ui/screen.tsx", async () => {
   const { createContext } = await import("react");
-  return { TabScreen: "Screen", BarButton: "BarButton", MainActionHeight: createContext(0) };
+  return { TabScreen: "Screen", BarButton: "BarButton", MainActionHeight: createContext(120) };
 });
 // The slot draws what a screen offers elsewhere; here the offer stays in the tree to be inspected.
 vi.mock("../src/ui/main-action.tsx", () => ({ MainAction: "MainAction", BarAction: "BarAction" }));
@@ -1337,17 +1337,17 @@ it("offers Not in a folder while a routine is dragged, when every routine is in 
 
     // Routine a's middle starts at 184: dragged 240 it is over the row.
     await grab();
-    // Held over the tabs, it scrolls the page it is on.
+    // Held at the main action (120 tall), it scrolls the page it is on.
     const frames: ((now: number) => void)[] = [];
     vi.stubGlobal("requestAnimationFrame", (run: (now: number) => void) => frames.push(run));
     vi.stubGlobal("cancelAnimationFrame", () => frames.splice(0));
     const page = root.findByType("Screen" as never).props;
     const scrollTo = vi.fn();
-    page.scrollRef.current = { scrollTo };
+    page.scrollRef.current = { scrollTo, getInnerViewNode: () => ({ offsetHeight: 2000 }) };
     Object.assign(page.place.current, { y: 10, viewport: 844, content: 2000 });
     const { edge } = block("a")?.props ?? {};
     edge.start();
-    edge.follow(844, 240, () => {});
+    edge.follow(724, 240, () => {});
     for (const now of [20, 40]) frames.shift()?.(now);
     expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 28, animated: false });
     edge.stop();

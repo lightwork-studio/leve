@@ -5,10 +5,11 @@ import { DragBlock } from "../src/ui/drag-block.tsx";
 import { edgeSpeed, type ScrollPlace, useEdgeScroll } from "../src/ui/edge-scroll.ts";
 
 // A grip's gesture handlers are its responder's config, so a test can drive the drag.
+const platform = vi.hoisted(() => ({ OS: "ios" }));
 vi.mock("react-native", () => ({
   useColorScheme: () => "dark",
   PanResponder: { create: (config: object) => ({ panHandlers: config }) },
-  Platform: { OS: "ios" },
+  Platform: platform,
   StyleSheet: { create: (s: object) => s },
   View: "View",
 }));
@@ -55,6 +56,7 @@ beforeEach(() => {
   });
 });
 afterEach(async () => {
+  platform.OS = "ios";
   await act(() => screen?.unmount());
   screen = undefined;
   vi.unstubAllGlobals();
@@ -63,11 +65,14 @@ afterEach(async () => {
 interface PageProps {
   place: { current: ScrollPlace };
   scrollTo: (to: { y: number; animated: boolean }) => void;
+  /** How tall a browser finds the content. */
+  measured: number;
   onMove: (dy: number) => void;
   onEnd: (dy?: number) => void;
 }
-function Page({ place, scrollTo, onMove, onEnd }: PageProps) {
-  const scroll = useRef({ scrollTo } as never);
+function Page({ place, scrollTo, measured, onMove, onEnd }: PageProps) {
+  const getInnerViewNode = () => ({ offsetHeight: measured });
+  const scroll = useRef({ scrollTo, getInnerViewNode } as never);
   const edge = useEdgeScroll(scroll, place, visible);
   return createElement(DragBlock, {
     lifted: false,
@@ -82,14 +87,14 @@ function Page({ place, scrollTo, onMove, onEnd }: PageProps) {
 }
 
 /** A drag block on a page 600 points tall over `content` points, scrolled to `y`. */
-async function page(y: number, content: number) {
+async function page(y: number, content: number, measured = content) {
   const place = { current: { y, viewport: 600, content } as ScrollPlace };
   const scrollTo = vi.fn();
   const moves: number[] = [];
   const onEnd = vi.fn();
   await act(() => {
     screen = create(
-      createElement(Page, { place, scrollTo, onMove: (dy) => moves.push(dy), onEnd }),
+      createElement(Page, { place, scrollTo, measured, onMove: (dy) => moves.push(dy), onEnd }),
     );
   });
   const grip = screen?.root.findByProps({ accessibilityLabel: "Drag" }).props;
@@ -131,6 +136,21 @@ it("carries a held block on as the page scrolls, to the end of the page and no f
   await act(() => grip.onPanResponderRelease({}, { dy: 10 }));
   expect(onEnd).toHaveBeenCalledWith(360);
   expect(frames).toHaveLength(0);
+  // Taken again, it starts from no distance.
+  await act(() => grip.onPanResponderStart());
+  await move(400, 20);
+  expect(moves.at(-1)).toBe(20);
+});
+
+it("stops where a browser's page ends, when the reported height is out of date", async () => {
+  platform.OS = "web";
+  // The page was reported 80 points taller, before the main action left it.
+  const { scrollTo, moves, grip, move } = await page(0, 951, 873);
+  await act(() => grip.onPanResponderStart());
+  await move(700, 300);
+  await draw(100);
+  expect(scrollTo.mock.lastCall?.[0].y).toBe(273);
+  expect(moves.at(-1)).toBe(300 + 273);
 });
 
 it("scrolls back up to the top of the page, and stops as the block is let go or goes", async () => {

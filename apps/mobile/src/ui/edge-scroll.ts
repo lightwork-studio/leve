@@ -1,5 +1,5 @@
 import { type ComponentRef, type RefObject, useEffect, useRef, useState } from "react";
-import type { ScrollView } from "react-native";
+import { Platform, type ScrollView } from "react-native";
 
 /** Where a scrolling page is: its offset, how much of it shows, and how tall its content is. */
 export interface ScrollPlace {
@@ -101,7 +101,15 @@ export function useEdgeScroll(
   uncovered.current = visible;
   const [edge] = useState(() =>
     createEdgeScroll({
-      place: () => place.current,
+      place: () => {
+        // Browsers don't report a change in the page's padding (the main action going, say), so
+        // the content is measured there.
+        const inner =
+          Platform.OS === "web"
+            ? (scroll.current?.getInnerViewNode() as unknown as HTMLElement | undefined)
+            : undefined;
+        return inner ? { ...place.current, content: inner.offsetHeight } : place.current;
+      },
       visible: () => uncovered.current,
       scrollTo: (y) => scroll.current?.scrollTo({ y, animated: false }),
     }),
