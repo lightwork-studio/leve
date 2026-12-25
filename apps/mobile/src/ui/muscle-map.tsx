@@ -585,7 +585,7 @@ function ContributionSheet({
                 key={row.exerciseId}
                 href={{
                   pathname: "/exercise/[id]",
-                  params: { id: row.exerciseId, from: "muscleActivity" },
+                  params: { id: row.exerciseId, from: "progress" },
                 }}
                 asChild
               >
