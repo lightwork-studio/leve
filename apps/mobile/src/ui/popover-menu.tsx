@@ -52,6 +52,8 @@ const MENU_WIDTH = 290;
 const ROW_HEIGHT = 50;
 const HEAD_HEIGHT = 62;
 const BAND_HEIGHT = 6;
+/** The menu's outline, top and bottom. */
+const BORDERS = 2;
 const EDGE = 12;
 /** The space between a menu and its anchor. */
 const GAP = 6;
@@ -89,8 +91,8 @@ export function menuPlacement(
   const floor = screen.height - Math.max(EDGE, insets.bottom);
   const below = Math.max(ceiling, anchor.y + anchor.height + GAP);
   if (keepBelow || below + menuHeight <= floor)
-    return { top: below, right, width, up: false, maxHeight: floor - below };
-  const above = anchor.y - GAP;
+    return { top: below, right, width, up: false, maxHeight: Math.max(0, floor - below) };
+  const above = Math.min(floor, anchor.y - GAP);
   if (above - menuHeight >= ceiling)
     return { bottom: screen.height - above, right, width, up: true, maxHeight: above - ceiling };
   const top = Math.max(ceiling, floor - menuHeight);
@@ -145,7 +147,7 @@ export function PopoverMenu({
   const bands = ordered.filter((item, i) => item.apart && i > 0).length;
   const rows = ordered.length * ROW_HEIGHT + bands * BAND_HEIGHT;
   const cap = maxRows === undefined ? Infinity : maxRows * ROW_HEIGHT;
-  const height = (title ? HEAD_HEIGHT : 0) + Math.min(rows, cap);
+  const height = (title ? HEAD_HEIGHT : 0) + Math.min(rows, cap) + BORDERS;
   const place = menuPlacement(anchor, screen, height, { insets, keepBelow });
   const choosing = ordered.some((item) => item.checked !== undefined);
   return (

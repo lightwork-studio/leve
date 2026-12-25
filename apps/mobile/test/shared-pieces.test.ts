@@ -210,6 +210,9 @@ describe("the ⋯ menu", () => {
     // Room that the home indicator takes isn't room: this one opens upwards.
     const low = menuPlacement({ x: 0, y: 560, width: 44, height: 44 }, screen, 212, { insets });
     expect(low).toMatchObject({ bottom: 844 - 554, up: true, maxHeight: 554 - 59 });
+    // An anchor over the home indicator doesn't bring the menu down there with it.
+    const over = menuPlacement({ x: 0, y: 830, width: 44, height: 44 }, screen, 212, { insets });
+    expect(over).toMatchObject({ bottom: 34, up: true });
   });
 
   it("stays under a day it must not cover, as tall as the room there", () => {
