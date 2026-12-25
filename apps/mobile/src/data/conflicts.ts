@@ -4,6 +4,7 @@ type JsonValue = unknown;
 
 import type { DeviceRecord, DeviceStore, Resolution } from "@leve/storage";
 import { bodyweightEdited } from "../health/health-state.ts";
+import { supersetPartnersText } from "../model/supersets.ts";
 import { durationLabel, weightInput } from "../ui/format.ts";
 import { exerciseNoteReadOnlyReason } from "./exercise-notes.ts";
 import { newId } from "./ids.ts";
@@ -198,6 +199,55 @@ function serverLacks(store: DeviceStore, row: DeviceRecord): boolean {
 function field(row: DeviceRecord | null, name: string): JsonValue | undefined {
   if (!row) return undefined;
   return row.content?.[name] ?? accountContent(row)?.[name] ?? row.server?.content?.[name];
+}
+
+/**
+ * Who a workout's exercise shares its superset with in one side's version of the workout (see
+ * supersetPartnersText): `content` is that side's copy of the exercise, and its siblings are this
+ * phone's versions or the account's.
+ */
+export function workoutEntrySuperset(
+  store: DeviceStore,
+  row: DeviceRecord,
+  content: JsonObject,
+  side: Side,
+): string {
+  const workoutId = content.workoutId;
+  const siblings: JsonObject[] = [];
+  if (typeof workoutId === "string") {
+    const shownHere = store.list("workout_exercise", { parentId: workoutId });
+    // The account's: those its live copy holds, and those this phone keeps a copy of from before
+    // a restore (see accountContent).
+    const rows =
+      side === "phone"
+        ? shownHere
+        : [
+            ...store
+              .serverDescendants("workout", workoutId)
+              .filter((item) => item.kind === "workout_exercise")
+              .map((item) => store.get(item.kind, item.id)),
+            ...shownHere.filter((sibling) => !sibling.server),
+          ];
+    const seen = new Set<string>();
+    for (const sibling of rows) {
+      if (!sibling || sibling.id === row.id || seen.has(sibling.id)) continue;
+      seen.add(sibling.id);
+      const copy =
+        side === "phone" ? (sibling.deleted ? null : sibling.content) : accountContent(sibling);
+      if (copy && copy.workoutId === workoutId) siblings.push({ ...copy, id: sibling.id });
+    }
+  }
+  const entries = [...siblings, { ...content, id: row.id }]
+    .sort(
+      (a, b) =>
+        Number(a.position ?? 0) - Number(b.position ?? 0) || (String(a.id) < String(b.id) ? -1 : 1),
+    )
+    .map((entry) => ({
+      id: String(entry.id),
+      name: String(entry.exerciseName ?? "Exercise"),
+      supersetId: typeof entry.supersetId === "number" ? entry.supersetId : null,
+    }));
+  return supersetPartnersText(entries, row.id);
 }
 
 function workoutOf(store: DeviceStore, row: DeviceRecord): string | null {
@@ -649,14 +699,35 @@ function plannedExercise(store: DeviceStore, exercise: JsonObject): string {
 /** The exercises of a routine that differ, exercise by exercise. */
 function routineExerciseLines(store: DeviceStore, mine: unknown, theirs: unknown): ConflictLine[] {
   const list = (value: unknown) => (Array.isArray(value) ? (value as JsonObject[]) : []);
+  // Superset numbers are random: who an exercise is with is what differs (supersetPartnersText).
+  const partners = (exercises: JsonObject[]) => {
+    const entries = exercises.map((exercise) => ({
+      id: String(exercise.id),
+      name: String(exercise.exerciseName ?? "Exercise"),
+      supersetId: typeof exercise.supersetId === "number" ? exercise.supersetId : null,
+    }));
+    return new Map(entries.map((entry) => [entry.id, supersetPartnersText(entries, entry.id)]));
+  };
+  const own = list(mine);
   const others = list(theirs);
+  const ownPartners = partners(own);
+  const otherPartners = partners(others);
+  const withPartners = (exercise: JsonObject, from: Map<string, string>) => ({
+    ...exercise,
+    supersetId: from.get(String(exercise.id)) ?? "None",
+  });
   const unmatched = new Map(others.map((exercise) => [exercise.id, exercise]));
   const lines: ConflictLine[] = [];
-  list(mine).forEach((exercise, index) => {
+  own.forEach((exercise, index) => {
     const match = unmatched.get(exercise.id);
     unmatched.delete(exercise.id);
     const moved = !!match && others.indexOf(match) !== index;
-    if (match && !moved && jsonEqual(match, exercise)) return;
+    if (
+      match &&
+      !moved &&
+      jsonEqual(withPartners(match, otherPartners), withPartners(exercise, ownPartners))
+    )
+      return;
     const label = String(exercise.exerciseName ?? "Exercise");
     lines.push({
       label,
@@ -665,7 +736,10 @@ function routineExerciseLines(store: DeviceStore, mine: unknown, theirs: unknown
       ),
     });
     if (match) {
-      for (const name of ["restSeconds", "supersetId", "useRepRange", "exerciseType"] as const) {
+      const partnersHere = ownPartners.get(String(exercise.id)) ?? "None";
+      if (partnersHere !== (otherPartners.get(String(exercise.id)) ?? "None"))
+        lines.push({ label: `${label} · ${LABELS.supersetId}`, value: partnersHere });
+      for (const name of ["restSeconds", "useRepRange", "exerciseType"] as const) {
         if (jsonEqual(exercise[name] ?? null, match[name] ?? null)) continue;
         lines.push({
           label: `${label} · ${LABELS[name] ?? name}`,
@@ -700,6 +774,23 @@ function routineExerciseLines(store: DeviceStore, mine: unknown, theirs: unknown
       label: String(exercise.exerciseName ?? "Exercise"),
       value: "Not in this version",
     });
+  // Renumbered with the same partners: said only if nothing else differs (see RENUMBERED).
+  for (const exercise of own) {
+    const match = others.find((other) => other.id === exercise.id);
+    const partnersHere = ownPartners.get(String(exercise.id)) ?? "None";
+    if (
+      !match ||
+      jsonEqual(exercise.supersetId ?? null, match.supersetId ?? null) ||
+      partnersHere !== (otherPartners.get(String(exercise.id)) ?? "None")
+    )
+      continue;
+    lines.push(
+      renumbered({
+        label: `${String(exercise.exerciseName ?? "Exercise")} · ${LABELS.supersetId}`,
+        value: partnersHere,
+      }),
+    );
+  }
   return lines;
 }
 
@@ -747,6 +838,24 @@ function recordLabel(store: DeviceStore, row: DeviceRecord): string {
   }
 }
 
+/**
+ * Lines that only say who a renumbered exercise is with: superset numbers are random, so a
+ * different number with the same partners is no real difference. They show only when nothing else
+ * in the conflict differs, so neither side reads as just "Changed" (see describe).
+ */
+const RENUMBERED = new WeakSet<ConflictLine>();
+function renumbered(line: ConflictLine): ConflictLine {
+  RENUMBERED.add(line);
+  return line;
+}
+
+/** Leaves out renumbered lines (see RENUMBERED) when anything else in the conflict differs. */
+function withoutRenumbered(lines: ConflictLine[], all: readonly ConflictLine[]): ConflictLine[] {
+  if (all.every((line) => RENUMBERED.has(line))) return lines;
+  const kept = lines.filter((line) => !RENUMBERED.has(line));
+  return kept.length ? kept : lines;
+}
+
 /** One side's lines for one record: what differs from the other side, or what it is when the other side has none. */
 function sideLines(
   store: DeviceStore,
@@ -754,9 +863,15 @@ function sideLines(
   mine: JsonObject | null,
   theirs: JsonObject | null,
   gone: string,
+  /** Whose version `mine` is. */
+  side: Side,
 ): ConflictLine[] {
   const label = recordLabel(store, row);
   if (!mine) return [{ label: label || "This", value: gone }];
+  // A workout's exercise says who it does its superset with, never the superset's random number.
+  const partners = (content: JsonObject, whose: Side) =>
+    workoutEntrySuperset(store, row, content, whose);
+  const entrySuperset = (name: string) => row.kind === "workout_exercise" && name === "supersetId";
   if (!theirs) {
     // Nothing to compare with: everything it holds, so keeping or letting it go is seen in full.
     if (row.kind === "workout_set") return [{ label, value: setValue(store, mine) }];
@@ -765,7 +880,10 @@ function sideLines(
       if (HIDDEN.has(name) || mine[name] === null || mine[name] === undefined) continue;
       if (name === "exercises" && row.kind === "routine")
         lines.push(...routineExerciseLines(store, mine.exercises, []));
-      else
+      else if (entrySuperset(name)) {
+        const value = partners(mine, side);
+        if (value !== "None") lines.push({ label: `${label} · ${LABELS[name]}`, value });
+      } else
         lines.push({
           label:
             label && row.kind !== "workout" && row.kind !== "body_measurement"
@@ -796,7 +914,16 @@ function sideLines(
     for (const name of shown) {
       if (name === "exercises" && row.kind === "routine")
         lines.push(...routineExerciseLines(store, mine.exercises, theirs.exercises));
-      else lines.push({ label: prefix(name), value: valueLabel(store, name, mine[name]) });
+      else if (entrySuperset(name)) {
+        const value = partners(mine, side);
+        const line = { label: prefix(name), value };
+        // The same partners under another number: said only if nothing else differs.
+        lines.push(
+          value === partners(theirs, side === "phone" ? "account" : "phone")
+            ? renumbered(line)
+            : line,
+        );
+      } else lines.push({ label: prefix(name), value: valueLabel(store, name, mine[name]) });
     }
   }
   // Only bookkeeping differs: still say that something does, so neither side reads as nothing.
@@ -832,6 +959,7 @@ function describe(
         mine,
         theirs,
         which === "rejected" ? "Couldn't be saved" : "Deleted",
+        "phone",
       ),
     );
     const missing =
@@ -840,7 +968,7 @@ function describe(
         : row.server?.state === "unavailable"
           ? "Made with a newer Leve"
           : "Not in your account";
-    account.push(...sideLines(store, row, theirs, mine, missing));
+    account.push(...sideLines(store, row, theirs, mine, missing, "account"));
     // Keeping a deletion over the account's version deletes everything below it there too: say
     // what that is, beyond the parts that clash.
     if (which === "gone_here") {
@@ -893,7 +1021,7 @@ function describe(
       for (const item of below) {
         if (item.status !== "invalid" || listed.has(`${item.kind}:${item.id}`) || !item.content)
           continue;
-        for (const line of sideLines(store, item, item.content, null, ""))
+        for (const line of sideLines(store, item, item.content, null, "", "phone"))
           phone.push({ label: line.label, value: `${line.value} (not saved)` });
       }
     }
@@ -964,7 +1092,7 @@ function describe(
     records,
     ...(accountLabel ? { accountLabel } : {}),
     phone: {
-      lines: phone,
+      lines: withoutRenumbered(phone, [...phone, ...account]),
       choosable: phoneOk,
       ...(phoneOk
         ? {}
@@ -1003,7 +1131,7 @@ function describe(
                 : "Keep this version",
     },
     account: {
-      lines: account,
+      lines: withoutRenumbered(account, [...phone, ...account]),
       choosable: !unplaced,
       ...(unplaced ? { why: "This version of Leve can't settle it." } : {}),
       // Work kept nowhere else goes with this choice: asked once more, with a copy offered.

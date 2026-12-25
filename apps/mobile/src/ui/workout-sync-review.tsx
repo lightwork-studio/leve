@@ -5,6 +5,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
+import { workoutEntrySuperset } from "../data/conflicts.ts";
 import { readSettings, rejectedWorkoutDeletion } from "../data/read.ts";
 import {
   deletedWorkoutReview,
@@ -31,9 +32,12 @@ function Version({
   showCreatedAt,
   headerDifferences = [],
   owner,
+  superset,
   divided = false,
 }: {
   divided?: boolean;
+  /** Who an exercise does its superset with in this version (see workoutEntrySuperset). */
+  superset?: string | undefined;
   kind: string;
   label: string;
   content: JsonObject | null;
@@ -84,7 +88,7 @@ function Version({
         <>
           <Text style={styles.text}>Rest: {entry.restSeconds} seconds</Text>
           <Text style={styles.text}>
-            Order: {entry.position} · Superset: {entry.supersetId ?? "None"}
+            Order: {entry.position} · Superset: {superset ?? "None"}
           </Text>
           <Text style={styles.text}>
             {entry.exerciseType} · {entry.exerciseId}
@@ -196,6 +200,11 @@ export function WorkoutSyncReview({
               !jsonEqual(record.content?.[field] ?? null, record.server?.content?.[field] ?? null),
           )
         : [];
+  /** Who an exercise does its superset with in one version, as the conflict popup says it. */
+  const supersetOf = (content: JsonObject | null | undefined, side: "phone" | "account") =>
+    record.kind === "workout_exercise" && content
+      ? workoutEntrySuperset(store, record, content, side)
+      : undefined;
   const localOwner = record.content?.workoutId;
   const remoteContent = record.server?.content ?? record.keptContent;
   const remoteOwner = remoteContent?.workoutId;
@@ -235,6 +244,7 @@ export function WorkoutSyncReview({
           showCreatedAt={showCreatedAt}
           label="This device"
           content={record.content}
+          superset={supersetOf(record.content, "phone")}
           fallback={record.deleted ? "Deleted on this device" : "Unavailable"}
         />
         <Version
@@ -245,6 +255,7 @@ export function WorkoutSyncReview({
           label={restoreWorkout && !record.server ? "Previous server copy" : "Server"}
           divided
           content={record.server?.content ?? record.keptContent}
+          superset={supersetOf(record.server?.content ?? record.keptContent, "account")}
           fallback={
             record.server?.state === "deleted"
               ? "Deleted on the server"
