@@ -187,3 +187,20 @@ export function supersetRound(
   if (open.length === 0) return "done";
   return { round: Math.min(...open.map(({ done }) => done)) + 1, of };
 }
+
+/**
+ * Who an exercise shares its superset with, for comparing two versions: "With Row, Curl", or "None"
+ * on its own. Superset numbers are random, so they never show. `entries` are the exercise's
+ * siblings, itself included, in workout order.
+ */
+export function supersetPartnersText(
+  entries: readonly { id: string; name: string; supersetId?: number | null }[],
+  id: string,
+): string {
+  const group = entries.find((entry) => entry.id === id)?.supersetId;
+  if (group == null) return "None";
+  const names = entries
+    .filter((entry) => entry.id !== id && entry.supersetId === group)
+    .map((entry) => entry.name);
+  return names.length ? `With ${names.join(", ")}` : "None";
+}
