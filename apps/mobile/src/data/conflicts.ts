@@ -215,15 +215,23 @@ export function workoutEntrySuperset(
   const workoutId = content.workoutId;
   const siblings: JsonObject[] = [];
   if (typeof workoutId === "string") {
+    const shownHere = store.list("workout_exercise", { parentId: workoutId });
+    // The account's: those its live copy holds, and those this phone keeps a copy of from before
+    // a restore (see accountContent).
     const rows =
       side === "phone"
-        ? store.list("workout_exercise", { parentId: workoutId })
-        : store
-            .serverDescendants("workout", workoutId)
-            .filter((item) => item.kind === "workout_exercise")
-            .map((item) => store.get(item.kind, item.id));
+        ? shownHere
+        : [
+            ...store
+              .serverDescendants("workout", workoutId)
+              .filter((item) => item.kind === "workout_exercise")
+              .map((item) => store.get(item.kind, item.id)),
+            ...shownHere.filter((sibling) => !sibling.server),
+          ];
+    const seen = new Set<string>();
     for (const sibling of rows) {
-      if (!sibling || sibling.id === row.id) continue;
+      if (!sibling || sibling.id === row.id || seen.has(sibling.id)) continue;
+      seen.add(sibling.id);
       const copy =
         side === "phone" ? (sibling.deleted ? null : sibling.content) : accountContent(sibling);
       if (copy && copy.workoutId === workoutId) siblings.push({ ...copy, id: sibling.id });
@@ -766,6 +774,17 @@ function routineExerciseLines(store: DeviceStore, mine: unknown, theirs: unknown
       label: String(exercise.exerciseName ?? "Exercise"),
       value: "Not in this version",
     });
+  // Only superset numbers differ: say who each renumbered exercise is with, so neither side reads
+  // as just "Changed".
+  if (!lines.length)
+    for (const exercise of own) {
+      const match = others.find((other) => other.id === exercise.id);
+      if (!match || jsonEqual(exercise.supersetId ?? null, match.supersetId ?? null)) continue;
+      lines.push({
+        label: `${String(exercise.exerciseName ?? "Exercise")} · ${LABELS.supersetId}`,
+        value: ownPartners.get(String(exercise.id)) ?? "None",
+      });
+    }
   return lines;
 }
 
@@ -873,7 +892,12 @@ function sideLines(
         lines.push(...routineExerciseLines(store, mine.exercises, theirs.exercises));
       else if (entrySuperset(name)) {
         const value = partners(mine, side);
-        if (value !== partners(theirs, side === "phone" ? "account" : "phone"))
+        // The same partners under another number: said only when nothing else differs, so
+        // neither side reads as just "Changed".
+        if (
+          value !== partners(theirs, side === "phone" ? "account" : "phone") ||
+          shown.length === 1
+        )
           lines.push({ label: prefix(name), value });
       } else lines.push({ label: prefix(name), value: valueLabel(store, name, mine[name]) });
     }

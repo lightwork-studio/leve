@@ -28,10 +28,18 @@ it("compares who a routine's exercises do supersets with, never the supersets' r
   ]);
 });
 
-it("finds nothing when the same exercises share a superset under another number", () => {
+it("shows no number when the same exercises share a superset under another number", () => {
   const here = routine([exercise("x1", "Bench Press", 0), exercise("x2", "Row", 0)]);
   const there = routine([exercise("x1", "Bench Press", 512), exercise("x2", "Row", 512)]);
-  expect(reviewDifferences(here, there)).toEqual([]);
+  // Nothing else differs: who each renumbered exercise is with, on both sides.
+  expect(reviewDifferences(here, there)).toEqual([
+    { path: "Exercise 1 · Superset", local: "With Row", remote: "With Row" },
+    { path: "Exercise 2 · Superset", local: "With Bench Press", remote: "With Bench Press" },
+  ]);
+  // Beside a real difference, the renumbering is left out.
+  expect(reviewDifferences({ ...here, title: "Pull" }, there)).toEqual([
+    { path: "Name", local: '"Pull"', remote: '"Push"' },
+  ]);
   // A lone number is no superset, as none is.
   expect(
     reviewDifferences(

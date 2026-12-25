@@ -999,7 +999,7 @@ it("says who a workout's exercise does its superset with, never the superset's r
   expect(workoutEntrySuperset(b.store, curl, curl.content!, "phone")).toBe("With Bench Press");
 });
 
-it("says nothing about supersets that only differ by number in a workout", async () => {
+it("leaves out a renumbered superset beside a real difference in a workout", async () => {
   const exercise = (id: string, name: string, position: number, supersetId: number | null) => ({
     ...entry("w1"),
     exerciseId: id,
@@ -1024,7 +1024,7 @@ it("says nothing about supersets that only differ by number in a workout", async
 
   const conflict = conflicts(b.store).find((item) => item.key === "workout:w1")!;
   const shown = [...conflict.phone.lines, ...conflict.account.lines];
-  expect(shown.some((line) => line.label.endsWith("Superset"))).toBe(false);
+  expect(shown.some((line) => line.label === "Bench Press · Superset")).toBe(false);
   expect(shown.some((line) => /\b(5|9)\b/.test(line.value))).toBe(false);
   expect(conflict.phone.lines).toContainEqual({ label: "Bench Press · Rest", value: "1:00" });
 });
@@ -1110,4 +1110,57 @@ it("says who a routine's exercise does its superset with when only membership di
     { label: "Curl", value: "1 set · 50 kg × 8" },
     { label: "Curl · Superset", value: "None" },
   ]);
+});
+
+it("says who renumbered exercises are with when only superset numbers differ, not just that they changed", async () => {
+  const exercise = (id: string, name: string, position: number, supersetId: number | null) => ({
+    ...entry("w1"),
+    exerciseId: id,
+    exerciseName: name,
+    position,
+    supersetId,
+  });
+  const planned = (id: string, name: string, supersetId: number | null) => ({
+    id,
+    exerciseId: `${id}-exercise`,
+    exerciseName: name,
+    exerciseType: "weight_reps",
+    supersetId,
+    restSeconds: 90,
+    useRepRange: false,
+    sets: [],
+  });
+  const routine = (number: number | null) => ({
+    title: "Push",
+    folderId: null,
+    position: 1,
+    effortScale: null,
+    exercises: [planned("x1", "Bench Press", number), planned("x2", "Row", number)],
+  });
+  const { a, b } = await twoPhones((store) => {
+    store.put("workout", "w1", workout("Push Day"));
+    store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, null));
+    store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, null));
+    store.put("routine", "r1", routine(null));
+  });
+  a.store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, 5));
+  a.store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 5));
+  a.store.put("routine", "r1", routine(5));
+  b.store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, 9));
+  b.store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 9));
+  b.store.put("routine", "r1", routine(9));
+  await a.sync();
+  await b.sync();
+
+  const all = conflicts(b.store);
+  const workoutConflict = all.find((item) => item.key === "workout:w1");
+  const same = [
+    { label: "Bench Press · Superset", value: "With Row" },
+    { label: "Row · Superset", value: "With Bench Press" },
+  ];
+  expect(workoutConflict?.phone.lines).toEqual(same);
+  expect(workoutConflict?.account.lines).toEqual(same);
+  const routineConflict = all.find((item) => item.key === "routine:r1");
+  expect(routineConflict?.phone.lines).toEqual(same);
+  expect(routineConflict?.account.lines).toEqual(same);
 });

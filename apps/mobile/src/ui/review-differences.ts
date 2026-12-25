@@ -77,5 +77,25 @@ function withSupersetPartners(content: JsonObject): JsonObject {
 
 /** Each differing field of two versions of a routine or measurement, with both values. */
 export function reviewDifferences(local: JsonObject, remote: JsonObject): Difference[] {
-  return differences(withSupersetPartners(local), withSupersetPartners(remote));
+  const here = withSupersetPartners(local);
+  const there = withSupersetPartners(remote);
+  const found = differences(here, there);
+  if (found.length || jsonEqual(local, remote)) return found;
+  // Only superset numbers differ: say who each renumbered exercise is with on both sides, so the
+  // review isn't empty.
+  const list = (content: JsonObject) =>
+    Array.isArray(content.exercises) ? (content.exercises as JsonObject[]) : [];
+  return list(local).flatMap((exercise, index) => {
+    const other = list(remote)[index];
+    if (!other || jsonEqual(exercise.supersetId ?? null, other.supersetId ?? null)) return [];
+    const partners = (content: JsonObject) => String(list(content)[index]?.supersetId ?? "None");
+    if (partners(here) === "None" && partners(there) === "None") return [];
+    return [
+      {
+        path: `${labels.exercises} ${index + 1} · ${labels.supersetId}`,
+        local: partners(here),
+        remote: partners(there),
+      },
+    ];
+  });
 }
