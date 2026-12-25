@@ -77,6 +77,8 @@ jobs:
           pnpm exec expo prebuild --platform ios --no-install
           cd ios
           pod install
+          # Release builds run pod install next to the Expo token: no pod may pick its own version.
+          node ../test/ios/pod-pins.mts Podfile.lock
           # Xcode's compilation cache keys each compile by its exact inputs and replays its
           # diagnostics on a hit, so a cached build checks the same code as a clean one. A fixed
           # DerivedData path keeps those inputs identical across runs.
