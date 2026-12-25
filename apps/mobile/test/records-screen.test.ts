@@ -127,11 +127,11 @@ it("lists every record, newest workout first, each opening its exercise", async 
   ]);
   expect(rows[0]?.props.href).toEqual({
     pathname: "/exercise/[id]",
-    params: { id: EXERCISES.pushdown.id },
+    params: { id: EXERCISES.pushdown.id, from: "records" },
   });
   expect(rows.at(-1)?.props.href).toEqual({
     pathname: "/exercise/[id]",
-    params: { id: EXERCISES.bench.id },
+    params: { id: EXERCISES.bench.id, from: "records" },
   });
 });
 

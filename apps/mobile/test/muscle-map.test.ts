@@ -365,8 +365,8 @@ it("opens the exercises behind a picked muscle, each linking to its sessions", a
       ]),
     );
     expect(root.findAllByType(Link).map((link) => link.props.href)).toEqual([
-      { pathname: "/exercise/[id]", params: { id: "pushdown", from: "muscleActivity" } },
-      { pathname: "/exercise/[id]", params: { id: "bench", from: "muscleActivity" } },
+      { pathname: "/exercise/[id]", params: { id: "pushdown", from: "progress" } },
+      { pathname: "/exercise/[id]", params: { id: "bench", from: "progress" } },
     ]);
     const bench = root.findAllByType(Link)[1]?.findByProps({ accessibilityRole: "link" });
     await act(() => bench?.props.onPress());

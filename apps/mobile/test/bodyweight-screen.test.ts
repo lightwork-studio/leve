@@ -345,7 +345,7 @@ it("leads with muscles, then records and the most trained lifts, each ending in 
     const links = root.findAllByType(Link).map((link) => link.props.href);
     expect(links).toContainEqual({
       pathname: "/exercise/[id]",
-      params: { id: EXERCISES.bench.id },
+      params: { id: EXERCISES.bench.id, from: "progress" },
     });
     // Records charts records per week and opens this week's: the second bench session set its
     // heaviest, 1RM, best set, volume and reps; the third matched it.
