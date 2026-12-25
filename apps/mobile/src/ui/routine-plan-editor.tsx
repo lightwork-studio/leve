@@ -6,14 +6,26 @@ import {
   type SetMetric,
   type SetType,
 } from "@leve/core";
-import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
+import { type Dispatch, Fragment, type SetStateAction, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { newId } from "../data/ids.ts";
-import { changePlanEffort, type PlannedExercise } from "../data/routine-actions.ts";
-import { parseRestSeconds } from "../data/settings-actions.ts";
+import {
+  changePlanEffort,
+  type PlannedExercise,
+  plannedRest,
+  roundRest,
+  setRoundRest,
+} from "../data/routine-actions.ts";
 import { effortLabel, effortValue } from "../model/effort.ts";
 import { dropPlace, moveBlock, orderBlocks, shiftExercise } from "../model/plan-order.ts";
-import { leaveSuperset, pairWithPrevious, supersetLabels } from "../model/supersets.ts";
+import {
+  leaveKeepingSupersets,
+  leaveSuperset,
+  pairWithPrevious,
+  type SupersetPlace,
+  supersetCards,
+  supersetLabels,
+} from "../model/supersets.ts";
 import type { Settings } from "../model/types.ts";
 import { font, numeral, radius, space, type } from "../theme.ts";
 import { ActionSheet } from "./action-sheet.tsx";
@@ -42,10 +54,6 @@ import { clock } from "./use-ticker.ts";
 const ROW = 64;
 
 const twoDigits = (n: number) => String(n).padStart(2, "0");
-const restOf = (entry: PlannedExercise, settings: Settings) =>
-  entry.restSecondsText !== undefined
-    ? parseRestSeconds(entry.restSecondsText)
-    : (entry.original?.restSeconds ?? settings.defaultRestSeconds);
 const restText = (seconds: number | null) =>
   seconds === null ? "?" : seconds === 0 ? "Off" : clock(seconds);
 const usesRange = (entry: PlannedExercise) =>
@@ -186,6 +194,7 @@ export function RoutinePlanEditor({
   const styles = useStyles(sheet);
   const c = useColors();
   const groups = supersetLabels(plan.map((entry) => entry.supersetId));
+  const cards = supersetCards(plan.map((entry) => entry.supersetId));
   const [picking, setPicking] = useState(false);
   const [pendingScale, setPendingScale] = useState<EffortScale | null>(null);
   const [effortError, setEffortError] = useState("");
@@ -246,28 +255,55 @@ export function RoutinePlanEditor({
           </Text>
         </Dialog>
       )}
-      {plan.map((entry, index) => (
-        <ExerciseBlock
-          key={entry.id}
-          entry={entry}
-          index={index}
-          count={plan.length}
-          group={groups[index]}
-          partner={partnerOf(plan, groups, index)}
-          previous={plan[index - 1]}
-          settings={settings}
-          effortScale={effortScale}
-          edit={(fn) => edit(entry.id, fn)}
-          onPair={(previousId) =>
-            setPlan((entries) => pairWithPrevious(entries, previousId, entry.id))
-          }
-          onLeave={() => setPlan((entries) => leaveSuperset(entries, entry.id))}
-          onRemove={() =>
-            setPlan((entries) => leaveSuperset(entries, entry.id).filter((e) => e.id !== entry.id))
-          }
-          onReorder={onReorder}
-        />
-      ))}
+      {plan.map((entry, index) => {
+        const place = cards[index];
+        const group = groups[index];
+        const rest = roundRest(plan, index, settings);
+        const setRest = (seconds: number) =>
+          setPlan((entries) => setRoundRest(entries, entry.id, seconds));
+        return (
+          // The header takes a slot of its own, so joining or leaving a superset keeps the
+          // exercise's block, and what is open or typed in it, where it is.
+          <Fragment key={entry.id}>
+            {place?.first && group ? (
+              <SupersetHeader
+                label={group}
+                members={plan.slice(index, index + place.size).map((e) => e.exercise.name)}
+                rounds={Math.max(
+                  ...plan.slice(index, index + place.size).map((e) => e.sets.length),
+                )}
+                rest={rest}
+                defaultRest={settings.defaultRestSeconds}
+                onSetRest={setRest}
+              />
+            ) : null}
+            <ExerciseBlock
+              entry={entry}
+              index={index}
+              count={plan.length}
+              group={group}
+              place={place}
+              partner={partnerOf(plan, groups, index)}
+              previous={plan[index - 1]}
+              settings={settings}
+              rest={rest}
+              onSetRest={setRest}
+              effortScale={effortScale}
+              edit={(fn) => edit(entry.id, fn)}
+              onPair={(previousId) =>
+                setPlan((entries) => pairWithPrevious(entries, previousId, entry.id))
+              }
+              onLeave={() => setPlan((entries) => leaveKeepingSupersets(entries, entry.id))}
+              onRemove={() =>
+                setPlan((entries) =>
+                  leaveSuperset(entries, entry.id).filter((e) => e.id !== entry.id),
+                )
+              }
+              onReorder={onReorder}
+            />
+          </Fragment>
+        );
+      })}
       {plan.length < LIMITS.routineMaxExercises && (
         <Button
           label="Add exercise"
@@ -315,9 +351,12 @@ function ExerciseBlock({
   index,
   count,
   group,
+  place,
   partner,
   previous,
   settings,
+  rest,
+  onSetRest,
   effortScale,
   edit,
   onPair,
@@ -329,9 +368,14 @@ function ExerciseBlock({
   index: number;
   count: number;
   group: string | undefined;
+  /** Its place in its superset's card; none on its own, or with its partners apart in the list. */
+  place: SupersetPlace | undefined;
   partner: string | undefined;
   previous: PlannedExercise | undefined;
   settings: Settings;
+  /** The rest after its sets: in a superset, after each round (see roundRest). */
+  rest: number | null;
+  onSetRest: (seconds: number) => void;
   effortScale: EffortScale;
   edit: (fn: (entry: PlannedExercise) => PlannedExercise) => void;
   onPair: (previousId: string) => void;
@@ -344,7 +388,6 @@ function ExerciseBlock({
   const name = entry.exercise.name;
   const repBased = isRepBased(entry.exercise.type);
   const useRepRange = usesRange(entry);
-  const rest = restOf(entry, settings);
   const [settingRest, setSettingRest] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [typing, setTyping] = useState<string | null>(null);
@@ -435,8 +478,16 @@ function ExerciseBlock({
   };
 
   return (
-    <View style={styles.block}>
-      {group ? <View style={styles.rail} /> : null}
+    // In a superset's card, its exercises close up under the header, each with a hairline over it.
+    <View
+      style={[
+        styles.block,
+        place && styles.joined,
+        place && styles.cardUnder,
+        place && !place.last && styles.cardOver,
+      ]}
+    >
+      {group && !place ? <View style={styles.rail} /> : null}
       <View style={styles.head}>
         <ExerciseThumb
           exerciseId={entry.exercise.id}
@@ -444,10 +495,29 @@ function ExerciseBlock({
           fallback={<Text style={styles.index}>{twoDigits(index + 1)}</Text>}
         />
         <View style={styles.names}>
-          <Text accessibilityRole="header" style={styles.name} numberOfLines={1}>
-            {name}
-          </Text>
-          {group ? (
+          <View style={styles.nameRow}>
+            {place ? (
+              <Text style={styles.letter} accessibilityElementsHidden aria-hidden>
+                {place.letter}
+              </Text>
+            ) : null}
+            <Text accessibilityRole="header" style={styles.name} numberOfLines={1}>
+              {name}
+            </Text>
+          </View>
+          {place ? (
+            // The header says the superset and its rest once for all its exercises; heard alone,
+            // each says its place in it.
+            <Text
+              style={styles.meta}
+              numberOfLines={1}
+              role="group"
+              accessibilityLabel={`${setCount}${useRepRange && repBased ? ", rep range" : ""}, ${place.letter} in ${group}`}
+            >
+              {setCount}
+              {useRepRange && repBased ? " · rep range" : ""}
+            </Text>
+          ) : group ? (
             <View style={styles.metaRow}>
               <Text style={styles.tag}>{group}</Text>
               {partner ? (
@@ -463,17 +533,13 @@ function ExerciseBlock({
             </Text>
           )}
         </View>
-        <Tap
-          accessibilityRole="button"
-          accessibilityLabel={`${name} rest, ${restText(rest)}. Change it`}
-          hitSlop={6}
-          onPress={() => setSettingRest(true)}
-          scaleTo={0.95}
-          style={styles.chip}
-        >
-          <TimerIcon color={c.fg2} size={15} />
-          <Text style={styles.chipText}>{restText(rest)}</Text>
-        </Tap>
+        {place ? null : (
+          <RestChip
+            label={`${name} rest, ${restText(rest)}${group ? ` after each round of ${group}` : ""}. Change it`}
+            seconds={rest}
+            onPress={() => setSettingRest(true)}
+          />
+        )}
         <MoreButton
           small
           label={`${name} options`}
@@ -669,11 +735,11 @@ function ExerciseBlock({
       {settingRest && (
         <RestDialog
           title={name}
-          note="After each set of this exercise"
+          note={group ? `After each round of ${group}` : "After each set of this exercise"}
           initialSeconds={rest ?? settings.defaultRestSeconds}
           onClose={() => setSettingRest(false)}
           onSet={(seconds) => {
-            edit((e) => ({ ...e, restSecondsText: String(seconds) }));
+            onSetRest(seconds);
             setSettingRest(false);
           }}
         />
@@ -688,6 +754,87 @@ function ExerciseBlock({
             onRemove();
           }}
           onClose={() => setRemoving(false)}
+        />
+      )}
+    </View>
+  );
+}
+
+/** The rest after an exercise's sets, or a superset's rounds, which opens to change it. */
+function RestChip({
+  label,
+  seconds,
+  onPress,
+}: {
+  label: string;
+  seconds: number | null;
+  onPress: () => void;
+}) {
+  const styles = useStyles(sheet);
+  const c = useColors();
+  return (
+    <Tap
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={6}
+      onPress={onPress}
+      scaleTo={0.95}
+      style={styles.chip}
+    >
+      <TimerIcon color={c.fg2} size={15} />
+      <Text style={styles.chipText}>{restText(seconds)}</Text>
+    </Tap>
+  );
+}
+
+/**
+ * The top of a superset's card, as in the live workout: how many rounds it plans, and the rest
+ * after each round, which its exercises share.
+ */
+function SupersetHeader({
+  label,
+  members,
+  rounds,
+  rest,
+  defaultRest,
+  onSetRest,
+}: {
+  label: string;
+  /** Its exercises' names, in the order they are done. */
+  members: readonly string[];
+  rounds: number;
+  rest: number | null;
+  defaultRest: number;
+  onSetRest: (seconds: number) => void;
+}) {
+  const styles = useStyles(sheet);
+  const [setting, setSetting] = useState(false);
+  const roundsText = `${rounds} ${rounds === 1 ? "round" : "rounds"}`;
+  return (
+    <View style={styles.supersetHead}>
+      <Text
+        style={styles.supersetLine}
+        numberOfLines={1}
+        role="group"
+        accessibilityLabel={`${label}, ${roundsText}: ${members.join(", ")}`}
+      >
+        Superset · <Text style={styles.supersetRounds}>{roundsText}</Text>
+      </Text>
+      <RestChip
+        label={`Rest ${restText(rest)} after each round of ${label}. Change it`}
+        seconds={rest}
+        onPress={() => setSetting(true)}
+      />
+      {setting && (
+        <RestDialog
+          title={label}
+          note={`After each round of ${members.join(", ")}`}
+          initialSeconds={rest ?? defaultRest}
+          onClose={() => setSetting(false)}
+          onSet={(seconds) => {
+            onSetRest(seconds);
+            setSetting(false);
+          }}
         />
       )}
     </View>
@@ -749,7 +896,7 @@ function rowSummary(entry: PlannedExercise, settings: Settings, group: string | 
       : String(first.values.reps ?? first.original?.reps ?? "");
     if (reps) parts[0] = `${entry.sets.length} × ${reps}`;
   }
-  const rest = restOf(entry, settings);
+  const rest = plannedRest(entry, settings);
   parts.push(group ? group.toLowerCase() : `rest ${restText(rest)}`);
   return parts.join(" · ");
 }
@@ -923,9 +1070,39 @@ const sheet = themedStyles((c) => ({
     paddingBottom: 8,
     paddingLeft: 12,
   },
+  // A superset's exercises share one card: its header, then each with a hairline over it.
+  joined: { marginTop: -space.md },
+  cardUnder: { borderTopLeftRadius: 0, borderTopRightRadius: 0 },
+  cardOver: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderBottomWidth: 0 },
+  supersetHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.sm,
+    minHeight: 48,
+    paddingLeft: 14,
+    paddingRight: 12,
+    backgroundColor: c.s1,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: c.line,
+  },
+  supersetLine: { ...type.label, color: c.fg3, flexShrink: 1 },
+  supersetRounds: { color: c.fg },
+  nameRow: { flexDirection: "row", alignItems: "baseline" },
+  letter: { ...font.monoSemi, fontSize: 12, color: c.fg2, marginRight: 6 },
   index: { ...font.mono, fontSize: 12, color: c.fg3 },
   names: { flex: 1, minWidth: 0 },
-  name: { ...font.bodyBold, fontSize: 17, lineHeight: 20, letterSpacing: -0.17, color: c.fg },
+  name: {
+    ...font.bodyBold,
+    fontSize: 17,
+    lineHeight: 20,
+    letterSpacing: -0.17,
+    color: c.fg,
+    flexShrink: 1,
+  },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 5 },
   meta: { ...type.label, color: c.fg3, marginTop: 5, flexShrink: 1 },
   tag: {

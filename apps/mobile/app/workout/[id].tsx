@@ -1,7 +1,7 @@
 import { jsonEqual } from "@leve/contract";
 import type { EffortScale, ExerciseType } from "@leve/core";
 import { Link, router, useLocalSearchParams } from "expo-router";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppData } from "../../src/data/app-data.tsx";
@@ -11,9 +11,14 @@ import { workoutJournalData } from "../../src/data/read.ts";
 import { discardWorkout } from "../../src/data/workout-actions.ts";
 import { deletedWorkoutReview, workoutDeletionSnapshot } from "../../src/data/workout-review.ts";
 import type { ExerciseMetric, WorkoutRecord } from "../../src/model/progress.ts";
-import { supersetLabels } from "../../src/model/supersets.ts";
+import {
+  roundRestIndex,
+  type SupersetPlace,
+  supersetCards,
+  supersetLabels,
+} from "../../src/model/supersets.ts";
 import type { ExerciseNote, WithId, WorkoutEntry, WorkoutSet } from "../../src/model/types.ts";
-import { radius, space, touch, type } from "../../src/theme.ts";
+import { font, radius, space, touch, type } from "../../src/theme.ts";
 import { ActionSheet, useConfirmation } from "../../src/ui/action-sheet.tsx";
 import { AddPastExercises, AddPastSets } from "../../src/ui/add-past-exercises.tsx";
 import { ExerciseCardNotes } from "../../src/ui/exercise-card-notes.tsx";
@@ -38,6 +43,7 @@ import { BackButton } from "../../src/ui/screen.tsx";
 import { SetTable } from "../../src/ui/set-table.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
+import { clock } from "../../src/ui/use-ticker.ts";
 import { WorkoutDetailsEditor } from "../../src/ui/workout-details-editor.tsx";
 import { WorkoutNotesPanel } from "../../src/ui/workout-notes-panel.tsx";
 
@@ -92,7 +98,9 @@ export default function WorkoutDetailScreen() {
     data?.tree.workout.content.routineId && !data.tree.workout.content.initialPlan
   );
   const visibleEntries = data?.tree.entries.filter((item) => ended || item.sets.length > 0) ?? [];
-  const groups = supersetLabels(visibleEntries.map(({ entry }) => entry.content.supersetId));
+  const groupIds = visibleEntries.map(({ entry }) => entry.content.supersetId);
+  const groups = supersetLabels(groupIds);
+  const cards = supersetCards(groupIds);
   // An exercise logged twice lists its records once, on its first card.
   const recordsShownOn = new Map<string, string>();
   for (const { entry } of visibleEntries) {
@@ -294,28 +302,46 @@ export default function WorkoutDetailScreen() {
               </View>
             )}
 
-            {visibleEntries.map(({ entry, sets }, index) => (
-              <ExerciseCard
-                key={entry.id}
-                notes={writtenNotes.get(entry.content.exerciseId) ?? []}
-                workoutId={id}
-                effortScale={data.tree.workout.content.initialPlan?.effortScale}
-                group={groups[index]}
-                finished={!!ended}
-                entry={entry}
-                sets={sets}
-                unit={unit}
-                prefs={data.settings}
-                records={
-                  ended && recordsShownOn.get(entry.content.exerciseId) === entry.id
-                    ? (held.byExercise.get(entry.content.exerciseId) ?? NO_RECORDS)
-                    : NO_RECORDS
-                }
-                recordSets={ended ? held.bySet : undefined}
-                first={firsts.has(entry.content.exerciseId)}
-                {...(ended ? { onAddSets: () => setAddingSets({ entry, sets }) } : {})}
-              />
-            ))}
+            {visibleEntries.map(({ entry, sets }, index) => {
+              const place = cards[index];
+              const members = place ? visibleEntries.slice(index, index + place.size) : [];
+              return (
+                // The header takes a slot of its own, so a card keeps its place as supersets change.
+                <Fragment key={entry.id}>
+                  {place?.first ? (
+                    <SupersetHeader
+                      label={groups[index] ?? "Superset"}
+                      members={members.map(({ entry }) => entry.content.exerciseName)}
+                      rounds={Math.max(...members.map(({ sets }) => sets.length))}
+                      rest={
+                        visibleEntries[roundRestIndex(groupIds, index)]?.entry.content
+                          .restSeconds ?? 0
+                      }
+                    />
+                  ) : null}
+                  <ExerciseCard
+                    notes={writtenNotes.get(entry.content.exerciseId) ?? []}
+                    workoutId={id}
+                    effortScale={data.tree.workout.content.initialPlan?.effortScale}
+                    group={groups[index]}
+                    place={place}
+                    finished={!!ended}
+                    entry={entry}
+                    sets={sets}
+                    unit={unit}
+                    prefs={data.settings}
+                    records={
+                      ended && recordsShownOn.get(entry.content.exerciseId) === entry.id
+                        ? (held.byExercise.get(entry.content.exerciseId) ?? NO_RECORDS)
+                        : NO_RECORDS
+                    }
+                    recordSets={ended ? held.bySet : undefined}
+                    first={firsts.has(entry.content.exerciseId)}
+                    {...(ended ? { onAddSets: () => setAddingSets({ entry, sets }) } : {})}
+                  />
+                </Fragment>
+              );
+            })}
             {ended && (
               <Tap
                 accessibilityRole="button"
@@ -393,6 +419,7 @@ function recordsBy(records: readonly WorkoutRecord[]) {
 function ExerciseCard({
   notes,
   group,
+  place,
   workoutId,
   effortScale,
   entry,
@@ -407,6 +434,8 @@ function ExerciseCard({
 }: {
   notes: readonly ExerciseNote[];
   group: string | undefined;
+  /** Its place in its superset's card; none on its own, or with its partners apart in the list. */
+  place: SupersetPlace | undefined;
   entry: WithId<WorkoutEntry>;
   workoutId: string;
   effortScale?: EffortScale | null | undefined;
@@ -432,18 +461,31 @@ function ExerciseCard({
       }),
     );
   return (
-    <View style={styles.group}>
-      <View style={[styles.card, styles.exerciseCard]}>
-        {group && <Text style={styles.label}>{group}</Text>}
+    // In a superset's card, its exercises close up under the header, each with a hairline over it.
+    <View style={[styles.group, place && !place.last && styles.groupOver]}>
+      <View
+        style={[
+          styles.card,
+          styles.exerciseCard,
+          place && styles.cardUnder,
+          place && !place.last && styles.cardOver,
+        ]}
+      >
+        {group && !place && <Text style={styles.label}>{group}</Text>}
         <Link href={{ pathname: "/exercise/[id]", params: { id: exerciseId, workoutId } }} asChild>
           <Tap
             accessibilityRole="link"
-            accessibilityLabel={`${exerciseName}, trend and history`}
+            accessibilityLabel={`${exerciseName}${place ? `, ${place.letter} in ${group}` : ""}, trend and history`}
             scaleTo={0.98}
             // A link passes its style on as one object.
             style={StyleSheet.flatten([styles.exerciseHead])}
           >
             {records.length > 0 && <RecordMark />}
+            {place && (
+              <Text style={styles.letter} accessibilityElementsHidden aria-hidden>
+                {place.letter}
+              </Text>
+            )}
             <Text style={styles.exercise} numberOfLines={1}>
               {exerciseName}
             </Text>
@@ -520,6 +562,41 @@ function ExerciseCard({
   );
 }
 
+/**
+ * The top of a superset's card, as in the live workout: how many rounds it held and the rest after
+ * each round, which its exercises shared.
+ */
+function SupersetHeader({
+  label,
+  members,
+  rounds,
+  rest,
+}: {
+  label: string;
+  /** Its exercises' names, in the order they were done. */
+  members: readonly string[];
+  rounds: number;
+  rest: number;
+}) {
+  const styles = useStyles(sheet);
+  const roundsText = `${rounds} ${rounds === 1 ? "round" : "rounds"}`;
+  const restText = rest > 0 ? `rest ${clock(rest)}` : "rest off";
+  return (
+    <View
+      style={styles.supersetHead}
+      accessible
+      accessibilityLabel={`${label}, ${roundsText}, ${restText}: ${members.join(", ")}`}
+    >
+      <Text style={styles.supersetLine} numberOfLines={1}>
+        Superset · <Text style={styles.strong}>{roundsText}</Text>
+      </Text>
+      <Text style={styles.supersetLine} numberOfLines={1}>
+        {restText}
+      </Text>
+    </View>
+  );
+}
+
 const sheet = themedStyles((c) => ({
   scroll: { flex: 1, backgroundColor: c.bg },
   content: { paddingBottom: space.xxl },
@@ -550,6 +627,27 @@ const sheet = themedStyles((c) => ({
   tileLabel: { ...type.action, color: c.fg2 },
   alert: { color: c.alert },
   group: { marginHorizontal: 14, marginBottom: 22 },
+  // A superset's exercises share one card: its header, then each with a hairline over it.
+  groupOver: { marginBottom: 0 },
+  cardUnder: { borderTopLeftRadius: 0, borderTopRightRadius: 0 },
+  cardOver: { borderBottomLeftRadius: 0, borderBottomRightRadius: 0, borderBottomWidth: 0 },
+  supersetHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.sm,
+    minHeight: 44,
+    marginHorizontal: 14,
+    paddingHorizontal: space.lg,
+    backgroundColor: c.s1,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: c.line,
+  },
+  supersetLine: { ...type.label, color: c.fg3, flexShrink: 1 },
+  letter: { ...font.monoSemi, fontSize: 12, color: c.fg2 },
   notes: { marginHorizontal: 14, marginBottom: 22, gap: 8 },
   notesLabel: { ...type.label, color: c.fg3, paddingHorizontal: 4 },
   addExercise: {
