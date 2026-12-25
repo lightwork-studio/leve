@@ -5191,7 +5191,8 @@ it("shows the chart and records before the sessions wherever the exercise is ope
     { name: "Exercises", entry: undefined, from: {} },
     { name: "Current workout", entry: liveEntry, from: {} },
     { name: "Workout", entry: undefined, from: { workoutId: workouts[0] } },
-    { name: "Progress", entry: undefined, from: { from: "muscleActivity" } },
+    { name: "Records", entry: undefined, from: { from: "records" } },
+    { name: "Progress", entry: undefined, from: { from: "progress" } },
   ];
   for (const origin of origins) {
     detailId = EXERCISES.bench.id;
@@ -5216,7 +5217,12 @@ it("shows the chart and records before the sessions wherever the exercise is ope
   });
   canGoBack.mockReturnValue(false);
   await press("Back to Progress");
-  expect(replaceRoute).toHaveBeenCalledWith("/progress");
+  expect(replaceRoute).toHaveBeenLastCalledWith("/progress");
+  detailReturn = { from: "records" };
+  await act(() => root.render(h("div")));
+  await act(() => root.render(h(ExerciseScreen)));
+  await press("Back to Records");
+  expect(replaceRoute).toHaveBeenLastCalledWith("/records");
 });
 
 it("shows each superset on the live and completed cards independently of its template", async () => {

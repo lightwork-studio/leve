@@ -130,6 +130,7 @@ export default function ExerciseScreen() {
     id: string;
     workoutId?: string;
     activeEntryId?: string;
+    /** The other screen it was opened from, "progress" or "records"; else the Exercises list. */
     from?: string;
   }>();
   const progress = useProgress();
@@ -153,7 +154,6 @@ export default function ExerciseScreen() {
       : undefined;
   const unit = settings.weightUnit;
   const insets = useSafeAreaInsets();
-  const fromMuscleActivity = from === "muscleActivity";
   const [metric, setMetric] = useState<ExerciseMetric | null>(null);
   const [range, setRange] = useState<Range>("3M");
   const [all, setAll] = useState(false);
@@ -203,8 +203,10 @@ export default function ExerciseScreen() {
     <BackLink label="Current workout" fallback="/workout/active" />
   ) : workoutId ? (
     <BackLink label="Workout" fallback={{ pathname: "/workout/[id]", params: { id: workoutId } }} />
-  ) : fromMuscleActivity ? (
+  ) : from === "progress" ? (
     <BackLink label="Progress" fallback="/progress" />
+  ) : from === "records" ? (
+    <BackLink label="Records" fallback="/records" />
   ) : (
     <BackLink label="Exercises" fallback="/exercises" />
   );

@@ -1,8 +1,22 @@
-import { type ComponentRef, createContext, type ReactNode, type Ref, useContext } from "react";
-import { ScrollView, Text, View } from "react-native";
+import {
+  type ComponentRef,
+  createContext,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useContext,
+} from "react";
+import {
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  ScrollView,
+  Text,
+  View,
+} from "react-native";
 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { radius, space, touch, type } from "../theme.ts";
+import type { ScrollPlace } from "./edge-scroll.ts";
 import { StillOnOpen } from "./enter.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { KeyboardRoom } from "./keyboard-room.tsx";
@@ -199,6 +213,7 @@ export function TabScreen({
   hasTextInput = false,
   scrollEnabled = true,
   scrollRef,
+  place,
 }: {
   title?: string;
   eyebrow?: string;
@@ -209,6 +224,8 @@ export function TabScreen({
   /** Off while a drag grip is held, so the page stays still under the finger. */
   scrollEnabled?: boolean;
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+  /** Kept up to date with where the page is scrolled to, for what scrolls it (see `useEdgeScroll`). */
+  place?: RefObject<ScrollPlace>;
 }) {
   const styles = useStyles(sheet);
   const insets = useSafeAreaInsets();
@@ -220,6 +237,19 @@ export function TabScreen({
         ref={scrollRef}
         style={styles.scroll}
         {...(title === undefined ? tab.scrollProps : {})}
+        {...(place && {
+          scrollEventThrottle: 16,
+          onScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+            place.current.y = event.nativeEvent.contentOffset.y;
+            if (title === undefined) tab.scrollProps.onScroll(event);
+          },
+          onLayout: ({ nativeEvent }) => {
+            place.current.viewport = nativeEvent.layout.height;
+          },
+          onContentSizeChange: (_, height) => {
+            place.current.content = height;
+          },
+        })}
         scrollEnabled={scrollEnabled}
         automaticallyAdjustKeyboardInsets={hasTextInput}
         // Dialogs opened from the screen are its children, so with "never" the first tap on a
