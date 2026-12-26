@@ -1,5 +1,12 @@
-Exercise demonstrations and red-highlight stills
+Leve exercise media
 
-Redistribution rights are under review. This notice grants no permission
-to redistribute the videos, the listed stills or their thumbnails.
-See REUSE.toml for the file list.
+This notice covers the rendered exercise videos, stills and thumbnails
+identified in REUSE.toml. The anatomy model used to make them is credited
+in THIRD_PARTY_NOTICES.md.
+
+The Fab Standard License permits Leve to distribute rendered videos and
+images. This notice grants no permission to redistribute the renders and
+no rights in the underlying 3D model or source scenes.
+
+This notice does not affect permissions granted separately or uses
+permitted by applicable law.

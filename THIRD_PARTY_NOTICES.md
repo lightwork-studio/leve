@@ -9,13 +9,14 @@
   [react-native-body-highlighter 3.2.0](https://github.com/HichamELBSI/react-native-body-highlighter).
   Copyright Â© 2022 ELABBASSI Hicham. The
   [asset JSON](apps/mobile/src/ui/muscle-paths.json) contains the complete MIT license notice.
-- [Redistribution rights are under review](LICENSES/LicenseRef-Leve-Exercise-Demos.txt)
-  for the [exercise videos](apps/mobile/media/exercise-videos/), red-highlight stills and their thumbnails.
-- The remaining [exercise images](apps/mobile/media/exercises/) are renders of
-  "Anatomy male ecorche" by Dmitry Fedorov, used under the
-  [Fab Standard License](https://www.fab.com/eula). The model itself
-  is not part of this repository. The equipment, rig, poses and lighting are Leve's own work. The
-  images use the [Leve exercise image terms](LICENSES/LicenseRef-Leve-Exercise-Images.txt).
+- The [exercise videos](apps/mobile/media/exercise-videos/),
+  [stills and thumbnails](apps/mobile/media/exercises/) use
+  [Anatomy male ecorche + RENDER SCENE](https://www.fab.com/listings/a025fbbb-280e-4c3e-a5c3-20b49cbdf401)
+  by Dmitry Fedorov (Dmitry92). Leve distributes the rendered videos and images under
+  section 4(b) of the [Fab Standard License](https://www.fab.com/eula), subject to section 6.
+  The equipment, rig, poses and lighting are Leve's own work. The repository excludes the
+  model and Blender scenes. See the [exercise media notice](LICENSES/LicenseRef-Leve-Exercise-Demos.txt)
+  for reuse of the renders.
 - Leve's wordmark and icon use outlines from
   [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), distributed under the
   [SIL Open Font License 1.1](https://github.com/JetBrains/JetBrainsMono/blob/master/OFL.txt).
