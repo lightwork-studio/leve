@@ -72,6 +72,7 @@ it("requires the native check for committed iOS inputs and fails when the PR bas
       "apps/mobile/app.json",
       "apps/mobile/package.json",
       "apps/mobile/plugins/example.ts",
+      "apps/mobile/scripts/check-pods.sh",
       "apps/mobile/test/ios/Example.swift",
     ]) {
       const before = { base: git("rev-parse", "HEAD"), inputs: inputs() };
