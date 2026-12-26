@@ -7,10 +7,9 @@
 - [Mozilla Public License 2.0](LICENSES/MPL-2.0.txt) applies to all other original Leve
   code and documentation, including the iOS app, shared packages, and sync client.
 - Third-party material keeps its existing license. See [third-party notices](THIRD_PARTY_NOTICES.md).
-- Exercise videos, red-highlight stills and their thumbnails are [pending rights review](LICENSES/LicenseRef-Leve-Exercise-Demos.txt).
-- The remaining exercise images in `apps/mobile/media/exercises/` use the
-  [Leve exercise image terms](LICENSES/LicenseRef-Leve-Exercise-Images.txt). These terms cover the
-  renders, not the third-party model they show.
+- Exercise videos, stills and thumbnails have their own
+  [exercise media notice](LICENSES/LicenseRef-Leve-Exercise-Demos.txt). The code licenses
+  grant no permission to redistribute these renders or use the underlying 3D model.
 - Leve logos, wordmarks, and app icons use the [Leve brand artwork terms](LICENSES/LicenseRef-Leve-Brand.txt)
   and [trademark policy](TRADEMARKS.md).
 

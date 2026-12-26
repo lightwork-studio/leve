@@ -40,4 +40,7 @@ The [video lookup](../../src/data/exercise-videos.ts) pairs each 1024 × 1024 MP
   from the maintainers.
 
 [`apps/mobile/test/exercise-images.test.ts`](../../test/exercise-images.test.ts) checks the names,
-the thumbnails and that list against the catalog. Videos, stills and thumbnails are [pending rights review](../../../../LICENSES/LicenseRef-Leve-Exercise-Demos.txt).
+the thumbnails and that list against the catalog. See the
+[exercise media notice](../../../../LICENSES/LicenseRef-Leve-Exercise-Demos.txt) for reuse of the
+videos, stills and thumbnails and the [third-party notices](../../../../THIRD_PARTY_NOTICES.md)
+for the anatomy model credit.
