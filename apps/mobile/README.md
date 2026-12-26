@@ -277,9 +277,10 @@ builds the app (see [Building and signing](#building-and-signing)). Once the pro
 is deployed and the maintainer approves the `app-store` environment, it signs that build, uploads it
 to App Store Connect and records it as a GitHub deployment (environment `app-store`, task
 `ios-build`). If only the **record** job fails, re-run it: without the record, no OTA fix for the
-release can ship. If GitHub had no macOS runner for a job in time, re-run the failed jobs: only
-TestFlight's are re-run by themselves. Submitting the build for review stays in App Store Connect. Release tags must stay
-protected against moves and deletions (the `Protect release tags` ruleset).
+release can ship. If GitHub found no macOS runner for a job in time, re-run the failed jobs yourself:
+that happens by itself only for TestFlight. Submitting the build for review stays in App Store
+Connect. Release tags must stay protected against moves and deletions (the `Protect release tags`
+ruleset).
 
 Keep Apple and Expo production credentials in the `app-store` GitHub environment. Restrict that
 environment to the `main` branch, require a separate reviewer, and disable administrator bypass.

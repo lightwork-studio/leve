@@ -1,7 +1,7 @@
 /*
  * Reruns a job that GitHub gave up on because no hosted runner picked it up. That happens to macOS
  * jobs when GitHub is short of them, and says nothing about the change. A job that started is
- * never rerun, whatever its result.
+ * never rerun, whatever its result, except TestFlight's decision before a build that was lost.
  */
 import { pathToFileURL } from "node:url";
 import { type Api, githubApi, type Job, type Run } from "./github-api.ts";
