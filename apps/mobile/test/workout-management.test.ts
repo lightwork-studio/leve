@@ -78,6 +78,7 @@ import { writeWorkoutNote } from "../src/data/workout-notes.ts";
 import { currentEntryIndex, emptyWorkoutSet } from "../src/model/live.ts";
 import { heldRecords } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
+import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { ExerciseCardNotes } from "../src/ui/exercise-card-notes.tsx";
 import { KeptNotes } from "../src/ui/kept-notes.tsx";
 import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
@@ -104,7 +105,13 @@ let version = 0;
 let historyVersion = 0;
 let preventRemoval = false;
 let detailId: string;
-let detailReturn: { back?: string; fromExercise?: string; from?: string; workoutId?: string } = {};
+let detailReturn: {
+  back?: string;
+  fromExercise?: string;
+  from?: string;
+  workoutId?: string;
+  aboveModal?: string;
+} = {};
 let activeEntryId: string | undefined;
 /** When on, a press on anything that drags (a sheet's header) acts as a long drag down. */
 const dragging = vi.hoisted(() => ({ onPress: false }));
@@ -5011,6 +5018,56 @@ it("opens a routine draft from the completed workout with its source ID", async 
     params: { fromWorkout: detailId },
   });
   expect(store.list("routine")).toHaveLength(0);
+});
+
+it("marks every screen opened above the live workout, however deep", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 60);
+  const set = store.list("workout_set", { parentId: entry })[0];
+  if (!set) throw Error("Missing bench set");
+  logSet(store, set.id, { weightKg: 42, reps: 8 });
+  finishWorkout(store, workout, { title: "Press practice", countForRoutine: false });
+  const links = () =>
+    Array.from(host.querySelectorAll<HTMLElement>("[data-destination]")).map((node) =>
+      JSON.parse(node.dataset.destination ?? "null"),
+    );
+  /** Opens a screen with the params a link to it carries, as the router does. */
+  const open = async (screen: Parameters<typeof h>[0], { id, ...rest }: { id: string }) => {
+    detailId = id;
+    detailReturn = rest;
+    await act(() => root.render(h("div")));
+    await act(() => root.render(h(screen)));
+  };
+  // The exercise's page as the live workout opens it: its records and sessions open workouts.
+  await open(ExerciseScreen, { id: EXERCISES.bench.id, ...ABOVE_MODAL });
+  const workouts = links();
+  expect(workouts.length).toBeGreaterThan(1);
+  for (const link of workouts)
+    expect(link).toMatchObject({ pathname: "/workout/[id]", params: { aboveModal: "1" } });
+  // Everything that workout opens.
+  await open(WorkoutDetailScreen, workouts[0].params);
+  const exercises = links();
+  expect(exercises).toEqual([
+    {
+      pathname: "/exercise/[id]",
+      params: { id: EXERCISES.bench.id, workoutId: workout, aboveModal: "1" },
+    },
+  ]);
+  await press("Workout options");
+  await press("Workout notes");
+  expect(pushRoute).toHaveBeenLastCalledWith({
+    pathname: "/workout/notes/[id]",
+    params: { id: workout, aboveModal: "1" },
+  });
+  await press("Workout options");
+  await press("Save as routine");
+  expect(pushRoute).toHaveBeenLastCalledWith({
+    pathname: "/routine/new",
+    params: { fromWorkout: workout, aboveModal: "1" },
+  });
+  // And back to an exercise's page, one level further.
+  await open(ExerciseScreen, exercises[0].params);
+  expect(links()[0]).toMatchObject({ params: { aboveModal: "1" } });
 });
 
 it("keeps the workout menu beside Review while the details have a sync issue", async () => {

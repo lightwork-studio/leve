@@ -24,6 +24,8 @@ const HERMES = "https://nousresearch.github.io/hermes-agent/docs/oauth/clien";
 let store: DeviceStore;
 let version = 0;
 let id = "first";
+/** The mark of a screen opened above the live workout, when this one is. */
+let aboveModal: string | undefined;
 /** Whether a part of the tree is on the screen being shown, not on one under it. */
 const OnTop = createContext(true);
 vi.mock("react-native", () => ({
@@ -43,8 +45,8 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0 }),
 }));
 vi.mock("expo-router", () => ({
-  useLocalSearchParams: () => ({ id }),
-  router: { push: vi.fn(), replace: vi.fn() },
+  useLocalSearchParams: () => ({ id, ...(aboveModal ? { aboveModal } : {}) }),
+  router: { push: vi.fn(), replace: vi.fn(), dismissTo: vi.fn() },
   useIsFocused: () => useContext(OnTop),
 }));
 vi.mock("../src/ui/back-link.tsx", () => ({ BackLink: "BackLink" }));
@@ -220,6 +222,16 @@ it("records a pinned note, shows its comments read-only, and brings it back in e
       pathname: "/workout/notes/[id]",
       params: { id: "first" },
     });
+    // Above the live workout, the notes it opens are above it too.
+    aboveModal = "1";
+    root = await open("third");
+    root = await open("second");
+    await press("Open source workout’s notes");
+    expect(router.push).toHaveBeenLastCalledWith({
+      pathname: "/workout/notes/[id]",
+      params: { id: "first", aboveModal: "1" },
+    });
+    aboveModal = undefined;
     root = await open("first");
     expect(labels()).toContain(sessionLabel(1));
     await press("Edit note");
@@ -583,6 +595,10 @@ it.each(["save", "delete"])(
         while (!button.props.onPress && button.parent) button = button.parent;
         await act(() => button.props.onPress());
       };
+      vi.mocked(router.replace).mockClear();
+      // Reviewed above the live workout, what follows stays above it or goes back to it.
+      aboveModal = "1";
+      await act(() => screen?.update(createElement(WorkoutNotesScreen)));
       if (decision === "save") {
         await press("Save workout as new");
         const copies = store.list("workout");
@@ -592,7 +608,7 @@ it.each(["save", "delete"])(
         expect(copy.id).not.toBe(id);
         expect(router.replace).toHaveBeenCalledWith({
           pathname: "/workout/[id]",
-          params: { id: copy.id },
+          params: { id: copy.id, aboveModal: "1" },
         });
         await b.sync();
         await b.restart();
@@ -619,6 +635,9 @@ it.each(["save", "delete"])(
         await press("Accept workout deletion");
         await press("Delete workout and its local changes");
         await b.sync();
+        // Never the tabs over the live workout, with their way to Settings.
+        expect(router.replace).not.toHaveBeenCalled();
+        expect(router.dismissTo).toHaveBeenCalledExactlyOnceWith("/workout/active");
         expect(b.store.list("workout_note")).toHaveLength(0);
         expect(b.store.list("workout_note_comment")).toHaveLength(0);
         expect(b.store.list("workout")).toHaveLength(0);
@@ -626,6 +645,7 @@ it.each(["save", "delete"])(
       expect(b.store.hasUnsyncedWork()).toBe(false);
       expect((await server.row("alice", "workout", id))?.state).toBe("deleted");
     } finally {
+      aboveModal = undefined;
       await act(() => screen?.unmount());
       vi.unstubAllGlobals();
       await world.dispose();

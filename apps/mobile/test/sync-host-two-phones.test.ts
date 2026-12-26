@@ -55,6 +55,7 @@ const route = vi.hoisted(() => ({ path: "/" }));
 vi.mock("expo-router", () => ({
   router: { push: () => {} },
   usePathname: () => route.path,
+  useGlobalSearchParams: () => ({}),
 }));
 vi.mock("../src/sync/sync-config.ts", () => ({
   syncEnabled: () => true,
