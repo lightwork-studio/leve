@@ -7,6 +7,7 @@ import { unavailableReviewFields } from "../data/workout-review.ts";
 import { radius, space, type } from "../theme.ts";
 import { Button } from "./buttons.tsx";
 import { FieldError } from "./field.tsx";
+import { reviewDifferences } from "./review-differences.ts";
 import { themedStyles, useStyles } from "./themed.ts";
 
 export function hasEditorConflict(row: DeviceRecord | null): row is DeviceRecord & {
@@ -31,54 +32,6 @@ function blocked(store: DeviceStore, record: DeviceRecord) {
   if (unavailableReviewFields(store, record).length)
     return "Sync with a server that supports all saved fields before choosing a version.";
   return null;
-}
-
-const labels: Record<string, string> = {
-  title: "Name",
-  folderId: "Folder ID",
-  position: "Order",
-  takenAt: "Recorded at",
-  bodyweightKg: "Bodyweight (kg)",
-  fatPercent: "Body fat (%)",
-  exercises: "Exercise",
-  sets: "Set",
-  weightKg: "Load (kg)",
-  durationSeconds: "Duration (s)",
-  distanceMeters: "Distance (m)",
-  restSeconds: "Rest (s)",
-  rpe: "RPE",
-  repRangeMin: "Minimum reps",
-  repRangeMax: "Maximum reps",
-  useRepRange: "Use rep range",
-  supersetId: "Superset",
-  exerciseType: "Exercise type",
-  exerciseName: "Movement",
-  exerciseId: "Movement ID",
-  createdAt: "Created",
-  id: "ID",
-};
-
-type Difference = { path: string; local: string; remote: string };
-function differences(local: unknown, remote: unknown, path = ""): Difference[] {
-  if (jsonEqual(local ?? null, remote ?? null)) return [];
-  const object = (value: unknown): Record<string, unknown> =>
-    value && typeof value === "object" ? (value as Record<string, unknown>) : {};
-  if ((local && typeof local === "object") || (remote && typeof remote === "object")) {
-    const left = object(local);
-    const right = object(remote);
-    return [...new Set([...Object.keys(left), ...Object.keys(right)])].flatMap((key) => {
-      const nested =
-        Array.isArray(local) || Array.isArray(remote)
-          ? `${path} ${Number(key) + 1}`
-          : [path, labels[key] ?? key.charAt(0).toUpperCase() + key.slice(1)]
-              .filter(Boolean)
-              .join(" · ");
-      return differences(left[key], right[key], nested);
-    });
-  }
-  const value = (v: unknown) =>
-    v == null ? "None" : typeof v === "string" ? JSON.stringify(v) : String(v);
-  return [{ path, local: value(local), remote: value(remote) }];
 }
 
 /**
@@ -141,7 +94,7 @@ export function EditorSyncReview({
           <Text style={styles.text}>Both choices keep independent exercise edits.</Text>
         ) : null}
       </View>
-      {differences(
+      {reviewDifferences(
         versions?.phone ?? record.content,
         versions?.account ?? record.server.content,
       ).map(({ path, local, remote }) => (

@@ -31,6 +31,7 @@ import {
   recordsByWorkout,
 } from "../../src/model/progress.ts";
 import { numeral, radius, space, touch, type } from "../../src/theme.ts";
+import { useAboveModal } from "../../src/ui/above-modal.ts";
 import { BackLink } from "../../src/ui/back-link.tsx";
 import { Segmented } from "../../src/ui/chart-controls.tsx";
 import { useRolling } from "../../src/ui/count-up.tsx";
@@ -129,6 +130,7 @@ export default function ExerciseScreen() {
     id: string;
     workoutId?: string;
     activeEntryId?: string;
+    /** The other screen it was opened from, "progress" or "records"; else the Exercises list. */
     from?: string;
   }>();
   const progress = useProgress();
@@ -152,7 +154,6 @@ export default function ExerciseScreen() {
       : undefined;
   const unit = settings.weightUnit;
   const insets = useSafeAreaInsets();
-  const fromMuscleActivity = from === "muscleActivity";
   const [metric, setMetric] = useState<ExerciseMetric | null>(null);
   const [range, setRange] = useState<Range>("3M");
   const [all, setAll] = useState(false);
@@ -202,8 +203,10 @@ export default function ExerciseScreen() {
     <BackLink label="Current workout" fallback="/workout/active" />
   ) : workoutId ? (
     <BackLink label="Workout" fallback={{ pathname: "/workout/[id]", params: { id: workoutId } }} />
-  ) : fromMuscleActivity ? (
+  ) : from === "progress" ? (
     <BackLink label="Progress" fallback="/progress" />
+  ) : from === "records" ? (
+    <BackLink label="Records" fallback="/records" />
   ) : (
     <BackLink label="Exercises" fallback="/exercises" />
   );
@@ -373,6 +376,7 @@ function Summary({
   onLive: () => void;
 }) {
   const styles = useStyles(sheet);
+  const aboveModal = useAboveModal();
   const metrics = useMemo(
     () => exerciseMetrics(history.type, history.usesBodyweight),
     [history.type, history.usesBodyweight],
@@ -599,6 +603,7 @@ function Summary({
                       id: record.workoutId,
                       back: history.name,
                       fromExercise: history.exerciseId,
+                      ...aboveModal,
                     },
                   }}
                   asChild
@@ -732,6 +737,7 @@ const SessionRow = memo(function SessionRow({
   last: boolean;
 }) {
   const styles = useStyles(sheet);
+  const aboveModal = useAboveModal();
   const date = new Date(session.time);
   const value = metric ? metricValue(session, metric) : null;
   const [figure, figureUnit] =
@@ -741,7 +747,7 @@ const SessionRow = memo(function SessionRow({
     <Link
       href={{
         pathname: "/workout/[id]",
-        params: { id: session.workoutId, back, fromExercise: exerciseId },
+        params: { id: session.workoutId, back, fromExercise: exerciseId, ...aboveModal },
       }}
       asChild
     >

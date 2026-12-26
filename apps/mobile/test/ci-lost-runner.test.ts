@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import type { Api } from "../../../.github/scripts/github-api.ts";
 import { rerunLostRunner } from "../../../.github/scripts/rerun-lost-runner.ts";
@@ -6,7 +7,7 @@ const LOST = "The job was not acquired by Runner of type hosted even after multi
 const CAPACITY =
   "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.";
 
-type Job = { id: number; conclusion: string; steps: unknown[]; messages?: string[] };
+type Job = { id: number; name?: string; conclusion: string; steps: unknown[]; messages?: string[] };
 const lostJob: Job = { id: 7, conclusion: "cancelled", steps: [], messages: [CAPACITY, LOST] };
 
 async function rerun({
@@ -37,7 +38,7 @@ async function rerun({
         head_repository: { full_name: "someone/leve", owner: { login: "someone" } },
       };
     if (path.startsWith(`/actions/runs/1/attempts/${attempt}/jobs`))
-      return { jobs: jobs.map((job) => ({ ...job, name: `job ${job.id}` })) };
+      return { jobs: jobs.map((job) => ({ name: `job ${job.id}`, ...job })) };
     const job = jobs.find(({ id }) => path === `/check-runs/${id}/annotations`);
     if (job) return (job.messages ?? []).map((message) => ({ message }));
     if (path === "/pulls?state=open&head=someone%3Afeature%2Fa")
@@ -66,6 +67,25 @@ it("reruns only the job that never got a runner", async () => {
   const passed: Job = { id: 4, conclusion: "success", steps: [{}] };
   expect(await rerun({ jobs: [passed, failed, lostJob] })).toEqual(["/actions/jobs/7/rerun"]);
   expect(await rerun({ jobs: [lostJob], event: "push" })).toEqual(["/actions/jobs/7/rerun"]);
+});
+
+// The names GitHub gives the jobs release.yml calls.
+it("decides again before it reruns a lost TestFlight build, but not for a lost upload", async () => {
+  const decide: Job = { id: 5, name: "deploy-ios / decide", conclusion: "success", steps: [{}] };
+  const build: Job = { ...lostJob, name: "deploy-ios / build" };
+  const publish: Job = { ...lostJob, name: "deploy-ios / publish" };
+  expect(await rerun({ jobs: [decide, build], event: "push" })).toEqual(["/actions/jobs/5/rerun"]);
+  expect(await rerun({ jobs: [decide, publish], event: "push" })).toEqual([
+    "/actions/jobs/7/rerun",
+  ]);
+  for (const [file, jobs] of [
+    ["release", ["deploy-ios"]],
+    ["testflight", ["decide", "build"]],
+  ] as const) {
+    const url = new URL(`../../../.github/workflows/${file}.yml`, import.meta.url);
+    for (const job of jobs)
+      expect(readFileSync(url, "utf8")).toMatch(new RegExp(`^  ${job}:\r?$`, "m"));
+  }
 });
 
 it("leaves jobs alone that failed, or that a newer push cancelled", async () => {

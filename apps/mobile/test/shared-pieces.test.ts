@@ -50,9 +50,8 @@ vi.mock("react-native-reanimated", () => {
     interpolateColor: () => "#000",
   };
 });
-vi.mock("react-native-safe-area-context", () => ({
-  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
+const safeArea = vi.hoisted(() => ({ top: 0, bottom: 0, left: 0, right: 0 }));
+vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => safeArea }));
 vi.mock("react-native-svg", () => ({
   default: "svg",
   Path: "path",
@@ -80,6 +79,11 @@ vi.mock("../src/ui/enter.tsx", () => ({
         "data-top": [props.style]
           .flat(2)
           .findLast((s): s is { top: number } => !!s && typeof s === "object" && "top" in s)?.top,
+        "data-max-height": [props.style]
+          .flat(2)
+          .findLast(
+            (s): s is { maxHeight: number } => !!s && typeof s === "object" && "maxHeight" in s,
+          )?.maxHeight,
       },
       children,
     ),
@@ -198,6 +202,32 @@ describe("the ⋯ menu", () => {
     expect(place.right).toBe(88);
   });
 
+  it("keeps clear of the status bar and the home indicator", () => {
+    const insets = { top: 59, bottom: 34 };
+    // Too tall for either side, it stops under the Dynamic Island and over the home indicator.
+    const tall = menuPlacement({ x: 0, y: 300, width: 44, height: 44 }, screen, 900, { insets });
+    expect(tall).toMatchObject({ top: 59, maxHeight: 844 - 34 - 59 });
+    // Room that the home indicator takes isn't room: this one opens upwards.
+    const low = menuPlacement({ x: 0, y: 560, width: 44, height: 44 }, screen, 212, { insets });
+    expect(low).toMatchObject({ bottom: 844 - 554, up: true, maxHeight: 554 - 59 });
+    // An anchor over the home indicator doesn't bring the menu down there with it.
+    const over = menuPlacement({ x: 0, y: 830, width: 44, height: 44 }, screen, 212, { insets });
+    expect(over).toMatchObject({ bottom: 34, up: true });
+  });
+
+  it("stays under a day it must not cover, as tall as the room there", () => {
+    const small = { width: 375, height: 667 };
+    const day = { x: 20, y: 120, width: 48, height: 60 };
+    const place = menuPlacement(day, small, 900, {
+      insets: { top: 20, bottom: 0 },
+      keepBelow: true,
+    });
+    expect(place).toMatchObject({ top: 186, up: false, maxHeight: 667 - 12 - 186 });
+    // Even where it would fit above.
+    const low = menuPlacement({ ...day, y: 500 }, small, 300, { keepBelow: true });
+    expect(low).toMatchObject({ top: 566, up: false, maxHeight: 667 - 12 - 566 });
+  });
+
   it("lists destructive actions last and closes before acting", async () => {
     const rename = vi.fn();
     const remove = vi.fn();
@@ -272,6 +302,23 @@ describe("the ⋯ menu", () => {
     );
     const menu = document.querySelector<HTMLElement>('[role="menu"]');
     expect(menu?.dataset.top).toBe("150");
+    // Kept under an anchor low on the screen, it takes only the room there, inside the safe area.
+    safeArea.bottom = 34;
+    await act(() =>
+      root.render(
+        h(PopoverMenu, {
+          anchor: { x: 100, y: 500, width: 44, height: 44 },
+          title: "Thursday",
+          keepBelow: true,
+          onClose,
+          items: Array.from({ length: 20 }, (_, i) => ({ label: `Lift ${i}`, onPress: open })),
+        }),
+      ),
+    );
+    const kept = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(kept?.dataset.top).toBe("550");
+    expect(kept?.dataset.maxHeight).toBe(String(844 - 34 - 550));
+    safeArea.bottom = 0;
     for (const spy of size) spy.mockRestore();
     await act(() => window.dispatchEvent(new Event("resize")));
   });

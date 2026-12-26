@@ -14,6 +14,7 @@ import {
 } from "../../../src/data/workout-notes.ts";
 import type { NoteComment, WorkoutNote } from "../../../src/model/types.ts";
 import { gutter, space, type } from "../../../src/theme.ts";
+import { useAboveModal } from "../../../src/ui/above-modal.ts";
 import { ActionSheet, DestructiveButton, useConfirmation } from "../../../src/ui/action-sheet.tsx";
 import { BackLink } from "../../../src/ui/back-link.tsx";
 import { BottomSheet } from "../../../src/ui/bottom-sheet.tsx";
@@ -58,6 +59,7 @@ export default function WorkoutNotesScreen() {
     original: WorkoutNote | null;
   } | null>(null);
   const drafts = useNoteDrafts();
+  const aboveModal = useAboveModal();
   const [listError, setListError] = useState<{ workoutId: string; message: string } | null>(null);
   const [deleting, setDeleting] = useState<WorkoutNote | null>(null);
   const readOnlyReason = workoutNoteReadOnlyReason(store);
@@ -162,7 +164,10 @@ export default function WorkoutNotesScreen() {
                     {
                       label: "Open source workout’s notes",
                       onPress: () =>
-                        router.push({ pathname: "/workout/notes/[id]", params: { id: workoutId } }),
+                        router.push({
+                          pathname: "/workout/notes/[id]",
+                          params: { id: workoutId, ...aboveModal },
+                        }),
                     },
                   ];
                   return (

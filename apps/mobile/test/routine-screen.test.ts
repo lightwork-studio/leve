@@ -1232,9 +1232,21 @@ it("marks only paired template exercises and hides the group after its partner i
     expect(headings()).toEqual(["Old press", "Second press"]);
     expect(menuLabels(root, "Old press")).not.toContain("Leave superset");
     expect(store.get("routine", "routine")?.content?.exercises).toEqual([entry, second, partner]);
+    const groupLabels = () =>
+      root
+        .findAllByType(Text)
+        .filter((node) => node.props.role === "group")
+        .map((node) => node.props.accessibilityLabel);
     await menuItem(root, "Second press", "Superset with Old press");
-    expect(headings()).toEqual(["Old press", "Superset 1", "Second press", "Superset 1"]);
+    // Next to each other, they share one card: its header, then each exercise lettered.
+    expect(headings()).toEqual(["Old press", "Second press"]);
+    expect(groupLabels()).toEqual([
+      "Superset 1, 2 rounds: Old press, Second press",
+      "2 sets, rep range, A in Superset 1",
+      "2 sets, rep range, B in Superset 1",
+    ]);
     await menuItem(root, "Old press", "Leave superset");
+    expect(groupLabels()).toEqual([]);
     expect(headings()).toEqual(["Old press", "Second press"]);
     await menuItem(root, "Second press", "Superset with Old press");
     await tapText(root, "Save routine");
@@ -2305,6 +2317,156 @@ it("saves a new routine from the leaving sheet, and leaves after Save routine wi
     expect(leaveSheet(root)).toBeUndefined();
     expect(leaving.left).toBe(2);
     expect(titles()).toEqual(["Arms", "Legs"]);
+  } finally {
+    await act(() => rendered?.unmount());
+    store.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("rests once per superset round in the editor, set from its card's header", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/round-rest",
+    appVersion: "test",
+  });
+  let rendered: ReactTestRenderer | undefined;
+  try {
+    const member = (id: string, exerciseName: string, restSeconds: number, supersetId = 3) => ({
+      ...entry,
+      id,
+      exerciseName,
+      supersetId,
+      restSeconds,
+      sets: [target],
+    });
+    const squat = member("squat", "Squat", 60);
+    const row = member("row", "Row", 90);
+    const curl = member("curl", "Curl", 120);
+    const plank = member("plank", "Plank", 30, 7);
+    store.put("routine", "routine", { ...routine, exercises: [squat, row, curl, plank] });
+    await act(() => {
+      rendered = create(createElement(RoutineDetails));
+    });
+    if (!rendered) throw Error("Missing editor");
+    const root = rendered.root;
+    const labelled = (label: string) => root.findAllByProps({ accessibilityLabel: label });
+    // One card: its header holds the round's rest, its last member's; the members hold none.
+    expect(labelled("Rest 2:00 after each round of Superset 1. Change it").length).toBeGreaterThan(
+      0,
+    );
+    for (const name of ["Squat", "Row", "Curl"])
+      expect(
+        root.findAll((n) => String(n.props.accessibilityLabel).startsWith(`${name} rest`)),
+      ).toEqual([]);
+    expect(labelled("Plank rest, 0:30. Change it").length).toBeGreaterThan(0);
+    await setRest(root, "Rest 2:00 after each round of Superset 1. Change it", 45);
+    await tapText(root, "Save routine");
+    expect(store.get("routine", "routine")?.content?.exercises).toMatchObject([
+      { id: "squat", restSeconds: 45 },
+      { id: "row", restSeconds: 45 },
+      { id: "curl", restSeconds: 45 },
+      { id: "plank", restSeconds: 30 },
+    ]);
+  } finally {
+    await act(() => rendered?.unmount());
+    store.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows a superset split by another exercise apart, each member setting the round's rest", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/split-round-rest",
+    appVersion: "test",
+  });
+  let rendered: ReactTestRenderer | undefined;
+  try {
+    const member = (
+      id: string,
+      exerciseName: string,
+      restSeconds: number,
+      supersetId: number | null,
+    ) => ({
+      ...entry,
+      id,
+      exerciseName,
+      supersetId,
+      restSeconds,
+      sets: [target],
+    });
+    const squat = member("squat", "Squat", 60, 3);
+    const plank = member("plank", "Plank", 30, null);
+    const row = member("row", "Row", 90, 3);
+    store.put("routine", "routine", { ...routine, exercises: [squat, plank, row] });
+    await act(() => {
+      rendered = create(createElement(RoutineDetails));
+    });
+    if (!rendered) throw Error("Missing editor");
+    const root = rendered.root;
+    const labelled = (label: string) => root.findAllByProps({ accessibilityLabel: label });
+    // No shared card: each member keeps its tag and shows the round's rest (Row's, the last).
+    expect(root.findAll((n) => n.type === Text && n.props.role === "group")).toEqual([]);
+    expect(
+      labelled("Squat rest, 1:30 after each round of Superset 1. Change it").length,
+    ).toBeGreaterThan(0);
+    await setRest(root, "Squat rest, 1:30 after each round of Superset 1. Change it", 75);
+    expect(
+      labelled("Row rest, 1:15 after each round of Superset 1. Change it").length,
+    ).toBeGreaterThan(0);
+    await tapText(root, "Save routine");
+    expect(store.get("routine", "routine")?.content?.exercises).toMatchObject([
+      { id: "squat", restSeconds: 75 },
+      { id: "plank", restSeconds: 30 },
+      { id: "row", restSeconds: 75 },
+    ]);
+  } finally {
+    await act(() => rendered?.unmount());
+    store.close();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("puts an exercise that leaves the middle of a superset after the members that stay", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  store = await openDeviceStore({
+    engine: createSqlJsEngine(await initSqlJs()),
+    path: "/leave-middle",
+    appVersion: "test",
+  });
+  let rendered: ReactTestRenderer | undefined;
+  try {
+    const member = (id: string, exerciseName: string) => ({
+      ...entry,
+      id,
+      exerciseName,
+      supersetId: 3,
+      sets: [target],
+    });
+    store.put("routine", "routine", {
+      ...routine,
+      exercises: [member("squat", "Squat"), member("row", "Row"), member("curl", "Curl")],
+    });
+    await act(() => {
+      rendered = create(createElement(RoutineDetails));
+    });
+    if (!rendered) throw Error("Missing editor");
+    const root = rendered.root;
+    await menuItem(root, "Row", "Leave superset");
+    const names = root
+      .findAllByType(Text)
+      .filter((node) => node.props.accessibilityRole === "header")
+      .map((node) => node.props.children);
+    expect(names).toEqual(["Squat", "Curl", "Row"]);
+    await tapText(root, "Save routine");
+    expect(store.get("routine", "routine")?.content?.exercises).toMatchObject([
+      { id: "squat", supersetId: 3 },
+      { id: "curl", supersetId: 3 },
+      { id: "row", supersetId: null },
+    ]);
   } finally {
     await act(() => rendered?.unmount());
     store.close();

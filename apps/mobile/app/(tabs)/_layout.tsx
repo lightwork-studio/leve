@@ -181,7 +181,10 @@ function TabsWeekBar({
       status={<SyncTag />}
       folded={folded}
       onHeight={onHeight}
-      onExercise={(id) => router.push({ pathname: "/exercise/[id]", params: { id } })}
+      // Only Progress lists a day's exercises.
+      onExercise={(id) =>
+        router.push({ pathname: "/exercise/[id]", params: { id, from: "progress" } })
+      }
     />
   );
 }

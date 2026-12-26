@@ -24,6 +24,8 @@
         "LEVE_APP_VARIANT": "preview",
         "EXPO_PUBLIC_BUILD_LABEL": "TestFlight Preview",
         "EXPO_PUBLIC_SAMPLE_DATA": "off",
+        "EXPO_PUBLIC_SYNC_URL": "https://leve-sync.weber-tim.workers.dev",
+        "EXPO_PUBLIC_HEVY_IMPORT_URL": "https://leve-hevy-import.weber-tim.workers.dev",
         "EXPO_PUBLIC_POSTHOG_KEY": "phc_QhE8WrixLhIYEBKqvD9jYjC82DWE2AnD4KthN6l9V41",
         "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_c3VidGxlLWxhZHliaXJkLTc0ODIuY2xlcmsuYWNjb3VudHMuZGV2JA=="
       }
@@ -38,7 +40,9 @@
         "EXPO_PUBLIC_BUILD_LABEL": "App Store",
         "EXPO_PUBLIC_SAMPLE_DATA": "off",
         "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_live_Y2xlcmsubGV2ZS50aW13ZWIuYXBwJA==",
-        "EXPO_PUBLIC_HEVY_IMPORT_URL": "https://hevy.leve.timweb.app"
+        "EXPO_PUBLIC_SYNC_URL": "https://sync.leve.timweb.app",
+        "EXPO_PUBLIC_HEVY_IMPORT_URL": "https://hevy.leve.timweb.app",
+        "LEVE_PRODUCTION_EAS_PROJECT_ID": "53805cbf-398e-4148-afb1-2748f465f94c"
       }
     }
   },

@@ -34,7 +34,10 @@ export function RecordRow({
   const [figure, figureUnit] = metricParts(record.metric, record.value, unit, settings);
   const what = recordName(record.metric, history.type);
   return (
-    <Link href={{ pathname: "/exercise/[id]", params: { id: record.exerciseId } }} asChild>
+    <Link
+      href={{ pathname: "/exercise/[id]", params: { id: record.exerciseId, from: "records" } }}
+      asChild
+    >
       <Tap
         accessibilityRole="link"
         accessibilityLabel={`Record: ${history.name}, ${what} ${metricLabel(record.metric, record.value, unit, settings)}, ${shortDay(record.time)}`}

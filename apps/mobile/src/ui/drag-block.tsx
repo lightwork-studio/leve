@@ -1,5 +1,6 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { PanResponder, Platform, View } from "react-native";
+import type { EdgeScroll } from "./edge-scroll.ts";
 import { haptic } from "./haptics.ts";
 import { GripIcon } from "./icons.tsx";
 import { themedStyles, useColors, useStyles } from "./themed.ts";
@@ -11,7 +12,9 @@ const SHRUNK = 0.86;
 
 /**
  * A block of rows that follows the finger while one of its grips is held. It reports how far it
- * has been dragged; the list around it decides where that lands and moves the other rows aside.
+ * has been dragged over the page; the list around it decides where that lands and moves the other
+ * rows aside. With `edge`, holding it near the top or bottom of the page scrolls the page, which
+ * counts as dragging it further.
  */
 export function DragBlock({
   lifted,
@@ -21,6 +24,7 @@ export function DragBlock({
   onGrab,
   onMove,
   onEnd,
+  edge,
   children,
 }: {
   lifted: boolean;
@@ -34,41 +38,64 @@ export function DragBlock({
   onMove: (dy: number) => void;
   /** The distance dragged when it is let go, or undefined when it never moved or was cancelled. */
   onEnd: (dy?: number) => void;
+  /** Scrolls the page this block is on. */
+  edge?: EdgeScroll;
   children: (grip: (label: string) => ReactNode) => ReactNode;
 }) {
   const styles = useStyles(sheet);
   const c = useColors();
   // The latest callbacks, for the gesture made once.
-  const handlers = useRef({ onStart, onGrab, onMove, onEnd });
-  handlers.current = { onStart, onGrab, onMove, onEnd };
-  const [pan] = useState(() => {
+  const handlers = useRef({ onStart, onGrab, onMove, onEnd, edge });
+  handlers.current = { onStart, onGrab, onMove, onEnd, edge };
+  const [{ pan, letGo }] = useState(() => {
+    let held = false;
     let dragging = false;
-    const end = (dy?: number) => {
-      const distance = dragging ? dy : undefined;
+    /** How far the finger has moved, and so the block over the page with what that scrolled. */
+    let finger = 0;
+    const distance = () => finger + (handlers.current.edge?.scrolled() ?? 0);
+    const report = () => handlers.current.onMove(distance());
+    const letGo = () => {
+      if (held) handlers.current.edge?.stop();
+      held = false;
       dragging = false;
-      handlers.current.onEnd(distance);
     };
-    return PanResponder.create({
+    const end = (dy?: number) => {
+      if (dy !== undefined) finger = dy;
+      const dragged = dragging && dy !== undefined ? distance() : undefined;
+      letGo();
+      handlers.current.onEnd(dragged);
+    };
+    const pan = PanResponder.create({
       onStartShouldSetPanResponder: () => true,
       onPanResponderTerminationRequest: () => false,
       // Start fires once the grip has acquired the responder, even on a scrolling page.
       onPanResponderStart: () => {
+        // Another finger landing mid-drag starts nothing new.
+        if (held) return;
+        held = true;
+        finger = 0;
+        handlers.current.edge?.start();
         handlers.current.onStart?.();
         // On web the grip's touch action handles the swipe and keeps the scrollbar in place.
         if (Platform.OS !== "web") handlers.current.onGrab();
       },
-      onPanResponderMove: (_, { dx, dy }) => {
+      onPanResponderMove: (_, { dx, dy, moveY }) => {
         if (!dragging) {
           if (Math.abs(dy) < DRAG_SLOP || Math.abs(dy) <= Math.abs(dx)) return;
           dragging = true;
           haptic.tap();
         }
-        handlers.current.onMove(dy);
+        finger = dy;
+        handlers.current.edge?.follow(moveY, dy, report);
+        report();
       },
       onPanResponderRelease: (_, { dy }) => end(dy),
       onPanResponderTerminate: () => end(),
     });
+    return { pan, letGo };
   });
+  // A block that goes while it is held never hears of its release.
+  useEffect(() => letGo, [letGo]);
   return (
     <View
       style={[

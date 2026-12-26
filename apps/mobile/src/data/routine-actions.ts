@@ -3,6 +3,7 @@ import { type EffortScale, LIMITS } from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
 import { effortValue, equivalentEffort, parseEffort, routineEffortScale } from "../model/effort.ts";
 import { correctionValues, type Draft, parseTyped } from "../model/log-values.ts";
+import { roundRestIndex, supersetMembers } from "../model/supersets.ts";
 import type { Settings } from "../model/types.ts";
 import type { BuiltInExercise } from "./exercises.ts";
 import { newId } from "./ids.ts";
@@ -211,4 +212,51 @@ export function writePlan(
       ),
     };
   });
+}
+
+/** The rest after a planned exercise's own sets, typed or stored: null while what is typed isn't a rest. */
+export function plannedRest(entry: PlannedExercise, settings: Settings): number | null {
+  return entry.restSecondsText !== undefined
+    ? parseRestSeconds(entry.restSecondsText)
+    : (entry.original?.restSeconds ?? settings.defaultRestSeconds);
+}
+
+/**
+ * The rest the editor shows for an exercise: in a superset the rest after each round, which is
+ * its last member's, as in the live workout (see roundRestIndex).
+ */
+export function roundRest(
+  plan: readonly PlannedExercise[],
+  index: number,
+  settings: Settings,
+): number | null {
+  const last =
+    plan[
+      roundRestIndex(
+        plan.map((entry) => entry.supersetId),
+        index,
+      )
+    ];
+  return last ? plannedRest(last, settings) : null;
+}
+
+/**
+ * Sets the rest after an exercise's sets. In a superset it is the rest after each round, which
+ * every member is given, so the routine holds no rest a workout from it wouldn't use.
+ */
+export function setRoundRest(
+  plan: readonly PlannedExercise[],
+  id: string,
+  seconds: number,
+): PlannedExercise[] {
+  const index = plan.findIndex((entry) => entry.id === id);
+  if (index < 0) return plan.slice();
+  const members = supersetMembers(
+    plan.map((entry) => entry.supersetId),
+    index,
+  );
+  const round = new Set(members.length ? members : [index]);
+  return plan.map((entry, i) =>
+    round.has(i) ? { ...entry, restSecondsText: String(seconds) } : entry,
+  );
 }

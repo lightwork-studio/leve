@@ -10,7 +10,7 @@ import { SyncClient, type Transport } from "@leve/sync";
 import { SyncService, serviceTransport } from "@leve/sync/server";
 import initSqlJs from "sql.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { conflicts, settleConflict } from "../src/data/conflicts.ts";
+import { conflicts, settleConflict, workoutEntrySuperset } from "../src/data/conflicts.ts";
 import { saveSettings, settingsContent } from "../src/data/settings-actions.ts";
 
 /* Real conflicts, made by two phones syncing one account through a real sync service. */
@@ -952,3 +952,283 @@ it.each([
     });
   },
 );
+
+it("says who a workout's exercise does its superset with, never the superset's random number", async () => {
+  const exercise = (id: string, name: string, position: number): JsonObject => ({
+    ...entry("w1"),
+    exerciseId: id,
+    exerciseName: name,
+    position,
+  });
+  const { a, b } = await twoPhones((store) => {
+    store.put("workout", "w1", workout("Push Day"));
+    store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1));
+    store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2));
+    store.put("workout_exercise", "e3", exercise("bicep-curl-dumbbell", "Curl", 3));
+  });
+  // One phone pairs the bench with the row, the other with the curl, each under a random number.
+  a.store.put("workout_exercise", "e1", {
+    ...exercise("bench-press-barbell", "Bench Press", 1),
+    supersetId: 734,
+  });
+  a.store.put("workout_exercise", "e2", {
+    ...exercise("bent-over-row-barbell", "Row", 2),
+    supersetId: 734,
+  });
+  b.store.put("workout_exercise", "e1", {
+    ...exercise("bench-press-barbell", "Bench Press", 1),
+    supersetId: 12,
+  });
+  b.store.put("workout_exercise", "e3", {
+    ...exercise("bicep-curl-dumbbell", "Curl", 3),
+    supersetId: 12,
+  });
+  await a.sync();
+  await b.sync();
+
+  const [conflict, ...rest] = conflicts(b.store);
+  expect(rest).toEqual([]);
+  expect(conflict?.key).toBe("workout:w1");
+  expect(conflict?.phone.lines).toEqual([{ label: "Bench Press · Superset", value: "With Curl" }]);
+  expect(conflict?.account.lines).toEqual([{ label: "Bench Press · Superset", value: "With Row" }]);
+  // The workout's own review says the same of each version.
+  const row = b.store.get("workout_exercise", "e1")!;
+  expect(workoutEntrySuperset(b.store, row, row.content!, "phone")).toBe("With Curl");
+  expect(workoutEntrySuperset(b.store, row, row.server!.content!, "account")).toBe("With Row");
+  const curl = b.store.get("workout_exercise", "e3")!;
+  expect(workoutEntrySuperset(b.store, curl, curl.content!, "phone")).toBe("With Bench Press");
+});
+
+it("leaves out a renumbered superset beside a real difference in a workout", async () => {
+  const exercise = (id: string, name: string, position: number, supersetId: number | null) => ({
+    ...entry("w1"),
+    exerciseId: id,
+    exerciseName: name,
+    position,
+    supersetId,
+  });
+  const { a, b } = await twoPhones((store) => {
+    store.put("workout", "w1", workout("Push Day"));
+    store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, null));
+    store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, null));
+  });
+  a.store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, 5));
+  a.store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 5));
+  b.store.put("workout_exercise", "e1", {
+    ...exercise("bench-press-barbell", "Bench Press", 1, 9),
+    restSeconds: 60,
+  });
+  b.store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 9));
+  await a.sync();
+  await b.sync();
+
+  const conflict = conflicts(b.store).find((item) => item.key === "workout:w1")!;
+  const shown = [...conflict.phone.lines, ...conflict.account.lines];
+  expect(shown.some((line) => /\b(5|9)\b/.test(line.value))).toBe(false);
+  // Row, only renumbered, is left out beside the real difference.
+  expect(conflict.phone.lines).toEqual([{ label: "Bench Press · Rest", value: "1:00" }]);
+  expect(conflict.account.lines).toEqual([{ label: "Bench Press · Rest", value: "1:30" }]);
+});
+
+it("says who a routine's exercise does its superset with when only membership differs", async () => {
+  const planned = (id: string, name: string, supersetId: number | null) => ({
+    id,
+    exerciseId: `${id}-exercise`,
+    exerciseName: name,
+    exerciseType: "weight_reps",
+    supersetId,
+    restSeconds: 90,
+    useRepRange: false,
+    sets: [
+      {
+        id: `${id}-t1`,
+        type: "normal",
+        weightKg: 50,
+        reps: 8,
+        repRangeMin: null,
+        repRangeMax: null,
+        distanceMeters: null,
+        durationSeconds: null,
+        count: null,
+        rpe: null,
+        repsInReserve: null,
+      },
+    ],
+  });
+  const routine = (exercises: JsonObject[]) => ({
+    title: "Push",
+    folderId: null,
+    position: 1,
+    effortScale: null,
+    exercises,
+  });
+  const { a, b } = await twoPhones((store) =>
+    store.put(
+      "routine",
+      "r1",
+      routine([
+        planned("x1", "Bench Press", null),
+        planned("x2", "Row", null),
+        planned("x3", "Curl", null),
+      ]),
+    ),
+  );
+  a.store.put(
+    "routine",
+    "r1",
+    routine([
+      planned("x1", "Bench Press", 734),
+      planned("x2", "Row", 734),
+      planned("x3", "Curl", null),
+    ]),
+  );
+  await a.sync();
+  b.store.put(
+    "routine",
+    "r1",
+    routine([
+      planned("x1", "Bench Press", 3),
+      planned("x2", "Row", null),
+      planned("x3", "Curl", 3),
+    ]),
+  );
+  await b.sync();
+
+  const conflict = conflicts(b.store).find((item) => item.key === "routine:r1")!;
+  expect(conflict.phone.lines).toEqual([
+    { label: "Bench Press", value: "1 set · 50 kg × 8" },
+    { label: "Bench Press · Superset", value: "With Curl" },
+    { label: "Row", value: "1 set · 50 kg × 8" },
+    { label: "Row · Superset", value: "None" },
+    { label: "Curl", value: "1 set · 50 kg × 8" },
+    { label: "Curl · Superset", value: "With Bench Press" },
+  ]);
+  expect(conflict.account.lines).toEqual([
+    { label: "Bench Press", value: "1 set · 50 kg × 8" },
+    { label: "Bench Press · Superset", value: "With Row" },
+    { label: "Row", value: "1 set · 50 kg × 8" },
+    { label: "Row · Superset", value: "With Bench Press" },
+    { label: "Curl", value: "1 set · 50 kg × 8" },
+    { label: "Curl · Superset", value: "None" },
+  ]);
+});
+
+it("says who renumbered exercises are with when only superset numbers differ, not just that they changed", async () => {
+  const exercise = (id: string, name: string, position: number, supersetId: number | null) => ({
+    ...entry("w1"),
+    exerciseId: id,
+    exerciseName: name,
+    position,
+    supersetId,
+  });
+  const planned = (id: string, name: string, supersetId: number | null) => ({
+    id,
+    exerciseId: `${id}-exercise`,
+    exerciseName: name,
+    exerciseType: "weight_reps",
+    supersetId,
+    restSeconds: 90,
+    useRepRange: false,
+    sets: [],
+  });
+  const routine = (number: number | null) => ({
+    title: "Push",
+    folderId: null,
+    position: 1,
+    effortScale: null,
+    exercises: [planned("x1", "Bench Press", number), planned("x2", "Row", number)],
+  });
+  const { a, b } = await twoPhones((store) => {
+    store.put("workout", "w1", workout("Push Day"));
+    store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, null));
+    store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, null));
+    store.put("routine", "r1", routine(null));
+  });
+  a.store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, 5));
+  a.store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 5));
+  a.store.put("routine", "r1", routine(5));
+  b.store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, 9));
+  b.store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 9));
+  b.store.put("routine", "r1", routine(9));
+  await a.sync();
+  await b.sync();
+
+  const all = conflicts(b.store);
+  const workoutConflict = all.find((item) => item.key === "workout:w1");
+  const same = [
+    { label: "Bench Press · Superset", value: "With Row" },
+    { label: "Row · Superset", value: "With Bench Press" },
+  ];
+  expect(workoutConflict?.phone.lines).toEqual(same);
+  expect(workoutConflict?.account.lines).toEqual(same);
+  const routineConflict = all.find((item) => item.key === "routine:r1");
+  expect(routineConflict?.phone.lines).toEqual(same);
+  expect(routineConflict?.account.lines).toEqual(same);
+});
+
+it("leaves out a routine's renumbered superset beside a real difference", async () => {
+  const planned = (id: string, name: string, supersetId: number | null) => ({
+    id,
+    exerciseId: `${id}-exercise`,
+    exerciseName: name,
+    exerciseType: "weight_reps",
+    supersetId,
+    restSeconds: 90,
+    useRepRange: false,
+    sets: [],
+  });
+  const routine = (title: string, number: number | null) => ({
+    title,
+    folderId: null,
+    position: 1,
+    effortScale: null,
+    exercises: [planned("x1", "Bench Press", number), planned("x2", "Row", number)],
+  });
+  const { a, b } = await twoPhones((store) => store.put("routine", "r1", routine("Push", null)));
+  a.store.put("routine", "r1", routine("Pull", 5));
+  b.store.put("routine", "r1", routine("Push", 9));
+  await a.sync();
+  await b.sync();
+
+  const conflict = conflicts(b.store).find((item) => item.key === "routine:r1");
+  expect(conflict?.phone.lines).toEqual([{ label: "Name", value: "Push" }]);
+  expect(conflict?.account.lines).toEqual([{ label: "Name", value: "Pull" }]);
+});
+
+it("reads the account's superset partners from copies kept from before a restore", async () => {
+  const exercise = (id: string, name: string, position: number, supersetId: number | null) => ({
+    ...entry("w1"),
+    exerciseId: id,
+    exerciseName: name,
+    position,
+    supersetId,
+  });
+  const { b } = await twoPhones((store) => {
+    store.put("workout", "w1", workout("Push Day"));
+    store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, 5));
+    store.put("workout_exercise", "e2", exercise("bent-over-row-barbell", "Row", 2, 5));
+  });
+  b.store.put("workout_exercise", "e1", exercise("bench-press-barbell", "Bench Press", 1, null));
+  b.store.put("workout_exercise", "e2", {
+    ...exercise("bent-over-row-barbell", "Row", 2, null),
+    restSeconds: 60,
+  });
+  // A restored server that never had the exercises: this phone keeps their last account copies.
+  await storage.close();
+  directory = mkdtempSync(join(tmpdir(), "leve-conflicts-restored-"));
+  storage = new ServerStorage({ engine: createNodeSqliteEngine(), directory, appVersion: "test" });
+  service = new SyncService({ storage });
+  const c = await phone("c");
+  c.store.put("workout", "w1", workout("Push Day"));
+  await c.sync();
+  // The restored server turns down this phone's edits, so they stay unsynced over the kept copies.
+  refuse = new Set(["workout_exercise:e1", "workout_exercise:e2"]);
+  await b.sync();
+
+  const bench = b.store.get("workout_exercise", "e1")!;
+  const row = b.store.get("workout_exercise", "e2")!;
+  expect(bench.server).toBeNull();
+  expect(row.server).toBeNull();
+  expect(workoutEntrySuperset(b.store, bench, bench.keptContent!, "account")).toBe("With Row");
+  expect(workoutEntrySuperset(b.store, bench, bench.content!, "phone")).toBe("None");
+});

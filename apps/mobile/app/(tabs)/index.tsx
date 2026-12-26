@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Platform, type ScrollView, Text, View } from "react-native";
+import { Platform, type ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
 import { useAppData } from "../../src/data/app-data.tsx";
 import {
@@ -34,6 +34,7 @@ import { ActionSheet } from "../../src/ui/action-sheet.tsx";
 import { afterFeedback } from "../../src/ui/after-feedback.ts";
 import { Button } from "../../src/ui/buttons.tsx";
 import { DragBlock } from "../../src/ui/drag-block.tsx";
+import { type EdgeScroll, type ScrollPlace, useEdgeScroll } from "../../src/ui/edge-scroll.ts";
 import { EmptyState } from "../../src/ui/empty-state.tsx";
 import { Enter } from "../../src/ui/enter.tsx";
 import { announce } from "../../src/ui/focus.ts";
@@ -50,7 +51,7 @@ import { BarAction, MainAction } from "../../src/ui/main-action.tsx";
 import { ModeTile } from "../../src/ui/mode-tile.tsx";
 import { NewFolderDialog } from "../../src/ui/new-folder-dialog.tsx";
 import { showToast } from "../../src/ui/notice.tsx";
-import { BarButton, TabScreen } from "../../src/ui/screen.tsx";
+import { BarButton, MainActionHeight, TabScreen } from "../../src/ui/screen.tsx";
 import { StartActions } from "../../src/ui/start-actions.tsx";
 import { Tap } from "../../src/ui/tap.tsx";
 import { themedStyles, useColors, useStyles } from "../../src/ui/themed.ts";
@@ -86,6 +87,13 @@ export default function TrainScreen() {
   // A header scrolled to the top lands under the folded week bar, so it stops that much short.
   const { covered } = useContext(WeekBarFoldContext);
   const reveal = useRef<string | null>(null);
+  // A routine dragged near the week bar, or near the tabs and main action, scrolls the page.
+  const place = useRef<ScrollPlace>({ y: 0, viewport: 0, content: 0 });
+  const { height: screenHeight } = useWindowDimensions();
+  const edge = useEdgeScroll(scroll, place, {
+    top: covered,
+    bottom: screenHeight - useContext(MainActionHeight),
+  });
   // A device runs one workout at a time. Tapping the running routine opens it again; tapping
   // another asks what to do with the running one first.
   // Stable callbacks, so rows that didn't change skip rendering again.
@@ -307,6 +315,8 @@ export default function TrainScreen() {
       // Letting go clears only a drag from this group.
       if (dy === null && current?.from !== key) return;
       lastHover.current = dy === null ? null : { key, id, dy };
+      // "Not in a folder", shown only while dragging, is measured afresh each time.
+      if (dy === null) layout.rows.delete(UNFILED_KEY);
       const target = dy === null ? null : overOther(key, id, dy);
       const next: Drop | null =
         dy === null
@@ -329,7 +339,7 @@ export default function TrainScreen() {
       dropNow.current = next;
       setDrop(next);
     },
-    [overOther],
+    [overOther, layout],
   );
   rehover.current = () => {
     const last = lastHover.current;
@@ -347,7 +357,7 @@ export default function TrainScreen() {
       // It asks for the folder and place shown, checked against that folder as shown: one that
       // changed or went since is refused, never filled somewhere else.
       const there = latest.current.groups.find((g) => groupKey(g) === to);
-      const folderId = to === "unfiled" ? null : to;
+      const folderId = to === UNFILED_KEY ? null : to;
       try {
         change((store) =>
           moveRoutineToFolder(store, routine.id, seen, folderId, target.seen, target.place),
@@ -376,12 +386,19 @@ export default function TrainScreen() {
     groupRuns.some((run) => run.open && run.groups.some((g) => groupKey(g) === drop.from))
       ? drop
       : null;
+  // With every routine in a folder, "Not in a folder" shows while one is dragged, to take it out.
+  const unfiling = shownDrop !== null && groups.every((group) => group.folder);
+  if (unfiling)
+    latest.current = {
+      groups: [...groups, UNFILED],
+      groupRuns: [...groupRuns, { open: false, groups: [UNFILED] }],
+    };
   const newFolder = useCallback(() => setCreatingFolder(true), []);
   const routineCount = groups.reduce((sum, group) => sum + group.routines.length, 0);
   const folderCount = groups.filter((group) => group.folder).length;
 
   return (
-    <TabScreen scrollRef={scroll} scrollEnabled={!gripHeld}>
+    <TabScreen scrollRef={scroll} place={place} scrollEnabled={!gripHeld}>
       {/* Settings sit beside the week over the tabs while Train is on show. */}
       <BarAction>
         <BarButton label="Settings" onPress={openSettings}>
@@ -479,7 +496,7 @@ export default function TrainScreen() {
               haptic.tap();
               // Its routines join the ones not in a folder: open that group to show them there.
               if (groups.some((g) => g.folder?.id === renaming.id && g.routines.length > 0))
-                setOpen((current) => new Set(current).add("unfiled"));
+                setOpen((current) => new Set(current).add(UNFILED_KEY));
               setRenaming(null);
             }}
           />
@@ -532,6 +549,7 @@ export default function TrainScreen() {
                     onGripHeld={setGripHeld}
                     onHover={hover}
                     onDragStart={remeasure}
+                    edge={edge}
                     onDropElsewhere={dropElsewhere}
                     layout={layout}
                     dropAt={shownDrop?.to === groupKey(group) ? shownDrop.place : null}
@@ -578,6 +596,18 @@ export default function TrainScreen() {
               <NewFolderRow first onPress={newFolder} />
             </Enter>
           )
+        )}
+        {/* Last, so nothing moves under the finger as it comes and goes. */}
+        {unfiling && (
+          <View style={styles.card} onLayout={remeasure}>
+            <ClosedGroup
+              group={UNFILED}
+              first
+              onToggle={toggle}
+              onNode={closedNode}
+              dropping={shownDrop.to === UNFILED_KEY}
+            />
+          </View>
         )}
       </View>
     </TabScreen>
@@ -636,7 +666,11 @@ const newRoutine = (folderId?: string) =>
     folderId ? { pathname: "/routine/new", params: { folder: folderId } } : "/routine/new",
   );
 
-const groupKey = (group: RoutineGroup) => group.folder?.id ?? "unfiled";
+/** The key of the routines not in a folder, among the folders' ids. */
+const UNFILED_KEY = "unfiled";
+const groupKey = (group: RoutineGroup) => group.folder?.id ?? UNFILED_KEY;
+/** The routines not in a folder, while there are none. */
+const UNFILED: RoutineGroup = { folder: null, routines: [] };
 const runKey = (groups: RoutineGroup[]) => groups.map(groupKey).join("+");
 
 interface Frame {
@@ -692,6 +726,7 @@ const OpenGroup = memo(function OpenGroup({
   onHover,
   onDragStart,
   onDropElsewhere,
+  edge,
   layout,
   dropAt,
   away,
@@ -713,6 +748,8 @@ const OpenGroup = memo(function OpenGroup({
   onDragStart: () => void;
   /** Moves a routine let go over another group to the place shown there, and says whether it was. */
   onDropElsewhere: (key: string, routine: RoutineCard, seen: readonly string[]) => boolean;
+  /** Scrolls the page while a routine is held near its top or bottom. */
+  edge: EdgeScroll;
   layout: TrainLayout;
   /** The place a routine dragged from another group would land here, if it is over this one. */
   dropAt: number | null;
@@ -840,6 +877,7 @@ const OpenGroup = memo(function OpenGroup({
               }}
               onMove={(dy) => take(routine.id, i, dy)}
               onEnd={endDrag}
+              edge={edge}
             >
               {(grip) => (
                 <EditRoutineRow

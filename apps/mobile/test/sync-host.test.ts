@@ -108,7 +108,7 @@ vi.mock("../src/data/conflicts.ts", () => ({
     pending.conflicts = pending.conflicts.filter((item) => item.key !== shown.key);
   },
 }));
-const route = vi.hoisted(() => ({ path: "/", pushed: [] as unknown[] }));
+const route = vi.hoisted(() => ({ path: "/", params: {}, pushed: [] as unknown[] }));
 vi.mock("expo-router", () => ({
   router: {
     push: (target: unknown) => {
@@ -116,6 +116,7 @@ vi.mock("expo-router", () => ({
     },
   },
   usePathname: () => route.path,
+  useGlobalSearchParams: () => route.params,
 }));
 /** Whether the build has a sync server of its own. */
 const config = vi.hoisted(() => ({ builtIn: true }));
@@ -263,7 +264,7 @@ beforeEach(() => {
   forgetAccountDeletionStates();
   setAccountBeingDeleted(null);
   Object.assign(pending, { conflicts: [], settled: [], refuse: null });
-  Object.assign(route, { path: "/exercises", pushed: [] });
+  Object.assign(route, { path: "/exercises", params: {}, pushed: [] });
   sessions.created.length = 0;
   updates.channel = null;
   opened.length = 0;
@@ -2192,6 +2193,20 @@ it("leads a conflict reviewed on its screen there, stays away meanwhile, and ask
   await render();
   await render();
   expect(screen()).toContain("Review it");
+});
+
+it("keeps a question off the screens above the live workout, even one from another phone", async () => {
+  pending.conflicts = [folderConflict("workout:w1", "Leg Day")];
+  // An exercise opened from the live workout, which runs on another phone: none is logged here.
+  route.path = "/exercise/bench";
+  route.params = { id: "bench", ...ABOVE_MODAL };
+  await render();
+  expect(screen()).toContain("Sync waits");
+  expect(screen()).not.toContain("Leg Day");
+  // The same page opened from the tabs is asked on.
+  route.params = { id: "bench" };
+  await render();
+  expect(screen()).toContain("Leg Day");
 });
 
 it("asks again after leaving a review screen it was already on", async () => {

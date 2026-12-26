@@ -25,11 +25,17 @@ it("signs App Store builds in with the production Clerk instance only", () => {
   }
 });
 
-it("imports Hevy links in App Store builds through the production Worker's domain", () => {
-  // In eas.json, not the EAS environment, so store OTA updates are bundled with it too.
-  expect(profiles.production.env.EXPO_PUBLIC_HEVY_IMPORT_URL).toBe("https://hevy.leve.timweb.app");
-  // Leve Dev and TestFlight previews set the development Worker in their EAS environments.
-  for (const name of ["development", "preview"]) {
-    expect(profiles[name].env.EXPO_PUBLIC_HEVY_IMPORT_URL).toBeUndefined();
+it("names every server a build uses, since the job that builds it can't ask EAS", () => {
+  const servers = ({ env }: { env: Record<string, string> }) => [
+    env.EXPO_PUBLIC_SYNC_URL,
+    env.EXPO_PUBLIC_HEVY_IMPORT_URL,
+  ];
+  // App Store builds use the production Workers through their domains, TestFlight the development ones.
+  expect(servers(profiles.production)).toEqual([
+    "https://sync.leve.timweb.app",
+    "https://hevy.leve.timweb.app",
+  ]);
+  for (const server of servers(profiles.preview)) {
+    expect(server).toMatch(/^https:\/\/leve-[a-z-]+\.weber-tim\.workers\.dev$/);
   }
 });

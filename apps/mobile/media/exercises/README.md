@@ -7,7 +7,7 @@ at the top of its screen and of its sheet in the current workout, and a small sq
 routine editor. Exercises without one keep the body figure, or their number in the workout and
 routine editor.
 
-For 78 exercises, tapping the poster on the detail screen plays or pauses a silent loop.
+For 108 exercises, tapping the poster on the detail screen plays or pauses a silent loop.
 The [video lookup](../../src/data/exercise-videos.ts) pairs each 1024 × 1024 MP4 in
 `../exercise-videos/` with the same basename here.
 
@@ -40,4 +40,7 @@ The [video lookup](../../src/data/exercise-videos.ts) pairs each 1024 × 1024 MP
   from the maintainers.
 
 [`apps/mobile/test/exercise-images.test.ts`](../../test/exercise-images.test.ts) checks the names,
-the thumbnails and that list against the catalog. Videos, stills and thumbnails are [pending rights review](../../../../LICENSES/LicenseRef-Leve-Exercise-Demos.txt).
+the thumbnails and that list against the catalog. See the
+[exercise media notice](../../../../LICENSES/LicenseRef-Leve-Exercise-Demos.txt) for reuse of the
+videos, stills and thumbnails and the [third-party notices](../../../../THIRD_PARTY_NOTICES.md)
+for the anatomy model credit.

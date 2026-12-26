@@ -22,139 +22,30 @@ jobs:
 
   # Each deploy job publishes only when its release secrets are configured. Forks have none, so
   # their deploy jobs skip with a warning instead of failing.
-  # Publishes an update, or says that the native layer needs a new build, which build-ios makes.
+  # Publishes an update, or builds the app in a job without credentials and uploads it to TestFlight.
   deploy-ios:
     needs: check
-    environment: testflight
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    # What its jobs may ask for. Only the one that records a build may write.
     permissions:
       contents: read
-      deployments: read
-    outputs:
-      build: ${{ steps.deploy.outputs.build }}
-      runtime: ${{ steps.deploy.outputs.runtime }}
-    # A slower run can finish CI later. Keep queued jobs so it cannot evict a newer revision.
-    concurrency:
-      group: deploy-ios-${{ github.ref }}
-      queue: max
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Check for TestFlight credentials
-        id: credentials
-        shell: bash
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
-          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
-        run: |
-          ready="$(bash .github/scripts/release-credentials.sh \
-            EXPO_TOKEN ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID)"
-          if [ "$ready" = false ]; then
-            echo "::warning::TestFlight secrets are not configured. Skipping the iOS deploy."
-          fi
-          echo "ready=$ready" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-        if: steps.credentials.outputs.ready == 'true'
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.credentials.outputs.ready == 'true'
-        with:
-          node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile
-        if: steps.credentials.outputs.ready == 'true'
-      - name: Publish an update, or say that a build is needed
-        id: deploy
-        if: steps.credentials.outputs.ready == 'true'
-        working-directory: apps/mobile
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          # Reads which build TestFlight has.
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ github.sha }}
-          FORCE_BUILD: ${{ inputs.build == true }}
-          LEVE_RELEASE_BASE: ${{ vars.LEVE_RELEASE_BASE }}
-        run: |
-          : "${LEVE_RELEASE_BASE:?Set the release base before enabling TestFlight deployments.}"
-          COMMIT="${COMMIT::7}" ./scripts/deploy-ios.sh
-
-  # Builds on a GitHub macOS runner, free for public repositories, instead of EAS's build servers,
-  # then uploads to TestFlight. The script decides again, so a build that finished while this one
-  # waited makes it publish an update instead.
-  build-ios:
-    needs: deploy-ios
-    environment: testflight
-    if: github.ref == 'refs/heads/main' && needs.deploy-ios.outputs.build == 'true'
-    # Xcode 27 (iOS 27 SDK) only comes on this image. App Store Connect requires it from April 2027.
-    runs-on: xcode-27
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      deployments: read
-    outputs:
-      built: ${{ steps.build.outputs.built }}
-    # One group with deploy-ios: both can publish updates, which must go out in commit order.
-    concurrency:
-      group: deploy-ios-${{ github.ref }}
-      queue: max
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version-file: .node-version
-      - run: pnpm install --frozen-lockfile
-      - name: Build, upload to TestFlight, or publish an update
-        id: build
-        working-directory: apps/mobile
-        env:
-          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          # Reads which build TestFlight has.
-          GH_TOKEN: ${{ github.token }}
-          # The script takes it out of the environment and writes it to a file only for the upload.
-          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
-          ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
-          ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
-          COMMIT: ${{ github.sha }}
-          FORCE_BUILD: ${{ inputs.build == true }}
-          LEVE_RELEASE_BASE: ${{ vars.LEVE_RELEASE_BASE }}
-          LEVE_BUILD_HERE: "true"
-          LEVE_DECIDED_RUNTIME: ${{ needs.deploy-ios.outputs.runtime }}
-        run: |
-          : "${LEVE_RELEASE_BASE:?Set the release base before enabling TestFlight deployments.}"
-          COMMIT="${COMMIT::7}" ./scripts/deploy-ios.sh
-
-  # Records the build TestFlight just got, so later pushes with its runtime ship as updates. It is a
-  # job of its own because build-ios runs dependency code, which must not get a token that can write.
-  # If it fails, re-run it alone: without the record, the next push builds again.
-  record-ios-build:
-    needs: build-ios
-    if: needs.build-ios.outputs.built != ''
-    runs-on: ubuntu-latest
-    permissions:
       deployments: write
-    steps:
-      - name: Record the build's runtime
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUNTIME: ${{ needs.build-ios.outputs.built }}
-        run: |
-          if [[ ! "$RUNTIME" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Not a runtime version: $RUNTIME" >&2
-            exit 1
-          fi
-          # deploy-ios.sh looks it up by this environment and task.
-          gh api "repos/$GITHUB_REPOSITORY/deployments" --jq .url \
-            -f ref="$GITHUB_SHA" -f environment=testflight -f task=ios-build \
-            -f description="iOS build on TestFlight" -f "payload[runtime]=$RUNTIME" \
-            -F auto_merge=false -F 'required_contexts[]'
+    # A native build runs in here, and other workflows restore main's caches.
+    cache-mode: none
+    # Held until the new build is recorded, so updates and builds go out in commit order. A slower
+    # run can finish CI later: queued jobs are kept, so it cannot evict a newer revision.
+    concurrency:
+      group: deploy-ios-${{ github.ref }}
+      queue: max
+    uses: ./.github/workflows/testflight.yml
+    with:
+      build: ${{ inputs.build == true }}
+    # From the testflight environment, which only its jobs in there name.
+    secrets:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+      ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+      ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
 
   # The development sync Worker (`leve-sync`), used by Leve Dev and TestFlight preview builds. The
   # production Worker deploys from release tags in the App Store workflow.

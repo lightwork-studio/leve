@@ -5,6 +5,7 @@ import { router } from "expo-router";
 import { useState } from "react";
 import { Text, View } from "react-native";
 import { useAppData } from "../data/app-data.tsx";
+import { workoutEntrySuperset } from "../data/conflicts.ts";
 import { readSettings, rejectedWorkoutDeletion } from "../data/read.ts";
 import {
   deletedWorkoutReview,
@@ -17,6 +18,7 @@ import {
 } from "../data/workout-review.ts";
 import type { WorkoutSet } from "../model/types.ts";
 import { radius, space, type } from "../theme.ts";
+import { isAboveModal, useAboveModal } from "./above-modal.ts";
 import { DestructiveButton } from "./action-sheet.tsx";
 import { Button } from "./buttons.tsx";
 import { FieldError } from "./field.tsx";
@@ -31,9 +33,12 @@ function Version({
   showCreatedAt,
   headerDifferences = [],
   owner,
+  superset,
   divided = false,
 }: {
   divided?: boolean;
+  /** Who an exercise does its superset with in this version (see workoutEntrySuperset). */
+  superset?: string | undefined;
   kind: string;
   label: string;
   content: JsonObject | null;
@@ -84,7 +89,7 @@ function Version({
         <>
           <Text style={styles.text}>Rest: {entry.restSeconds} seconds</Text>
           <Text style={styles.text}>
-            Order: {entry.position} · Superset: {entry.supersetId ?? "None"}
+            Order: {entry.position} · Superset: {superset ?? "None"}
           </Text>
           <Text style={styles.text}>
             {entry.exerciseType} · {entry.exerciseId}
@@ -111,6 +116,8 @@ export function WorkoutSyncReview({
 }) {
   const styles = useStyles(sheet);
   const { change, store } = useAppData();
+  const aboveModal = useAboveModal();
+  const overLive = isAboveModal({ params: aboveModal });
   const [error, setError] = useState("");
   const rest = record.kind === "workout_rest";
   const withheld =
@@ -134,17 +141,20 @@ export function WorkoutSyncReview({
   const sets = exerciseDeletionSets(store, record);
   const restoreExercise = needsExerciseRestore(record);
   const settings = readSettings(store);
+  /**
+   * Leaves for a workout. Above the live workout it goes back to that one, which is open already,
+   * rather than open it a second time or the tabs over it.
+   */
+  const openWorkout = (id: string, endedAt: unknown) => {
+    if (endedAt) router.replace({ pathname: "/workout/[id]", params: { id, ...aboveModal } });
+    else if (overLive) router.dismissTo("/workout/active");
+    else router.replace("/workout/active");
+  };
   const decide = (choice: Resolution["choice"]) => {
     try {
       const resolved = change((db) => resolveWorkoutRecord(db, workoutId, record, choice, sets));
       setError("");
-      if (restoreWorkout && resolved?.content) {
-        router.replace(
-          resolved.content.endedAt
-            ? { pathname: "/workout/[id]", params: { id: workoutId } }
-            : "/workout/active",
-        );
-      }
+      if (restoreWorkout && resolved?.content) openWorkout(workoutId, resolved.content.endedAt);
       onResolved?.();
     } catch (e) {
       setError((e as Error).message);
@@ -169,13 +179,9 @@ export function WorkoutSyncReview({
     if (!recovery) return;
     try {
       const saved = change((db) => recoverDeletedWorkout(db, workoutId, record, recovery, choice));
-      if (choice === "save_as_new" && saved?.content) {
-        router.replace(
-          saved.content.endedAt
-            ? { pathname: "/workout/[id]", params: { id: saved.id } }
-            : "/workout/active",
-        );
-      } else router.replace("/(tabs)/history");
+      if (choice === "save_as_new" && saved?.content) openWorkout(saved.id, saved.content.endedAt);
+      else if (overLive) router.dismissTo("/workout/active");
+      else router.replace("/(tabs)/history");
     } catch (e) {
       setError((e as Error).message);
     }
@@ -196,6 +202,11 @@ export function WorkoutSyncReview({
               !jsonEqual(record.content?.[field] ?? null, record.server?.content?.[field] ?? null),
           )
         : [];
+  /** Who an exercise does its superset with in one version, as the conflict popup says it. */
+  const supersetOf = (content: JsonObject | null | undefined, side: "phone" | "account") =>
+    record.kind === "workout_exercise" && content
+      ? workoutEntrySuperset(store, record, content, side)
+      : undefined;
   const localOwner = record.content?.workoutId;
   const remoteContent = record.server?.content ?? record.keptContent;
   const remoteOwner = remoteContent?.workoutId;
@@ -235,6 +246,7 @@ export function WorkoutSyncReview({
           showCreatedAt={showCreatedAt}
           label="This device"
           content={record.content}
+          superset={supersetOf(record.content, "phone")}
           fallback={record.deleted ? "Deleted on this device" : "Unavailable"}
         />
         <Version
@@ -245,6 +257,7 @@ export function WorkoutSyncReview({
           label={restoreWorkout && !record.server ? "Previous server copy" : "Server"}
           divided
           content={record.server?.content ?? record.keptContent}
+          superset={supersetOf(record.server?.content ?? record.keptContent, "account")}
           fallback={
             record.server?.state === "deleted"
               ? "Deleted on the server"

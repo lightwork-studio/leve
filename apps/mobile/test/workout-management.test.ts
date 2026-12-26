@@ -78,6 +78,7 @@ import { writeWorkoutNote } from "../src/data/workout-notes.ts";
 import { currentEntryIndex, emptyWorkoutSet } from "../src/model/live.ts";
 import { heldRecords } from "../src/model/progress.ts";
 import type { WorkoutSet } from "../src/model/types.ts";
+import { ABOVE_MODAL } from "../src/ui/above-modal.ts";
 import { ExerciseCardNotes } from "../src/ui/exercise-card-notes.tsx";
 import { KeptNotes } from "../src/ui/kept-notes.tsx";
 import { MiniPlayer } from "../src/ui/live/mini-player.tsx";
@@ -104,7 +105,13 @@ let version = 0;
 let historyVersion = 0;
 let preventRemoval = false;
 let detailId: string;
-let detailReturn: { back?: string; fromExercise?: string; from?: string; workoutId?: string } = {};
+let detailReturn: {
+  back?: string;
+  fromExercise?: string;
+  from?: string;
+  workoutId?: string;
+  aboveModal?: string;
+} = {};
 let activeEntryId: string | undefined;
 /** When on, a press on anything that drags (a sheet's header) acts as a long drag down. */
 const dragging = vi.hoisted(() => ({ onPress: false }));
@@ -5013,6 +5020,56 @@ it("opens a routine draft from the completed workout with its source ID", async 
   expect(store.list("routine")).toHaveLength(0);
 });
 
+it("marks every screen opened above the live workout, however deep", async () => {
+  const workout = beginWorkout(store);
+  const entry = addExercise(store, workout, EXERCISES.bench, 60);
+  const set = store.list("workout_set", { parentId: entry })[0];
+  if (!set) throw Error("Missing bench set");
+  logSet(store, set.id, { weightKg: 42, reps: 8 });
+  finishWorkout(store, workout, { title: "Press practice", countForRoutine: false });
+  const links = () =>
+    Array.from(host.querySelectorAll<HTMLElement>("[data-destination]")).map((node) =>
+      JSON.parse(node.dataset.destination ?? "null"),
+    );
+  /** Opens a screen with the params a link to it carries, as the router does. */
+  const open = async (screen: Parameters<typeof h>[0], { id, ...rest }: { id: string }) => {
+    detailId = id;
+    detailReturn = rest;
+    await act(() => root.render(h("div")));
+    await act(() => root.render(h(screen)));
+  };
+  // The exercise's page as the live workout opens it: its records and sessions open workouts.
+  await open(ExerciseScreen, { id: EXERCISES.bench.id, ...ABOVE_MODAL });
+  const workouts = links();
+  expect(workouts.length).toBeGreaterThan(1);
+  for (const link of workouts)
+    expect(link).toMatchObject({ pathname: "/workout/[id]", params: { aboveModal: "1" } });
+  // Everything that workout opens.
+  await open(WorkoutDetailScreen, workouts[0].params);
+  const exercises = links();
+  expect(exercises).toEqual([
+    {
+      pathname: "/exercise/[id]",
+      params: { id: EXERCISES.bench.id, workoutId: workout, aboveModal: "1" },
+    },
+  ]);
+  await press("Workout options");
+  await press("Workout notes");
+  expect(pushRoute).toHaveBeenLastCalledWith({
+    pathname: "/workout/notes/[id]",
+    params: { id: workout, aboveModal: "1" },
+  });
+  await press("Workout options");
+  await press("Save as routine");
+  expect(pushRoute).toHaveBeenLastCalledWith({
+    pathname: "/routine/new",
+    params: { fromWorkout: workout, aboveModal: "1" },
+  });
+  // And back to an exercise's page, one level further.
+  await open(ExerciseScreen, exercises[0].params);
+  expect(links()[0]).toMatchObject({ params: { aboveModal: "1" } });
+});
+
 it("keeps the workout menu beside Review while the details have a sync issue", async () => {
   detailId = beginWorkout(store);
   const entry = addExercise(store, detailId, EXERCISES.bench, 30);
@@ -5134,7 +5191,8 @@ it("shows the chart and records before the sessions wherever the exercise is ope
     { name: "Exercises", entry: undefined, from: {} },
     { name: "Current workout", entry: liveEntry, from: {} },
     { name: "Workout", entry: undefined, from: { workoutId: workouts[0] } },
-    { name: "Progress", entry: undefined, from: { from: "muscleActivity" } },
+    { name: "Records", entry: undefined, from: { from: "records" } },
+    { name: "Progress", entry: undefined, from: { from: "progress" } },
   ];
   for (const origin of origins) {
     detailId = EXERCISES.bench.id;
@@ -5159,7 +5217,12 @@ it("shows the chart and records before the sessions wherever the exercise is ope
   });
   canGoBack.mockReturnValue(false);
   await press("Back to Progress");
-  expect(replaceRoute).toHaveBeenCalledWith("/progress");
+  expect(replaceRoute).toHaveBeenLastCalledWith("/progress");
+  detailReturn = { from: "records" };
+  await act(() => root.render(h("div")));
+  await act(() => root.render(h(ExerciseScreen)));
+  await press("Back to Records");
+  expect(replaceRoute).toHaveBeenLastCalledWith("/records");
 });
 
 it("shows each superset on the live and completed cards independently of its template", async () => {
@@ -9182,4 +9245,57 @@ it("lists records an exercise reached for the first time after earlier sessions 
   await act(() => root.render(h(WorkoutDetailScreen)));
   expect(host.textContent).toContain("First time logged");
   expect(labels().some((label) => label?.startsWith("Heaviest weight"))).toBe(false);
+});
+
+it("shows a superset as one card on a completed workout, with its rounds and rest once", async () => {
+  const exercises = [
+    ["Press", 4, 60],
+    ["Row", 4, 90],
+    ["Curl", null, 30],
+  ] as const;
+  const plan = exercises.map(([name, supersetId, restSeconds], i) => ({
+    id: `entry-${i}`,
+    exerciseId: EXERCISES.bench.id,
+    exerciseName: name,
+    exerciseType: "weight_reps",
+    supersetId,
+    restSeconds,
+    useRepRange: false,
+    sets: [0, 1].map((n) => ({
+      id: `target-${i}-${n}`,
+      type: "normal",
+      weightKg: 30,
+      reps: 6,
+      durationSeconds: null,
+      distanceMeters: null,
+      count: null,
+      rpe: null,
+      repRangeMin: null,
+      repRangeMax: null,
+    })),
+  }));
+  store.put("routine", "joined", { title: "Joined", folderId: null, position: 0, exercises: plan });
+  detailId = beginWorkout(store, "joined");
+  for (const entry of store.list("workout_exercise", { parentId: detailId }))
+    for (const set of store.list("workout_set", { parentId: entry.id }))
+      logSet(store, set.id, { weightKg: 30, reps: 6 });
+  finishWorkout(store, detailId, { title: "Joined", countForRoutine: false });
+  await act(() => root.render(h(WorkoutDetailScreen)));
+
+  // One header for the pair: its rounds and the rest after each, the last member's.
+  const header = host.querySelector('[aria-label="Superset 1, 2 rounds, rest 1:30: Press, Row"]');
+  expect(header?.textContent).toBe("Superset · 2 roundsrest 1:30");
+  // Each member lettered under it, without a tag of its own; the exercise on its own unchanged.
+  const links = Array.from(host.querySelectorAll('[aria-label$="trend and history"]'));
+  expect(links.map((link) => link.getAttribute("aria-label"))).toEqual([
+    "Press, A in Superset 1, trend and history",
+    "Row, B in Superset 1, trend and history",
+    "Curl, trend and history",
+  ]);
+  expect(links.map((link) => link.textContent)).toEqual([
+    "APressTrend ›",
+    "BRowTrend ›",
+    "CurlTrend ›",
+  ]);
+  expect(host.textContent).not.toContain("Superset 1");
 });

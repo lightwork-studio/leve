@@ -24,9 +24,13 @@ vi.mock("react-native", () => ({
   View: "View",
   Text: "Text",
   StyleSheet: { create: (s: object) => s },
+  useWindowDimensions: () => ({ width: 390, height: 844 }),
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 30 }) }));
-vi.mock("../src/ui/screen.tsx", () => ({ TabScreen: "Screen", BarButton: "BarButton" }));
+vi.mock("../src/ui/screen.tsx", async () => {
+  const { createContext } = await import("react");
+  return { TabScreen: "Screen", BarButton: "BarButton", MainActionHeight: createContext(120) };
+});
 // The slot draws what a screen offers elsewhere; here the offer stays in the tree to be inspected.
 vi.mock("../src/ui/main-action.tsx", () => ({ MainAction: "MainAction", BarAction: "BarAction" }));
 vi.mock("../src/ui/commit-button.tsx", () => ({ CommitButton: "CommitButton" }));
@@ -1241,6 +1245,129 @@ it("drags a routine onto another folder, open or closed, and back over its own t
       1,
     ]);
     expect(moveRoutine).toHaveBeenCalledTimes(1);
+  } finally {
+    activeTitle = "Bench";
+    groupsOverride = null;
+    change.mockReset();
+    await act(() => screen?.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers Not in a folder while a routine is dragged, when every routine is in a folder", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  activeTitle = null;
+  for (const mock of [change, moveRoutineToFolder, announce]) mock.mockReset();
+  const row = (id: string) => ({
+    id,
+    title: `Routine ${id}`,
+    exerciseNames: [],
+    exerciseCount: 0,
+    daysSinceLast: null,
+  });
+  const home = { folder: { id: "Home", content: { title: "Home", position: 1 } } };
+  groupsOverride = [{ ...home, routines: ["a", "b"].map(row) }];
+  let screen: ReactTestRenderer | undefined;
+  try {
+    // Home is open at 100, its rows from 144; the row for no folder comes at 400.
+    await act(() => {
+      screen = create(createElement(TrainScreen), {
+        createNodeMock: (element) => ({
+          measureLayout: (_within: unknown, done: (...at: number[]) => void) => {
+            const { accessibilityState } = element.props as {
+              accessibilityState?: { expanded?: boolean };
+            };
+            if (accessibilityState?.expanded === false) done(0, 400, 398, 58);
+            else done(0, 100, 398, 260);
+          },
+        }),
+      });
+    });
+    if (!screen) throw Error("Train did not mount");
+    const root = screen.root;
+    const store = { name: "store" };
+    const frame = (y: number, height: number) => ({ nativeEvent: { layout: { y, height } } });
+    const block = (id: string) =>
+      root
+        .findAllByType("DragBlock" as never)
+        .find(
+          (b) =>
+            b.findAll((n) => n.props.accessibilityLabel === `Drag to reorder Routine ${id}`).length,
+        );
+    const unfiled = () =>
+      root.findAll(
+        (n) =>
+          n.type === ("Tap" as never) &&
+          n.props.accessibilityState?.expanded === false &&
+          n.findAll((t) => t.type === Text && t.props.children === "Not in a folder").length > 0,
+      );
+    await act(() => press(root, "Edit routines"));
+    // Nothing to drop until something is dragged.
+    expect(unfiled()).toHaveLength(0);
+    for (const b of root.findAllByType("DragBlock" as never))
+      b.find((n) => n.type === View && typeof n.props.onLayout === "function").props.onLayout(
+        frame(0, 80),
+      );
+    root
+      .find(
+        (n) =>
+          n.type === View &&
+          typeof n.props.onLayout === "function" &&
+          n.children.some((child) => typeof child !== "string" && "lifted" in child.props),
+      )
+      .props.onLayout(frame(44, 0));
+
+    const grab = async () => {
+      await act(() => block("a")?.props.onStart());
+      await act(() => block("a")?.props.onGrab());
+      expect(unfiled()).toHaveLength(1);
+      // It is measured as it lays out.
+      await act(() => unfiled()[0]?.parent?.parent?.props.onLayout(frame(400, 58)));
+    };
+    const marked = () =>
+      [unfiled()[0]?.props.style]
+        .flat()
+        .some((s: { backgroundColor?: string } | false) => !!s && !!s.backgroundColor);
+    // Let go elsewhere, it goes again and nothing moved.
+    await grab();
+    expect(marked()).toBe(false);
+    await act(() => block("a")?.props.onEnd(0));
+    expect(unfiled()).toHaveLength(0);
+    expect(change).not.toHaveBeenCalled();
+
+    // Routine a's middle starts at 184: dragged 240 it is over the row.
+    await grab();
+    // Held at the main action (120 tall), it scrolls the page it is on.
+    const frames: ((now: number) => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: (now: number) => void) => frames.push(run));
+    vi.stubGlobal("cancelAnimationFrame", () => frames.splice(0));
+    const page = root.findByType("Screen" as never).props;
+    const scrollTo = vi.fn();
+    page.scrollRef.current = { scrollTo, getInnerViewNode: () => ({ offsetHeight: 2000 }) };
+    Object.assign(page.place.current, { y: 10, viewport: 844, content: 2000 });
+    const { edge } = block("a")?.props ?? {};
+    edge.start();
+    edge.follow(724, 240, () => {});
+    for (const now of [20, 40]) frames.shift()?.(now);
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ y: 28, animated: false });
+    edge.stop();
+    await act(() => block("a")?.props.onMove(240));
+    expect(marked()).toBe(true);
+    await act(() => block("a")?.props.onEnd(240));
+    change.mock.calls[0]?.[0](store);
+    expect(moveRoutineToFolder.mock.calls).toEqual([[store, "a", ["a", "b"], null, [], 0]]);
+    expect(announce).toHaveBeenLastCalledWith("Routine a moved out of its folder");
+    // The routines not in a folder now show in their own right, open, and only once.
+    groupsOverride = [
+      { ...home, routines: [row("b")] },
+      { folder: null, routines: [row("a")] },
+    ];
+    await act(() => screen?.update(createElement(TrainScreen)));
+    await act(() => block("b")?.props.onGrab());
+    expect(unfiled()).toHaveLength(0);
+    expect(
+      root.findAll((n) => n.type === Text && n.props.children === "Not in a folder"),
+    ).toHaveLength(1);
   } finally {
     activeTitle = "Bench";
     groupsOverride = null;

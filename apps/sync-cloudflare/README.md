@@ -344,9 +344,9 @@ OTA fixes don't change the server; a server fix ships with a new release tag.
 
 A rollback of the development Worker lasts until the next `main` commit deploys over it. A
 rollback of the production Worker lasts until a newer release deploys, or until the newest
-release's App Store run is re-run; re-running it also queues another store build unless the
-`app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY` and remove
-`CLERK_ISSUER` from its GitHub environment, so the next deploy can't derive the key again.
+release's App Store run is re-run; re-running it also builds the app again, and uploads it
+unless the `app-store` approval is rejected. To keep either one off, delete its `CLERK_JWT_KEY`
+and remove `CLERK_ISSUER` from its GitHub environment, so the next deploy can't derive the key again.
 
 ### Setting up CI deploys
 

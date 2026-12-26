@@ -87,6 +87,8 @@ export default function RootLayout() {
               { name: "workout/finish", transition: "cover" },
               { name: "exercises", transition: "push" },
               { name: "exercise/[id]", transition: "push" },
+              { name: "routine/[id]", transition: "push" },
+              { name: "routine/new", transition: "push" },
               { name: "settings", transition: "push" },
               { name: "connect", transition: "push" },
               { name: "wrapped", transition: "cover" },

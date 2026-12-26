@@ -128,7 +128,10 @@ export default function ProgressScreen() {
             return (
               <Link
                 key={history.exerciseId}
-                href={{ pathname: "/exercise/[id]", params: { id: history.exerciseId } }}
+                href={{
+                  pathname: "/exercise/[id]",
+                  params: { id: history.exerciseId, from: "progress" },
+                }}
                 asChild
               >
                 <Tap
