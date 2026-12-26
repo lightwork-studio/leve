@@ -6,9 +6,11 @@
 // gets from EAS, and this signs that app and the extensions in it.
 //
 // Takes LEVE_UNSIGNED_APP, the archive build-app.sh wrote, and LEVE_EXPECTED_RUNTIME, the runtime
-// version the app must have been built with.
+// version the app must have been built with. Writes the build number to LEVE_BUILD_NUMBER_FILE, if
+// set, once the app is signed, so nobody has to read it back out of the app.
 "use strict";
 const { execFileSync } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { signApp } = require("./sign-app.cjs");
 
@@ -27,6 +29,7 @@ const { job } = JSON.parse(Buffer.from(input, "base64").toString("utf8"));
 if (job?.platform !== "ios") refuse(`the job is for ${job?.platform}, not ios.`);
 
 const { LEVE_UNSIGNED_APP, LEVE_EXPECTED_RUNTIME, EAS_LOCAL_BUILD_ARTIFACT_PATH } = process.env;
+const { LEVE_BUILD_NUMBER_FILE } = process.env;
 if (!LEVE_UNSIGNED_APP) refuse("LEVE_UNSIGNED_APP names no app to sign.");
 if (!EAS_LOCAL_BUILD_ARTIFACT_PATH) refuse("eas build needs --output.");
 
@@ -78,6 +81,7 @@ try {
       runtime: LEVE_EXPECTED_RUNTIME,
     },
   });
+  if (LEVE_BUILD_NUMBER_FILE) writeFileSync(LEVE_BUILD_NUMBER_FILE, job.version.buildNumber);
 } catch (error) {
   refuse(error.message);
 }

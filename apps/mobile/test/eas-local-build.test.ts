@@ -75,6 +75,7 @@ const publishing = {
   EXPO_TOKEN: "expo-token",
   LEVE_UNSIGNED_APP: "app.tar",
   LEVE_EXPECTED_RUNTIME: "native-runtime",
+  LEVE_BUILD_NUMBER_FILE: "",
   EAS_LOCAL_BUILD_ARTIFACT_PATH: "Leve.ipa",
 };
 const build = (input: unknown, env: Record<string, string> = {}) =>
@@ -92,8 +93,10 @@ it("signs the app and its widget extension, each with its own credentials", {
   timeout: 30_000,
 }, () => {
   const job = jobWith(both);
-  const allowed = build(job);
+  const numberFile = join(work, "build-number");
+  const allowed = build(job, { LEVE_BUILD_NUMBER_FILE: numberFile });
   expect(allowed.status, allowed.stderr).toBe(0);
+  expect(readFileSync(numberFile, "utf8")).toBe("42");
   // What the app must be comes from this commit and this job, never from the app itself.
   expect(JSON.parse(readFileSync(join(work, "started"), "utf8"))).toEqual({
     archive: "app.tar",

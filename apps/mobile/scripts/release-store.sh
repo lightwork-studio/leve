@@ -130,20 +130,17 @@ trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
 # re-run; don't remove the flag.
 export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
 export LEVE_EXPECTED_RUNTIME="$runtime"
+export LEVE_BUILD_NUMBER_FILE="$work/build-number"
 # The app is untrusted, and the runner obeys commands such as ::set-output in anything a step prints.
-# So it takes none from here on, until it reads this token again. One stream keeps them in order.
+# The signer and the upload can both quote the app, so the runner takes none from here on, until it
+# reads this token again when the script ends. One stream keeps them in order.
 resume="$(node -p 'crypto.randomUUID()')"
+trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"; printf "\n::%s::\n" "$resume"' EXIT
 echo "::stop-commands::$resume"
-status=0
 eas build --platform ios --profile production --local --non-interactive --freeze-credentials \
-  --output "$ipa" 2>&1 || status=$?
-printf '\n::%s::\n' "$resume"
-if [ "$status" -ne 0 ]; then exit "$status"; fi
-build_number="$(unzip -p "$ipa" 'Payload/*.app/Info.plist' | plutil -extract CFBundleVersion raw -o - -)"
-if [[ ! "$build_number" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
-  echo 'The signed app has no build number.' >&2
-  exit 1
-fi
+  --output "$ipa" 2>&1
+# From EAS, by way of the signer. The app could name another build.
+build_number="$(cat "$LEVE_BUILD_NUMBER_FILE")"
 key="$work/asc-api-key.p8"
 (umask 077 && printf '%s\n' "$asc_key" > "$key")
 KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node <<'NODE'
@@ -158,7 +155,7 @@ config.submit.production = { ios: {
 } };
 fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 NODE
-eas submit --platform ios --profile production --path "$ipa" --non-interactive
+eas submit --platform ios --profile production --path "$ipa" --non-interactive 2>&1
 # Reported only once App Store Connect has it, so the record job records it and fixes can find it.
 printf 'built=%s\nbuild_number=%s\n' "$runtime" "$build_number" >> "$GITHUB_OUTPUT"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then

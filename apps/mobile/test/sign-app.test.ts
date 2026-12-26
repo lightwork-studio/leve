@@ -291,7 +291,7 @@ it.skipIf(process.platform === "win32")(
     expect(checks.map(({ args }) => args.slice(1, -1))).toEqual([
       ["--deep", "--strict", "-R=anchor apple generic"],
     ]);
-    expect(checks[0].args.at(-1)).toMatch(/\/Payload\/Polso\.app$/);
+    expect(checks[0].args.at(-1)).toMatch(/\/Payload\/Leve\.app$/);
     // No tool gets the job's credentials, and the runner's keychains are searched as before.
     for (const { command, env } of run.calls) expect(env, command).not.toContain("EXPO_TOKEN");
     const searches = run.calls.filter(
@@ -334,6 +334,7 @@ it.skipIf(process.platform === "win32")(
         "Leve.app/Extensions",
       ],
       [add("Leve.app/Helper.app/Info.plist"), "holds another program", "Leve.app/Helper.app"],
+      [add("Leve.app/.app/Info.plist"), "holds another program", "Leve.app/.app"],
       [add("Other.app/Info.plist"), "one app and its Symbols", "Other.app"],
       [add("run-me.sh"), "one app and its Symbols", "run-me.sh"],
       // Packed, it would carry a file of the job that holds the credentials.

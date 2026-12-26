@@ -80,9 +80,9 @@ appendFileSync(process.env.TEST_EAS_LOG, JSON.stringify({
     : undefined,
   secretEnv,
 }) + "\\n");
+// What the untrusted app could make the signer or the upload print.
+if (command !== "update") console.error("::set-output name=built::forged-in-" + command);
 if (command === "build") {
-  // What the untrusted app could make the signer print.
-  console.error("::set-output name=built::forged");
   if (process.env.TEST_SIGNING_FAILS === "true") process.exit(5);
   writeFileSync(args[args.indexOf("--output") + 1], "the signed app");
 } else if (command === "submit" && process.env.TEST_SUBMIT_FAILS === "true") {
@@ -221,7 +221,8 @@ it("signs the app another job built, uploads it to TestFlight, then reports its 
   const [, token, printed] =
     stdout.match(/::stop-commands::([0-9a-f-]{36})\n([\s\S]*)\n::\1::\n/) ?? [];
   expect(token).toBeDefined();
-  expect(printed).toContain("::set-output name=built::forged");
+  expect(printed).toContain("::set-output name=built::forged-in-build");
+  expect(printed).toContain("::set-output name=built::forged-in-submit");
   expect(stdout.replace(printed ?? "", "")).not.toContain("::set-output");
 
   // A runtime that differs between Linux and macOS is worth a warning: every later push would

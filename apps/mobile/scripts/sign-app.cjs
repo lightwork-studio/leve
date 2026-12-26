@@ -8,7 +8,7 @@ const { randomUUID, X509Certificate } = require("node:crypto");
 const fs = require("node:fs");
 const { createRequire } = require("node:module");
 const { tmpdir } = require("node:os");
-const { basename, dirname, extname, join } = require("node:path");
+const { basename, dirname, join } = require("node:path");
 
 const fromEas = createRequire(require.resolve("eas-cli/package.json", { paths: [__dirname] }));
 const { parseBinaryPlistBuffer } = fromEas("./build/utils/plist");
@@ -110,8 +110,9 @@ function checkedApp(folder, { bundleId, extensionIds, version, channel, runtime 
   // Each program needs a signature and a provisioning profile of its own.
   const programs = new Map([[bundleId, app]]);
   for (const { path } of files) {
-    if (path === app || !/^\.(app|appex|xpc)$/.test(extname(path).toLowerCase())) continue;
-    if (extname(path) !== ".appex" || dirname(path) !== join(app, "PlugIns")) {
+    // Not by extname, which finds none in a folder named just ".app".
+    if (path === app || !/\.(app|appex|xpc)$/i.test(path)) continue;
+    if (!path.endsWith(".appex") || dirname(path) !== join(app, "PlugIns")) {
       throw new Error(`The build holds another program: ${path}`);
     }
     const extension = readPlist(join(path, "Info.plist"));

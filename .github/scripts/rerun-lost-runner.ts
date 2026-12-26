@@ -29,9 +29,14 @@ export async function rerunLostRunner(api: Api, runId: number): Promise<string> 
   if (!lost) return "No job lost its runner.";
   if (!(await isCurrent(api, run))) return `${run.head_sha} is no longer current.`;
 
+  // TestFlight's build relies on the decision before it, which counts only within one attempt: the
+  // finished app would be dropped if main moved while it was built. So that job runs again first.
+  const decision =
+    lost.name === "deploy-ios / build" && jobs.find(({ name }) => name === "deploy-ios / decide");
+  const from = decision || lost;
   // Also reruns the jobs that depend on it, and no other failed job.
-  await api(`/actions/jobs/${lost.id}/rerun`, "POST");
-  return `Reran ${lost.name}, which never got a runner.`;
+  await api(`/actions/jobs/${from.id}/rerun`, "POST");
+  return `Reran ${from.name}, since ${lost.name} never got a runner.`;
 }
 
 /** Whether this is the newest run for the head of an open pull request, or for a branch's tip. */

@@ -23,7 +23,12 @@ if (args[2] === "env:exec" && args[3] === "production" && args[4].includes("runt
 } else if (["build", "submit", "update"].includes(args[2])) {
   const fs = require("node:fs");
   const ios = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.production?.ios;
-  if (args[2] === "build") fs.writeFileSync(args[args.indexOf("--output") + 1], "the signed app");
+  if (args[2] === "build") {
+    fs.writeFileSync(args[args.indexOf("--output") + 1], "the signed app");
+    fs.writeFileSync(process.env.LEVE_BUILD_NUMBER_FILE, "10");
+  }
+  // What the untrusted app could make the signer or the upload print.
+  if (args[2] !== "update") console.error("::set-output name=built::forged-in-" + args[2]);
   fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({
     args,
     secretEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN"),
@@ -51,15 +56,6 @@ console.log(process.env.TEST_RECORDS);
 `,
       { mode: 0o755 },
     );
-    // Read the build number out of the signed app.
-    writeFileSync(
-      join(bin, "unzip"),
-      '#!/usr/bin/env bash\n[ "$3" = "Payload/*.app/Info.plist" ]\n',
-      {
-        mode: 0o755,
-      },
-    );
-    writeFileSync(join(bin, "plutil"), "#!/usr/bin/env bash\necho 10\n", { mode: 0o755 });
     const callsFile = join(cwd, "calls.jsonl");
     const output = join(cwd, "github-output");
     const calls = () =>
@@ -118,6 +114,12 @@ console.log(process.env.TEST_RECORDS);
 
     const build = release("build");
     expect(build.status, build.stderr).toBe(0);
+    // Nothing the app makes them print is taken for a command to the runner.
+    const [, token, printed] =
+      build.stdout.match(/::stop-commands::([0-9a-f-]{36})\n([\s\S]*)\n::\1::\n/) ?? [];
+    expect(token).toBeDefined();
+    for (const command of ["build", "submit"]) expect(printed).toContain(`forged-in-${command}`);
+    expect(build.stdout.replace(printed ?? "", "") + build.stderr).not.toContain("::set-output");
     const [signed, submitted, ...rest] = calls();
     expect(rest).toEqual([]);
     expect(signed).toMatchObject({
