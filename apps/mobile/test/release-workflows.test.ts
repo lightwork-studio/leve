@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const read = (name: string) =>
@@ -58,6 +58,18 @@ describe.each([
     const record = all.record ?? "";
     expect(record.slice(record.indexOf("run: |"))).not.toContain("${{");
   });
+});
+
+it("unpacks artifacts only with a release that keeps their files in the folder given", () => {
+  // Older ones let a zip with "a/../../b" write anywhere, such as over the scripts that the job
+  // with the credentials runs next (GHSA-6jrj-vc65-c983).
+  const folder = new URL("../../../.github/workflows/", import.meta.url);
+  const used = readdirSync(folder).flatMap(
+    (name) => readFileSync(new URL(name, folder), "utf8").match(/download-artifact@\w+/g) ?? [],
+  );
+  expect(new Set(used)).toEqual(
+    new Set(["download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"]),
+  );
 });
 
 it("gives TestFlight's jobs the release secrets and holds the queue until a build is recorded", () => {
