@@ -15,36 +15,58 @@ it("pins store builds and OTA fixes to the release tag", { timeout: 30_000 }, ()
     const config = readFileSync(new URL("../eas.json", import.meta.url), "utf8");
     writeFileSync(join(cwd, "eas.json"), config);
     writeFileSync(
-      join(bin, "npx"),
+      join(bin, "pnpm"),
       `#!/usr/bin/env node
 const args = process.argv.slice(2);
 if (args[2] === "env:exec" && args[3] === "production" && args[4].includes("runtimeversion:resolve")) {
   console.log('{"runtimeVersion":"native-runtime"}');
-} else if (args[2] === "build:list") {
-  if (args[args.indexOf("--channel") + 1] !== "production" ||
-      args[args.indexOf("--runtime-version") + 1] !== "native-runtime" ||
-      args[args.indexOf("--distribution") + 1] !== "store" ||
-      args[args.indexOf("--app-version") + 1] !== "1.2.3") process.exit(2);
-  const commit = args[args.indexOf("--git-commit-hash") + 1];
-  const buildNumber = args[args.indexOf("--app-build-version") + 1];
-  console.log(commit === process.env.TEST_BUILD_COMMIT && buildNumber === process.env.TEST_BUILD_NUMBER
-    ? process.env.TEST_BUILDS : "[]");
-} else if (args[2] === "build" || args[2] === "update") {
-  const config = JSON.parse(require("node:fs").readFileSync("eas.json", "utf8"));
-  console.log(JSON.stringify({
+} else if (["build", "submit", "update"].includes(args[2])) {
+  const fs = require("node:fs");
+  const ios = JSON.parse(fs.readFileSync("eas.json", "utf8")).submit.production?.ios;
+  if (args[2] === "build") fs.writeFileSync(args[args.indexOf("--output") + 1], "the signed app");
+  fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({
     args,
+    secretEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN"),
+    plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH,
+    runtime: process.env.LEVE_EXPECTED_RUNTIME,
     variant: process.env.LEVE_APP_VARIANT,
     version: process.env.LEVE_STORE_VERSION,
     sampleData: process.env.EXPO_PUBLIC_SAMPLE_DATA,
     label: process.env.EXPO_PUBLIC_BUILD_LABEL,
     clerkKey: process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY,
-    buildVersion: config.build.production.env.LEVE_STORE_VERSION,
-    submitApp: config.submit.production?.ios.ascAppId,
-  }));
+    submitApp: ios?.ascAppId,
+    submitKeyFile: ios && fs.readFileSync(ios.ascApiKeyPath, "utf8"),
+  }) + "\\n");
 } else process.exit(2);
 `,
       { mode: 0o755 },
     );
+    // Stands in for GitHub's build records.
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/usr/bin/env node
+if (process.env.GH_TOKEN !== "test-token") process.exit(1);
+if (process.argv[3] !== "repos/test/leve/deployments?environment=app-store&task=ios-build&per_page=100") process.exit(3);
+console.log(process.env.TEST_RECORDS);
+`,
+      { mode: 0o755 },
+    );
+    // Read the build number out of the signed app.
+    writeFileSync(
+      join(bin, "unzip"),
+      '#!/usr/bin/env bash\n[ "$3" = "Payload/*.app/Info.plist" ]\n',
+      {
+        mode: 0o755,
+      },
+    );
+    writeFileSync(join(bin, "plutil"), "#!/usr/bin/env bash\necho 10\n", { mode: 0o755 });
+    const callsFile = join(cwd, "calls.jsonl");
+    const output = join(cwd, "github-output");
+    const calls = () =>
+      readFileSync(callsFile, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     git("init", "-q", "-b", "main");
@@ -59,82 +81,105 @@ if (args[2] === "env:exec" && args[3] === "production" && args[4].includes("runt
     const release = (
       mode: string,
       {
-        builds = "[]",
-        buildCommit = tagCommit,
+        records = [] as unknown[],
         verifiedTag = tagCommit,
         approvedTag = "v1.2.3",
-        buildNumber = "10",
+        projectId = "53805cbf-398e-4148-afb1-2748f465f94c",
       } = {},
-    ) =>
-      spawnSync("bash", [script, "v1.2.3", mode], {
+    ) => {
+      writeFileSync(callsFile, "");
+      writeFileSync(output, "");
+      return spawnSync("bash", [script, "v1.2.3", mode], {
         cwd,
         encoding: "utf8",
         env: {
           ...process.env,
           PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
-          LEVE_PRODUCTION_EAS_PROJECT_ID: "11111111-1111-4111-8111-111111111111",
+          LEVE_PRODUCTION_EAS_PROJECT_ID: projectId,
           LEVE_PRODUCTION_ASC_APP_ID: "123",
           LEVE_PRODUCTION_APPLE_TEAM_ID: "test",
           LEVE_STORE_TAG_COMMIT: verifiedTag,
           LEVE_APPROVED_STORE_TAG: approvedTag,
           LEVE_APPROVED_STORE_BUILD_NUMBER: "10",
           EXPO_TOKEN: "test",
-          ASC_API_KEY_PATH: "/tmp/test.p8",
+          ASC_API_KEY_P8: "test-key",
           ASC_API_KEY_ID: "test",
           ASC_API_ISSUER_ID: "test",
-          TEST_BUILDS: builds,
-          TEST_BUILD_COMMIT: buildCommit,
-          TEST_BUILD_NUMBER: buildNumber,
+          LEVE_UNSIGNED_APP: "/tmp/unsigned/app.tar",
+          GH_TOKEN: "test-token",
+          GITHUB_REPOSITORY: "test/leve",
+          GITHUB_OUTPUT: output,
+          GITHUB_STEP_SUMMARY: "",
+          TEST_CALLS: callsFile,
+          TEST_RECORDS: JSON.stringify(records),
         },
       });
+    };
 
     const build = release("build");
     expect(build.status, build.stderr).toBe(0);
-    expect(JSON.parse(build.stdout)).toMatchObject({
+    const [signed, submitted, ...rest] = calls();
+    expect(rest).toEqual([]);
+    expect(signed).toMatchObject({
       variant: "production",
       sampleData: "off",
       version: "1.2.3",
-      buildVersion: "1.2.3",
-      submitApp: "123",
+      // Built by another job and signed here, never on EAS's servers.
+      plugin: expect.stringMatching(/\/scripts\/eas-local-build\.cjs$/),
+      runtime: "native-runtime",
+      secretEnv: [],
       args: expect.arrayContaining([
         "build",
+        "--local",
         "--profile",
         "production",
         "--freeze-credentials",
-        "--auto-submit",
-        "v1.2.3",
       ]),
     });
+    expect(signed.submitKeyFile).toBeUndefined();
+    expect(submitted).toMatchObject({
+      submitApp: "123",
+      submitKeyFile: "test-key\n",
+      secretEnv: [],
+    });
+    expect(submitted.args).toContain(signed.args[signed.args.indexOf("--output") + 1]);
+    expect(readFileSync(output, "utf8")).toBe("built=native-runtime\nbuild_number=10\n");
     expect(readFileSync(join(cwd, "eas.json"), "utf8")).toBe(config);
 
     git("commit", "-q", "--allow-empty", "-m", "Hotfix");
     const hotfix = git("rev-parse", "HEAD").trim();
-    const finished = '[{"status":"FINISHED"}]';
+    const recorded = (changes = {}, sha = tagCommit) => [
+      { sha, payload: { runtime: "native-runtime", tag: "v1.2.3", build: "10", ...changes } },
+    ];
     expect(release("ota").stderr).toContain("must use a main commit");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     expect(release("build").status).toBe(1);
-    expect(release("ota", { builds: finished, approvedTag: "v1.2.2" }).stderr).toContain(
+    expect(release("ota", { records: recorded(), approvedTag: "v1.2.2" }).stderr).toContain(
       "OTA requires the currently approved App Store tag",
     );
-    expect(release("ota", { builds: finished, verifiedTag: hotfix }).stderr).toContain(
+    expect(release("ota", { records: recorded(), verifiedTag: hotfix }).stderr).toContain(
       "release tag changed after verification",
     );
-    expect(release("ota", { builds: '[{"status":"IN_QUEUE"}]' }).stderr).toContain(
-      "No finished EAS build",
-    );
-    expect(release("ota", { builds: finished, buildCommit: hotfix }).stderr).toContain(
-      "No finished EAS build",
-    );
-    expect(release("ota", { builds: finished, buildNumber: "11" }).stderr).toContain(
-      "No finished EAS build",
-    );
+    for (const records of [
+      [],
+      recorded({}, hotfix),
+      recorded({ build: "11" }),
+      recorded({ tag: "v1.2.2" }),
+      recorded({ runtime: "other-runtime" }),
+    ]) {
+      expect(release("ota", { records }).stderr).toContain("No recorded build");
+      expect(calls()).toEqual([]);
+    }
 
-    const ota = release("ota", { builds: finished });
+    const ota = release("ota", { records: recorded() });
     expect(ota.status, ota.stderr).toBe(0);
     // The update reaches store builds, so it carries their settings, sign-in included.
     const production = JSON.parse(config).build.production.env;
     expect(production.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY).toMatch(/^pk_live_/);
-    expect(JSON.parse(ota.stdout)).toMatchObject({
+    const [update, ...others] = calls();
+    expect(others).toEqual([]);
+    expect(update).toMatchObject({
+      secretEnv: [],
       variant: "production",
       sampleData: "off",
       label: "App Store",
@@ -153,12 +198,19 @@ if (args[2] === "env:exec" && args[3] === "production" && args[4].includes("runt
       const injected = JSON.parse(config);
       injected.build.production.env[key] = value;
       writeFileSync(join(cwd, "eas.json"), JSON.stringify(injected));
-      const refused = release("ota", { builds: finished });
+      const refused = release("ota", { records: recorded() });
       expect(refused.status, key).toBe(1);
       expect(refused.stderr).toContain(`eas.json sets ${key} for production`);
-      expect(refused.stdout).toBe("");
+      expect(calls()).toEqual([]);
     }
     writeFileSync(join(cwd, "eas.json"), config);
+    // The app would ask another project for its updates.
+    const elsewhere = release("ota", {
+      records: recorded(),
+      projectId: "11111111-1111-4111-8111-111111111111",
+    });
+    expect(elsewhere.stderr).toContain("eas.json sets LEVE_PRODUCTION_EAS_PROJECT_ID to 53805cbf");
+    expect(calls()).toEqual([]);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

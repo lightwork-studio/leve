@@ -32,7 +32,8 @@ holds the `timweb.app` zone. Its deploy token manages that domain, as the sync d
 needs it to. The App Store workflow doesn't hold the store release for this deploy, so after the
 first release that carries the domain, check that `https://hevy.leve.timweb.app/routine/x` answers
 JSON. The development Worker keeps its `workers.dev` address, since its account doesn't hold the
-zone; that URL is set in the EAS `development` and `preview` environments.
+zone; that URL is set in `eas.json` for Leve Preview and in the EAS `development` environment for Leve
+Dev.
 
 The app learns its Worker from `EXPO_PUBLIC_HEVY_IMPORT_URL` (see the
 [mobile README](../mobile/README.md#importing-hevy-routine-links)).
