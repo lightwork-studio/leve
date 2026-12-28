@@ -6208,7 +6208,7 @@ describe("the minimised workout", () => {
     settled = false;
     try {
       await press("Resume Workout");
-      expect(pushRoute).toHaveBeenCalledWith("/workout/active");
+      expect(navigateRoute).toHaveBeenCalledWith("/workout/active");
       const onCommit = () => {
         expect(host.querySelector('[aria-label="Workout notes, 1"]')).not.toBeNull();
         expect(
@@ -6734,7 +6734,7 @@ describe("the minimised workout", () => {
     const bench = addExercise(store, workout, EXERCISES.bench, 0);
     await act(() => root.render(h(MiniPlayer)));
     await press("Log set 1 of Bench Press");
-    expect(pushRoute).toHaveBeenCalledWith("/workout/active");
+    expect(navigateRoute).toHaveBeenCalledWith("/workout/active");
     expect(store.list("workout_set", { parentId: bench })[0]?.content?.completedAt).toBeNull();
     await act(() => root.render(h(ActiveWorkoutScreen)));
     expect(host.textContent).toContain("Enter reps to log this set.");
