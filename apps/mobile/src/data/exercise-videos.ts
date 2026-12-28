@@ -1,6 +1,7 @@
 import abRoller from "../../media/exercise-videos/ab-roller.mp4";
 import alternateHammerCurl from "../../media/exercise-videos/alternate-hammer-curl.mp4";
 import alternateInclineDumbbellCurl from "../../media/exercise-videos/alternate-incline-dumbbell-curl.mp4";
+import arnoldDumbbellPress from "../../media/exercise-videos/arnold-dumbbell-press.mp4";
 import backSquat from "../../media/exercise-videos/back-squat.mp4";
 import barbellBenchPress from "../../media/exercise-videos/barbell-bench-press.mp4";
 import barbellCurl from "../../media/exercise-videos/barbell-curl.mp4";
@@ -18,6 +19,7 @@ import bentOverTwoDumbbellRowWithPalmsIn from "../../media/exercise-videos/bent-
 import bicepsCurl from "../../media/exercise-videos/biceps-curl.mp4";
 import bodyweightCalfRaise from "../../media/exercise-videos/bodyweight-calf-raise.mp4";
 import bodyweightSquat from "../../media/exercise-videos/bodyweight-squat.mp4";
+import butterfly from "../../media/exercise-videos/butterfly.mp4";
 import cableCrossover from "../../media/exercise-videos/cable-crossover.mp4";
 import cableLateralRaise from "../../media/exercise-videos/cable-lateral-raise.mp4";
 import cableRopeOverheadTricepsExtension from "../../media/exercise-videos/cable-rope-overhead-triceps-extension.mp4";
@@ -99,6 +101,7 @@ import standingMilitaryPress from "../../media/exercise-videos/standing-military
 import straightArmPulldown from "../../media/exercise-videos/straight-arm-pulldown.mp4";
 import sumoDeadlift from "../../media/exercise-videos/sumo-deadlift.mp4";
 import superman from "../../media/exercise-videos/superman.mp4";
+import thighAdductor from "../../media/exercise-videos/thigh-adductor.mp4";
 import tricepDumbbellKickback from "../../media/exercise-videos/tricep-dumbbell-kickback.mp4";
 import tricepsPushdown from "../../media/exercise-videos/triceps-pushdown.mp4";
 import tricepsPushdownRopeAttachment from "../../media/exercise-videos/triceps-pushdown-rope-attachment.mp4";
@@ -111,6 +114,7 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:ab-roller": abRoller,
   "builtin:alternate-hammer-curl": alternateHammerCurl,
   "builtin:alternate-incline-dumbbell-curl": alternateInclineDumbbellCurl,
+  "builtin:arnold-dumbbell-press": arnoldDumbbellPress,
   "builtin:back-squat": backSquat,
   "builtin:barbell-bench-press": barbellBenchPress,
   "builtin:barbell-curl": barbellCurl,
@@ -128,6 +132,7 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:biceps-curl": bicepsCurl,
   "builtin:bodyweight-calf-raise": bodyweightCalfRaise,
   "builtin:bodyweight-squat": bodyweightSquat,
+  "builtin:butterfly": butterfly,
   "builtin:cable-crossover": cableCrossover,
   "builtin:cable-lateral-raise": cableLateralRaise,
   "builtin:cable-rope-overhead-triceps-extension": cableRopeOverheadTricepsExtension,
@@ -210,6 +215,7 @@ const VIDEOS: Record<string, number | string> = {
   "builtin:straight-arm-pulldown": straightArmPulldown,
   "builtin:sumo-deadlift": sumoDeadlift,
   "builtin:superman": superman,
+  "builtin:thigh-adductor": thighAdductor,
   "builtin:tricep-dumbbell-kickback": tricepDumbbellKickback,
   "builtin:triceps-pushdown": tricepsPushdown,
   "builtin:triceps-pushdown-rope-attachment": tricepsPushdownRopeAttachment,
