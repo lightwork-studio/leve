@@ -11,7 +11,9 @@ import {
   weightToKg,
 } from "@leve/core";
 
-export class HevyImportError extends Error {}
+export class HevyImportError extends Error {
+  override name = "HevyImportError";
+}
 
 export type HevySet = Pick<
   WorkoutSetContent,

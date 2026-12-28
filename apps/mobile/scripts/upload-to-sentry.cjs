@@ -50,10 +50,15 @@ if (!plugin?.organization || !plugin.project || !plugin.url) {
   process.exit(1);
 }
 const { PATH, HOME, TMPDIR } = process.env;
+// The CLI reads settings from .sentryclirc in its home folder and from a .env file: it gets an
+// empty home and no .env, so only what is set here applies.
+const cliHome = fs.mkdtempSync(join(tmpdir(), "leve-sentry-home-"));
+process.on("exit", () => fs.rmSync(cliHome, { recursive: true, force: true }));
 const env = {
   PATH,
-  HOME,
+  HOME: cliHome,
   ...(TMPDIR && { TMPDIR }),
+  SENTRY_LOAD_DOTENV: "0",
   SENTRY_AUTH_TOKEN: token,
   SENTRY_ORG: plugin.organization,
   SENTRY_PROJECT: plugin.project,
@@ -89,7 +94,7 @@ function checkArchive(archive) {
       env: { PATH, HOME },
       cwd: dirname(archive),
     })
-      .split("\n")
+      .split(/\r?\n/)
       .filter(Boolean);
   const names = tar("-tf");
   const kinds = tar("-tvf").map((line) => line[0]);

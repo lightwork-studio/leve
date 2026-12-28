@@ -44,7 +44,7 @@
           <li>Sync is optional. If you sign in with Apple and agree to it, your workouts, notes and body measurements are stored on a sync server so they reach your other devices.</li>
           <li>An AI assistant or other tool can read your synced data over MCP only after you connect it and approve the access.</li>
           <li>Leve has no ads, no analytics and no tracking, and I don’t sell or share your data for marketing.</li>
-          <li>When Leve crashes, it sends an anonymous crash report to Sentry: the app version, your iPhone’s model, iOS version and state (such as free memory and battery level), and where in the code it happened. No workouts, no account details, no location and nothing that identifies you or your iPhone. A problem report goes only when you send one (see <a href="#reports">Crash and problem reports</a>).</li>
+          <li>When Leve crashes, it sends an anonymous crash report to Sentry: the app version, your iPhone’s model, iOS version and state (such as battery level and thermal state), and where in the code it happened. No workouts, no account details, no location and nothing that identifies you or your iPhone. A problem report goes only when you send one (see <a href="#reports">Crash and problem reports</a>).</li>
           <li>You can delete your account and its synced data in the app at any time.</li>
         </ul>
       </section>
@@ -193,17 +193,18 @@
           Leve uses <strong>Sentry</strong> to find out when and where it crashes. When Leve crashes, hangs or runs
           into an error it didn’t expect, it sends Sentry a report with the app’s version and build, where in Leve’s
           code it happened, the screens Leve showed just before (by kind, such as “a workout”, never which one) and
-          details of your iPhone at that moment: its model, iOS version, memory and storage sizes, screen, battery
-          level, orientation and thermal state. Reports carry no name, account or identifier for you or your iPhone.
-          Reports from one launch of the app can be grouped together, but not linked to other launches or to you.
-          Workouts, notes, body measurements and account details are not included. In errors from Leve’s own code,
-          Leve cuts any address down to its server, and replaces the name of any server but Leve’s own, before
-          anything is sent. A crash in the underlying iOS code is reported by Sentry’s own crash handler, which
-          doesn’t go through that filter: such a report holds the app’s state as iOS records it. From every report,
-          Sentry deletes any identifier of the device, its name, boot time, time zone and language when the report
-          arrives, before it is stored. Sentry sees your IP address when a report arrives but doesn’t store it, and
-          keeps no location. I use these reports to fix crashes, which is my legitimate interest in a working app
-          (Art. 6 (1) (f) GDPR).
+          details of your iPhone at that moment, such as its model, iOS version, memory and storage sizes, screen,
+          battery level, orientation and thermal state. Reports carry no name, account or identifier for you or your
+          iPhone. Reports from one launch of the app can be grouped together, but not linked to other launches or to
+          you. Workouts, notes, body measurements and account details are not included. In errors from Leve’s own
+          code, Leve cuts any address down to its server, replaces the name of any server but Leve’s own, and leaves
+          out email addresses, codes and the messages Leve shows you, before anything is sent. A crash in the
+          underlying iOS code is reported by Sentry’s own crash handler, which doesn’t go through that filter: such a
+          report holds the app’s state as iOS records it. From every report, Sentry deletes any identifier of the
+          device, the name of the folder iOS installed Leve in, the device’s name, boot time, time zone and language,
+          its exact free memory and storage and the app’s start time when the report arrives, before it is stored.
+          Sentry sees your IP address when a report arrives but doesn’t store it, and keeps no location. I use these
+          reports to fix crashes, which is my legitimate interest in a working app (Art. 6 (1) (f) GDPR).
         </p>
         <p>
           In Settings, <em>Report a problem</em> sends Sentry what you write, with the app’s version and your

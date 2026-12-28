@@ -81,16 +81,19 @@ repository's Sentry stack puts out. While it is empty, or in Leve Dev, which has
 starts and Settings offers no problem report. Only a DSN for Sentry's EU region is taken.
 
 A report holds the stack trace, the app's version and the phone's model and iOS version, never
-workouts, notes, addresses or anything that stays the same for a phone. `src/diagnostics/scrub.ts`
+workouts, notes, addresses or a user or device ID. `src/diagnostics/scrub.ts`
 decides what may go, and tests check each rule through a real Sentry client: it drops the user,
 the request, the time zone and language and the native layer's device hashes, keeps only
 breadcrumbs of the route pattern shown and the app's lifecycle, cuts every address in a message to
 its server and hides the name of any server that isn't one of Leve's own, so sync URLs, self-hosted
-servers, pairing codes and bearer tokens stay on the phone, and keeps of a problem report only what
-was written, the build and the phone's model and system. There is no session tracking (native
-session pings carry the installation ID), replay, tracing, profiling, screenshot or view hierarchy.
-Native crashes and app hangs are reported but skip these rules: every phone reports the same user
-for them, and Sentry drops their device details on arrival (the infra repository's Sentry stack).
+servers, pairing codes and bearer tokens stay on the phone. It also takes out email addresses,
+`code=` and similar secrets, the ID of the app's folders on the phone and the text of Leve's own
+errors, which can quote what was typed; scrubs every string left in an event's contexts; and keeps
+of a problem report only what was written, the build and the phone's model and system. There is
+no session tracking (native session pings carry the installation ID), replay, tracing, profiling,
+screenshot or view hierarchy. Native crashes and app hangs are reported but skip these rules: every
+phone reports the same user for them, and Sentry drops their device details and the app's folder ID
+on arrival (the infra repository's Sentry stack).
 Settings › Report a problem sends what the person writes, with an optional email address and a
 picture from their photos, as Sentry user feedback; the SDK keeps it until the phone is online. The
 picture is the picker's re-encoded JPEG copy, which carries no EXIF data or location.

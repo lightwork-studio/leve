@@ -49,17 +49,34 @@ const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi;
 /** Top-level domains a server's name may end in when it's written without a scheme. */
 const TLDS =
   "com|net|org|de|eu|app|dev|io|me|info|biz|cloud|online|site|xyz|tech|ai|co|uk|ch|at|nl|fr|it|" +
-  "es|se|no|dk|fi|pl|cz|be|us|ca|au|nz|jp|local|lan|home|internal|arpa|test";
+  "es|se|no|dk|fi|pl|cz|be|us|ca|au|nz|jp|local|lan|home|internal|arpa|test|box";
+/** File types a name with a line number after it is, rather than a server with a port. */
+const CODE_FILES = "js|jsx|ts|tsx|mjs|cjs|json|map|bundle|jsbundle|hbc|swift|kt|java|mm|m|h|c|cpp";
+/** A label of a server's name. */
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 /**
  * A server's name or IPv4 address without a scheme, with its port and path, such as
- * `homebox.ts.net:8787/x`. Not one inside a path or a longer word, such as `Leve.app` in
- * `/Bundle/Leve.app/main.jsbundle`.
+ * `homebox.ts.net:8787/x`: a name ending in a common top-level domain, or in any one when a port
+ * follows (`nas.fritz.box:8787`). Not one inside a path or a longer word, such as `Leve.app` in
+ * `/Bundle/Leve.app/main.jsbundle`, nor a file with its line number (`index.js:12`).
  */
 const BARE_HOST = new RegExp(
-  `(?<![\\w./-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${TLDS})` +
+  `(?<![\\w./-])((?:${LABEL}\\.)+(?:${TLDS})` +
+    `|(?:${LABEL}\\.)+(?!(?:${CODE_FILES}):)[a-z]{2,63}(?=:\\d{1,5}(?![\\w.-]))` +
     `|\\d{1,3}(?:\\.\\d{1,3}){3})(?::\\d{1,5})?(\\/[^\\s"'<>()]*)?(?![\\w-])`,
   "gi",
 );
+/** An IPv6 address in brackets, as in an address, with its port. */
+const IPV6 = /\[[0-9a-f]*:[0-9a-f:.]*\](?::\d{1,5})?/gi;
+/** An email address, all of it. */
+const EMAIL = /[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)+[a-z]{2,63}\b/gi;
+/**
+ * The folder iOS gives each installation of the app, by a random ID that stays the same until the
+ * app is reinstalled: `/var/containers/Bundle/Application/<ID>/Leve.app`.
+ */
+const CONTAINER = /\/(Bundle\/Application|Data\/Application|Shared\/AppGroup)\/[0-9a-f-]{36}/gi;
+/** A secret written as a setting: `code=123456`, `token=…`. */
+const SECRET_SETTING = /\b(token|code|key|secret|password)=[^\s&"'<>()]+/gi;
 /** A bearer token written out, as an error from a server can quote its request. */
 const BEARER = /\bbearer\s+[A-Za-z0-9._~+/=-]+/gi;
 
@@ -79,22 +96,31 @@ function shownHost(host: string, scheme = "") {
 }
 
 /**
- * Text with every address cut to its scheme and server, and bearer tokens taken out. Leve's own
- * servers stay recognisable; any other server's name becomes a placeholder, with or without a
- * scheme. A path, query or fragment, where a code or token can be, never goes.
+ * Text with every address cut to its scheme and server, and secrets taken out. Leve's own servers
+ * stay recognisable; any other server's name becomes a placeholder, with or without a scheme. A
+ * path, query or fragment, where a code or token can be, never goes, and neither do email
+ * addresses, bearer tokens, `code=` and the like, or the ID of the app's folders on the phone.
  */
 export function scrubText(text: string) {
-  return text
-    .replace(ADDRESS, (address) => {
-      const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(address);
-      const rest = address.length > (match?.[0].length ?? 0) ? "/…" : "";
-      const scheme = match?.[1] ?? "";
-      return `${scheme}${shownHost(match?.[2] ?? "", scheme)}${rest}`;
-    })
-    .replace(BARE_HOST, (_address, host: string, path: string | undefined) => {
-      return `${shownHost(host)}${path && path !== "/" ? "/…" : ""}`;
-    })
-    .replace(BEARER, "Bearer [Filtered]");
+  return (
+    text
+      // As JSON quotes an address: `https:\/\/host\/path`.
+      .replaceAll("\\/", "/")
+      .replace(ADDRESS, (address) => {
+        const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(address);
+        const rest = address.length > (match?.[0].length ?? 0) ? "/…" : "";
+        const scheme = match?.[1] ?? "";
+        return `${scheme}${shownHost(match?.[2] ?? "", scheme)}${rest}`;
+      })
+      .replace(CONTAINER, "/$1/[id]")
+      .replace(EMAIL, "[email]")
+      .replace(IPV6, HIDDEN_HOST)
+      .replace(BARE_HOST, (_address, host: string, path: string | undefined) => {
+        return `${shownHost(host)}${path && path !== "/" ? "/…" : ""}`;
+      })
+      .replace(SECRET_SETTING, "$1=[Filtered]")
+      .replace(BEARER, "Bearer [Filtered]")
+  );
 }
 
 export interface Crumb {
@@ -117,12 +143,25 @@ export function keepBreadcrumb<B extends Crumb>(crumb: B): B | null {
 export interface ScrubbableEvent {
   message?: string;
   logentry?: { message?: string; params?: unknown[] };
-  exception?: { values?: { value?: string }[] };
+  exception?: { values?: { type?: string; value?: string }[] };
   breadcrumbs?: Crumb[];
   user?: object;
   request?: object;
   extra?: object;
 }
+
+/**
+ * Leve's own errors, by name. Their messages are written for the person using the app and can quote
+ * what they typed, such as an exercise's or routine's name or a Hevy file's row, so a report keeps
+ * only which one it was.
+ */
+export const OWN_ERRORS: ReadonlySet<string> = new Set([
+  "WorkoutActionError",
+  "HevyImportError",
+  "HevyRoutineImportError",
+  "SettingsError",
+  "ValidationError",
+]);
 
 /**
  * An error event as it may leave the phone (`beforeSend`, which Sentry runs for errors only): no
@@ -144,9 +183,11 @@ export function scrubEvent<E extends ScrubbableEvent>(event: E): E {
   if (event.exception?.values) {
     scrubbed.exception = {
       ...event.exception,
-      values: event.exception.values.map((value) =>
-        typeof value.value === "string" ? { ...value, value: scrubText(value.value) } : value,
-      ),
+      values: event.exception.values.map((value) => {
+        if (typeof value.value !== "string") return value;
+        if (value.type && OWN_ERRORS.has(value.type)) return { ...value, value: value.type };
+        return { ...value, value: scrubText(value.value) };
+      }),
     };
   }
   if (event.breadcrumbs) {
@@ -181,13 +222,28 @@ const FEEDBACK_FIELDS = [
 const pick = (from: Context | undefined, keys: string[]) =>
   Object.fromEntries(keys.flatMap((key) => (from?.[key] !== undefined ? [[key, from[key]]] : [])));
 
+/** Every string in a context, scrubbed like a message: some quote paths or addresses. */
+function scrubContext(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return scrubText(value);
+  if (depth > 4 || value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => scrubContext(item, depth + 1));
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, scrubContext(item, depth + 1)]),
+  );
+}
+
 /**
- * The last word on every event, problem reports included, which skip `beforeSend`. It runs after
- * the SDK's integrations, one of which copies the native layer's user (its installation ID), tags,
- * extra data and breadcrumbs into each event. Reports are anonymous: nothing that stays the same
- * for a phone leaves it, so the user goes from every event, and with it the device and app hashes
- * the native layer adds, and the time zone and language. A problem report keeps only what the
- * person wrote, the build and the phone's model and system.
+ * The last word on every event from the app's JavaScript, problem reports included, which skip
+ * `beforeSend`. It runs after the SDK's integrations, one of which copies the native layer's user
+ * (its installation ID), tags, extra data and breadcrumbs into each event. The user goes from every
+ * event, and with it the device and app hashes the native layer adds and the time zone and
+ * language, and every string left in the contexts is scrubbed like a message (an update's
+ * emergency launch reason can quote the app's folder). A problem report keeps only what the person
+ * wrote, the build and the phone's model and system.
+ *
+ * Some details still leave the phone: an error's device context holds the boot time, and native
+ * crashes, which skip this, hold the boot time, time zone and language too. Sentry drops those when
+ * a report arrives, before storing it (infra's Sentry stack).
  */
 export function anonymizeEvent<E extends AnonymousEvent>(event: E): E {
   if (event.type === "feedback") {
@@ -214,5 +270,6 @@ export function anonymizeEvent<E extends AnonymousEvent>(event: E): E {
   }
   // The time zone and language narrow a person down; Sentry drops them on its side too.
   delete contexts.culture;
-  return { ...rest, ...(event.contexts ? { contexts } : {}) } as E;
+  const scrubbed = scrubContext(contexts) as typeof contexts;
+  return { ...rest, ...(event.contexts ? { contexts: scrubbed } : {}) } as E;
 }

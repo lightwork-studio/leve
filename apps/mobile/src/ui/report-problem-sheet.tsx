@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Text, View } from "react-native";
+import { SCREENSHOT_FAILED, ScreenshotProblem } from "../data/screenshot-problem.ts";
 import { space, type } from "../theme.ts";
 import { BottomSheet } from "./bottom-sheet.tsx";
 import { Button } from "./buttons.tsx";
@@ -91,9 +92,8 @@ export function ReportProblemSheet({
       const picked = await pickScreenshot();
       if (picked) setScreenshot(picked);
     } catch (error) {
-      setScreenshotProblem(
-        error instanceof Error ? error.message : "That picture couldn't be added.",
-      );
+      // The picker's own errors can quote a path or a system message: only Leve's words show.
+      setScreenshotProblem(error instanceof ScreenshotProblem ? error.message : SCREENSHOT_FAILED);
     } finally {
       picking.current = false;
     }
@@ -164,7 +164,8 @@ export function ReportProblemSheet({
       ) : null}
       <View style={styles.form}>
         <Text style={styles.note}>
-          Sends what you write here, the app version and your phone's model. Not your workouts.
+          Sends what you write here, the app version and your phone's model and iOS version. Not
+          your workouts.
         </Text>
         <FieldError message={problem && message.trim() ? problem : ""} />
       </View>

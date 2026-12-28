@@ -18,6 +18,7 @@ import {
   anonymizeEvent,
   keepBreadcrumb,
   LEVE_HOSTS,
+  OWN_ERRORS,
   scrubEvent,
   scrubText,
   sentryDsn,
@@ -144,7 +145,7 @@ it("hides the name of any server that isn't one of Leve's own, with or without a
     [`Can't reach ${selfHosted}:8787/v1/pair/ABC123.`, "Can't reach [host]/…"],
     [`Server ${selfHosted.toUpperCase()} refused`, "Server [host] refused"],
     ["connect ECONNREFUSED 192.168.1.20:8787", "connect ECONNREFUSED [host]"],
-    ["Sent to lifter@mail.example.de", "Sent to lifter@[host]"],
+    ["Sent to lifter@mail.example.de", "Sent to [email]"],
     ["https://homebox:8787/v1 timed out", "https://[host]/… timed out"],
   ] as const) {
     expect(scrubText(text)).toBe(scrubbed);
@@ -160,6 +161,44 @@ it("hides the name of any server that isn't one of Leve's own, with or without a
     "undefined is not an object (evaluating 'workout.sets.length')",
     "Leve 0.1.0 (12)",
   ])
+    expect(scrubText(text)).toBe(text);
+});
+
+it("hides the app's folder IDs, email addresses, servers on any domain with a port and secrets", () => {
+  const install = "4F8E2A1C-6B3D-4E5F-9A7B-1C2D3E4F5A6B";
+  for (const [text, scrubbed] of [
+    [
+      `at /private/var/containers/Bundle/Application/${install}/Leve.app/main.jsbundle:1:2`,
+      "at /private/var/containers/Bundle/Application/[id]/Leve.app/main.jsbundle:1:2",
+    ],
+    [
+      `open /var/mobile/Containers/Data/Application/${install}/Library/leve.db failed`,
+      "open /var/mobile/Containers/Data/Application/[id]/Library/leve.db failed",
+    ],
+    [
+      `/var/mobile/Containers/Shared/AppGroup/${install.toLowerCase()}/widget.json`,
+      "/var/mobile/Containers/Shared/AppGroup/[id]/widget.json",
+    ],
+    ["Contact first.last+leve@example.org now", "Contact [email] now"],
+    ["Can't reach nas.fritz.box:8787", "Can't reach [host]"],
+    ["Can't reach nas.fritz.box", "Can't reach [host]"],
+    ["Can't reach printer.myhome.example:631/api", "Can't reach [host]/…"],
+    ["connect ECONNREFUSED [fd7a:115c:a1e0::1]:8787", "connect ECONNREFUSED [host]"],
+    ["GET https://[fd7a:115c:a1e0::1]:8787/v1 failed", "GET https://[host]/… failed"],
+    [
+      '{"url":"https:\\/\\/homebox.tail1234.ts.net\\/v1\\/pair?code=123456"}',
+      '{"url":"https://[host]/…"}',
+    ],
+    [
+      "pairing failed: code=123456 token=abc.def",
+      "pairing failed: code=[Filtered] token=[Filtered]",
+    ],
+    ["Password=hunter2 key=k-1 secret=s", "Password=[Filtered] key=[Filtered] secret=[Filtered]"],
+  ] as const) {
+    expect(scrubText(text)).toBe(scrubbed);
+  }
+  // A file with its line number is no server.
+  for (const text of ["at InternalBytecode.js:1:1234", "in Settings.tsx:12", "index.bundle:3:4"])
     expect(scrubText(text)).toBe(text);
 });
 
@@ -226,6 +265,35 @@ it("strips an error event down to the stack, without user, request or extra data
   });
 });
 
+it("keeps only the name of Leve's own errors, whose messages can quote what was typed", async () => {
+  const { WorkoutActionError } = await import("../src/data/workout-actions.ts");
+  const { HevyImportError } = await import("../src/data/hevy-csv.ts");
+  const { HevyRoutineImportError } = await import("../src/data/hevy-routine-import.ts");
+  const { SettingsError } = await import("../src/data/settings-actions.ts");
+  const { ValidationError } = await import("@leve/contract");
+  const errors = [
+    new WorkoutActionError("Bench Press Paused, set 2: weight is too large."),
+    new HevyImportError("Hevy CSV row 3 has Romanian Deadlift Tempo 3-1-1 without reps."),
+    new HevyRoutineImportError("Routine Push Day (Marta) has no exercises."),
+    new SettingsError("Rest of 99:99 for Sumo Squat is too long."),
+    new ValidationError("workout Leg day", []),
+  ];
+  // The names are set in code, so a minified build keeps them.
+  expect(errors.map((error) => error.name).sort()).toEqual([...OWN_ERRORS].sort());
+  const scrubbed = scrubEvent({
+    exception: {
+      values: [
+        ...errors.map((error) => ({ type: error.name, value: error.message })),
+        { type: "TypeError", value: "Cannot read properties of undefined (reading 'sets')" },
+      ],
+    },
+  });
+  expect(scrubbed.exception?.values?.map(({ value }) => value)).toEqual([
+    ...errors.map((error) => error.name),
+    "Cannot read properties of undefined (reading 'sets')",
+  ]);
+});
+
 it("sends nothing that stays the same for a phone, and of a problem report only the report", () => {
   const native = {
     user: { id: NATIVE.installation },
@@ -237,6 +305,24 @@ it("sends nothing that stays the same for a phone, and of a problem report only 
     },
     tags: { "native.tag": "x" },
   };
+  const container = "/var/mobile/Containers/Data/Application/4F8E2A1C-6B3D-4E5F-9A7B-1C2D3E4F5A6B";
+  // An update's emergency launch quotes the file it couldn't open, in the app's folder.
+  expect(
+    anonymizeEvent({
+      contexts: {
+        ota_updates: {
+          channel: "preview",
+          emergency_launch_reason: `Failed to open ${container}/Library/.expo-internal/updates.db`,
+          nested: { list: [`at https://homebox.tail1234.ts.net/v1`] },
+        },
+      },
+    }).contexts?.ota_updates,
+  ).toEqual({
+    channel: "preview",
+    emergency_launch_reason:
+      "Failed to open /var/mobile/Containers/Data/Application/[id]/Library/.expo-internal/updates.db",
+    nested: { list: ["at https://[host]/…"] },
+  });
   expect(anonymizeEvent({ ...native, event_id: "e1" })).toEqual({
     event_id: "e1",
     contexts: {

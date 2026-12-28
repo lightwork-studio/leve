@@ -149,6 +149,7 @@ vi.mock("../src/diagnostics/sentry", () => ({
     reports.send(report),
   noteScreen: () => {},
 }));
+const { ScreenshotProblem } = await import("../src/data/screenshot-problem.ts");
 const pickScreenshot = vi.hoisted(() => vi.fn<() => Promise<Uint8Array | null>>());
 vi.mock("../src/data/pick-screenshot", () => ({ pickScreenshot }));
 vi.mock("../src/ui/haptics.ts", () => ({
@@ -993,6 +994,9 @@ describe("Report a problem", () => {
     await render();
     expect(sectionOf("Report a problem")).toBe("Help");
     await press("Report a problem");
+    expect(sheet()?.textContent).toContain(
+      "the app version and your phone's model and iOS version",
+    );
     expect(sheet()?.textContent).toContain("Not your workouts.");
     await type("What happened", "  The timer stopped after I locked the phone.  ");
     await type("Email", " lifter@example.com ");
@@ -1069,7 +1073,7 @@ describe("Report a problem", () => {
   it("shows why a picture couldn't be added at the screenshot, not at the description", async () => {
     reports.enabled = true;
     pickScreenshot.mockRejectedValueOnce(
-      new Error("That picture is too large. Choose a screenshot."),
+      new ScreenshotProblem("That picture is too large. Choose a screenshot."),
     );
     await render();
     await press("Report a problem");
@@ -1082,6 +1086,21 @@ describe("Report a problem", () => {
     // After the screenshot's row, and the description says nothing.
     expect(row?.compareDocumentPosition(alerts[0] as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(sheet()?.textContent).not.toContain("Say what went wrong.");
+  });
+
+  it("never shows the picker's own error, which can quote a path", async () => {
+    reports.enabled = true;
+    pickScreenshot.mockRejectedValueOnce(
+      new Error("ENOENT: /var/mobile/Containers/Data/Application/4F8E2A1C/tmp/IMG_0001.HEIC"),
+    );
+    await render();
+    await press("Report a problem");
+    await tap("Add a screenshot");
+    const alerts = [...(sheet()?.querySelectorAll('[role="alert"]') ?? [])];
+    expect(alerts.map((node) => node.textContent)).toEqual([
+      "That picture couldn't be added. Try another one.",
+    ]);
+    expect(sheet()?.textContent).not.toContain("/var/mobile");
   });
 
   it("keeps the report open with its text when it couldn't be handed over", async () => {

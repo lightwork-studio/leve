@@ -59,6 +59,8 @@ interface Call {
   cwd: string;
   token: string | undefined;
   env: string[];
+  dotenv: string | undefined;
+  home: string[] | null;
   maps: Record<string, { debugId?: string; debug_id?: string }>;
 }
 
@@ -86,8 +88,10 @@ const path = require("node:path");
 const args = process.argv.slice(2);
 const maps = {};
 for (const arg of args) if (arg.endsWith(".map")) maps[arg] = JSON.parse(fs.readFileSync(arg, "utf8"));
+const home = process.env.HOME && fs.existsSync(process.env.HOME) ? fs.readdirSync(process.env.HOME) : null;
 const call = { args, cwd: process.cwd(), token: process.env.SENTRY_AUTH_TOKEN,
-  env: Object.keys(process.env).filter((key) => key.startsWith("SENTRY_")).sort(), maps };
+  env: Object.keys(process.env).filter((key) => key.startsWith("SENTRY_")).sort(), maps,
+  dotenv: process.env.SENTRY_LOAD_DOTENV, home };
 fs.appendFileSync(path.join(__dirname, "..", "calls.jsonl"), JSON.stringify(call) + "\\n");
 `,
   );
@@ -185,7 +189,16 @@ it("uploads a build's bundle and map as they are, and its dSYMs, with the token 
   expect(dsyms?.args).toEqual(["debug-files", "upload", "dSYMs"]);
   for (const call of [maps, dsyms]) {
     expect(call?.token).toBe("test-sentry-token");
-    expect(call?.env).toEqual(["SENTRY_AUTH_TOKEN", "SENTRY_ORG", "SENTRY_PROJECT", "SENTRY_URL"]);
+    expect(call?.env).toEqual([
+      "SENTRY_AUTH_TOKEN",
+      "SENTRY_LOAD_DOTENV",
+      "SENTRY_ORG",
+      "SENTRY_PROJECT",
+      "SENTRY_URL",
+    ]);
+    // No .env file and an empty home, so no .sentryclirc changes where the token goes.
+    expect(call?.dotenv).toBe("0");
+    expect(call?.home).toEqual([]);
   }
   // The workflow commands the CLI could quote are off while it runs.
   const stop = /::stop-commands::([0-9a-f-]{36})/.exec(run.stdout);
