@@ -25,28 +25,74 @@ export function sentryEnvironment(channel: string | null | undefined) {
 
 /**
  * Breadcrumbs kept, by category: where in the app it was (a route pattern, never its workout or
- * exercise) and when it went to the background. Console lines, taps, network requests and the
- * native layer's own breadcrumbs can name a workout, quote a note or carry a sync address with its
- * token, so they never go.
+ * exercise) and the app's lifecycle, if the SDK records it. Console lines, taps, network requests
+ * and the native layer's own breadcrumbs can name a workout, quote a note or carry a sync address
+ * with its token, so they never go.
  */
 const KEPT_BREADCRUMBS = new Set(["navigation", "app.lifecycle", "app.state"]);
 
-/** Any address in text, such as a sync server's or a pairing link with its one-time code. */
+/**
+ * The servers Leve runs itself (eas.json), whose names may stay in a report. Any other server is
+ * someone's own sync server, which can name them or their home network, so its name never goes.
+ */
+export const LEVE_HOSTS: ReadonlySet<string> = new Set([
+  "sync.leve.timweb.app",
+  "hevy.leve.timweb.app",
+  "leve-sync.weber-tim.workers.dev",
+  "leve-hevy-import.weber-tim.workers.dev",
+]);
+/** What a server's name becomes when it isn't one of Leve's own. */
+export const HIDDEN_HOST = "[host]";
+
+/** Any address with a scheme, such as a sync server's or a pairing link with its one-time code. */
 const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>()]+/gi;
+/** Top-level domains a server's name may end in when it's written without a scheme. */
+const TLDS =
+  "com|net|org|de|eu|app|dev|io|me|info|biz|cloud|online|site|xyz|tech|ai|co|uk|ch|at|nl|fr|it|" +
+  "es|se|no|dk|fi|pl|cz|be|us|ca|au|nz|jp|local|lan|home|internal|arpa|test";
+/**
+ * A server's name or IPv4 address without a scheme, with its port and path, such as
+ * `homebox.ts.net:8787/x`. Not one inside a path or a longer word, such as `Leve.app` in
+ * `/Bundle/Leve.app/main.jsbundle`.
+ */
+const BARE_HOST = new RegExp(
+  `(?<![\\w./-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+(?:${TLDS})` +
+    `|\\d{1,3}(?:\\.\\d{1,3}){3})(?::\\d{1,5})?(\\/[^\\s"'<>()]*)?(?![\\w-])`,
+  "gi",
+);
 /** A bearer token written out, as an error from a server can quote its request. */
 const BEARER = /\bbearer\s+[A-Za-z0-9._~+/=-]+/gi;
 
+/** Schemes that reach a server. In others, such as Leve's own links, the host names a screen. */
+const SERVER_SCHEMES = /^(https?|wss?|ftp):\/\/$/i;
+
+/** A server's name as it may go: Leve's own, or the placeholder. */
+function shownHost(host: string, scheme = "") {
+  const name = host
+    .replace(/^[^@]*@/, "")
+    .replace(/:\d*$/, "")
+    .toLowerCase();
+  if (name === "" || LEVE_HOSTS.has(name)) return name;
+  // `leve://connect` names a screen of the app, not a server.
+  if (scheme && !SERVER_SCHEMES.test(scheme) && /^[a-z][a-z0-9-]*$/.test(name)) return name;
+  return HIDDEN_HOST;
+}
+
 /**
- * Text with every address cut to its scheme and host, and bearer tokens taken out. A sync
- * server's address stays recognisable; its path, query and fragment, where a code or token can
- * be, don't.
+ * Text with every address cut to its scheme and server, and bearer tokens taken out. Leve's own
+ * servers stay recognisable; any other server's name becomes a placeholder, with or without a
+ * scheme. A path, query or fragment, where a code or token can be, never goes.
  */
 export function scrubText(text: string) {
   return text
     .replace(ADDRESS, (address) => {
       const match = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)/i.exec(address);
-      const host = (match?.[2] ?? "").replace(/^[^@]*@/, "");
-      return `${match?.[1] ?? ""}${host}${address.length > (match?.[0].length ?? 0) ? "/…" : ""}`;
+      const rest = address.length > (match?.[0].length ?? 0) ? "/…" : "";
+      const scheme = match?.[1] ?? "";
+      return `${scheme}${shownHost(match?.[2] ?? "", scheme)}${rest}`;
+    })
+    .replace(BARE_HOST, (_address, host: string, path: string | undefined) => {
+      return `${shownHost(host)}${path && path !== "/" ? "/…" : ""}`;
     })
     .replace(BEARER, "Bearer [Filtered]");
 }
@@ -138,10 +184,10 @@ const pick = (from: Context | undefined, keys: string[]) =>
 /**
  * The last word on every event, problem reports included, which skip `beforeSend`. It runs after
  * the SDK's integrations, one of which copies the native layer's user (its installation ID), tags,
- * extra data and breadcrumbs into each event. Reports are anonymous: nothing that stays the same for
- * a phone leaves it, so the user goes from every event, and with it the device and app hashes the
- * native layer adds. A problem report keeps only what the person wrote, the build and the phone's
- * model and system.
+ * extra data and breadcrumbs into each event. Reports are anonymous: nothing that stays the same
+ * for a phone leaves it, so the user goes from every event, and with it the device and app hashes
+ * the native layer adds, and the time zone and language. A problem report keeps only what the
+ * person wrote, the build and the phone's model and system.
  */
 export function anonymizeEvent<E extends AnonymousEvent>(event: E): E {
   if (event.type === "feedback") {
@@ -166,5 +212,7 @@ export function anonymizeEvent<E extends AnonymousEvent>(event: E): E {
     const { id: _id, ...device } = contexts.device;
     contexts.device = device;
   }
+  // The time zone and language narrow a person down; Sentry drops them on its side too.
+  delete contexts.culture;
   return { ...rest, ...(event.contexts ? { contexts } : {}) } as E;
 }

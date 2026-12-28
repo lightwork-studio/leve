@@ -13,8 +13,8 @@
 # signs the result with scripts/sign-app.cjs and never builds anything itself.
 #
 # The archive holds the app and its crash symbols for App Store Connect: <Name>.app and Symbols/.
-# The second one holds what Sentry needs to read a crash in this build, which the publish job uploads
-# (scripts/upload-to-sentry.cjs): the JavaScript bundle, its source map and the dSYMs.
+# The second one holds what Sentry needs to read a crash in this build, which the workflow's sentry
+# job uploads (scripts/upload-to-sentry.cjs): the JavaScript bundle, its source map and the dSYMs.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -68,7 +68,7 @@ plutil -replace EXUpdatesRequestHeaders -json "{\"expo-channel-name\":\"$channel
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/debug"
-# Sentry's build phases only bundle (`disableAutoUpload` in app.json): the publish job uploads the
+# Sentry's build phases only bundle (`disableAutoUpload` in app.json): the sentry job uploads the
 # source map, since this job has no token. React Native writes the map here, and the compose step
 # keeps the debug ID the bundle carries.
 export SOURCEMAP_FILE="$work/debug/main.jsbundle.map"
@@ -94,10 +94,7 @@ echo "Wrote the unsigned app to $output"
 # What Sentry needs is a nice-to-have: without it, crashes in this build are only harder to read, so
 # a problem here warns and the build goes on.
 debug_files() {
-  node -e '
-    const map = require(process.argv[1]);
-    if (!map.debugId) throw new Error("The source map has no debug ID to match it to the bundle.");
-  ' "$SOURCEMAP_FILE" &&
+  node scripts/source-map.cjs "$SOURCEMAP_FILE" >/dev/null &&
     cp "$work/out/"*.app/main.jsbundle "$work/debug/" &&
     cp -R "$work/app.xcarchive/dSYMs" "$work/debug/dSYMs" &&
     COPYFILE_DISABLE=1 tar -cf "$debug_files" -C "$work/debug" .
@@ -106,5 +103,6 @@ if debug_files; then
   echo "Wrote the source map and debug symbols to $debug_files"
 else
   rm -f "$debug_files"
-  echo "::warning::The source map and debug symbols for Sentry weren't written; this build's crashes won't show Leve's code."
+  echo "::warning::The source map and debug symbols for Sentry weren't written;" \
+    "this build's crashes won't show Leve's code."
 fi

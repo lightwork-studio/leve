@@ -1050,6 +1050,40 @@ describe("Report a problem", () => {
     });
   });
 
+  it("sends a report once, however fast Send is tapped twice", async () => {
+    reports.enabled = true;
+    reports.send.mockReturnValue(true);
+    await render();
+    await press("Report a problem");
+    await type("What happened", "The timer stopped.");
+    const send = sheet()?.querySelector<HTMLElement>('[aria-label="Send report"]');
+    if (!send) throw Error("Missing Send report");
+    await act(async () => {
+      send.click();
+      send.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(reports.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows why a picture couldn't be added at the screenshot, not at the description", async () => {
+    reports.enabled = true;
+    pickScreenshot.mockRejectedValueOnce(
+      new Error("That picture is too large. Choose a screenshot."),
+    );
+    await render();
+    await press("Report a problem");
+    await tap("Add a screenshot");
+    const alerts = [...(sheet()?.querySelectorAll('[role="alert"]') ?? [])];
+    expect(alerts.map((node) => node.textContent)).toEqual([
+      "That picture is too large. Choose a screenshot.",
+    ]);
+    const row = sheet()?.querySelector('[aria-label="Add a screenshot"]');
+    // After the screenshot's row, and the description says nothing.
+    expect(row?.compareDocumentPosition(alerts[0] as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(sheet()?.textContent).not.toContain("Say what went wrong.");
+  });
+
   it("keeps the report open with its text when it couldn't be handed over", async () => {
     reports.enabled = true;
     reports.send.mockReturnValue(false);

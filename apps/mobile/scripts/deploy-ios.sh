@@ -17,9 +17,10 @@
 # ASC_API_KEY_P8 (the App Store Connect API key's contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID.
 # An update says so (`updated=true` in GITHUB_OUTPUT), and the workflow's sentry job uploads the
 # source maps it left in dist. GH_TOKEN, those three and SENTRY_AUTH_TOKEN, which the workflow never
-# passes here, are taken out of the environment first, so no other command gets them, and the key is written to a file outside the project only for the upload. That
-# keeps it from being captured by accident, not from a hostile npm package: eas-cli and the app
-# config run here with packages from the lockfile. Pods and the native build never run here.
+# passes here, are taken out of the environment first, so no other command gets them, and the key
+# is written to a file outside the project only for the upload. That keeps it from being captured
+# by accident, not from a hostile npm package: eas-cli and the app config run here with packages
+# from the lockfile. Pods and the native build never run here.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Nothing ships once GITHUB_SHA
 # is no longer the tip of GITHUB_REF, unless LEVE_DECIDED=true says that this workflow run already
 # checked that and kept later runs waiting.

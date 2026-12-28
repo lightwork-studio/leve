@@ -83,23 +83,27 @@ starts and Settings offers no problem report. Only a DSN for Sentry's EU region 
 A report holds the stack trace, the app's version and the phone's model and iOS version, never
 workouts, notes, addresses or anything that stays the same for a phone. `src/diagnostics/scrub.ts`
 decides what may go, and tests check each rule through a real Sentry client: it drops the user,
-the request and the native layer's device hashes, keeps only breadcrumbs of the route pattern shown
-and of the app going to the background, cuts every address in a message to its host, so sync URLs,
-pairing codes and bearer tokens stay on the phone, and keeps of a problem report only what was
-written, the build and the phone's model and system. There is no session tracking (native session
-pings carry the installation ID), replay, tracing, profiling, screenshot or view hierarchy. Native
-crashes skip these rules: every phone reports the same user for them, and Sentry drops their device
-details on arrival (the infra repository's Sentry stack). Settings › Report a problem sends what the
-person writes, with an optional email address and screenshot, as Sentry user feedback; the SDK
-keeps it until the phone is online.
+the request, the time zone and language and the native layer's device hashes, keeps only
+breadcrumbs of the route pattern shown and the app's lifecycle, cuts every address in a message to
+its server and hides the name of any server that isn't one of Leve's own, so sync URLs, self-hosted
+servers, pairing codes and bearer tokens stay on the phone, and keeps of a problem report only what
+was written, the build and the phone's model and system. There is no session tracking (native
+session pings carry the installation ID), replay, tracing, profiling, screenshot or view hierarchy.
+Native crashes and app hangs are reported but skip these rules: every phone reports the same user
+for them, and Sentry drops their device details on arrival (the infra repository's Sentry stack).
+Settings › Report a problem sends what the person writes, with an optional email address and a
+picture from their photos, as Sentry user feedback; the SDK keeps it until the phone is online. The
+picture is the picker's re-encoded JPEG copy, which carries no EXIF data or location.
 
 Source maps let Sentry show where in Leve's code a crash happened. A native build writes its map,
 bundle and dSYMs into a second archive (`scripts/build-app.sh`), and the job that publishes an
 update keeps the maps it exported. Once the release is out, the workflow's `sentry` job uploads them
-(`scripts/upload-to-sentry.cjs`). It holds the upload token and nothing else, and checks the build's
-archive before unpacking it. No other job gets the token: not eas, the build job or a pull request.
-Xcode and Gradle never upload (`disableAutoUpload` in app.json), and a missing map, token or upload
-only warns: the release goes on.
+(`scripts/upload-to-sentry.cjs`). It runs in the `sentry` environment, which holds the upload token
+and nothing else, for main and with no reviewers, so maps never wait for an approval. It checks
+what the other jobs kept before uploading it (`scripts/source-map.cjs`), and the Sentry CLI uploads
+the maps as they are, reading no other file. No other job gets the token: not eas, the build job or
+a pull request. Xcode and Gradle never upload (`disableAutoUpload` in app.json), and a missing map,
+token or upload only warns: the release goes on.
 
 The number pad's touch trace (`src/diagnostics/pad-trace.ts` and `modules/leve-touch-trace`, which
 follows each finger on the live workout's pad to the key it pressed) is kept for a later hunt for

@@ -44,7 +44,7 @@
           <li>Sync is optional. If you sign in with Apple and agree to it, your workouts, notes and body measurements are stored on a sync server so they reach your other devices.</li>
           <li>An AI assistant or other tool can read your synced data over MCP only after you connect it and approve the access.</li>
           <li>Leve has no ads, no analytics and no tracking, and I don’t sell or share your data for marketing.</li>
-          <li>When Leve crashes, it sends an anonymous crash report to Sentry: the app version, your iPhone’s model and iOS version, and where in the code it happened. No workouts, no account details, no location and nothing that identifies your iPhone. A problem report goes only when you send one (see <a href="#reports">Crash and problem reports</a>).</li>
+          <li>When Leve crashes, it sends an anonymous crash report to Sentry: the app version, your iPhone’s model, iOS version and state (such as free memory and battery level), and where in the code it happened. No workouts, no account details, no location and nothing that identifies you or your iPhone. A problem report goes only when you send one (see <a href="#reports">Crash and problem reports</a>).</li>
           <li>You can delete your account and its synced data in the app at any time.</li>
         </ul>
       </section>
@@ -190,22 +190,26 @@
       <section aria-labelledby="reports">
         <h2 id="reports">Crash and problem reports</h2>
         <p>
-          Leve uses <strong>Sentry</strong> to find out when and where it crashes. When Leve crashes or runs into an
-          error it didn’t expect, it sends Sentry a report with the app’s version and build, your iPhone’s model and
-          iOS version, where in Leve’s code the error happened, the screens Leve showed just before (by kind, such as
-          “a workout”, never which one) and when it went to the background. Reports carry no identifier for you or
-          your iPhone, so they can’t be linked to each other or to you. For errors in Leve’s own code, Leve removes
-          workouts, notes, body measurements, account details and sync server addresses before anything is sent. A
-          crash in the underlying iOS code is reported by Sentry’s own crash handler, which doesn’t go through that
-          filter: such a report holds the app’s state as iOS records it, and Sentry deletes any identifier of the
-          device, its name, boot time, time zone and language when the report arrives. Sentry sees your IP address
-          when a report arrives but doesn’t store it, and keeps no location. I use these reports to fix crashes,
-          which is my legitimate interest in a working app (Art. 6 (1) (f) GDPR).
+          Leve uses <strong>Sentry</strong> to find out when and where it crashes. When Leve crashes, hangs or runs
+          into an error it didn’t expect, it sends Sentry a report with the app’s version and build, where in Leve’s
+          code it happened, the screens Leve showed just before (by kind, such as “a workout”, never which one) and
+          details of your iPhone at that moment: its model, iOS version, memory and storage sizes, screen, battery
+          level, orientation and thermal state. Reports carry no name, account or identifier for you or your iPhone.
+          Reports from one launch of the app can be grouped together, but not linked to other launches or to you.
+          Workouts, notes, body measurements and account details are not included. In errors from Leve’s own code,
+          Leve cuts any address down to its server, and replaces the name of any server but Leve’s own, before
+          anything is sent. A crash in the underlying iOS code is reported by Sentry’s own crash handler, which
+          doesn’t go through that filter: such a report holds the app’s state as iOS records it. From every report,
+          Sentry deletes any identifier of the device, its name, boot time, time zone and language when the report
+          arrives, before it is stored. Sentry sees your IP address when a report arrives but doesn’t store it, and
+          keeps no location. I use these reports to fix crashes, which is my legitimate interest in a working app
+          (Art. 6 (1) (f) GDPR).
         </p>
         <p>
-          In Settings, <em>Report a problem</em> sends Sentry what you write, with the same app and device details.
-          If you add an email address, it goes with the report so I can answer you, and if you add a screenshot,
-          Leve sends the picture you chose from your photos. Nothing is sent until you tap Send report. I use a
+          In Settings, <em>Report a problem</em> sends Sentry what you write, with the app’s version and your
+          iPhone’s model and iOS version. If you add an email address, it goes with the report so I can answer you,
+          and if you add a screenshot, Leve sends the picture you chose from your photos as a new JPEG, without its
+          location or other metadata. Nothing is sent until you tap Send report. I use a
           report to answer you and fix the problem you describe, at your request (Art. 6 (1) (b) and (f) GDPR).
         </p>
       </section>
@@ -294,7 +298,7 @@
           <li><strong>The list of your signed-in iPhones</strong> names an iPhone until it is signed out. A key unused for a year stops working, and that iPhone leaves the list when it next tries to sync or another one signs in. After that the server keeps only the identifier of the ended Clerk session and the time, so that session can’t sign in again. Deleting your account deletes all of it.</li>
           <li><strong>Server logs</strong> are deleted after 7 days, and receipts for synced changes after 90 days.</li>
           <li>The <strong>sync server</strong> keeps the record of your consent, and <strong>Clerk</strong> keeps your account, a copy of your consent to sync and your sessions, until your account is deleted. <strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
-          <li><strong>Sentry</strong> deletes crash and problem reports, with any email address or screenshot sent with them, after 30 days.</li>
+          <li><strong>Sentry</strong> deletes crash and problem reports, with any email address or screenshot sent with them, after the time its plan keeps them, 30 days today.</li>
         </ul>
       </section>
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Uploads what Sentry needs to show a crash in Leve's own code: the source maps of an update or of a
-// native build, and a build's debug symbols. Run by the TestFlight and App Store workflows' sentry
-// jobs, which hold the Sentry token and nothing else, once a release is out.
+// Uploads what Sentry needs to show a crash in Leve's own code: the source maps of an update or of
+// a native build, and a build's debug symbols. Run by the TestFlight and App Store workflows'
+// sentry jobs, which hold the Sentry token and nothing else, once a release is out.
 //
-//   upload-to-sentry.cjs update <dir>             The export an `eas update` left (dist).
+//   upload-to-sentry.cjs update <dir>             An update's bundles and maps (_expo/static/js).
 //   upload-to-sentry.cjs build <debug-files.tar>  What scripts/build-app.sh wrote beside the app.
 //
 // Takes SENTRY_AUTH_TOKEN, an organization token that can only upload. Without one it warns and
@@ -11,16 +11,19 @@
 // entry in app.json. An upload comes after the release is out, so a failed one warns instead of
 // failing the job: the release stays, and only that release's stack traces stay unreadable.
 //
-// A build's files come from a job that ran code from outside the lockfile, so the archive is checked
-// before it is unpacked (plain files and folders of the expected names, no links, nothing outside
-// it) and again after, and the runner takes no workflow commands while the Sentry CLI, which can
-// quote them, runs. Each upload gets a few minutes at most.
+// Both kinds of files come from jobs that ran code from outside the lockfile, so they are checked
+// first: plain files of the expected names, no links, nothing outside the folder (a build's archive
+// before it is unpacked and again after), and maps with a debug ID that name no file by path
+// without its content (scripts/source-map.cjs). The Sentry CLI doesn't rewrite the maps, so it
+// reads no other file, and the runner takes no workflow commands while it runs, since it can quote
+// the files. Each upload gets a few minutes at most.
 "use strict";
 const { execFileSync } = require("node:child_process");
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
 const { tmpdir } = require("node:os");
-const { dirname, join } = require("node:path");
+const { basename, dirname, join } = require("node:path");
+const { checkSourceMap, nameDebugId } = require("./source-map.cjs");
 
 const [mode, input] = process.argv.slice(2);
 const token = process.env.SENTRY_AUTH_TOKEN ?? "";
@@ -71,28 +74,21 @@ const sentryCli = join(
   "sentry-cli",
 );
 
-if (mode === "update") {
-  // Sentry's uploader pairs each Hermes bundle in the export with its map.
-  const uploader = join(
-    dirname(require.resolve("@sentry/react-native/package.json", { paths: [__dirname] })),
-    "scripts",
-    "expo-upload-sourcemaps.js",
-  );
-  try {
-    run(process.execPath, [uploader, input]);
-  } catch {
-    warn("Uploading the update's source maps to Sentry failed.");
-  }
-  process.exit(0);
-}
+/** The names an update's export may hold: a folder per platform, Hermes bundles and their maps. */
+const UPDATE_FILE = /^(ios|android)\/([\w.-]+\.hbc(\.map)?)?$/;
 
 /** The names a build's archive may hold, as tar lists them: the bundle, its map and the dSYMs. */
 const EXPECTED = /^(\.\/)?(|main\.jsbundle|main\.jsbundle\.map|dSYMs\/.*|dSYMs)$/;
 
 /** Refuses an archive with an entry that isn't a plain file or folder of an expected name. */
 function checkArchive(archive) {
+  // Named from its own folder: GNU tar takes a drive letter for a remote host.
   const tar = (...args) =>
-    execFileSync("tar", [...args, archive], { encoding: "utf8", env: { PATH, HOME } })
+    execFileSync("tar", [...args, basename(archive)], {
+      encoding: "utf8",
+      env: { PATH, HOME },
+      cwd: dirname(archive),
+    })
       .split("\n")
       .filter(Boolean);
   const names = tar("-tf");
@@ -123,33 +119,78 @@ function plainFiles(root, path = "") {
   });
 }
 
-const work = fs.mkdtempSync(join(tmpdir(), "leve-sentry-"));
-const resume = randomUUID();
-let failed = false;
-try {
-  checkArchive(input);
-  execFileSync("tar", ["-xf", input, "-C", work], { stdio: "inherit", env: { PATH, HOME } });
-  const files = plainFiles(work);
-  if (!files.every((name) => /^(main\.jsbundle|main\.jsbundle\.map|dSYMs\/.*)$/.test(name))) {
-    throw new Error("The debug files hold more than the bundle, its map and dSYMs.");
-  }
-  const map = JSON.parse(fs.readFileSync(join(work, "main.jsbundle.map"), "utf8"));
-  if (!/^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(map.debugId ?? "")) {
-    throw new Error("The build's source map has no debug ID.");
-  }
-  console.log(
-    `Uploading the build's source map, debug ID ${map.debugId}, and its dSYMs to Sentry.`,
-  );
+/**
+ * Runs the uploads with the runner taking no workflow commands, and turns a failure into a warning
+ * on one line of plain characters, since its message may quote the files.
+ */
+function guarded(what, upload) {
+  const resume = randomUUID();
+  let failed = false;
   console.log(`::stop-commands::${resume}`);
-  const cli = (...args) => run(process.execPath, [sentryCli, ...args], { cwd: work });
-  cli("sourcemaps", "upload", "--debug-id-reference", "main.jsbundle", "main.jsbundle.map");
-  if (fs.existsSync(join(work, "dSYMs"))) cli("debug-files", "upload", "dSYMs");
-} catch (error) {
-  failed = true;
-  // The message may quote the build's files, so it stays on one line of plain characters.
-  console.error(String(error?.message ?? error).replace(/[^\x20-\x7e]/g, "?"));
+  try {
+    upload();
+  } catch (error) {
+    failed = true;
+    console.error(String(error?.message ?? error).replace(/[^\x20-\x7e]/g, "?"));
+  } finally {
+    console.log(`\n::${resume}::`);
+  }
+  if (failed) warn(`Uploading ${what} to Sentry failed.`);
+}
+
+/** Uploads a bundle and its map, matched by the debug ID both carry, as they are. */
+function uploadMap(cwd, bundle, map) {
+  nameDebugId(join(cwd, map));
+  run(
+    process.execPath,
+    [sentryCli, "sourcemaps", "upload", "--debug-id-reference", "--no-rewrite", bundle, map],
+    { cwd },
+  );
+}
+
+if (mode === "update") {
+  // An update's export: Hermes bundles, each with its map beside it, by platform.
+  guarded("the update's source maps", () => {
+    const files = plainFiles(input);
+    const bundles = files.filter((name) => name.endsWith(".hbc"));
+    const maps = files.filter((name) => name.endsWith(".map"));
+    if (
+      bundles.length === 0 ||
+      !files.every((name) => UPDATE_FILE.test(name)) ||
+      !maps.every((map) => files.includes(map.slice(0, -4)))
+    ) {
+      throw new Error("The update holds more than Hermes bundles and their maps.");
+    }
+    for (const bundle of bundles) {
+      if (!files.includes(`${bundle}.map`)) throw new Error(`${bundle} has no source map.`);
+      const debugId = checkSourceMap(join(input, `${bundle}.map`));
+      console.log(`Uploading ${bundle}'s source map, debug ID ${debugId}.`);
+      uploadMap(input, bundle, `${bundle}.map`);
+    }
+  });
+  process.exit(0);
+}
+
+const work = fs.mkdtempSync(join(tmpdir(), "leve-sentry-"));
+try {
+  guarded("the build's source map and debug symbols", () => {
+    checkArchive(input);
+    execFileSync("tar", ["-xf", basename(input), "-C", work], {
+      stdio: "inherit",
+      env: { PATH, HOME },
+      cwd: dirname(input),
+    });
+    const files = plainFiles(work);
+    if (!files.every((name) => /^(main\.jsbundle|main\.jsbundle\.map|dSYMs\/.*)$/.test(name))) {
+      throw new Error("The debug files hold more than the bundle, its map and dSYMs.");
+    }
+    const debugId = checkSourceMap(join(work, "main.jsbundle.map"));
+    console.log(`Uploading the build's source map, debug ID ${debugId}, and its dSYMs to Sentry.`);
+    uploadMap(work, "main.jsbundle", "main.jsbundle.map");
+    if (fs.existsSync(join(work, "dSYMs"))) {
+      run(process.execPath, [sentryCli, "debug-files", "upload", "dSYMs"], { cwd: work });
+    }
+  });
 } finally {
-  console.log(`\n::${resume}::`);
   fs.rmSync(work, { recursive: true, force: true });
 }
-if (failed) warn("Uploading the build's source map and debug symbols to Sentry failed.");

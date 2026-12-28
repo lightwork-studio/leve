@@ -135,20 +135,32 @@ it("gives the Sentry token only to the sentry jobs, never to eas, the build or a
         continue;
       }
       expect(`${name} ${job}`).toMatch(/^(testflight|app-store)\.yml sentry$/);
-      expect(text).toMatch(/^ {4}environment: (testflight|app-store)$/m);
+      // An environment of its own, for main, with no reviewers: maps never wait for an approval.
+      expect(text).toMatch(/^ {4}environment: sentry$/m);
       // It holds that token and no other.
       expect([...new Set(text.match(/(?<=secrets\.)\w+/g))]).toHaveLength(1);
       expect(text).not.toMatch(/github\.token|GH_TOKEN|EXPO_TOKEN|ASC_/);
     }
   }
-  expect(read("app-store")).not.toMatch(/secrets\.SENTRY_AUTH_TOKEN/);
+  // The store's own token is gone: both workflows take the one the sentry environment holds.
+  expect(read("app-store")).not.toMatch(/LEVE_STORE_SENTRY/);
   expect(read("ci")).not.toMatch(/SENTRY/);
+  // And nothing else runs in that environment.
+  for (const name of readdirSync(folder)) {
+    for (const [job, text] of Object.entries(jobs(read(name.replace(/\.yml$/, ""))))) {
+      if (!/^ {4}environment: sentry$/m.test(text)) continue;
+      expect(job, name).toBe("sentry");
+      // A job's if sees repository variables only, never the testflight or app-store ones, and the
+      // sentry environment holds none: a condition on one would skip the job for good.
+      expect(text, name).not.toMatch(/\bvars\./);
+    }
+  }
 });
 
 it("uploads what Sentry needs once the release is out, from what the other jobs kept", () => {
   for (const [name, secret, updaters] of [
     ["testflight", "SENTRY_AUTH_TOKEN", ["decide", "publish"]],
-    ["app-store", "LEVE_STORE_SENTRY_AUTH_TOKEN", ["update"]],
+    ["app-store", "SENTRY_AUTH_TOKEN", ["update"]],
   ] as const) {
     const all = jobs(read(name));
     const { build = "", sentry = "" } = all;

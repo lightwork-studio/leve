@@ -64,7 +64,9 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Leve opens your photos only when you add a screenshot to a problem report."
+          "photosPermission": "Leve opens your photos only when you add a screenshot to a problem report.",
+          "cameraPermission": "Leve doesn't use the camera. Screenshots for a problem report come from your photos.",
+          "microphonePermission": "Leve doesn't use the microphone."
         }
       ],
       [

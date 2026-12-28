@@ -12,7 +12,8 @@ on:
         description: Start a new iOS build even if the installed one can take an update
         type: boolean
         default: false
-    # The testflight environment holds these, but its jobs here only get those the caller passes.
+    # The testflight and sentry environments hold these, but their jobs here only get those the
+    # caller passes.
     secrets:
       EXPO_TOKEN:
         required: false
@@ -22,7 +23,8 @@ on:
         required: false
       ASC_API_ISSUER_ID:
         required: false
-      # Uploads source maps and debug symbols to Sentry, and nothing else.
+      # Uploads source maps and debug symbols to Sentry, and nothing else. The sentry environment
+      # holds it.
       SENTRY_AUTH_TOKEN:
         required: false
 permissions:
@@ -210,12 +212,14 @@ jobs:
   # published, or the source map and dSYMs of the build just uploaded. A job of its own, holding the
   # Sentry token and nothing else, since a build's files come from a job that ran code from outside
   # the lockfile (scripts/upload-to-sentry.cjs checks them). The release is out by then, so a failed
-  # upload only warns.
+  # upload only warns. The sentry environment holds that token alone, for main, with no reviewers,
+  # so the maps never wait for an approval.
   sentry:
     needs: [decide, build, publish]
     if: >-
-      !cancelled() && ((needs.decide.outputs.updated == 'true' || needs.publish.outputs.updated == 'true') || needs.publish.outputs.built != '')
-    environment: testflight
+      !cancelled() && (needs.decide.outputs.updated == 'true' ||
+      needs.publish.outputs.updated == 'true' || needs.publish.outputs.built != '')
+    environment: sentry
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

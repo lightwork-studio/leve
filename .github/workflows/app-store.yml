@@ -424,12 +424,14 @@ jobs:
   # published, or the source map and dSYMs of the build just uploaded. A job of its own, holding the
   # Sentry token and nothing else, since a build's files come from a job that ran code from outside
   # the lockfile (scripts/upload-to-sentry.cjs checks them). The release is out by then, so a failed
-  # upload only warns.
+  # upload only warns. The sentry environment holds that token alone, for main, with no reviewers,
+  # so the maps never wait for an approval. The workflow's concurrency group holds every job of a
+  # run, so a queued release waits the few minutes this takes.
   sentry:
     needs: [verify, build, publish, update]
     if: >-
       !cancelled() && (needs.update.outputs.updated == 'true' || needs.publish.outputs.built != '')
-    environment: app-store
+    environment: sentry
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -463,11 +465,11 @@ jobs:
         if: needs.update.outputs.updated == 'true'
         working-directory: apps/mobile
         env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.LEVE_STORE_SENTRY_AUTH_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: node scripts/upload-to-sentry.cjs update "$RUNNER_TEMP/update"
       - name: Upload the build's source map and debug symbols to Sentry
         if: needs.publish.outputs.built != ''
         working-directory: apps/mobile
         env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.LEVE_STORE_SENTRY_AUTH_TOKEN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: node scripts/upload-to-sentry.cjs build "$RUNNER_TEMP/debug/debug-files.tar"

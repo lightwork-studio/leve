@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/react-native";
 import { channel } from "expo-updates";
+import { imageType } from "../data/image-type.ts";
 import {
   anonymizeEvent,
   keepBreadcrumb,
@@ -82,7 +83,7 @@ export function noteScreen(route: string) {
 export interface ProblemReport {
   message: string;
   email?: string;
-  /** A picture the person chose to attach, as JPEG bytes. */
+  /** A picture the person chose to attach: JPEG or PNG bytes. */
   screenshot?: Uint8Array;
 }
 
@@ -94,12 +95,19 @@ export interface ProblemReport {
 export function sendProblemReport({ message, email, screenshot }: ProblemReport) {
   // captureFeedback returns an event ID even when no client would send it.
   if (!dsn || !Sentry.getClient()) return false;
+  // Named and typed by what the bytes are, not by what the picker said they were.
+  const kind = screenshot ? imageType(screenshot) : null;
+  if (screenshot && !kind) return false;
   const id = Sentry.captureFeedback(
     { message, ...(email ? { email } : {}) },
-    screenshot
+    screenshot && kind
       ? {
           attachments: [
-            { filename: "screenshot.jpg", data: screenshot, contentType: "image/jpeg" },
+            {
+              filename: `screenshot.${kind.extension}`,
+              data: screenshot,
+              contentType: kind.contentType,
+            },
           ],
         }
       : undefined,

@@ -16,9 +16,6 @@ if (flag !== "-o" || !packagerMap || !composedMap) {
   process.exit(1);
 }
 const reactNative = dirname(require.resolve("react-native/package.json", { paths: [__dirname] }));
-const sentry = dirname(
-  require.resolve("@sentry/react-native/package.json", { paths: [__dirname] }),
-);
 const node = process.execPath;
 execFileSync(
   node,
@@ -28,7 +25,11 @@ execFileSync(
   },
 );
 // Without the ID, Sentry only can't match the map: the app is fine, so that warns, in Xcode's way.
+// Everything Sentry's is inside the try, so nothing of it can fail a Release build.
 try {
+  const sentry = dirname(
+    require.resolve("@sentry/react-native/package.json", { paths: [__dirname] }),
+  );
   execFileSync(node, [join(sentry, "scripts", "copy-debugid.js"), packagerMap, composedMap], {
     stdio: "inherit",
   });

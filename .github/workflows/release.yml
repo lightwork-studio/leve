@@ -40,7 +40,8 @@ jobs:
     uses: ./.github/workflows/testflight.yml
     with:
       build: ${{ inputs.build == true }}
-    # From the testflight environment, which only its jobs in there name.
+    # From the testflight environment, which only its jobs in there name, and the Sentry token from
+    # the sentry environment.
     secrets:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
       ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}

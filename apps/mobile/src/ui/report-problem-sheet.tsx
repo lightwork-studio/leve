@@ -18,7 +18,7 @@ export interface ReportDraft {
   screenshot?: Uint8Array;
 }
 
-/** A plain check that an email address could be one: the report goes without it if it isn't given. */
+/** A plain check that an email address could be one. A report can go without one. */
 export function looksLikeEmail(text: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text);
 }
@@ -49,10 +49,14 @@ export function ReportProblemSheet({
   const [screenshot, setScreenshot] = useState<Uint8Array | null>(null);
   const [problem, setProblem] = useState("");
   const [emailProblem, setEmailProblem] = useState("");
+  const [screenshotProblem, setScreenshotProblem] = useState("");
   const [attempt, setAttempt] = useState(0);
   const picking = useRef(false);
+  // A second tap before the sheet closes would send the report twice.
+  const sending = useRef(false);
 
   const submit = () => {
+    if (sending.current) return;
     const text = message.trim();
     const address = email.trim();
     if (!text) {
@@ -65,12 +69,14 @@ export function ReportProblemSheet({
       setEmailProblem("Enter an email address, or leave it empty.");
       return;
     }
+    sending.current = true;
     const sent = send({
       message: text,
       ...(address ? { email: address } : {}),
       ...(screenshot ? { screenshot } : {}),
     });
     if (!sent) {
+      sending.current = false;
       setProblem("The report couldn't be sent. Try again in a moment.");
       return;
     }
@@ -80,11 +86,14 @@ export function ReportProblemSheet({
   const addScreenshot = async () => {
     if (picking.current) return;
     picking.current = true;
+    setScreenshotProblem("");
     try {
       const picked = await pickScreenshot();
       if (picked) setScreenshot(picked);
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : "That picture couldn't be added.");
+      setScreenshotProblem(
+        error instanceof Error ? error.message : "That picture couldn't be added.",
+      );
     } finally {
       picking.current = false;
     }
@@ -148,6 +157,11 @@ export function ReportProblemSheet({
           />
         )}
       </Group>
+      {screenshotProblem ? (
+        <View style={styles.form}>
+          <FieldError message={screenshotProblem} />
+        </View>
+      ) : null}
       <View style={styles.form}>
         <Text style={styles.note}>
           Sends what you write here, the app version and your phone's model. Not your workouts.

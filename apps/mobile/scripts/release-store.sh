@@ -13,9 +13,9 @@
 # archive build-app.sh wrote in a job without credentials, and the App Store key: ASC_API_KEY_P8 (the
 # key file's contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs GH_TOKEN and
 # GITHUB_REPOSITORY to read the build records, and says it published (`updated=true` in
-# GITHUB_OUTPUT), so the workflow's sentry job uploads the source maps it left in dist. The App Store
-# key, GH_TOKEN and SENTRY_AUTH_TOKEN, which the workflow never passes here, are taken out of the
-# environment first, so no other command run here gets them, and the key is written to a file
+# GITHUB_OUTPUT), so the workflow's sentry job uploads the source maps it left in dist. The App
+# Store key, GH_TOKEN and SENTRY_AUTH_TOKEN, which the workflow never passes here, are taken out of
+# the environment first, so no other command run here gets them, and the key is written to a file
 # outside the project only for the upload.
 set -euo pipefail
 cd "$(dirname "$0")/.."

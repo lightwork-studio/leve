@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { readdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -16,6 +17,7 @@ import { screenName } from "../src/diagnostics/screen-name.ts";
 import {
   anonymizeEvent,
   keepBreadcrumb,
+  LEVE_HOSTS,
   scrubEvent,
   scrubText,
   sentryDsn,
@@ -49,6 +51,7 @@ vi.mock("@sentry/react-native", async () => {
         app: { app_version: "1.4.0", app_build: "52", device_app_hash: NATIVE.appHash },
         device: { family: "iOS", model: "iPhone17,1", id: NATIVE.deviceId, free_memory: 1 },
         os: { name: "iOS", version: "27.1", kernel_version: "Darwin" },
+        culture: { timezone: "Europe/Berlin", locale: "de_DE" },
         ...event.contexts,
       },
       tags: { "native.tag": "set in Swift", ...event.tags },
@@ -80,6 +83,9 @@ vi.mock("@sentry/react-native", async () => {
 vi.mock("expo-updates", () => ({ channel: "preview" }));
 
 const app = fileURLToPath(new URL("..", import.meta.url));
+const require = createRequire(import.meta.url);
+const { getConfig } = require("expo/config");
+const { compileModsAsync } = require("expo/config-plugins");
 const profiles = JSON.parse(readFileSync(new URL("../eas.json", import.meta.url), "utf8")).build;
 const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const euDsn = "https://0123456789abcdef0123456789abcdef@o4508.ingest.de.sentry.io/4508123";
@@ -120,13 +126,58 @@ it("cuts addresses to their host and takes bearer tokens out of text", () => {
   expect(scrubText("GET https://sync.leve.timweb.app/v1/changes?since=9 returned 401")).toBe(
     "GET https://sync.leve.timweb.app/… returned 401",
   );
-  expect(scrubText("at https://user:secret@sync.example")).toBe("at https://sync.example");
+  expect(scrubText("at https://user:secret@sync.example")).toBe("at https://[host]");
   expect(scrubText("Authorization: Bearer eyJhbGciOi.payload.sig was refused")).toBe(
     "Authorization: Bearer [Filtered] was refused",
   );
   expect(scrubText("Cannot read properties of undefined")).toBe(
     "Cannot read properties of undefined",
   );
+});
+
+it("hides the name of any server that isn't one of Leve's own, with or without a scheme", () => {
+  const selfHosted = "homebox.tail1234.ts.net";
+  for (const [text, scrubbed] of [
+    [`Push to https://${selfHosted}:8787/v1/push failed`, "Push to https://[host]/… failed"],
+    [`wss://${selfHosted}/live closed`, "wss://[host]/… closed"],
+    [`getaddrinfo ENOTFOUND ${selfHosted}`, "getaddrinfo ENOTFOUND [host]"],
+    [`Can't reach ${selfHosted}:8787/v1/pair/ABC123.`, "Can't reach [host]/…"],
+    [`Server ${selfHosted.toUpperCase()} refused`, "Server [host] refused"],
+    ["connect ECONNREFUSED 192.168.1.20:8787", "connect ECONNREFUSED [host]"],
+    ["Sent to lifter@mail.example.de", "Sent to lifter@[host]"],
+    ["https://homebox:8787/v1 timed out", "https://[host]/… timed out"],
+  ] as const) {
+    expect(scrubText(text)).toBe(scrubbed);
+    expect(scrubText(text)).not.toMatch(/homebox|tail1234|192\.168|mail\.example/i);
+  }
+  // Leve's own servers stay recognisable, and so do the app's links, paths and code.
+  expect(scrubText("hevy.leve.timweb.app/import returned 500")).toBe(
+    "hevy.leve.timweb.app/… returned 500",
+  );
+  expect(scrubText("leve://connect?code=123456")).toBe("leve://connect/…");
+  for (const text of [
+    "at /private/var/containers/Bundle/Application/X/Leve.app/main.jsbundle:1:2",
+    "undefined is not an object (evaluating 'workout.sets.length')",
+    "Leve 0.1.0 (12)",
+  ])
+    expect(scrubText(text)).toBe(text);
+});
+
+it("allows the names of the servers Leve's builds use", () => {
+  const eas = JSON.parse(
+    readFileSync(fileURLToPath(new URL("../eas.json", import.meta.url)), "utf8"),
+  ) as { build: Record<string, { env?: Record<string, string> }> };
+  const urls = Object.values(eas.build).flatMap((profile) =>
+    Object.entries(profile.env ?? {}).flatMap(([key, value]) =>
+      key.endsWith("_URL") && value ? [value] : [],
+    ),
+  );
+  expect(urls.length).toBeGreaterThan(0);
+  for (const url of urls) {
+    const host = new URL(url).hostname;
+    expect(LEVE_HOSTS.has(host)).toBe(true);
+    expect(scrubText(`${url}/v1/push failed`)).toBe(`https://${host}/… failed`);
+  }
 });
 
 it("keeps where in the app it was, and drops breadcrumbs that can carry data", () => {
@@ -164,10 +215,10 @@ it("strips an error event down to the stack, without user, request or extra data
     platform: "javascript",
   });
   expect(scrubbed).toEqual({
-    message: "Sync failed at https://sync.example/…",
+    message: "Sync failed at https://[host]/…",
     logentry: { message: "Saving Bench Press failed" },
     exception: {
-      values: [{ value: "Request to https://sync.example/… failed: Bearer [Filtered]" }, {}],
+      values: [{ value: "Request to https://[host]/… failed: Bearer [Filtered]" }, {}],
     },
     breadcrumbs: [{ category: "navigation", message: "/settings" }],
     contexts: { device: { model: "iPhone17,1" } },
@@ -182,6 +233,7 @@ it("sends nothing that stays the same for a phone, and of a problem report only 
       app: { app_version: "1.4.0", device_app_hash: NATIVE.appHash },
       device: { family: "iOS", model: "iPhone17,1", id: NATIVE.deviceId, free_memory: 1 },
       os: { name: "iOS", version: "27.1", kernel_version: "Darwin" },
+      culture: { timezone: "Europe/Berlin", locale: "de_DE" },
     },
     tags: { "native.tag": "x" },
   };
@@ -302,7 +354,7 @@ describe("the Sentry client", () => {
     const items = await sent();
     expect(items.map(({ header }) => header.type)).toEqual(["event"]);
     const event = items[0]?.payload as ErrorEvent;
-    expect(event.exception?.values?.[0]?.value).toBe("Push to https://sync.example/… failed");
+    expect(event.exception?.values?.[0]?.value).toBe("Push to https://[host]/… failed");
     expect(event.user).toBeUndefined();
     expect(event.extra).toBeUndefined();
     expect(event.breadcrumbs?.map(({ category, message }) => ({ category, message }))).toEqual([
@@ -311,8 +363,9 @@ describe("the Sentry client", () => {
     expect(event.contexts?.app).toEqual({ app_version: "1.4.0", app_build: "52" });
     expect(event.contexts?.device).not.toHaveProperty("id");
     expect(event.contexts?.device).toMatchObject({ model: "iPhone17,1" });
+    expect(event.contexts).not.toHaveProperty("culture");
     const wire = JSON.stringify(sdk.sent);
-    for (const id of [NATIVE.installation, NATIVE.appHash, NATIVE.deviceId]) {
+    for (const id of [NATIVE.installation, NATIVE.appHash, NATIVE.deviceId, "Europe/Berlin"]) {
       expect(wire).not.toContain(id);
     }
   });
@@ -365,6 +418,22 @@ describe("the Sentry client", () => {
     sdk.sent.length = 0;
     expect(sentry.sendProblemReport({ message: "Chart blank" })).toBe(true);
     expect((await sent()).map(({ header }) => header.type)).toEqual(["feedback"]);
+  });
+
+  it("names and types a screenshot by its bytes, and sends none it can't tell", async () => {
+    vi.stubEnv("EXPO_PUBLIC_SENTRY_DSN", euDsn);
+    const sentry = await load();
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+    expect(sentry.sendProblemReport({ message: "Chart blank", screenshot: png })).toBe(true);
+    expect((await sent())[1]?.header).toMatchObject({
+      filename: "screenshot.png",
+      content_type: "image/png",
+    });
+    sdk.sent.length = 0;
+    // HEIC, as the picker's file of an iPhone photo would be.
+    const heic = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]);
+    expect(sentry.sendProblemReport({ message: "Chart blank", screenshot: heic })).toBe(false);
+    expect(await sent()).toEqual([]);
   });
 
   it("says a report wasn't sent when the SDK didn't start, though Sentry would hand out an ID", async () => {
@@ -462,17 +531,33 @@ it("never uploads from Xcode or Gradle, which would fail a build without a token
   });
 });
 
-it("asks for no photo, camera or microphone access, and keeps the picker's purpose string", () => {
-  const config = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8")).expo;
-  const picker = config.plugins.find(
-    (entry: unknown) => Array.isArray(entry) && entry[0] === "expo-image-picker",
-  )?.[1];
-  // The system photo picker needs no permission. The string stays for App Store Connect, which looks
-  // for one when the binary can ask; false for camera or microphone would strip any library's.
-  expect(picker).toEqual({
-    photosPermission: "Leve opens your photos only when you add a screenshot to a problem report.",
+it("asks for no photo, camera or microphone access, and says so where iOS shows it", async () => {
+  // The plugins as prebuild runs them: the Info.plist and manifest a build gets.
+  const { exp } = getConfig(app, { isModdedConfig: true });
+  const { ios, android } = (
+    await compileModsAsync(exp, {
+      projectRoot: app,
+      introspect: true,
+      platforms: ["ios", "android"],
+    })
+  )._internal.modResults;
+  // The system photo picker needs no permission, so nothing asks. The strings stay because the
+  // picker's binary can ask, and App Store Connect refuses an upload without them. False would delete
+  // the keys for every library, and Leve has none that wants the camera or microphone.
+  expect(ios.infoPlist).toMatchObject({
+    NSPhotoLibraryUsageDescription:
+      "Leve opens your photos only when you add a screenshot to a problem report.",
+    NSCameraUsageDescription:
+      "Leve doesn't use the camera. Screenshots for a problem report come from your photos.",
+    NSMicrophoneUsageDescription: "Leve doesn't use the microphone.",
   });
-  expect(config.android.blockedPermissions).toEqual(
+  expect(JSON.stringify(ios.infoPlist)).not.toContain("Allow $(PRODUCT_NAME)");
+  // On Android the picker adds the microphone permission; prebuild removes these again at the end.
+  const permissions = (android.manifest.manifest["uses-permission"] ?? []).map(
+    (entry: { $: Record<string, string> }) => entry.$["android:name"],
+  );
+  expect(permissions).toContain("android.permission.RECORD_AUDIO");
+  expect(exp.android.blockedPermissions).toEqual(
     expect.arrayContaining(["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]),
   );
 });
