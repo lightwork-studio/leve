@@ -13,8 +13,11 @@ package.json @webertim
 /apps/mobile/react-native.config.js @webertim
 /apps/mobile/plugins/ @webertim
 /apps/mobile/modules/ @webertim
+/apps/mobile/scripts/build-app.sh @webertim
 /apps/mobile/scripts/deploy-ios.sh @webertim
+/apps/mobile/scripts/eas-local-build.cjs @webertim
 /apps/mobile/scripts/release-store.sh @webertim
+/apps/mobile/scripts/sign-app.cjs @webertim
 /apps/site/build.mts @webertim
 /apps/sync-cloudflare/wrangler.jsonc @webertim
 /pnpm-lock.yaml @webertim

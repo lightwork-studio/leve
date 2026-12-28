@@ -54,11 +54,10 @@ the token as `LEVE_WEB_PREVIEW_CLOUDFLARE_API_TOKEN`. The repository variables
 
 Settings offers **Import Hevy routine link** when the build has an import Worker
 (`EXPO_PUBLIC_HEVY_IMPORT_URL`, see [apps/hevy-import](../hevy-import/README.md)), whether or not
-it syncs. Set the development Worker's URL in the EAS `development` and `preview` environments.
-The App Store build and its OTA updates use the production Worker at `https://hevy.leve.timweb.app`,
-set in `eas.json`. Keep `EXPO_PUBLIC_HEVY_IMPORT_URL` out of the EAS `production` environment: it
-would override this in updates but not in builds. Browsers don't offer it: the Worker sends no CORS
-headers.
+it syncs. Leve Preview uses the development Worker and the App Store build the production Worker at
+`https://hevy.leve.timweb.app`, both set in `eas.json` (see [Sync](#sync) for why). For Leve Dev, set
+the development Worker's URL in the EAS `development` environment. Browsers don't offer it: the
+Worker sends no CORS headers.
 
 ## Apple Health
 
@@ -95,13 +94,15 @@ Native's, since that one marks the field for PostHog to mask (a test checks this
 A build syncs when it has both a sign-in (`EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY`, set per profile in
 `eas.json`) and a sync server (`EXPO_PUBLIC_SYNC_URL`). Leve Dev and Leve Preview sign in with
 Clerk's development instance and sync with the development Worker (`leve-sync`, see
-[the Worker's README](../sync-cloudflare/README.md)). Set its URL as `EXPO_PUBLIC_SYNC_URL` in the
-EAS `development` and `preview` environments, and in your shell or `.env` for a local build. The
-App Store build signs in with Clerk's production instance and syncs with the production Worker
-(`leve-sync-prod`) at `https://sync.leve.timweb.app`, set as `EXPO_PUBLIC_SYNC_URL` in the EAS
-`production` environment. Store OTA updates are bundled with the same `eas.json` settings as the
-store build. Keep those keys out of the EAS `production` environment: its values would override
-them in updates but not in builds. Browsers never sync.
+[the Worker's README](../sync-cloudflare/README.md)). For Leve Dev, set its URL as
+`EXPO_PUBLIC_SYNC_URL` in the EAS `development` environment, and in your shell or `.env` for a local
+build. The App Store build signs in with Clerk's production instance and syncs with the production
+Worker (`leve-sync-prod`) at `https://sync.leve.timweb.app`. Browsers never sync.
+
+`eas.json` holds every setting of Leve Preview and the App Store build, including both servers. The
+job that builds the app has no Expo token, so it can't read an EAS environment, and updates are
+bundled with the same settings. Keep them out of the EAS `preview` and `production` environments:
+values there would override them in updates but not in builds.
 
 Clerk keeps a session for days only, so it isn't what the phone syncs with for long. Once the person
 has signed in and agreed to keep their workouts on the server, the phone trades the session for a
@@ -217,10 +218,11 @@ When deployment is enabled, every push to `main` runs the checks and then `scrip
   update to the `preview` channel. The installed app downloads it on launch and runs it on the
   next launch.
 - If the native layer changed (new native module, app config change) or a file in `media/` did, the
-  newest build doesn't match, so the **build-ios** job makes one on a GitHub macOS runner
-  (`eas build --local`, which uses no EAS build credits) and uploads it to TestFlight with
-  `eas submit`. **record-ios-build** then records its runtime version as a GitHub deployment
-  (environment `testflight`, task `ios-build`), where later pushes look for it.
+  newest build doesn't match, so the **TestFlight** workflow makes one on GitHub macOS runners, which
+  uses no EAS build credits (see [Building and signing](#building-and-signing)), and uploads it with
+  `eas submit`. Its **record** job then records the runtime version as a GitHub deployment
+  (environment `testflight`, task `ios-build`), where later pushes look for it. Runs wait for each
+  other, so a build ships even if `main` moved while it was made.
 
 The runtime version fingerprints the native layer, dependency patches in the workspace's `patches/`
 directory and the exercise images and demos in `media/`. Updates leave `media/` out, because Expo
@@ -238,34 +240,56 @@ bottom of Settings with the release in the EAS update or build message. A match 
 is running on your phone. The app version can stay at `0.1.0` across multiple releases.
 
 The TestFlight environment needs `EXPO_TOKEN`, `ASC_API_KEY_P8` (the App Store Connect API key
-file's contents), `ASC_API_KEY_ID` and `ASC_API_ISSUER_ID`. Signing certificates and profiles are
-kept on EAS, which hands them to the runner for the build. The App Store Connect key only reaches
-the macOS job, where the script takes it out of the environment, so no command it runs gets it,
-and writes it to a file just for the upload. That guards against accidental capture, not against a
-hostile dependency: the build runs dependency code (install scripts, CocoaPods, Xcode phases) on
-the same runner, with `EXPO_TOKEN` and the signing certificate it needs anyway.
+file's contents), `ASC_API_KEY_ID` and `ASC_API_ISSUER_ID`. The Release workflow has to pass each one
+to the TestFlight workflow by name: one it doesn't pass is empty there.
 
-A failed build or TestFlight upload fails the **build-ios** job and records nothing, so the next
-push builds again; running the workflow manually with "build" set retries at once. If only
-**record-ios-build** fails, TestFlight already has the build: re-run that job before the next build is
-recorded, since the newest record counts as the newest build. After that, run the workflow with
-"build" set instead.
+If the **build** or **publish** job fails, nothing is recorded, so the next push builds again; running
+the workflow manually with "build" set retries at once. If only **record** fails, TestFlight already
+has the build: re-run that job before the next build is recorded, since the newest record counts as
+the newest build. After that, run the workflow with "build" set instead.
+
+## Building and signing
+
+TestFlight and App Store builds are made in two jobs, so the code a native build runs never meets a
+release credential:
+
+- **build** runs `scripts/build-app.sh`: it generates `ios/`, installs the pods and compiles the app
+  without signing it. The pods and what they download come from outside the lockfile, so the job gets
+  no GitHub environment, no secret and only a token that can read this public repository.
+- **publish** holds the credentials. It runs `eas build --local`, which gets the next build number and
+  the signing certificate and profiles from EAS, but `scripts/eas-local-build.cjs` takes the place of
+  the build and signs the finished app (`scripts/sign-app.cjs`). It then uploads the app. The App
+  Store Connect key is taken out of the environment first and written to a file only for the upload.
+
+The signer runs nothing from the app. It refuses one with another bundle ID, version, update channel
+or runtime version, with links in it, or with any other program than the extensions in the app config
+(the Live Activity's). What each program may do comes from the app config, as far as its provisioning
+profile allows it. A hijacked pod could still put its own code into the app, but not take a key.
+
+When you add an entitlement, or an extension, its provisioning profile on EAS must allow it before the
+change is merged, or signing fails and nothing ships.
 
 ## App Store
 
 Pushing a version tag such as `v1.0.0` starts a release request. The **App Store** workflow on
-`main` verifies that the tag points to the final commit of a merged pull request on `main` before
-starting a build. Release tags must stay protected against moves and deletions (the
-`Protect release tags` ruleset).
+`main` verifies that the tag points to the final commit of a merged pull request on `main` and
+builds the app (see [Building and signing](#building-and-signing)). Once the production sync Worker
+is deployed and the maintainer approves the `app-store` environment, it signs that build, uploads it
+to App Store Connect and records it as a GitHub deployment (environment `app-store`, task
+`ios-build`). If only the **record** job fails, re-run it: without the record, no OTA fix for the
+release can ship. If GitHub found no macOS runner for a job in time, re-run the failed jobs yourself:
+that happens by itself only for TestFlight. Submitting the build for review stays in App Store
+Connect. Release tags must stay protected against moves and deletions (the `Protect release tags`
+ruleset).
 
-Keep Apple and Expo production credentials in the `app-store` GitHub environment. Restrict
-that environment to the `main` branch, require a separate reviewer, and disable administrator
-bypass. After confirming the live version and build in App Store Connect, set
-`LEVE_APPROVED_STORE_TAG` and `LEVE_APPROVED_STORE_BUILD_NUMBER` in the GitHub environment. For
-an OTA fix, dispatch the workflow from `main` with that tag and the final commit of the merged
-fix. EAS checks that the fix matches the approved build's native runtime. Use a new store build
-for native changes and changes that require App Review, and once `main` has new or changed files in
-`media/` since the tag, even if the fix itself has none: updates can't carry them.
+Keep Apple and Expo production credentials in the `app-store` GitHub environment. Restrict that
+environment to the `main` branch, require a separate reviewer, and disable administrator bypass.
+After confirming the live version and build in App Store Connect, set `LEVE_APPROVED_STORE_TAG` and
+`LEVE_APPROVED_STORE_BUILD_NUMBER` in the GitHub environment. For an OTA fix, dispatch the workflow
+from `main` with that tag and the final commit of the merged fix. The release script checks that the
+fix has the approved build's native runtime, as recorded. Use a new store build for native changes
+and changes that require App Review, and once `main` has new or changed files in `media/` since the
+tag, even if the fix itself has none: updates can't carry them.
 
 Apple requires a privacy manifest that gives a reason for each required-reason API the app
 uses. When CocoaPods installs, React Native combines the manifests that the native libraries ship

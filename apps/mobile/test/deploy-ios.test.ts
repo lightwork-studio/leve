@@ -16,6 +16,8 @@ type Call = {
   command: string;
   args: string[];
   release?: string;
+  /** What the signer that `eas build` starts is told. */
+  signer?: { plugin?: string; runtime?: string; unsignedApp?: string };
   submitKey?: string;
   /** The submission key file's contents while the command ran, if it existed. */
   submitKeyFile?: string;
@@ -49,11 +51,11 @@ beforeEach(() => {
   // Stands in for the runtime lookup and EAS: answers from the test's settings and records each
   // command with what eas.json said while it ran.
   writeFileSync(
-    join(bin, "npx"),
+    join(bin, "pnpm"),
     `#!/usr/bin/env node
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("node:fs");
 const args = process.argv.slice(2);
-if (process.env.LEVE_APP_VARIANT !== "preview") process.exit(2);
+if (args[0] !== "exec" || args[1] !== "eas" || process.env.LEVE_APP_VARIANT !== "preview") process.exit(2);
 const command = args[2];
 const secretEnv = Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN");
 if (command === "env:exec" && secretEnv.length > 0) process.exit(4);
@@ -66,17 +68,23 @@ const config = JSON.parse(readFileSync("eas.json", "utf8"));
 appendFileSync(process.env.TEST_EAS_LOG, JSON.stringify({
   command,
   args: args.slice(3),
-  release: command === "update"
-    ? process.env.EXPO_PUBLIC_RELEASE_NUMBER
-    : config.build.preview.env.EXPO_PUBLIC_RELEASE_NUMBER,
+  release: process.env.EXPO_PUBLIC_RELEASE_NUMBER,
+  signer: command === "build" ? {
+    plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH,
+    runtime: process.env.LEVE_EXPECTED_RUNTIME,
+    unsignedApp: process.env.LEVE_UNSIGNED_APP,
+  } : undefined,
   submitKey: config.submit.preview.ios.ascApiKeyPath,
   submitKeyFile: config.submit.preview.ios.ascApiKeyPath && existsSync(config.submit.preview.ios.ascApiKeyPath)
     ? readFileSync(config.submit.preview.ios.ascApiKeyPath, "utf8")
     : undefined,
   secretEnv,
 }) + "\\n");
+// What the untrusted app could make the signer or the upload print.
+if (command !== "update") console.error("::set-output name=built::forged-in-" + command);
 if (command === "build") {
-  writeFileSync(args[args.indexOf("--output") + 1], process.env.TEST_APP_RUNTIME);
+  if (process.env.TEST_SIGNING_FAILS === "true") process.exit(5);
+  writeFileSync(args[args.indexOf("--output") + 1], "the signed app");
 } else if (command === "submit" && process.env.TEST_SUBMIT_FAILS === "true") {
   process.exit(1);
 } else if (!["update", "submit"].includes(command)) {
@@ -95,16 +103,6 @@ if (process.env.GH_TOKEN !== "test-token" || process.env.TEST_GITHUB_FAILS === "
 if (path !== "repos/test/leve/deployments?environment=testflight&task=ios-build&per_page=1") process.exit(3);
 if (option !== "--jq" || filter !== '.[0].payload.runtime // ""') process.exit(3);
 console.log(process.env.TEST_NEWEST_BUILD);
-`,
-    { mode: 0o755 },
-  );
-  // Reads the runtime from the "app" the fake build wrote: its contents are just that.
-  writeFileSync(
-    join(bin, "unzip"),
-    `#!/usr/bin/env node
-const [, , print, ipa, entry] = process.argv;
-if (print !== "-p" || entry !== "Payload/*.app/EXUpdates.bundle/fingerprint") process.exit(11);
-process.stdout.write(require("node:fs").readFileSync(ipa, "utf8"));
 `,
     { mode: 0o755 },
   );
@@ -133,8 +131,10 @@ function deploy({
   buildHere = false,
   releaseBase = "",
   submitFails = false,
-  appRuntime = "test-runtime",
+  signingFails = false,
   decidedRuntime = "",
+  sha = "",
+  decided = false,
 } = {}): Call[] {
   writeFileSync(log, "");
   writeFileSync(output, "");
@@ -146,8 +146,8 @@ function deploy({
       ...process.env,
       PATH: `${join(cwd, "bin")}${delimiter}${process.env.PATH ?? ""}`,
       CI: "true",
-      GITHUB_REF: "",
-      GITHUB_SHA: "",
+      GITHUB_REF: sha && "refs/heads/main",
+      GITHUB_SHA: sha,
       GITHUB_OUTPUT: output,
       GITHUB_STEP_SUMMARY: "",
       GITHUB_REPOSITORY: "test/leve",
@@ -155,7 +155,8 @@ function deploy({
       FORCE_BUILD: forceBuild ? "true" : "false",
       COMMIT: "",
       LEVE_RELEASE_BASE: releaseBase,
-      LEVE_BUILD_HERE: buildHere ? "true" : "false",
+      LEVE_UNSIGNED_APP: buildHere ? "unsigned.tar" : "",
+      LEVE_DECIDED: decided ? "true" : "false",
       LEVE_DECIDED_RUNTIME: decidedRuntime,
       ASC_API_KEY_P8: "test-key",
       ASC_API_KEY_ID: "test",
@@ -164,7 +165,7 @@ function deploy({
       TEST_NEWEST_BUILD: newestBuild,
       TEST_GITHUB_FAILS: githubFails ? "true" : "false",
       TEST_SUBMIT_FAILS: submitFails ? "true" : "false",
-      TEST_APP_RUNTIME: appRuntime,
+      TEST_SIGNING_FAILS: signingFails ? "true" : "false",
     },
   });
   return calls();
@@ -179,14 +180,14 @@ const commands = () => calls().map((call) => call.command);
 
 const flag = (call: Call | undefined, name: string) => call?.args[call.args.indexOf(name) + 1];
 
-it("builds on the macOS runner, uploads to TestFlight, then reports the build's runtime", {
+it("signs the app another job built, uploads it to TestFlight, then reports its runtime", {
   timeout: 30_000,
 }, () => {
   git("commit", "-q", "--allow-empty", "-m", "First merge");
 
-  // Outside the macOS job, a new runtime only asks for a build.
-  expect(deploy()).toEqual([]);
-  expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
+  // Without a built app, a new runtime only asks for one.
+  expect(deploy({ releaseBase: "17" })).toEqual([]);
+  expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\nrelease=18\n");
 
   const [build, submit, ...rest] = deploy({ buildHere: true, decidedRuntime: "test-runtime" });
   expect(commands()).toEqual(["build", "submit"]);
@@ -195,10 +196,17 @@ it("builds on the macOS runner, uploads to TestFlight, then reports the build's 
   // No EAS command gets the GitHub token or the App Store Connect key in its environment: submit
   // reads the key's file.
   for (const call of calls()) expect(call.secretEnv).toEqual([]);
-  expect(build?.args).toEqual(expect.arrayContaining(["--local", "--profile", "preview"]));
+  expect(build?.args).toEqual(
+    expect.arrayContaining(["--local", "--profile", "preview", "--freeze-credentials"]),
+  );
+  // In place of a build, eas-cli starts the signer.
+  expect(build?.signer?.plugin).toMatch(/\/scripts\/eas-local-build\.cjs$/);
+  expect(build?.signer).toMatchObject({
+    runtime: "test-runtime",
+    unsignedApp: "unsigned.tar",
+  });
   expect(build?.args).not.toContain("--auto-submit");
-  expect(build?.release).toBe("1");
-  // The build runs dependency code: the key isn't in eas.json yet either.
+  // The key isn't in eas.json until the upload.
   expect(build?.submitKey).toBeUndefined();
   const ipa = flag(build, "--output");
   expect(ipa).toMatch(/LevePreview\.ipa$/);
@@ -209,18 +217,26 @@ it("builds on the macOS runner, uploads to TestFlight, then reports the build's 
   expect(existsSync(ipa ?? "")).toBe(false);
   expect(existsSync(submit?.submitKey ?? "")).toBe(false);
 
+  // Nothing the app makes the signer print is taken for a command to the runner.
+  const [, token, printed] =
+    stdout.match(/::stop-commands::([0-9a-f-]{36})\n([\s\S]*)\n::\1::\n/) ?? [];
+  expect(token).toBeDefined();
+  expect(printed).toContain("::set-output name=built::forged-in-build");
+  expect(printed).toContain("::set-output name=built::forged-in-submit");
+  expect(stdout.replace(printed ?? "", "")).not.toContain("::set-output");
+
   // A runtime that differs between Linux and macOS is worth a warning: every later push would
-  // need this job.
+  // need a build.
   deploy({ buildHere: true, decidedRuntime: "linux-runtime" });
-  expect(stdout).toContain("::warning::deploy-ios resolved runtime linux-runtime");
+  expect(stdout).toContain("::warning::Linux resolved runtime linux-runtime");
 });
 
-it("is recorded by the Release workflow where the script looks", () => {
+it("is recorded by the TestFlight workflow where the script looks", () => {
   const workflow = readFileSync(
-    new URL("../../../.github/workflows/release.yml", import.meta.url),
+    new URL("../../../.github/workflows/testflight.yml", import.meta.url),
     "utf8",
   );
-  const job = workflow.split(/^ {2}(?=[\w-]+:\r?$)/m).find((text) => text.startsWith("record-ios"));
+  const job = workflow.split(/^ {2}(?=[\w-]+:\r?$)/m).find((text) => text.startsWith("record:"));
   expect(job).toContain("-f environment=testflight -f task=ios-build");
   expect(job).toContain('-f "payload[runtime]=$RUNTIME"');
 });
@@ -235,15 +251,26 @@ it("reports no build when TestFlight refuses it, so the next commit builds again
   expect(readFileSync(profile, "utf8")).toBe(easConfig);
 });
 
-it("fails when the app's own runtime isn't the one resolved here", { timeout: 30_000 }, () => {
+it("uploads nothing when the signer refuses the app", { timeout: 30_000 }, () => {
   git("commit", "-q", "--allow-empty", "-m", "First merge");
-  // Recording it would make later commits rebuild every time, or publish updates no build takes.
-  expect(() => deploy({ buildHere: true, appRuntime: "other-runtime" })).toThrow(
-    /its runtime is other-runtime, not test-runtime/,
-  );
-  expect(() => deploy({ buildHere: true, appRuntime: "" })).toThrow(/its runtime is unreadable/);
-  expect(commands()).toEqual(["build", "submit"]);
+  expect(() => deploy({ buildHere: true, signingFails: true })).toThrow();
+  expect(commands()).toEqual(["build"]);
   expect(readFileSync(output, "utf8")).toBe("");
+});
+
+it("ships only main's newest commit, or a finished build that later runs waited for", {
+  timeout: 30_000,
+}, () => {
+  git("commit", "-q", "--allow-empty", "-m", "First merge");
+  const sha = git("rev-parse", "HEAD");
+  git("remote", "add", "origin", cwd);
+  expect(deploy({ sha, newestBuild: "test-runtime" })).toHaveLength(1);
+  git("commit", "-q", "--allow-empty", "-m", "Second merge");
+  expect(deploy({ sha, newestBuild: "test-runtime" })).toEqual([]);
+  expect(deploy({ sha, buildHere: true })).toEqual([]);
+  expect(stdout).toContain("is no longer the tip of refs/heads/main");
+  deploy({ sha, buildHere: true, decided: true });
+  expect(commands()).toEqual(["build", "submit"]);
 });
 
 it("updates the newest build when it has this runtime, numbering releases", {
@@ -277,7 +304,7 @@ it("asks for a build when the newest one has another runtime or a build is force
     { newestBuild: "test-runtime", forceBuild: true },
   ]) {
     expect(deploy(options)).toEqual([]);
-    expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\n");
+    expect(readFileSync(output, "utf8")).toBe("build=true\nruntime=test-runtime\nrelease=1\n");
   }
 });
 

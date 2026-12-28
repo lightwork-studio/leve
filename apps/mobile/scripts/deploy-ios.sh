@@ -5,10 +5,11 @@
 # native layer has changed (its fingerprint, which is also the app's runtime version, isn't the one
 # of the newest build on TestFlight), a new build is made instead and uploaded to TestFlight.
 #
-# Builds run on a GitHub macOS runner (`eas build --local`), not on EAS's build servers, so they
-# use no EAS build credits. Elsewhere, in CI, the script only says that a build is needed
-# (`build=true` in GITHUB_OUTPUT) and the Release workflow runs it again on macOS with
-# LEVE_BUILD_HERE=true. That run decides afresh, so a build that landed meanwhile gets an update.
+# Builds run on GitHub macOS runners, not on EAS's build servers, so they use no EAS build credits.
+# First the script only says that a build is needed (`build=true` in GITHUB_OUTPUT). Then the
+# TestFlight workflow builds the app in a job without credentials (scripts/build-app.sh), and runs
+# this script again on macOS with LEVE_UNSIGNED_APP naming the result, to sign and upload it. That
+# run decides afresh, so a build that landed meanwhile gets an update.
 # Once TestFlight has a build, the script reports its runtime (`built` in GITHUB_OUTPUT), which the
 # workflow records on GitHub for later runs to find.
 #
@@ -16,10 +17,11 @@
 # ASC_API_KEY_P8 (the App Store Connect API key's contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID.
 # GH_TOKEN and those three are taken out of the environment first, so no other command gets them,
 # and the key is written to a file outside the project only for the upload. That keeps it from being
-# captured by accident, not from a hostile dependency: the build runs on the same runner as the same
-# user, with EXPO_TOKEN and the signing certificate it needs anyway.
-# Set FORCE_BUILD=true to build even when a compatible build exists. Builds run only in CI, whose
-# fresh checkout holds nothing but committed files: the build takes the working tree.
+# captured by accident, not from a hostile npm package: eas-cli and the app config run here with
+# packages from the lockfile. Pods and the native build never run here.
+# Set FORCE_BUILD=true to build even when a compatible build exists. Nothing ships once GITHUB_SHA
+# is no longer the tip of GITHUB_REF, unless LEVE_DECIDED=true says that this workflow run already
+# checked that and kept later runs waiting.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -30,8 +32,8 @@ asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 gh_token="${GH_TOKEN:-}"
 unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
 
-EAS_CLI="eas-cli@27.11.0"
-eas() { npx --yes "$EAS_CLI" "$@"; }
+# The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
+eas() { pnpm exec eas "$@"; }
 
 commit="${COMMIT:-$(git rev-parse --short HEAD)}"
 subject="$(git log -1 --format=%s)"
@@ -44,7 +46,7 @@ while IFS= read -r line; do export "$line"; done <<<"$build_env"
 
 # Checks finish in any order, and old runs can be re-run: only the branch's newest commit ships,
 # so an older bundle never replaces a newer one on testers' phones.
-if [ -n "${GITHUB_REF:-}" ] && [ -n "${GITHUB_SHA:-}" ]; then
+if [ "${LEVE_DECIDED:-false}" != true ] && [ -n "${GITHUB_REF:-}" ] && [ -n "${GITHUB_SHA:-}" ]; then
   tip="$(git ls-remote origin "$GITHUB_REF" | cut -f1)"
   if [ "$tip" != "$GITHUB_SHA" ]; then
     echo "$GITHUB_SHA is no longer the tip of $GITHUB_REF ($tip); skipping."
@@ -75,7 +77,7 @@ if [ -z "$runtime" ]; then
 fi
 echo "Release $release, commit $commit, iOS runtime version $runtime"
 
-# The runtime of the newest build on TestFlight, as the Release workflow's record-ios-build job
+# The runtime of the newest build on TestFlight, as the TestFlight workflow's record job
 # recorded it: a GitHub deployment of its own task. Only the newest counts, because that is the
 # build testers have, and an update for an older runtime wouldn't reach them.
 newest=""
@@ -104,40 +106,44 @@ if [ "${CI:-}" != "true" ]; then
   echo "A new build is needed; builds run from CI only." >&2
   exit 1
 fi
-if [ "${LEVE_BUILD_HERE:-false}" != "true" ]; then
-  : "${GITHUB_OUTPUT:?A new build is needed; set LEVE_BUILD_HERE=true on macOS to make it}"
-  echo "Newest recorded build: ${newest:-none}. The new one runs on macOS next."
-  printf 'build=true\nruntime=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
+if [ -z "${LEVE_UNSIGNED_APP:-}" ]; then
+  : "${GITHUB_OUTPUT:?A new build is needed, which the TestFlight workflow makes}"
+  echo "Newest recorded build: ${newest:-none}. The new one is built on macOS next."
+  # The build job has no access to the release number's base, so it gets the number from here.
+  printf 'build=true\nruntime=%s\nrelease=%s\n' "$runtime" "$release" >> "$GITHUB_OUTPUT"
   report "Release $release needs a new build, made on macOS."
   exit 0
 fi
 : "${asc_key:?A new build needs ASC_API_KEY_P8}"
 : "${asc_key_id:?A new build needs ASC_API_KEY_ID}"
 : "${asc_issuer_id:?A new build needs ASC_API_ISSUER_ID}"
-# deploy-ios resolved the runtime on Linux. If macOS resolves another, every later push needs this
-# job to publish its update: still correct, but slow.
+: "${GITHUB_OUTPUT:?A build is recorded through GITHUB_OUTPUT, which the workflow sets}"
+# The decide job resolved the runtime on Linux. If macOS resolves another, every later push builds
+# the app again before it can publish its update: still correct, but slow.
 if [ -n "${LEVE_DECIDED_RUNTIME:-}" ] && [ "$LEVE_DECIDED_RUNTIME" != "$runtime" ]; then
-  echo "::warning::deploy-ios resolved runtime $LEVE_DECIDED_RUNTIME, macOS resolves $runtime."
+  echo "::warning::Linux resolved runtime $LEVE_DECIDED_RUNTIME, macOS resolves $runtime."
 fi
 
-echo "Newest recorded build: ${newest:-none}. Building here and uploading to TestFlight."
-# The release and commit, then the submission key, are added to eas.json for this run only.
+echo "Newest recorded build: ${newest:-none}. Signing the new one and uploading it to TestFlight."
+# The submission key is added to eas.json for this run only.
 backup="$(mktemp)"
 work="$(mktemp -d)"
 ipa="$work/LevePreview.ipa"
 cp eas.json "$backup"
 trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"' EXIT
-COMMIT="$commit" RELEASE_NUMBER="$release" node -e '
-  const fs = require("fs");
-  const config = JSON.parse(fs.readFileSync("eas.json", "utf8"));
-  config.build.preview.env = {
-    ...config.build.preview.env,
-    EXPO_PUBLIC_COMMIT: process.env.COMMIT,
-    EXPO_PUBLIC_RELEASE_NUMBER: process.env.RELEASE_NUMBER,
-  };
-  fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
-'
-eas build --platform ios --profile preview --local --non-interactive --output "$ipa"
+# `eas build --local` gets the next build number and the signing credentials from EAS. In place of a
+# build it starts this script, which signs the app and refuses one with another runtime.
+# Frozen: eas-cli fails on a bad provisioning profile instead of replacing it on EAS.
+export EAS_LOCAL_BUILD_PLUGIN_PATH="$PWD/scripts/eas-local-build.cjs"
+export LEVE_EXPECTED_RUNTIME="$runtime"
+# The app is untrusted, and the runner obeys commands such as ::set-output in anything a step prints.
+# The signer and the upload can both quote the app, so the runner takes none from here on, until it
+# reads this token again when the script ends. One stream keeps them in order.
+resume="$(node -p 'crypto.randomUUID()')"
+trap 'cp "$backup" eas.json; rm -rf "$backup" "$work"; printf "\n::%s::\n" "$resume"' EXIT
+echo "::stop-commands::$resume"
+eas build --platform ios --profile preview --local --non-interactive --freeze-credentials \
+  --output "$ipa" 2>&1
 key="$work/asc-api-key.p8"
 (umask 077 && printf '%s\n' "$asc_key" > "$key")
 KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
@@ -151,14 +157,8 @@ KEY_PATH="$key" KEY_ID="$asc_key_id" ISSUER_ID="$asc_issuer_id" node -e '
   };
   fs.writeFileSync("eas.json", JSON.stringify(config, null, 2) + "\n");
 '
-eas submit --platform ios --profile preview --path "$ipa" --non-interactive
-# Updates reach the app by the runtime built into it. If that isn't the one resolved here, fail now
-# rather than rebuild on every push or publish updates no build takes.
-built="$(unzip -p "$ipa" 'Payload/*.app/EXUpdates.bundle/fingerprint' || true)"
-if [ "$built" != "$runtime" ]; then
-  echo "TestFlight has the build, but its runtime is ${built:-unreadable}, not $runtime." >&2
-  exit 1
-fi
-# Reported only once TestFlight has it. Later commits with this runtime then ship as updates.
-if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'built=%s\n' "$built" >> "$GITHUB_OUTPUT"; fi
+eas submit --platform ios --profile preview --path "$ipa" --non-interactive 2>&1
+# Reported only once TestFlight has it, with the runtime built into the app (the signer checked it).
+# Later commits with this runtime then ship as updates.
+printf 'built=%s\n' "$runtime" >> "$GITHUB_OUTPUT"
 report "Release $release built and uploaded to TestFlight."
