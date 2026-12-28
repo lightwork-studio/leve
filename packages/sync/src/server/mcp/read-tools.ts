@@ -501,21 +501,36 @@ export function registerReadTools(server: McpServer, load: ViewLoader): void {
     {
       title: "List exercise notes",
       description:
-        "Notes on exercises with their comments, newest first. Pinned notes show again each time " +
-        "the exercise comes up.",
+        "Notes on exercises with their comments, by latest activity: a new comment moves an old " +
+        "note back to the top. Pinned notes show again each time the exercise comes up. Set " +
+        "awaitingReply to find what the lifter wrote that no agent has answered yet.",
       inputSchema: z.object({
         exerciseId: z.string().min(1).optional().describe("Only notes on this exercise"),
         pinnedOnly: z.boolean().default(false),
+        awaitingReply: z
+          .boolean()
+          .default(false)
+          .describe(
+            "Only notes where the lifter wrote last: their note has no comments, or its newest " +
+              "comment is theirs. Reply with add_comment",
+          ),
       }),
       annotations: readOnly,
     },
-    async ({ exerciseId, pinnedOnly }) => {
+    async ({ exerciseId, pinnedOnly, awaitingReply }) => {
       const view = await load(noteKinds);
       const notes = view
         .list("exercise_note")
         .filter((n) => exerciseId === undefined || n.content.exerciseId === exerciseId)
         .filter((n) => !pinnedOnly || n.content.pinned === true)
-        .sort((a, b) => (String(a.content.createdAt) < String(b.content.createdAt) ? 1 : -1));
+        .map((note) => {
+          const latest = view.children("exercise_note_comment", note.id).at(-1) ?? note;
+          const times = [note, latest].map((r) => Date.parse(String(r.content.createdAt)));
+          return { note, fromLifter: latest.content.agent == null, activeAt: Math.max(...times) };
+        })
+        .filter(({ fromLifter }) => !awaitingReply || fromLifter)
+        .sort((a, b) => b.activeAt - a.activeAt || (a.note.id < b.note.id ? -1 : 1))
+        .map(({ note }) => note);
       return ok({ notes: notes.map(withComments(view, "exercise_note_comment")) });
     },
   );
