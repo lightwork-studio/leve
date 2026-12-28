@@ -26,6 +26,8 @@ import {
 import { useOptimisticSettings } from "../src/data/optimistic-settings.ts";
 // Without an extension, so browsers get the file input in place of the system picker.
 import { pickCsv } from "../src/data/pick-csv";
+// Without an extension, so browsers get the version that picks nothing.
+import { pickScreenshot } from "../src/data/pick-screenshot";
 import { readSettings } from "../src/data/read.ts";
 import { saveRestAlertSetting, useRestAlertSetting } from "../src/data/rest-alert-setting.ts";
 import {
@@ -47,6 +49,8 @@ import { shareCsv } from "../src/data/share-csv";
 import { saveShowTargets, useShowTargets } from "../src/data/show-targets.ts";
 import { canChangeTrackRir, useTrackRir } from "../src/data/track-rir.ts";
 import { exportWorkouts, type WorkoutExport } from "../src/data/workout-export.ts";
+// Without an extension, so browsers get the version without Sentry, which offers no reports.
+import { reportsEnabled, sendProblemReport } from "../src/diagnostics/sentry";
 import { HealthRow } from "../src/health/health-row.tsx";
 // Without an extension, so iPhones get the version with the native module.
 import { health } from "../src/health/native";
@@ -68,6 +72,7 @@ import { Group } from "../src/ui/group.tsx";
 import { haptic } from "../src/ui/haptics.ts";
 import { RestDialog } from "../src/ui/live/rest-dialog.tsx";
 import { Banner } from "../src/ui/notice.tsx";
+import { ReportProblemSheet } from "../src/ui/report-problem-sheet.tsx";
 import { PREVIOUS_HINT, SampleSetSheet, TARGETS_HINT } from "../src/ui/sample-set-sheet.tsx";
 import { BackButton, TabTitle } from "../src/ui/screen.tsx";
 import { Tap } from "../src/ui/tap.tsx";
@@ -170,6 +175,7 @@ export default function SettingsScreen() {
   const showTargets = useShowTargets();
   /** Whether the sheet showing a sample set is open. */
   const [sampleSetOpen, setSampleSetOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
   const restAlert = useRestAlertSetting();
   const notificationsBlocked = useNotificationsBlocked();
   const appearance = useAppearanceSetting();
@@ -594,6 +600,16 @@ export default function SettingsScreen() {
               {health && <HealthRow health={health} tell={tell} />}
             </Group>
 
+            {reportsEnabled && (
+              <Group label="Help">
+                <ActionRow
+                  label="Report a problem"
+                  hint="Tell me what went wrong, with a screenshot if it helps"
+                  onPress={() => setReportOpen(true)}
+                />
+              </Group>
+            )}
+
             <Group
               label="Start over"
               footnote={
@@ -728,6 +744,17 @@ export default function SettingsScreen() {
               optimistic.dismiss();
             }}
             onClose={() => setSampleSetOpen(false)}
+          />
+        )}
+        {reportOpen && (
+          <ReportProblemSheet
+            send={sendProblemReport}
+            pickScreenshot={pickScreenshot}
+            onSent={() => {
+              setReportOpen(false);
+              tell("Report sent", "Thanks. If you're offline, it goes once you're back online.");
+            }}
+            onClose={() => setReportOpen(false)}
           />
         )}
         {sample.asking && (

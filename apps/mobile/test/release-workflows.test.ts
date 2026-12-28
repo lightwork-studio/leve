@@ -21,8 +21,8 @@ const permissions = (job = "") => job.match(/^ {4}permissions:\n((?: {6}.+\n)+)/
 const RECORD = "      deployments: write\n";
 
 describe.each([
-  { name: "testflight", profile: "preview", from: ["publish"] },
-  { name: "app-store", profile: "production", from: ["publish"] },
+  { name: "testflight", profile: "preview", from: ["publish", "sentry"] },
+  { name: "app-store", profile: "production", from: ["publish", "sentry"] },
 ])("the $name workflow", ({ name, profile, from }) => {
   const workflow = read(name);
   const all = jobs(workflow);
@@ -31,11 +31,15 @@ describe.each([
     const build = all.build ?? "";
     // The native build runs whatever CocoaPods fetched. An environment, a secret, a write
     // permission or a token left by checkout would hand it something to steal.
-    expect(build).toContain(`./scripts/build-app.sh ${profile} "$RUNNER_TEMP/app.tar"`);
+    // Joined where the command continues on the next line.
+    expect(build.replace(/ \\\n\s*/g, " ")).toContain(
+      `./scripts/build-app.sh ${profile} "$RUNNER_TEMP/app.tar" "$RUNNER_TEMP/debug-files.tar"`,
+    );
     expect(build).not.toMatch(/environment:|secrets\b|github\.token|GITHUB_TOKEN/i);
     expect(permissions(build)).toBe("      contents: read\n");
     expect(build).toContain("persist-credentials: false");
-    // Every other job stays away from the native build, and only publish gets the app.
+    // Every other job stays away from the native build, and only publish gets the app (sentry gets
+    // its source map and symbols).
     for (const [job, text] of Object.entries(all)) {
       if (job === "build") continue;
       expect(text, job).not.toMatch(/build-app|pod install|xcodebuild|prebuild/);
@@ -81,7 +85,7 @@ it("gives TestFlight's jobs the release secrets and holds the queue until a buil
   expect(workflow).not.toContain("concurrency:");
   // A secret the caller doesn't pass is empty in there, even one of the environment.
   const names = [...new Set(workflow.match(/(?<=secrets\.)\w+/g))].sort();
-  expect(names).toHaveLength(4);
+  expect(names).toHaveLength(5);
   const passed = [...caller.matchAll(/^ {6}(\w+): \$\{\{ secrets\.\1 \}\}$/gm)];
   expect(passed.map(([, name]) => name).sort()).toEqual(names);
   expect(caller).not.toContain("inherit");
@@ -112,5 +116,59 @@ it("uploads a store build only after its server deployed, and records what a fix
   expect(all.record).toContain("-f environment=app-store -f task=ios-build");
   for (const field of ["runtime", "tag", "build"]) {
     expect(all.record).toContain(`"payload[${field}]=$`);
+  }
+});
+
+it("gives the Sentry token only to the sentry jobs, never to eas, the build or a pull request", () => {
+  const folder = new URL("../../../.github/workflows/", import.meta.url);
+  for (const name of readdirSync(folder)) {
+    const workflow = read(name.replace(/\.yml$/, ""));
+    for (const [job, text] of Object.entries(jobs(workflow))) {
+      // Whatever runs eas, the release scripts or the native build never gets it.
+      if (/deploy-ios\.sh|release-store\.sh|build-app\.sh|\beas\b/.test(text)) {
+        expect(text, `${name} ${job}`).not.toMatch(/SENTRY/);
+      }
+      if (!/secrets\.\w*SENTRY/.test(text)) continue;
+      // Only the release workflow passes it on, to TestFlight's jobs; it runs on main alone.
+      if (name === "release.yml") {
+        expect(job).toBe("deploy-ios");
+        continue;
+      }
+      expect(`${name} ${job}`).toMatch(/^(testflight|app-store)\.yml sentry$/);
+      expect(text).toMatch(/^ {4}environment: (testflight|app-store)$/m);
+      // It holds that token and no other.
+      expect([...new Set(text.match(/(?<=secrets\.)\w+/g))]).toHaveLength(1);
+      expect(text).not.toMatch(/github\.token|GH_TOKEN|EXPO_TOKEN|ASC_/);
+    }
+  }
+  expect(read("app-store")).not.toMatch(/secrets\.SENTRY_AUTH_TOKEN/);
+  expect(read("ci")).not.toMatch(/SENTRY/);
+});
+
+it("uploads what Sentry needs once the release is out, from what the other jobs kept", () => {
+  for (const [name, secret, updaters] of [
+    ["testflight", "SENTRY_AUTH_TOKEN", ["decide", "publish"]],
+    ["app-store", "LEVE_STORE_SENTRY_AUTH_TOKEN", ["update"]],
+  ] as const) {
+    const all = jobs(read(name));
+    const { build = "", sentry = "" } = all;
+    expect(build).toContain(
+      "name: debug-files\n          path: ${{ runner.temp }}/debug-files.tar",
+    );
+    for (const job of updaters) {
+      expect(all[job], job).toContain(
+        "name: update-maps\n          path: apps/mobile/dist/_expo/static/js/",
+      );
+      expect(all[job], job).toContain("updated: ${{ steps.");
+    }
+    expect(sentry).toContain("name: debug-files\n          path: ${{ runner.temp }}/debug");
+    expect(sentry).toContain("name: update-maps\n          path: ${{ runner.temp }}/update");
+    expect(sentry).toContain(`SENTRY_AUTH_TOKEN: \${{ secrets.${secret} }}`);
+    expect(sentry).toContain("!cancelled()");
+    expect(sentry).toContain("needs.publish.outputs.built != ''");
+    expect(sentry).toContain('node scripts/upload-to-sentry.cjs update "$RUNNER_TEMP/update"');
+    expect(sentry).toContain(
+      'node scripts/upload-to-sentry.cjs build "$RUNNER_TEMP/debug/debug-files.tar"',
+    );
   }
 });

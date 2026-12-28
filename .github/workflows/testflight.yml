@@ -22,6 +22,9 @@ on:
         required: false
       ASC_API_ISSUER_ID:
         required: false
+      # Uploads source maps and debug symbols to Sentry, and nothing else.
+      SENTRY_AUTH_TOKEN:
+        required: false
 permissions:
   contents: read
 
@@ -38,6 +41,7 @@ jobs:
       build: ${{ steps.deploy.outputs.build }}
       runtime: ${{ steps.deploy.outputs.runtime }}
       release: ${{ steps.deploy.outputs.release }}
+      updated: ${{ steps.deploy.outputs.updated }}
       attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -84,6 +88,16 @@ jobs:
         run: |
           : "${LEVE_RELEASE_BASE:?Set the release base before enabling TestFlight deployments.}"
           COMMIT="${COMMIT::7}" ./scripts/deploy-ios.sh
+      # For the sentry job, which uploads them to Sentry.
+      - name: Keep the update's source maps
+        if: steps.deploy.outputs.updated == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: update-maps
+          path: apps/mobile/dist/_expo/static/js/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 3
 
   # Builds the app, unsigned, on a GitHub macOS runner, free for public repositories, instead of
   # EAS's build servers. The native build runs code from outside the lockfile, such as CocoaPods'
@@ -110,13 +124,23 @@ jobs:
         env:
           COMMIT: ${{ github.sha }}
           EXPO_PUBLIC_RELEASE_NUMBER: ${{ needs.decide.outputs.release }}
-        run: EXPO_PUBLIC_COMMIT="${COMMIT::7}" ./scripts/build-app.sh preview "$RUNNER_TEMP/app.tar"
+        run: |
+          EXPO_PUBLIC_COMMIT="${COMMIT::7}" ./scripts/build-app.sh preview "$RUNNER_TEMP/app.tar" \
+            "$RUNNER_TEMP/debug-files.tar"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-app
           path: ${{ runner.temp }}/app.tar
           if-no-files-found: error
           # A re-run of this job replaces its own.
+          overwrite: true
+          retention-days: 3
+      # The source map and dSYMs, for Sentry. A build without them still ships.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: debug-files
+          path: ${{ runner.temp }}/debug-files.tar
+          if-no-files-found: warn
           overwrite: true
           retention-days: 3
 
@@ -133,6 +157,7 @@ jobs:
       deployments: read
     outputs:
       built: ${{ steps.publish.outputs.built }}
+      updated: ${{ steps.publish.outputs.updated }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -170,6 +195,67 @@ jobs:
         run: |
           : "${LEVE_RELEASE_BASE:?Set the release base before enabling TestFlight deployments.}"
           COMMIT="${COMMIT::7}" ./scripts/deploy-ios.sh
+      # For the sentry job, which uploads them to Sentry.
+      - name: Keep the update's source maps
+        if: steps.publish.outputs.updated == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: update-maps
+          path: apps/mobile/dist/_expo/static/js/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 3
+
+  # Uploads what Sentry needs to show crashes in Leve's own code: the source maps of the update just
+  # published, or the source map and dSYMs of the build just uploaded. A job of its own, holding the
+  # Sentry token and nothing else, since a build's files come from a job that ran code from outside
+  # the lockfile (scripts/upload-to-sentry.cjs checks them). The release is out by then, so a failed
+  # upload only warns.
+  sentry:
+    needs: [decide, build, publish]
+    if: >-
+      !cancelled() && ((needs.decide.outputs.updated == 'true' || needs.publish.outputs.updated == 'true') || needs.publish.outputs.built != '')
+    environment: testflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+      - run: pnpm install --frozen-lockfile
+      - name: Download the update's source maps
+        if: (needs.decide.outputs.updated == 'true' || needs.publish.outputs.updated == 'true')
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update-maps
+          path: ${{ runner.temp }}/update
+      - name: Download the build's source map and dSYMs
+        if: needs.publish.outputs.built != ''
+        # Missing if the build couldn't write it; the upload then only warns.
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debug-files
+          path: ${{ runner.temp }}/debug
+      - name: Upload the update's source maps to Sentry
+        if: (needs.decide.outputs.updated == 'true' || needs.publish.outputs.updated == 'true')
+        working-directory: apps/mobile
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: node scripts/upload-to-sentry.cjs update "$RUNNER_TEMP/update"
+      - name: Upload the build's source map and debug symbols to Sentry
+        if: needs.publish.outputs.built != ''
+        working-directory: apps/mobile
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: node scripts/upload-to-sentry.cjs build "$RUNNER_TEMP/debug/debug-files.tar"
 
   # Records the build TestFlight just got, so later pushes with its runtime ship as updates. It is a
   # job of its own because publish runs dependency code, which must not get a token that can write.

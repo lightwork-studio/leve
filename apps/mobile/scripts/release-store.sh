@@ -12,9 +12,11 @@
 # Needs EXPO_TOKEN and LEVE_PRODUCTION_EAS_PROJECT_ID. A build also needs LEVE_UNSIGNED_APP, the
 # archive build-app.sh wrote in a job without credentials, and the App Store key: ASC_API_KEY_P8 (the
 # key file's contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID. An update needs GH_TOKEN and
-# GITHUB_REPOSITORY to read the build records. The App Store key and GH_TOKEN are taken out of the
-# environment first, so no other command run here gets them, and the key is written to a file outside
-# the project only for the upload.
+# GITHUB_REPOSITORY to read the build records, and says it published (`updated=true` in
+# GITHUB_OUTPUT), so the workflow's sentry job uploads the source maps it left in dist. The App Store
+# key, GH_TOKEN and SENTRY_AUTH_TOKEN, which the workflow never passes here, are taken out of the
+# environment first, so no other command run here gets them, and the key is written to a file
+# outside the project only for the upload.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -22,7 +24,7 @@ asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 gh_token="${GH_TOKEN:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN SENTRY_AUTH_TOKEN
 
 tag="${1:?Pass the release tag.}"
 mode="${2:?Pass build or ota.}"
@@ -107,6 +109,7 @@ if [ "$mode" = ota ]; then
     exit 1
   fi
   eas update --channel production --platform ios --environment production --message "$tag" --non-interactive
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'updated=true\n' >> "$GITHUB_OUTPUT"; fi
   exit 0
 fi
 

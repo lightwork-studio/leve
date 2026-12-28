@@ -29,7 +29,7 @@
     </header>
 
     <main id="main" class="doc shell" tabindex="-1">
-      <p class="kicker">Last updated 23 December 2026</p>
+      <p class="kicker">Last updated 28 December 2026</p>
       <h1>Privacy policy</h1>
       <p class="doc-lede">
         This policy covers the Leve app for iPhone from version 1.0 and this website. It explains what data Leve
@@ -43,7 +43,8 @@
           <li>To offer sign-in, Leve checks in with its sign-in service, Clerk, when it starts, even before you sign in. No workout data is sent.</li>
           <li>Sync is optional. If you sign in with Apple and agree to it, your workouts, notes and body measurements are stored on a sync server so they reach your other devices.</li>
           <li>An AI assistant or other tool can read your synced data over MCP only after you connect it and approve the access.</li>
-          <li>Leve from the App Store has no ads, no analytics and no tracking, and I don’t sell or share your data for marketing. Only test builds on TestFlight record how they are used, to find bugs (see <a href="#testflight">Test builds</a>).</li>
+          <li>Leve has no ads, no analytics and no tracking, and I don’t sell or share your data for marketing.</li>
+          <li>When Leve crashes, it sends an anonymous crash report to Sentry: the app version, your iPhone’s model and iOS version, and where in the code it happened. No workouts, no account details, no location and nothing that identifies your iPhone. A problem report goes only when you send one (see <a href="#reports">Crash and problem reports</a>).</li>
           <li>You can delete your account and its synced data in the app at any time.</li>
         </ul>
       </section>
@@ -186,30 +187,26 @@
         </p>
       </section>
 
-      <section aria-labelledby="testflight">
-        <h2 id="testflight">Test builds on TestFlight</h2>
+      <section aria-labelledby="reports">
+        <h2 id="reports">Crash and problem reports</h2>
         <p>
-          Before a version reaches the App Store, I test it in a separate build, Leve Preview, which Apple distributes
-          through TestFlight. Unlike the App Store version, Leve Preview sends <strong>PostHog</strong> a recording of
-          the screen while it is open, the screens and taps, when the app is opened, installed or updated and when it
-          comes to the front or goes to the background, the app’s log and errors, how long Lock Screen buttons take,
-          where each finger lands on Leve’s own keypad during a workout, how long it stays down, which key it pressed and
-          for which kind of value, whether it typed anything, how late it arrived and how long the keypad stayed open (the
-          keys in order spell the numbers typed),
-          and the addresses and durations of its network requests. The recording shows what is on screen, including
-          workouts, notes and body weight (also from Apple Health) and, in Settings, the email address of the account you signed in with and the
-          address of a sync server you connect to or review. What you type into a text field is hidden, and so is a
-          search repeated back on screen; once saved, it shows like the rest of the screen. Weights and reps entered on
-          Leve’s own keypad during a workout are shown. Request addresses can include a sign-in session’s identifier;
-          the query of a link that opened the app is removed. Each recording carries a random identifier for the
-          installation, device details such as the model, screen size and network type, the iOS version, language,
-          time zone and Leve’s build. PostHog also receives your IP address with each request, can keep it with the recorded events and can derive an
-          approximate location from it, such as city, region and postal code.
+          Leve uses <strong>Sentry</strong> to find out when and where it crashes. When Leve crashes or runs into an
+          error it didn’t expect, it sends Sentry a report with the app’s version and build, your iPhone’s model and
+          iOS version, where in Leve’s code the error happened, the screens Leve showed just before (by kind, such as
+          “a workout”, never which one) and when it went to the background. Reports carry no identifier for you or
+          your iPhone, so they can’t be linked to each other or to you. For errors in Leve’s own code, Leve removes
+          workouts, notes, body measurements, account details and sync server addresses before anything is sent. A
+          crash in the underlying iOS code is reported by Sentry’s own crash handler, which doesn’t go through that
+          filter: such a report holds the app’s state as iOS records it, and Sentry deletes any identifier of the
+          device, its name, boot time, time zone and language when the report arrives. Sentry sees your IP address
+          when a report arrives but doesn’t store it, and keeps no location. I use these reports to fix crashes,
+          which is my legitimate interest in a working app (Art. 6 (1) (f) GDPR).
         </p>
         <p>
-          Only I use Leve Preview, to find and fix bugs before they reach everyone. Before inviting anyone else to
-          test it, I’ll ask for their explicit consent to these recordings (Art. 6 (1) (a) and Art. 9 (2) (a)
-          GDPR). If you use the App Store version, none of this applies to you.
+          In Settings, <em>Report a problem</em> sends Sentry what you write, with the same app and device details.
+          If you add an email address, it goes with the report so I can answer you, and if you add a screenshot,
+          Leve sends the picture you chose from your photos. Nothing is sent until you tap Send report. I use a
+          report to answer you and fix the problem you describe, at your request (Art. 6 (1) (b) and (f) GDPR).
         </p>
       </section>
 
@@ -246,7 +243,7 @@
       <section aria-labelledby="recipients">
         <h2 id="recipients">Service providers and transfers outside the EU</h2>
         <p>
-          Clerk, Cloudflare, Expo, Hostinger and PostHog process data on my behalf under data processing agreements. Apple
+          Clerk, Cloudflare, Expo, Hostinger and Sentry process data on my behalf under data processing agreements. Apple
           and Microsoft provide their services as their own controllers.
         </p>
         <dl class="specs doc-specs">
@@ -263,8 +260,8 @@
             <dd>650 Industries, Inc. (Expo), USA. App updates.</dd>
           </div>
           <div>
-            <dt>PostHog</dt>
-            <dd>PostHog, Inc., USA, with data stored in its EU region. Recordings and diagnostics from test builds on TestFlight only.</dd>
+            <dt>Sentry</dt>
+            <dd>Functional Software, Inc. (Sentry), USA, with data stored in its EU region in Frankfurt, Germany. Crash and problem reports.</dd>
           </div>
           <div>
             <dt>Microsoft</dt>
@@ -282,9 +279,9 @@
         <p>
           Clerk, Cloudflare, Expo and Microsoft are certified under the EU-U.S. Data Privacy Framework.
           Transfers to them rely on the European Commission’s adequacy decision for that framework (Art. 45 GDPR) and,
-          where their agreements include them, the EU standard contractual clauses (Art. 46 (2) (c) GDPR). PostHog
-          stores Leve Preview’s data in its EU region; access from the USA relies on the EU standard contractual
-          clauses in its data processing agreement (Art. 46 (2) (c) GDPR).
+          where their agreements include them, the EU standard contractual clauses (Art. 46 (2) (c) GDPR). Sentry
+          stores Leve’s reports in its EU region; access from the USA relies on the EU standard contractual clauses in
+          its data processing agreement (Art. 46 (2) (c) GDPR).
         </p>
       </section>
 
@@ -297,7 +294,7 @@
           <li><strong>The list of your signed-in iPhones</strong> names an iPhone until it is signed out. A key unused for a year stops working, and that iPhone leaves the list when it next tries to sync or another one signs in. After that the server keeps only the identifier of the ended Clerk session and the time, so that session can’t sign in again. Deleting your account deletes all of it.</li>
           <li><strong>Server logs</strong> are deleted after 7 days, and receipts for synced changes after 90 days.</li>
           <li>The <strong>sync server</strong> keeps the record of your consent, and <strong>Clerk</strong> keeps your account, a copy of your consent to sync and your sessions, until your account is deleted. <strong>Expo</strong> keeps update request records to count installations and failed launches of each update, and deletes the error text after 3 days.</li>
-          <li><strong>PostHog</strong> deletes recordings from test builds after 30 days and their other events, with any IP address or location kept in them, after a year.</li>
+          <li><strong>Sentry</strong> deletes crash and problem reports, with any email address or screenshot sent with them, after 30 days.</li>
         </ul>
       </section>
 

@@ -7,6 +7,7 @@ const script = fileURLToPath(new URL("../scripts/build-app.sh", import.meta.url)
 it.skipIf(process.platform === "win32")(
   "refuses to run the native build beside a credential, before anything else runs",
   () => {
+    const archives = ["/tmp/never-written.tar", "/tmp/never-written-debug-files.tar"];
     // Without a PATH to node, pnpm or pod, going on would fail in another way.
     const build = (args: string[], env: Record<string, string>) =>
       spawnSync("/bin/bash", [script, ...args], {
@@ -26,14 +27,15 @@ it.skipIf(process.platform === "win32")(
       "ASC_API_ISSUER_ID",
       "GH_TOKEN",
       "GITHUB_TOKEN",
+      "SENTRY_AUTH_TOKEN",
     ]) {
-      const refused = build(["preview", "/tmp/never-written.tar"], { [name]: "a-credential" });
+      const refused = build(["preview", ...archives], { [name]: "a-credential" });
       expect(refused.status, name).toBe(1);
       expect(refused.stderr).toContain(`${name} is set`);
       expect(refused.stdout + refused.stderr).not.toContain("a-credential");
     }
     // An App Store build without its release's version would be refused only after the build.
-    const unversioned = build(["production", "/tmp/never-written.tar"], {});
+    const unversioned = build(["production", ...archives], {});
     expect(unversioned.status).toBe(1);
     expect(unversioned.stderr).toContain("A production build needs LEVE_STORE_VERSION");
   },

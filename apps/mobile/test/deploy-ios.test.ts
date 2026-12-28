@@ -57,7 +57,8 @@ const { appendFileSync, existsSync, readFileSync, writeFileSync } = require("nod
 const args = process.argv.slice(2);
 if (args[0] !== "exec" || args[1] !== "eas" || process.env.LEVE_APP_VARIANT !== "preview") process.exit(2);
 const command = args[2];
-const secretEnv = Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN");
+const secretEnv = Object.keys(process.env).filter((name) =>
+  name.startsWith("ASC_") || name === "GH_TOKEN" || name === "SENTRY_AUTH_TOKEN");
 if (command === "env:exec" && secretEnv.length > 0) process.exit(4);
 if (command === "env:exec" && args[3] === "preview" &&
     args[4] === "EXPO_NO_DOTENV=1 pnpm exec expo-updates runtimeversion:resolve --platform ios --workflow managed") {
@@ -161,6 +162,7 @@ function deploy({
       ASC_API_KEY_P8: "test-key",
       ASC_API_KEY_ID: "test",
       ASC_API_ISSUER_ID: "test",
+      SENTRY_AUTH_TOKEN: "test-sentry-token",
       TEST_EAS_LOG: log,
       TEST_NEWEST_BUILD: newestBuild,
       TEST_GITHUB_FAILS: githubFails ? "true" : "false",
@@ -284,15 +286,17 @@ it("updates the newest build when it has this runtime, numbering releases", {
 
   const published = deploy({ newestBuild });
   expect(published).toEqual(update("2"));
+  // Not even the Sentry token reaches eas; the workflow's sentry job uploads the source maps.
+  expect(published[0]?.secretEnv).toEqual([]);
   expect(flag(published[0], "--message")).toBe(`Release 2 (${second}) Second merge`);
-  expect(readFileSync(output, "utf8")).toBe("");
+  expect(readFileSync(output, "utf8")).toBe("updated=true\n");
   expect(deploy({ newestBuild, releaseBase: "17" })).toEqual(update("19"));
   // The macOS job decides again: a build recorded while it waited gets an update instead. It
   // reports no build of its own, so nothing is recorded twice.
   const waited = deploy({ newestBuild, buildHere: true });
   expect(waited).toEqual(update("2"));
   expect(waited[0]?.secretEnv).toEqual([]);
-  expect(readFileSync(output, "utf8")).toBe("");
+  expect(readFileSync(output, "utf8")).toBe("updated=true\n");
 });
 
 it("asks for a build when the newest one has another runtime or a build is forced", {

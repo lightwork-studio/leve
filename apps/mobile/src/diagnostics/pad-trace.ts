@@ -2,16 +2,17 @@
  * Where the live workout's number pad loses a key. A trace follows each finger that lands on the
  * pad while it is open through three stages: iOS saw it (a native recorder, modules/leve-touch-trace,
  * that keeps only touches on the pad's own view), the pad received it in JavaScript (on a key, or
- * between keys), and what the key then did. One event goes to PostHog when the pad closes. Only
- * builds that send diagnostics turn it on (diagnostics.ios.tsx); everywhere else every call returns
- * at once.
+ * between keys), and what the key then did. One event goes to the sink when the pad closes. No
+ * build sets a sink today: the trace went to PostHog, which Leve no longer uses, and Sentry gets
+ * crash reports, not usage events. Without one every call returns at once and the recorder never
+ * starts. To look into lost keys again, set a sink for that build (setPadTraceSink).
  *
  * It carries which key each touch pressed, whether it typed, and where on the pad it landed, never
  * the exercise or the set. The keys in order spell what was typed, as the screen recording of these
  * builds shows it too.
  */
 
-/** The event name in PostHog. */
+/** The event name a sink sends the trace under. */
 export const padTraceEvent = "number pad trace";
 
 /** What a key did with a press. */

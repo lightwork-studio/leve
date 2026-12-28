@@ -74,20 +74,37 @@ add weights in, but no scale or other apps that write to it.
 
 ## Diagnostics
 
-Leve Preview, the TestFlight build, sends PostHog (EU Cloud) a session replay, screen views,
-errors, the Lock Screen tap timings and a trace of each time the live workout's number pad
-shows, so a bug can be looked up by when it happened (`src/diagnostics`, and "Test builds on
-TestFlight" in the privacy policy). The trace (`src/diagnostics/pad-trace.ts`) follows each
-finger on the pad from iOS (`modules/leve-touch-trace`, which every build carries but which
-records only when that code starts it, and only touches on the pad) to the key it pressed, to find
-keys typed but lost. It does so because its
-profile in `eas.json` sets the project's public key, `EXPO_PUBLIC_POSTHOG_KEY`. Leve Dev loads its
-JavaScript from your development server, so set the key in your shell or `.env` to try it there.
-App Store builds never get it: `app.config.js` refuses the key for the production variant, so keep
-it out of the EAS `production` environment, and `react-native.config.js` leaves PostHog's native
-code out of them. The project's settings live in the infra repository. The replay shows the screen
-as it is but hides what is typed: use `TextInput` from `src/ui/text-input.tsx`, never React
-Native's, since that one marks the field for PostHog to mask (a test checks this).
+TestFlight and App Store builds send crash reports to Sentry, in its EU region
+(`src/diagnostics`, and "Crash and problem reports" in the privacy policy). Each build profile in
+`eas.json` that ships sets the project's DSN, `EXPO_PUBLIC_SENTRY_DSN`, which the infra
+repository's Sentry stack puts out. While it is empty, or in Leve Dev, which has none, nothing
+starts and Settings offers no problem report. Only a DSN for Sentry's EU region is taken.
+
+A report holds the stack trace, the app's version and the phone's model and iOS version, never
+workouts, notes, addresses or anything that stays the same for a phone. `src/diagnostics/scrub.ts`
+decides what may go, and tests check each rule through a real Sentry client: it drops the user,
+the request and the native layer's device hashes, keeps only breadcrumbs of the route pattern shown
+and of the app going to the background, cuts every address in a message to its host, so sync URLs,
+pairing codes and bearer tokens stay on the phone, and keeps of a problem report only what was
+written, the build and the phone's model and system. There is no session tracking (native session
+pings carry the installation ID), replay, tracing, profiling, screenshot or view hierarchy. Native
+crashes skip these rules: every phone reports the same user for them, and Sentry drops their device
+details on arrival (the infra repository's Sentry stack). Settings › Report a problem sends what the
+person writes, with an optional email address and screenshot, as Sentry user feedback; the SDK
+keeps it until the phone is online.
+
+Source maps let Sentry show where in Leve's code a crash happened. A native build writes its map,
+bundle and dSYMs into a second archive (`scripts/build-app.sh`), and the job that publishes an
+update keeps the maps it exported. Once the release is out, the workflow's `sentry` job uploads them
+(`scripts/upload-to-sentry.cjs`). It holds the upload token and nothing else, and checks the build's
+archive before unpacking it. No other job gets the token: not eas, the build job or a pull request.
+Xcode and Gradle never upload (`disableAutoUpload` in app.json), and a missing map, token or upload
+only warns: the release goes on.
+
+The number pad's touch trace (`src/diagnostics/pad-trace.ts` and `modules/leve-touch-trace`, which
+follows each finger on the live workout's pad to the key it pressed) is kept for a later hunt for
+lost keys, but no build turns it on: nothing sets its sink or starts the recorder (a test checks
+this). Sentry gets crash reports, not usage events.
 
 ## Sync
 

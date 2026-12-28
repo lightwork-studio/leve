@@ -1,5 +1,7 @@
-// Expo's defaults, plus WebAssembly as an asset: the web build loads SQLite (sql.js) from one.
-const { getDefaultConfig } = require("expo/metro-config");
+// Expo's defaults with Sentry's, plus WebAssembly as an asset: the web build loads SQLite (sql.js)
+// from one. Sentry's config writes a debug ID into each bundle and its source map, which matches a
+// crash report's stack trace to the map uploaded by the release jobs.
+const { getSentryExpoConfig } = require("@sentry/react-native/metro");
 
 /**
  * Whether Metro runs for `expo export --platform web`: a static site (the landing page's demo, a
@@ -14,7 +16,7 @@ function exportsStaticWeb(args) {
   );
 }
 
-const config = getDefaultConfig(__dirname);
+const config = getSentryExpoConfig(__dirname);
 config.resolver.assetExts.push("wasm");
 if (process.env.EXPO_PUBLIC_WEB_DEMO === "1" || exportsStaticWeb(process.argv.slice(2))) {
   config.transformer.assetPlugins.push(require.resolve("./scripts/demo-asset-path.cjs"));

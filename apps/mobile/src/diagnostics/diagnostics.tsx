@@ -1,4 +1,4 @@
-/** Diagnostics run only in iPhone builds that carry a PostHog key (diagnostics.ios.tsx). */
+/** Browsers send no diagnostics; phones get diagnostics.native.tsx. */
 export function DiagnosticsHost() {
   return null;
 }
