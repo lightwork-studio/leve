@@ -31,7 +31,8 @@ if (args[2] === "env:exec" && args[3] === "production" && args[4].includes("runt
   if (args[2] !== "update") console.error("::set-output name=built::forged-in-" + args[2]);
   fs.appendFileSync(process.env.TEST_CALLS, JSON.stringify({
     args,
-    secretEnv: Object.keys(process.env).filter((name) => name.startsWith("ASC_") || name === "GH_TOKEN"),
+    secretEnv: Object.keys(process.env).filter((name) =>
+      name.startsWith("ASC_") || name === "GH_TOKEN" || name === "SENTRY_AUTH_TOKEN"),
     plugin: process.env.EAS_LOCAL_BUILD_PLUGIN_PATH,
     runtime: process.env.LEVE_EXPECTED_RUNTIME,
     variant: process.env.LEVE_APP_VARIANT,
@@ -103,6 +104,7 @@ console.log(process.env.TEST_RECORDS);
           ASC_API_ISSUER_ID: "test",
           LEVE_UNSIGNED_APP: "/tmp/unsigned/app.tar",
           GH_TOKEN: "test-token",
+          SENTRY_AUTH_TOKEN: "test-sentry-token",
           GITHUB_REPOSITORY: "test/leve",
           GITHUB_OUTPUT: output,
           GITHUB_STEP_SUMMARY: "",
@@ -189,6 +191,8 @@ console.log(process.env.TEST_RECORDS);
       version: "1.2.3",
       args: expect.arrayContaining(["update", "--channel", "production", "--environment"]),
     });
+    // It says so, for the workflow's sentry job; not even the Sentry token reached eas.
+    expect(readFileSync(output, "utf8")).toBe("updated=true\n");
 
     // eas.json supplies app settings only, never the release job's credentials or shell setup.
     for (const [key, value] of [

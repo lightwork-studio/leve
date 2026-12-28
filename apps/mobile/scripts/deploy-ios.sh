@@ -15,10 +15,11 @@
 #
 # Needs EXPO_TOKEN, and GH_TOKEN and GITHUB_REPOSITORY to read that record. A build also needs
 # ASC_API_KEY_P8 (the App Store Connect API key's contents), ASC_API_KEY_ID and ASC_API_ISSUER_ID.
-# GH_TOKEN and those three are taken out of the environment first, so no other command gets them,
-# and the key is written to a file outside the project only for the upload. That keeps it from being
-# captured by accident, not from a hostile npm package: eas-cli and the app config run here with
-# packages from the lockfile. Pods and the native build never run here.
+# An update says so (`updated=true` in GITHUB_OUTPUT), and the workflow's sentry job uploads the
+# source maps it left in dist. GH_TOKEN, those three and SENTRY_AUTH_TOKEN, which the workflow never
+# passes here, are taken out of the environment first, so no other command gets them, and the key is written to a file outside the project only for the upload. That
+# keeps it from being captured by accident, not from a hostile npm package: eas-cli and the app
+# config run here with packages from the lockfile. Pods and the native build never run here.
 # Set FORCE_BUILD=true to build even when a compatible build exists. Nothing ships once GITHUB_SHA
 # is no longer the tip of GITHUB_REF, unless LEVE_DECIDED=true says that this workflow run already
 # checked that and kept later runs waiting.
@@ -30,7 +31,7 @@ asc_key="${ASC_API_KEY_P8:-}"
 asc_key_id="${ASC_API_KEY_ID:-}"
 asc_issuer_id="${ASC_API_ISSUER_ID:-}"
 gh_token="${GH_TOKEN:-}"
-unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN
+unset ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN SENTRY_AUTH_TOKEN
 
 # The lockfile pins eas-cli and everything it loads, since it runs with the release credentials.
 eas() { pnpm exec eas "$@"; }
@@ -98,6 +99,7 @@ if [ "$newest" = "$runtime" ]; then
   EXPO_PUBLIC_COMMIT="$commit" EXPO_PUBLIC_RELEASE_NUMBER="$release" \
     eas update --channel preview --platform ios --environment preview \
     --message "$message" --non-interactive
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then printf 'updated=true\n' >> "$GITHUB_OUTPUT"; fi
   report "Release $release OTA published."
   exit 0
 fi

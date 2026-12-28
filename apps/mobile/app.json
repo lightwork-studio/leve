@@ -22,7 +22,9 @@
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
         "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE"
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#101217",
@@ -58,7 +60,22 @@
           "background": false
         }
       ],
-      ["expo-navigation-bar", { "enforceContrast": false }]
+      ["expo-navigation-bar", { "enforceContrast": false }],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Leve opens your photos only when you add a screenshot to a problem report."
+        }
+      ],
+      [
+        "@sentry/react-native/expo",
+        {
+          "url": "https://de.sentry.io/",
+          "organization": "lightwork-studio",
+          "project": "leve",
+          "disableAutoUpload": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": false

@@ -8,7 +8,7 @@ import { AccountProvider } from "../src/account/account-provider";
 import { UnavailableWorkoutActivity, WorkoutActivityHost } from "../src/activity/workout-activity";
 import { buildInfo } from "../src/build-info.ts";
 import { AppDataProvider, useAppData } from "../src/data/app-data.tsx";
-// Without an extension, so iPhones get the version that sends diagnostics in TestFlight builds.
+// Without an extension, so phones get the version that sends crash reports (browsers send none).
 import { DiagnosticsHost } from "../src/diagnostics/diagnostics";
 import { HealthHost } from "../src/health/health-host.tsx";
 // Without an extension, so iPhones get the version with the native module.

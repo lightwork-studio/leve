@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { type StyleProp, Text, View, type ViewStyle } from "react-native";
 import { font, gutter, radius, type } from "../theme.ts";
-import { noCapture } from "./text-input.tsx";
 import { themedStyles, useStyles } from "./themed.ts";
 
 /**
@@ -16,7 +15,6 @@ export function EmptyState({
   action,
   style,
   inset = true,
-  textTyped = false,
 }: {
   label?: string;
   title: string;
@@ -25,8 +23,6 @@ export function EmptyState({
   style?: StyleProp<ViewStyle>;
   /** Off for a card already inside a group's margins. */
   inset?: boolean;
-  /** The text repeats something typed, such as a search, so session replays hide it. */
-  textTyped?: boolean;
 }) {
   const styles = useStyles(sheet);
   return (
@@ -35,11 +31,7 @@ export function EmptyState({
       <Text accessibilityRole="header" style={styles.title}>
         {title}
       </Text>
-      {text ? (
-        <Text testID={textTyped ? noCapture() : undefined} style={styles.text}>
-          {text}
-        </Text>
-      ) : null}
+      {text ? <Text style={styles.text}>{text}</Text> : null}
       {action ? <View style={styles.action}>{action}</View> : null}
     </View>
   );

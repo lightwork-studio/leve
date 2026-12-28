@@ -136,6 +136,21 @@ const shareCsv = vi.hoisted(() =>
   vi.fn<(name: string, csv: string) => Promise<"shared" | "dismissed" | "downloaded">>(),
 );
 vi.mock("../src/data/share-csv", () => ({ shareCsv }));
+// Problem reports: off in a build without Sentry (tests, browsers), on where a test turns them on.
+const reports = vi.hoisted(() => ({
+  enabled: false,
+  send: vi.fn<(report: { message: string; email?: string; screenshot?: Uint8Array }) => boolean>(),
+}));
+vi.mock("../src/diagnostics/sentry", () => ({
+  get reportsEnabled() {
+    return reports.enabled;
+  },
+  sendProblemReport: (report: { message: string; email?: string; screenshot?: Uint8Array }) =>
+    reports.send(report),
+  noteScreen: () => {},
+}));
+const pickScreenshot = vi.hoisted(() => vi.fn<() => Promise<Uint8Array | null>>());
+vi.mock("../src/data/pick-screenshot", () => ({ pickScreenshot }));
 vi.mock("../src/ui/haptics.ts", () => ({
   haptic: { tap: () => {}, select: () => {}, warning: () => {}, success: () => {} },
 }));
@@ -164,6 +179,9 @@ afterEach(async () => {
   build.releaseNumber = undefined;
   build.sampleData = true;
   build.sampleDataOnRequest = false;
+  reports.enabled = false;
+  reports.send.mockReset();
+  pickScreenshot.mockReset();
   await act(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";
@@ -935,5 +953,112 @@ describe("Apple Health", () => {
     await press("Turn on");
     expect(healthSwitch()?.getAttribute("aria-checked")).toBe("true");
     expect(host.textContent).toContain("Couldn't finish syncing");
+  });
+});
+
+describe("Report a problem", () => {
+  // The row that opens it is a button with the same name.
+  const sheet = () => document.querySelector<HTMLElement>('div[aria-label="Report a problem"]');
+  const field = (label: string) =>
+    sheet()?.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[aria-label="${label}"]`);
+  async function type(label: string, text: string) {
+    const input = field(label);
+    if (!input) throw Error(`Missing ${label}`);
+    const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(proto.prototype, "value")?.set?.call(input, text);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  async function tap(label: string) {
+    const target = [...(sheet()?.querySelectorAll<HTMLElement>("[aria-label]") ?? [])].find(
+      (node) => node.getAttribute("aria-label") === label,
+    );
+    if (!target) throw Error(`Missing ${label}`);
+    await act(async () => {
+      target.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("isn't offered in a build that sends no reports", async () => {
+    await render();
+    expect(byLabel("Report a problem")).toBeNull();
+    expect(host.textContent).not.toContain("Help");
+  });
+
+  it("sends what was written and the email, and says so once it is on its way", async () => {
+    reports.enabled = true;
+    reports.send.mockReturnValue(true);
+    await render();
+    expect(sectionOf("Report a problem")).toBe("Help");
+    await press("Report a problem");
+    expect(sheet()?.textContent).toContain("Not your workouts.");
+    await type("What happened", "  The timer stopped after I locked the phone.  ");
+    await type("Email", " lifter@example.com ");
+    await tap("Send report");
+    expect(reports.send).toHaveBeenCalledWith({
+      message: "The timer stopped after I locked the phone.",
+      email: "lifter@example.com",
+    });
+    expect(sheet()).toBeNull();
+    expect(host.textContent).toContain("Report sent");
+  });
+
+  it("asks for a description, and for a real address when one is given, before sending", async () => {
+    reports.enabled = true;
+    reports.send.mockReturnValue(true);
+    await render();
+    await press("Report a problem");
+    await tap("Send report");
+    expect(reports.send).not.toHaveBeenCalled();
+    expect(sheet()?.textContent).toContain("Say what went wrong.");
+    await type("What happened", "Export shows no workouts.");
+    await type("Email", "not an address");
+    await tap("Send report");
+    expect(reports.send).not.toHaveBeenCalled();
+    expect(sheet()?.textContent).toContain("Enter an email address, or leave it empty.");
+    await type("Email", "");
+    await tap("Send report");
+    expect(reports.send).toHaveBeenCalledWith({ message: "Export shows no workouts." });
+  });
+
+  it("sends the screenshot picked, and none once it is removed or the picker is cancelled", async () => {
+    reports.enabled = true;
+    reports.send.mockReturnValue(true);
+    const picture = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    pickScreenshot.mockResolvedValueOnce(null).mockResolvedValue(picture);
+    await render();
+    await press("Report a problem");
+    await type("What happened", "The chart is blank.");
+    await tap("Add a screenshot");
+    expect(sheet()?.textContent).not.toContain("Screenshot added");
+    await tap("Add a screenshot");
+    await tap("Screenshot added");
+    expect(sheet()?.textContent).not.toContain("Screenshot added");
+    await tap("Send report");
+    expect(reports.send).toHaveBeenLastCalledWith({ message: "The chart is blank." });
+
+    await press("Report a problem");
+    await type("What happened", "The chart is blank.");
+    await tap("Add a screenshot");
+    expect(sheet()?.textContent).toContain("Screenshot added");
+    await tap("Send report");
+    expect(reports.send).toHaveBeenLastCalledWith({
+      message: "The chart is blank.",
+      screenshot: picture,
+    });
+  });
+
+  it("keeps the report open with its text when it couldn't be handed over", async () => {
+    reports.enabled = true;
+    reports.send.mockReturnValue(false);
+    await render();
+    await press("Report a problem");
+    await type("What happened", "Sync says paused.");
+    await tap("Send report");
+    expect(sheet()?.textContent).toContain("The report couldn't be sent. Try again in a moment.");
+    expect(field("What happened")?.value).toBe("Sync says paused.");
+    expect(host.textContent).not.toContain("Report sent");
   });
 });

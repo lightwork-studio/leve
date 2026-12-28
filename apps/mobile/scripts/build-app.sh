@@ -2,7 +2,7 @@
 # Builds Leve Preview or Leve for iPhones without signing it, for the build jobs of the TestFlight
 # and App Store workflows.
 #
-#   build-app.sh <preview|production> <output.tar>
+#   build-app.sh <preview|production> <output.tar> <debug-files.tar>
 #
 # `preview` and `production` are build profiles in eas.json, whose settings are built into the app.
 # Also needs EXPO_PUBLIC_COMMIT and EXPO_PUBLIC_RELEASE_NUMBER, which Settings shows, and for a
@@ -12,19 +12,24 @@
 # it gets no credentials and refuses to run beside any. The workflow's publish job, which has them,
 # signs the result with scripts/sign-app.cjs and never builds anything itself.
 #
-# The archive holds the app and its crash symbols: <Name>.app and Symbols/.
+# The archive holds the app and its crash symbols for App Store Connect: <Name>.app and Symbols/.
+# The second one holds what Sentry needs to read a crash in this build, which the publish job uploads
+# (scripts/upload-to-sentry.cjs): the JavaScript bundle, its source map and the dSYMs.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 profile="${1:-}"
 output="${2:-}"
+debug_files="${3:-}"
 if [ "$profile" != preview ] && [ "$profile" != production ]; then
   echo "Expected preview or production, not '$profile'." >&2
   exit 1
 fi
 : "${output:?Expected a file to write the unsigned app to}"
-for name in EXPO_TOKEN ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN GITHUB_TOKEN; do
+: "${debug_files:?Expected a file to write the source map and debug symbols to}"
+for name in EXPO_TOKEN ASC_API_KEY_P8 ASC_API_KEY_ID ASC_API_ISSUER_ID GH_TOKEN GITHUB_TOKEN \
+  SENTRY_AUTH_TOKEN; do
   if [ -n "${!name:-}" ]; then
     echo "$name is set: the native build must not run beside a credential." >&2
     exit 1
@@ -62,6 +67,12 @@ plutil -replace EXUpdatesRequestHeaders -json "{\"expo-channel-name\":\"$channel
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+mkdir "$work/debug"
+# Sentry's build phases only bundle (`disableAutoUpload` in app.json): the publish job uploads the
+# source map, since this job has no token. React Native writes the map here, and the compose step
+# keeps the debug ID the bundle carries.
+export SOURCEMAP_FILE="$work/debug/main.jsbundle.map"
+export COMPOSE_SOURCEMAP_PATH="$PWD/scripts/compose-source-maps.cjs"
 (cd ios && LANG=en_US.UTF-8 pod install)
 workspace="$(echo ios/*.xcworkspace)"
 EXPO_UPDATES_FINGERPRINT_OVERRIDE="$runtime" EXPO_UPDATES_WORKFLOW_OVERRIDE=managed \
@@ -79,3 +90,21 @@ done
 # A tar keeps the files' modes, which workflow artifacts don't.
 COPYFILE_DISABLE=1 tar -cf "$output" -C "$work/out" .
 echo "Wrote the unsigned app to $output"
+
+# What Sentry needs is a nice-to-have: without it, crashes in this build are only harder to read, so
+# a problem here warns and the build goes on.
+debug_files() {
+  node -e '
+    const map = require(process.argv[1]);
+    if (!map.debugId) throw new Error("The source map has no debug ID to match it to the bundle.");
+  ' "$SOURCEMAP_FILE" &&
+    cp "$work/out/"*.app/main.jsbundle "$work/debug/" &&
+    cp -R "$work/app.xcarchive/dSYMs" "$work/debug/dSYMs" &&
+    COPYFILE_DISABLE=1 tar -cf "$debug_files" -C "$work/debug" .
+}
+if debug_files; then
+  echo "Wrote the source map and debug symbols to $debug_files"
+else
+  rm -f "$debug_files"
+  echo "::warning::The source map and debug symbols for Sentry weren't written; this build's crashes won't show Leve's code."
+fi
