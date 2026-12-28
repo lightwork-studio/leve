@@ -14,6 +14,7 @@ package.json @webertim
 /apps/mobile/plugins/ @webertim
 /apps/mobile/modules/ @webertim
 /apps/mobile/scripts/build-app.sh @webertim
+/apps/mobile/scripts/check-pods.sh @webertim
 /apps/mobile/scripts/deploy-ios.sh @webertim
 /apps/mobile/scripts/eas-local-build.cjs @webertim
 /apps/mobile/scripts/release-store.sh @webertim

@@ -266,6 +266,14 @@ or runtime version, with links in it, or with any other program than the extensi
 (the Live Activity's). What each program may do comes from the app config, as far as its provisioning
 profile allows it. A hijacked pod could still put its own code into the app, but not take a key.
 
+A native module may ask for a pod without an exact version. `pod install` would take the newest
+release of it from CocoaPods' public repository, so `plugins/pinned-pods.js` pins each to the commit
+of a release, and `scripts/check-pods.sh` stops a build with one that has no pin, or with a Swift
+package that a pod asks for. When a dependency update brings such a pod or needs a newer release,
+look through that release, then pin its commit: the `^{}` line of `git ls-remote <repository>
+'<tag>*'`, or the tag's own line if it has none. Changing a pin changes the runtime version, like
+any native change.
+
 When you add an entitlement, or an extension, its provisioning profile on EAS must allow it before the
 change is merged, or signing fails and nothing ships.
 

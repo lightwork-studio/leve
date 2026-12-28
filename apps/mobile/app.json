@@ -58,7 +58,8 @@
           "background": false
         }
       ],
-      ["expo-navigation-bar", { "enforceContrast": false }]
+      ["expo-navigation-bar", { "enforceContrast": false }],
+      "./plugins/pinned-pods.js"
     ],
     "experiments": {
       "typedRoutes": false

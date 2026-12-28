@@ -14,7 +14,7 @@ inputs=(
   apps/mobile/app.json 'apps/mobile/app.config.*' apps/mobile/eas.json apps/mobile/assets
   apps/mobile/package.json apps/mobile/metro.config.js apps/mobile/react-native.config.js
   apps/mobile/fingerprint.config.cjs 'apps/mobile/.env*'
-  apps/mobile/plugins apps/mobile/modules
+  apps/mobile/plugins apps/mobile/modules apps/mobile/scripts/check-pods.sh
   apps/mobile/ios apps/mobile/test/ios
 )
 
