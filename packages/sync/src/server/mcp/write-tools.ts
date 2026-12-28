@@ -60,7 +60,11 @@ const newRecord = {
 const noteFields = {
   ...newRecord,
   text: z.string().min(1).max(LIMITS.noteLength),
-  createdAt: z.iso.datetime({ precision: 3 }).describe("When written, in UTC with milliseconds."),
+  createdAt: z.iso
+    .datetime({ precision: 3 })
+    .describe(
+      "The actual current time, in UTC with milliseconds. It orders the comments and decides whether a note still awaits a reply.",
+    ),
 };
 
 interface WriteContext {

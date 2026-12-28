@@ -1,6 +1,5 @@
 import type { SetDistanceUnit } from "@leve/core";
 import type { DeviceStore } from "@leve/storage";
-import { router } from "expo-router";
 import { type AppData, useAppData } from "../../data/app-data.tsx";
 import { useLive, usePastWorkouts } from "../../data/queries.ts";
 import type { liveData, readAllWorkoutTrees } from "../../data/read.ts";
@@ -10,6 +9,7 @@ import { routineTarget, setProgress } from "../../model/live.ts";
 import { adjustReps, previousValue } from "../../model/log-values.ts";
 import { totalWeight } from "../format.ts";
 import { haptic } from "../haptics.ts";
+import { openLiveWorkout } from "../navigation.ts";
 import { readSetStopwatch, useSetStopwatch } from "../use-set-stopwatch.ts";
 import { type SetDrafts, type UpdateSetDrafts, useWorkoutInputs } from "../use-workout-inputs.ts";
 import { useWorkoutSelection } from "../use-workout-selection.ts";
@@ -61,7 +61,7 @@ export function useWorkoutPlayer({ picked = false }: { picked?: boolean } = {}) 
     setDrafts,
     distanceUnits,
     focusExercise,
-    resume: () => router.push("/workout/active"),
+    resume: openLiveWorkout,
     feedback: haptic,
   });
 }

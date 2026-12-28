@@ -74,6 +74,7 @@ vi.mock("expo-router", async () => {
     DefaultTheme,
     DarkTheme: { colors: { background: "#010101" } },
     router: { push: () => {} },
+    useNavigationContainerRef: () => ({ current: null }),
     usePathname: () => "/",
     ThemeProvider: Theme.Provider,
     Stack: Object.assign(

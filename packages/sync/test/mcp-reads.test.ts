@@ -430,6 +430,68 @@ describe("MCP reads", () => {
     expect(settings.settings.countWarmups).toBe(false);
   });
 
+  it("lists exercise notes by latest activity and finds the ones awaiting a reply", async () => {
+    const { connect, service } = await setup();
+    const exerciseId = "builtin:lat-pulldown";
+    const note = (id: string, day: string, by: string | null, pinned = false) =>
+      [
+        "exercise_note",
+        id,
+        {
+          exerciseId,
+          workoutId: null,
+          pinned,
+          text: id,
+          createdAt: `2026-12-${day}T18:00:00.000Z`,
+          agent: by,
+        },
+      ] as [string, string, JsonObject];
+    const comment = (id: string, noteId: string, day: string, by: string | null) =>
+      [
+        "exercise_note_comment",
+        id,
+        { noteId, text: id, createdAt: `2026-12-${day}T18:00:00.000Z`, agent: by },
+      ] as [string, string, JsonObject];
+    await write(service, "alice", [
+      note("reopened", "10", null, true),
+      note("answered", "11", null),
+      note("unanswered", "12", null),
+      note("by-agent", "13", "Coach"),
+      note("by-agent-asked", "14", "Coach"),
+      // The newer comment is written first, so neither order of arrival nor id decides.
+      comment("a-follow-up", "reopened", "20", null),
+      comment("b-answer", "reopened", "19", "Coach"),
+      comment("c-question", "answered", "15", null),
+      comment("d-answer", "answered", "16", "Coach"),
+      comment("e-question", "by-agent-asked", "17", null),
+      // An agent's clock can run behind the phone's, dating its answer before the note.
+      note("answered-early", "18", null),
+      comment("g-answer", "answered-early", "09", "Coach"),
+    ]);
+    const { call } = await connect(agent("alice"));
+    const list = async (args: Record<string, unknown> = {}) => {
+      const result = await call("list_exercise_notes", { exerciseId, ...args });
+      return (result.structuredContent as { notes: { id: string }[] }).notes.map((n) => n.id);
+    };
+    expect(await list()).toEqual([
+      "reopened",
+      "answered-early",
+      "by-agent-asked",
+      "answered",
+      "by-agent",
+      "unanswered",
+    ]);
+    expect(await list({ awaitingReply: true })).toEqual([
+      "reopened",
+      "by-agent-asked",
+      "unanswered",
+    ]);
+    expect(await list({ awaitingReply: true, pinnedOnly: true })).toEqual(["reopened"]);
+
+    await write(service, "alice", [comment("f-answer", "reopened", "21", "Coach")]);
+    expect(await list({ awaitingReply: true })).toEqual(["by-agent-asked", "unanswered"]);
+  });
+
   it("returns full workout details with a large comment thread", async () => {
     const { connect, service } = await setup();
     await write(
