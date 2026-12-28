@@ -464,6 +464,9 @@ describe("MCP reads", () => {
       comment("c-question", "answered", "15", null),
       comment("d-answer", "answered", "16", "Coach"),
       comment("e-question", "by-agent-asked", "17", null),
+      // An agent's clock can run behind the phone's, dating its answer before the note.
+      note("answered-early", "18", null),
+      comment("g-answer", "answered-early", "09", "Coach"),
     ]);
     const { call } = await connect(agent("alice"));
     const list = async (args: Record<string, unknown> = {}) => {
@@ -472,6 +475,7 @@ describe("MCP reads", () => {
     };
     expect(await list()).toEqual([
       "reopened",
+      "answered-early",
       "by-agent-asked",
       "answered",
       "by-agent",
