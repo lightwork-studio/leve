@@ -1,12 +1,12 @@
 import { requireOptionalNativeModule } from "expo";
 import Constants from "expo-constants";
-import { router } from "expo-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import { useAppearanceSetting } from "../data/appearance-setting.ts";
 import { readDevicePreference, writeDevicePreference } from "../data/device-preference-store.ts";
 import { restTimer } from "../data/rest-timer.ts";
 import { useWorkoutPlayer } from "../ui/live/use-workout-player.ts";
+import { openLiveWorkout } from "../ui/navigation.ts";
 import { showToast } from "../ui/notice.tsx";
 import { type ActivityTapInbox, activityDelivery, activityUpdates } from "./delivery.ts";
 import { workoutFrame } from "./frame.ts";
@@ -44,7 +44,7 @@ function loadWidgets() {
       inbox,
       () => AppState.currentState === "active",
       () => {
-        router.navigate("/workout/active");
+        openLiveWorkout();
         showToast("Review the current set before logging.");
       },
     ),

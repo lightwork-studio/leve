@@ -19,6 +19,7 @@ import { gutter, space, type } from "../src/theme.ts";
 import { Button } from "../src/ui/buttons.tsx";
 import { EmptyState } from "../src/ui/empty-state.tsx";
 import { NoteDraftsHost, ScreenLayout } from "../src/ui/kept-notes.tsx";
+import { useRootNavigation } from "../src/ui/navigation.ts";
 import { Banner } from "../src/ui/notice.tsx";
 // Without an extension, so each platform gets its own file (stack.web.tsx in browsers).
 import { AppStack } from "../src/ui/stack";
@@ -43,6 +44,7 @@ export default function RootLayout() {
   const styles = useStyles(sheet);
   const appearance = useAppearance();
   usePageColors();
+  useRootNavigation();
   const blank = <View style={styles.fill} />;
   return (
     <SafeAreaProvider>
