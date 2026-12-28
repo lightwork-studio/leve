@@ -100,7 +100,8 @@ it("pairs bundled exercise demos with the same built-in exercise and poster", ()
   expect(exerciseVideo("builtin:incline-hammer-curls")).not.toBeNull();
   expect(exerciseVideo("builtin:arnold-dumbbell-press")).not.toBeNull();
   expect(exerciseVideo("builtin:goblet-squat")).not.toBeNull();
-  expect(exerciseVideo("builtin:front-barbell-squat")).toBeNull();
+  expect(exerciseVideo("builtin:front-barbell-squat")).not.toBeNull();
+  expect(exerciseVideo("builtin:front-barbell-squat-to-a-bench")).toBeNull();
   expect(exerciseVideo("custom:barbell-bench-press")).toBeNull();
   expect(exerciseVideo("toString")).toBeNull();
 });
