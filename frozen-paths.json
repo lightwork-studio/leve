@@ -8,5 +8,5 @@
     "packages/sync/test/fixtures/v1.0.0/server.sqlite",
     "apps/sync-node/test/fixtures/v1.0.0/accounts.sqlite"
   ],
-  "shipped": ["1.0"]
+  "shipped": ["1.0", "1.1"]
 }
